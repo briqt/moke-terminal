@@ -65,6 +65,8 @@ pub(super) struct Resolved {
     pub declared: Option<At>,
     /// Whether a condition asked for the user name before the file said it.
     asked_user: bool,
+    /// Whether something that can't be read or answered might give the address.
+    pub address_in_doubt: bool,
 }
 
 fn is_none(value: &str) -> bool {
@@ -247,6 +249,7 @@ pub(super) fn resolve(
             doubts: Vec::new(),
             declared: None,
             asked_user: false,
+            address_in_doubt: false,
         },
     };
     reader.run(false);
@@ -338,6 +341,9 @@ impl Reader<'_> {
                     self.set(active, keyword, &values.join(" "))
                 }
                 Op::Bad(keyword) => {
+                    self.out.address_in_doubt |= active != Active::No
+                        && matches!(*keyword, "HostName" | "Include" | "Encoding")
+                        && !self.out.taken("HostName");
                     if self.program.directory && active != Active::No
                         || DECISIVE.contains(keyword) && !self.out.taken(keyword)
                     {
@@ -359,6 +365,7 @@ impl Reader<'_> {
         }
         if let Active::Open(condition) = active {
             let first = !self.out.taken(keyword);
+            self.out.address_in_doubt |= first && keyword == "HostName";
             if DECISIVE.contains(&keyword) && first
                 || self.program.directory
                     && (first || matches!(keyword, "IdentityFile" | "CertificateFile"))

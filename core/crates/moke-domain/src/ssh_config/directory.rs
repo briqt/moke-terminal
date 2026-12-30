@@ -918,6 +918,75 @@ Match final host outside
         assert!(matches!(host(&dir, "app").usage, SshConfigUse::Local(_)));
     }
 
+    /// Whoever wrote such a name is told why it can't be used.
+    #[test]
+    fn a_name_whose_address_is_not_known_for_certain_is_listed_with_the_reason() {
+        let local = |name: &str| {
+            SshConfigUse::Local(SshConfigProblem {
+                jump: String::new(),
+                reason: SshConfigReason::Setting { name: name.into() },
+            })
+        };
+        let block = " HostName 10.0.0.9\n";
+        for (text, usage) in [
+            (
+                format!("Match originalhost prod/db exec check\n{block}"),
+                Some(local("Match exec")),
+            ),
+            (
+                format!("Match originalhost prod/db localnetwork 10.0.0.0/8\n{block}"),
+                Some(local("Match localnetwork")),
+            ),
+            ("Host prod/db\n HostName a b\n".into(), None),
+            ("Host prod/db\n Include not-given\n".into(), None),
+        ] {
+            // A setting that says nothing of the address is no reason to list the other one.
+            let text = format!(
+                "{text}Host prod/db .box\n User me\nMatch exec check\n IdentitiesOnly yes\n"
+            );
+            let dir = read(&[file("config", &text)], vec![], &[]);
+            let rows: Vec<_> = dir.groups.iter().flat_map(|g| &g.1).collect();
+            assert_eq!(rows.len(), 1, "{text}");
+            assert_eq!(rows[0].names, ["prod/db"]);
+            match usage {
+                Some(usage) => assert_eq!(rows[0].usage, usage, "{text}"),
+                None => assert!(matches!(rows[0].usage, SshConfigUse::Blocked(_)), "{text}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_a_host_needs_an_address() {
+        let vendor = "Host .box machine/.box\n ProxyCommand proxy %p\n";
+        let user = r#"
+Host prod/db .lab
+  HostName 10.0.0.9
+Host self/ref .Self
+  HostName %h
+Host .alone one/alone plain a.b
+  ProxyCommand other
+Host over
+  ProxyJump gw
+Host gw .gw
+"#;
+        for system in ["", vendor, "Match final all\n SendEnv LANG\n"] {
+            let files = [file("config", &format!("{user}{vendor}"))];
+            let system = vec![file(r"C:\Site\ssh\ssh_config", system)];
+            let dir = read(&files, system.clone(), &[]);
+            let names = |dir: &SshConfigDirectory| {
+                let rows = dir.groups.iter().flat_map(|g| &g.1);
+                rows.flat_map(|row| row.names.clone()).collect::<Vec<_>>()
+            };
+            assert_eq!(
+                names(&dir),
+                ["prod/db", ".lab", "plain", "a.b", "over", "gw"]
+            );
+            assert_eq!(host(&dir, "prod/db").target.place.address, "10.0.0.9");
+            assert_eq!(host(&dir, "over").usage, SshConfigUse::Evaluated);
+            assert!(names(&read(&[], system, &[])).is_empty());
+        }
+    }
+
     /// The other ways to log in are the same with and without a ticket.
     #[test]
     fn kerberos_only_counts_where_the_user_asks_for_it() {

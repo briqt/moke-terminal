@@ -190,6 +190,13 @@ fn listable(name: &str) -> bool {
         })
 }
 
+/// Whether there is a host by this name. Systems name what only a command of theirs reaches, such
+/// as a virtual machine, in a way that no host can be named, and give no address.
+fn leads_somewhere(name: &str, resolved: &Resolved) -> bool {
+    let possible = !name.starts_with('.') && !name.contains('/');
+    possible || resolved.address_in_doubt || resolved.address() != name.to_ascii_lowercase()
+}
+
 pub(super) struct Names<'a> {
     program: &'a Program,
     context: &'a SshConfigContext,
@@ -255,7 +262,8 @@ impl<'a> Names<'a> {
             let shell = Purpose::Shell;
             let resolved = resolve(program, context, self.users, name, None, None, shell);
             // Not every line can be reached, such as those of a file included for another host.
-            let Some(at) = resolved.declared.clone() else {
+            let declared = resolved.declared.clone();
+            let Some(at) = declared.filter(|_| leads_somewhere(name, &resolved)) else {
                 continue;
             };
             self.note_unknown(&resolved);
