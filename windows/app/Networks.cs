@@ -18,6 +18,8 @@ public sealed partial class MainWindow
     private readonly List<Action<bool>> networkWaiters = [];
     private DispatcherQueueTimer? networkTimer;
     private bool networkReady, networkWatching, networkPolling, networkEditorReturn;
+    private long networkWatchId;
+    private bool networkWatchPending;
     private string officialControl = "";
     private bool networkListRead, networkListFailed;
     private bool networksVisible => NetworkPanel.Visibility == Visibility.Visible;
@@ -105,25 +107,55 @@ public sealed partial class MainWindow
         if (!on) ClearNetworkSecret();
         if (networkWatching == on) return;
         networkWatching = on;
-        host.Send("networkWatch", args: new() { ["on"] = on });
-        if (!on) { networkTimer?.Stop(); return; }
-        if (networkTimer == null)
+        ++networkWatchId;
+        networkPolling = false;
+        networkTimer?.Stop();
+        if (!networkWatchPending) ApplyNetworkWatch();
+    }
+
+    // Restoring a failed network root can take longer than a status read.
+    // Keep watch changes in order and start reading only after the new watch.
+    private void ApplyNetworkWatch()
+    {
+        if (host.Closing) return;
+        long id = networkWatchId;
+        networkWatchPending = true;
+        void Done(JsonElement result)
         {
-            networkTimer = DispatcherQueue.CreateTimer();
-            networkTimer.Interval = TimeSpan.FromSeconds(2);
-            networkTimer.Tick += (_, _) => RefreshNetworkState();
+            networkWatchPending = false;
+            if (host.Closing) return;
+            if (id != networkWatchId) { ApplyNetworkWatch(); return; }
+            if (!networkWatching) return;
+            if (!result.Ok())
+            {
+                ClearNetworkSecret();
+                networkLive.Clear();
+                networkUpdate?.Invoke();
+                NetworkFailed(result.Str("code") == "networkRead" ? "networkRead" : "bridgeLost");
+                return;
+            }
+            if (networkTimer == null)
+            {
+                networkTimer = DispatcherQueue.CreateTimer();
+                networkTimer.Interval = TimeSpan.FromSeconds(2);
+                networkTimer.Tick += (_, _) => RefreshNetworkState();
+            }
+            networkTimer.Start();
+            RefreshNetworkState();
         }
-        networkTimer.Start();
-        RefreshNetworkState();
+        if (!host.Send("networkWatch", args: new() { ["on"] = networkWatching }, complete: Done))
+            Done(default);
     }
 
     private void RefreshNetworkState()
     {
         if (host.Closing) { networkTimer?.Stop(); return; }
-        if (!networkWatching || networkPolling) return;
+        if (!networkWatching || networkWatchPending || networkPolling) return;
+        long id = networkWatchId;
         networkPolling = true;
         void Done(JsonElement result)
         {
+            if (id != networkWatchId) return;
             networkPolling = false;
             if (!networkWatching) return;
             var data = result.Field("data");
