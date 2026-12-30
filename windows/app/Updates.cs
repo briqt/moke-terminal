@@ -74,6 +74,10 @@ public sealed partial class MainWindow
         };
         updateTimer.Tick += (_, _) =>
         {
+            // On the first launch after an update setup can still hold the file until the
+            // window reports readiness. Leave that cleanup to the first timer tick.
+            if (updateTimer.Interval.TotalSeconds == 5 && updatePage.Length == 0 && UpdateDownload.Allowed)
+                _ = Task.Run(() => UpdateDownload.Clean());
             // The window can stay open for weeks.
             updateTimer.Interval = TimeSpan.FromHours(1);
             CheckUpdateWhenDue();
@@ -106,7 +110,6 @@ public sealed partial class MainWindow
         var found = RememberedUpdate();
         previewUpdates.IsOn = found.Flag("previews");
         updatePage = found.Str("page");
-        if (updatePage.Length == 0 && UpdateDownload.Allowed) _ = Task.Run(() => UpdateDownload.Clean());
         ShowUpdateState(updatePage.Length > 0 ? UpdateState.Newer : updateAt > 0 ? UpdateState.Current : UpdateState.Unknown);
     }
 
@@ -257,11 +260,12 @@ public sealed partial class MainWindow
             content.Width = Math.Clamp(Root.ActualWidth - 96, 240, 432);
             content.MaxHeight = Math.Clamp(Root.ActualHeight - 176, 120, 480);
             bool compact = content.Width < 420 && primary.Visibility == Visibility.Visible;
+            buttons.Spacing = compact ? 5 : 8;
             buttons.Orientation = compact && content.Width < 340 ? Orientation.Vertical : Orientation.Horizontal;
             foreach (var button in new[] { close, download, primary })
             {
                 button.MinWidth = compact ? 0 : 96;
-                button.Padding = new Thickness(compact ? 6 : 12, 5, compact ? 6 : 12, 5);
+                button.Padding = new Thickness(compact ? 3 : 12, 5, compact ? 3 : 12, 5);
                 button.HorizontalAlignment = HorizontalAlignment.Stretch;
             }
         }
