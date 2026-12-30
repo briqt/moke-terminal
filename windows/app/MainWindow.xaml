@@ -139,17 +139,67 @@
                                     <TextBox x:Name="HostSearch" Grid.Column="1" Width="280" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
                                     <Button x:Name="NetworkButton" Grid.Column="2"/>
                                     <SplitButton x:Name="AddHost" Grid.Column="3" HorizontalAlignment="Right"
-                                                 Background="{ThemeResource AccentButtonBackground}"
-                                                 Foreground="{ThemeResource AccentButtonForeground}"
-                                                 BorderBrush="{ThemeResource AccentButtonBorderBrush}">
+                                                 UseSystemFocusVisuals="True"
+                                                 FocusVisualPrimaryBrush="{ThemeResource SystemControlFocusVisualPrimaryBrush}"
+                                                 FocusVisualSecondaryBrush="{ThemeResource SystemControlFocusVisualSecondaryBrush}">
                                         <SplitButton.Resources>
-                                            <StaticResource x:Key="SplitButtonBackgroundPointerOver" ResourceKey="AccentButtonBackgroundPointerOver"/>
-                                            <StaticResource x:Key="SplitButtonBackgroundPressed" ResourceKey="AccentButtonBackgroundPressed"/>
-                                            <StaticResource x:Key="SplitButtonForegroundPointerOver" ResourceKey="AccentButtonForegroundPointerOver"/>
-                                            <StaticResource x:Key="SplitButtonForegroundPressed" ResourceKey="AccentButtonForegroundPressed"/>
-                                            <StaticResource x:Key="SplitButtonForegroundSecondaryPressed" ResourceKey="AccentButtonForegroundPressed"/>
-                                            <StaticResource x:Key="SplitButtonBorderBrushPointerOver" ResourceKey="AccentButtonBorderBrushPointerOver"/>
-                                            <StaticResource x:Key="SplitButtonBorderBrushPressed" ResourceKey="AccentButtonBorderBrushPressed"/>
+                                            <!-- Each half uses the normal brush while the other is active.
+                                                 Resolve the aliases in the current theme, including after a switch. -->
+                                            <ResourceDictionary>
+                                                <ResourceDictionary.ThemeDictionaries>
+                                                    <ResourceDictionary x:Key="Light">
+                                                        <StaticResource x:Key="SplitButtonBackground" ResourceKey="AccentButtonBackground"/>
+                                                        <StaticResource x:Key="SplitButtonBackgroundPointerOver" ResourceKey="AccentButtonBackgroundPointerOver"/>
+                                                        <StaticResource x:Key="SplitButtonBackgroundPressed" ResourceKey="AccentButtonBackgroundPressed"/>
+                                                        <StaticResource x:Key="SplitButtonBackgroundDisabled" ResourceKey="AccentButtonBackgroundDisabled"/>
+                                                        <StaticResource x:Key="SplitButtonForeground" ResourceKey="AccentButtonForeground"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundPointerOver" ResourceKey="AccentButtonForegroundPointerOver"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundPressed" ResourceKey="AccentButtonForegroundPressed"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundDisabled" ResourceKey="AccentButtonForegroundDisabled"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrush" ResourceKey="AccentButtonBorderBrush"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushPointerOver" ResourceKey="AccentButtonBorderBrushPointerOver"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushPressed" ResourceKey="AccentButtonBorderBrushPressed"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushDisabled" ResourceKey="AccentButtonBorderBrushDisabled"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundSecondary" ResourceKey="AccentButtonForeground"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundSecondaryPressed" ResourceKey="AccentButtonForegroundPressed"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushDivider" ResourceKey="SplitButtonBorderBrushCheckedDivider"/>
+                                                    </ResourceDictionary>
+                                                    <ResourceDictionary x:Key="Dark">
+                                                        <StaticResource x:Key="SplitButtonBackground" ResourceKey="AccentButtonBackground"/>
+                                                        <StaticResource x:Key="SplitButtonBackgroundPointerOver" ResourceKey="AccentButtonBackgroundPointerOver"/>
+                                                        <StaticResource x:Key="SplitButtonBackgroundPressed" ResourceKey="AccentButtonBackgroundPressed"/>
+                                                        <StaticResource x:Key="SplitButtonBackgroundDisabled" ResourceKey="AccentButtonBackgroundDisabled"/>
+                                                        <StaticResource x:Key="SplitButtonForeground" ResourceKey="AccentButtonForeground"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundPointerOver" ResourceKey="AccentButtonForegroundPointerOver"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundPressed" ResourceKey="AccentButtonForegroundPressed"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundDisabled" ResourceKey="AccentButtonForegroundDisabled"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrush" ResourceKey="AccentButtonBorderBrush"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushPointerOver" ResourceKey="AccentButtonBorderBrushPointerOver"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushPressed" ResourceKey="AccentButtonBorderBrushPressed"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushDisabled" ResourceKey="AccentButtonBorderBrushDisabled"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundSecondary" ResourceKey="AccentButtonForeground"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundSecondaryPressed" ResourceKey="AccentButtonForegroundPressed"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushDivider" ResourceKey="SplitButtonBorderBrushCheckedDivider"/>
+                                                    </ResourceDictionary>
+                                                    <ResourceDictionary x:Key="HighContrast">
+                                                        <StaticResource x:Key="SplitButtonBackground" ResourceKey="AccentButtonBackground"/>
+                                                        <StaticResource x:Key="SplitButtonBackgroundPointerOver" ResourceKey="AccentButtonBackgroundPointerOver"/>
+                                                        <StaticResource x:Key="SplitButtonBackgroundPressed" ResourceKey="AccentButtonBackgroundPressed"/>
+                                                        <StaticResource x:Key="SplitButtonBackgroundDisabled" ResourceKey="AccentButtonBackgroundDisabled"/>
+                                                        <StaticResource x:Key="SplitButtonForeground" ResourceKey="AccentButtonForeground"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundPointerOver" ResourceKey="AccentButtonForegroundPointerOver"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundPressed" ResourceKey="AccentButtonForegroundPressed"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundDisabled" ResourceKey="AccentButtonForegroundDisabled"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrush" ResourceKey="AccentButtonBorderBrush"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushPointerOver" ResourceKey="AccentButtonBorderBrushPointerOver"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushPressed" ResourceKey="AccentButtonBorderBrushPressed"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushDisabled" ResourceKey="AccentButtonBorderBrushDisabled"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundSecondary" ResourceKey="AccentButtonForeground"/>
+                                                        <StaticResource x:Key="SplitButtonForegroundSecondaryPressed" ResourceKey="AccentButtonForegroundPressed"/>
+                                                        <StaticResource x:Key="SplitButtonBorderBrushDivider" ResourceKey="SplitButtonBorderBrushCheckedDivider"/>
+                                                    </ResourceDictionary>
+                                                </ResourceDictionary.ThemeDictionaries>
+                                            </ResourceDictionary>
                                         </SplitButton.Resources>
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <FontIcon Glyph="&#xE710;" FontSize="14"/>

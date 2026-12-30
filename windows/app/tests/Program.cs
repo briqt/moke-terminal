@@ -118,6 +118,26 @@ internal static unsafe class Program
             (string?)strip.Parent!.Attribute(x + "Name") != "Root") throw new Exception("Notices are no overlay");
     }
 
+    private static void CheckAddHost()
+    {
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        using var source = typeof(Program).Assembly.GetManifestResourceStream("MainWindow.xaml")!;
+        var add = XDocument.Load(source).Descendants().Single(e => (string?)e.Attribute(x + "Name") == "AddHost");
+        foreach (string theme in new[] { "Light", "Dark", "HighContrast" })
+        {
+            var resources = add.Descendants().SingleOrDefault(e => (string?)e.Attribute(x + "Key") == theme)
+                ?? throw new Exception($"Missing split button resources for {theme}");
+            var keys = resources.Elements().ToDictionary(e => (string)e.Attribute(x + "Key")!, e => (string?)e.Attribute("ResourceKey"));
+            foreach (string suffix in new[] { "", "PointerOver", "Pressed", "Disabled" })
+                foreach (string part in new[] { "Background", "Foreground", "BorderBrush" })
+                    if (keys.GetValueOrDefault("SplitButton" + part + suffix) != "AccentButton" + part + suffix)
+                        throw new Exception($"Missing {theme} {part} {suffix}");
+            if (keys.GetValueOrDefault("SplitButtonForegroundSecondary") != "AccentButtonForeground" ||
+                keys.GetValueOrDefault("SplitButtonForegroundSecondaryPressed") != "AccentButtonForegroundPressed")
+                throw new Exception($"Missing arrow contrast for {theme}");
+        }
+    }
+
     private static void CheckNotices()
     {
         foreach (var (place, code, attached, route) in new[]
@@ -923,6 +943,7 @@ internal static unsafe class Program
         Expect(add.X + add.Width, drop.X);
         Expect(add.Y + add.Height, 34);
         CheckTerminalRoom();
+        CheckAddHost();
         CheckDetail();
         CheckRemote();
         CheckDefaultHosts();
