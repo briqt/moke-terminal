@@ -24,44 +24,49 @@ Shared Rust core, platform-native UI.
 | Platform | Stable | Preview | Architecture | Requirements |
 |---|:---:|:---:|---|---|
 | Android | [Download][stable] | [Download][pre] | arm64 | Android 11 or later |
-| Windows | — | [Download][pre] | x64 | Windows 10 2004 or later |
-| macOS | — | — | arm64 | macOS 15 or later |
-| Linux | — | — | x64, arm64 | GTK 4.14 and libadwaita 1.5 or later |
+| Windows | — | [Download][pre] | x64, arm64 | Windows 10 version 2004 or later |
+| macOS | — | [Download][pre] | arm64 | macOS 15 or later on Apple silicon |
+| Linux | — | [Download][pre] | x64, arm64 | GTK 4.14 and libadwaita 1.5 or later |
 
-macOS and Linux are in development. iOS, iPadOS and HarmonyOS are planned.
+iOS, iPadOS and HarmonyOS are planned.
 
 - To upgrade the Android app from 0.3.0 or earlier, read [Moving from the old app](docs/android.md#moving-from-the-old-app) first.
-- The Windows installer is not signed yet. The [Windows guide](docs/windows.md) covers the first launch.
+- The Windows installer is unsigned. Choose the [Windows installer for your architecture](docs/windows.md#install-and-update).
+- The macOS preview hasn’t been notarized. See [First launch](docs/macos.md#first-launch) if macOS can’t verify the app.
+- Linux packages are available in deb and rpm formats. See [Linux installation](docs/linux.md#installation).
 - To verify a download, see the [security policy](SECURITY.md#verifying-a-download).
 
 ## Features
 
-- **Connections**: local shells, SSH, mosh and Telnet, with password and SSH key authentication and a single jump host.
-- **Remote sessions**: with tmux, programs keep running after you disconnect, and you can reconnect at any time.
-- **Network**: built-in Tailscale without a separate client, HTTP and SOCKS proxies, and port forwarding.
-- **Files**: browse, transfer with resume, preview and edit remote files over SFTP. Upload images or files and paste their remote paths.
-- **Terminal**: find in scrollback, open links and paths, and get alerts when a background session needs attention.
-- **Data**: credentials are encrypted, and configuration can be backed up in encrypted form to WebDAV or a local file.
+Connect over SSH, mosh or Telnet. With tmux on the server, you can disconnect and resume a remote session on another device. Built-in Tailscale and proxies apply only to Moke Terminal.
 
 <a id="know-when-a-program-is-waiting"></a>
 
-| | Android | Windows |
-|---|:---:|:---:|
-| Local shells | — | ✓ |
-| SSH and tmux remote sessions | ✓ | ✓ |
-| mosh, Telnet | ✓ | ✓ |
-| Tailscale, proxies, port forwarding | ✓ | Automatic port forwarding for saved SSH and mosh hosts |
-| Remote files | ✓ | Upload by pasting or dropping into a terminal |
-| Find in scrollback | ✓ | ✓ |
-| [Session alerts](docs/android.md#session-alerts) | ✓ | ✓ |
-| Encrypted backup | ✓ | — |
-| In-app updates | ✓ | ✓ |
+| Feature | Android | Windows | macOS | Linux |
+|---|:---:|:---:|:---:|:---:|
+| Local shells | — | ✓ | ✓ | ✓ |
+| SSH, mosh and Telnet | ✓ | ✓ | ✓ | ✓ |
+| Passwords, private keys and a single jump host | ✓ | ✓ | ✓ | ✓ |
+| SSH configuration import | ✓ | ✓ | ✓ | ✓ |
+| Remote sessions with tmux | ✓ | ✓ | ✓ | ✓ |
+| Built-in Tailscale, HTTP and SOCKS proxies | ✓ | ✓ | ✓ | ✓ |
+| Port forwarding | ✓ | Automatic | Automatic | Automatic |
+| Upload images or files and insert remote paths | ✓ | ✓ | ✓ | ✓ |
+| Browse, resume transfers and edit remote files | ✓ | — | — | — |
+| Open links in the terminal | ✓ | ✓ | ✓ | ✓ |
+| Find in scrollback | ✓ | ✓ | ✓ | ✓ |
+| [Session alerts](docs/android.md#session-alerts) | Session list and system notifications | Session list | Session list | Session list |
+| Encrypted backup to a local file or WebDAV | ✓ | — | — | — |
+| Check for updates | ✓ | ✓ | ✓ | ✓ |
+| Download and install updates in the app | ✓ | ✓ | — | — |
+
+On desktops, configure automatic port forwarding on a saved SSH or mosh host. Forwarded ports listen only on the local loopback interface.
 
 This section describes the preview. For what each stable release includes, see the [changelog](CHANGELOG.md).
 
 ## Privacy and security
 
-- Saved credentials and private keys are encrypted with the Android Keystore or Windows DPAPI.
+- Saved credentials and private keys are encrypted. Key protection uses Android Keystore, Windows DPAPI, the macOS login keychain or the Linux desktop keyring.
 - No account is required, and no usage data is collected.
 - Crash reports stay on the device. On Android you can choose to send one.
 
@@ -80,6 +85,8 @@ SSH and SFTP use russh, terminal emulation uses libghostty-vt, the built-in netw
 
 - [Android guide](docs/android.md)
 - [Windows guide](docs/windows.md)
+- [macOS guide](docs/macos.md)
+- [Linux guide](docs/linux.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)
 
