@@ -1,0 +1,211 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Whether anybody can see the terminal. While nobody can, the host draws nothing and asks for
+//! nothing, and whatever happens in the session is news.
+use super::*;
+use std::time::{Duration, Instant};
+
+/// A window that waits so long for its next frame is not on show.
+const LATE: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+pub(super) struct Sight {
+    /// The window is minimized or on another workspace, as the desktop says. Not every desktop
+    /// does, and GTK passes it on with the next frame, which may never come.
+    told: Cell<bool>,
+    /// No desktop wants frames of a window that cannot be seen. This one still waits for its own.
+    still: Cell<bool>,
+    /// Since when a frame is asked for, and how many more to ask for. The first one is always
+    /// drawn. The next waits until the desktop has shown it.
+    asked: Cell<Option<(Instant, u8)>>,
+    waiting: Cell<bool>,
+    /// The session of the terminal has no picture.
+    released: Cell<bool>,
+}
+
+impl Sight {
+    pub fn covered(&self) -> bool {
+        self.told.get() || self.still.get()
+    }
+}
+
+impl Window {
+    pub(super) fn install_sight(self: &Rc<Self>) {
+        self.split.connect_show_sidebar_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.keep_time()
+        ));
+        self.window.connect_is_active_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| {
+                // It may only be on its way out of sight.
+                glib::timeout_add_local_once(
+                    Duration::from_secs(1),
+                    glib::clone!(
+                        #[weak]
+                        ui,
+                        move || ui.ask_frames(2)
+                    ),
+                );
+            }
+        ));
+        self.window.connect_realize(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |window| {
+                let surface = window.surface().and_downcast::<gdk::Toplevel>();
+                let Some((toplevel, clock)) = surface.zip(window.frame_clock()) else {
+                    return;
+                };
+                toplevel.connect_state_notify(glib::clone!(
+                    #[weak]
+                    ui,
+                    move |toplevel| {
+                        use gdk::ToplevelState as State;
+                        let away = State::MINIMIZED | State::SUSPENDED;
+                        let away = toplevel.state().intersects(away);
+                        if ui.sight.told.replace(away) != away {
+                            ui.look_again();
+                        }
+                    }
+                ));
+                clock.connect_after_paint(glib::clone!(
+                    #[weak]
+                    ui,
+                    move |_| {
+                        let asked = ui.sight.asked.take();
+                        if ui.sight.still.replace(false) {
+                            ui.look_again();
+                        } else if let Some((_, more @ 1..)) = asked {
+                            ui.ask_frames(more);
+                        }
+                    }
+                ));
+            }
+        ));
+    }
+
+    fn look_again(self: &Rc<Self>) {
+        self.refresh();
+        self.keep_time();
+    }
+
+    /// Finds out whether a window that nobody works in is still on show.
+    pub(super) fn ask_frames(self: &Rc<Self>, frames: u8) {
+        let sight = &self.sight;
+        if self.window.is_active() || self.closing.get() || sight.covered() {
+            return;
+        }
+        if sight.asked.get().is_none() {
+            sight.asked.set(Some((Instant::now(), frames - 1)));
+            self.window.queue_draw();
+        }
+        if !sight.waiting.replace(true) {
+            self.await_frame(LATE);
+        }
+    }
+
+    fn await_frame(self: &Rc<Self>, time: Duration) {
+        glib::timeout_add_local_once(
+            time,
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move || {
+                    let asked = ui.sight.asked.get().map(|(since, _)| since.elapsed());
+                    match asked {
+                        Some(time) if time < LATE => ui.await_frame(LATE - time),
+                        late => {
+                            ui.sight.waiting.set(false);
+                            if late.is_some() && !ui.sight.still.replace(true) {
+                                ui.look_again();
+                            }
+                        }
+                    }
+                }
+            ),
+        );
+    }
+
+    /// Turns to another session. It gets a picture once it can be seen.
+    pub(super) fn bind(&self, view: u64) {
+        self.close_find(false);
+        self.reset_pointer();
+        self.screen.clear();
+        self.sight.released.set(true);
+        self.focus.set(Focus {
+            view,
+            binding: self.next(),
+            ..Focus::default()
+        });
+    }
+
+    fn last_size(&self) -> Size {
+        let grid = self.screen.grid();
+        self.size.get().unwrap_or_else(|| {
+            grid.size(
+                120 * grid.width + 2 * PAD,
+                30 * grid.height + 2 * PAD,
+                self.screen.scale_factor(),
+            )
+        })
+    }
+
+    /// Whether the terminal of the session is out of sight, whatever took its place. Before a
+    /// session has one, what it asks for on the way is looked at instead.
+    fn unseen(&self) -> bool {
+        let c = &self.controls;
+        let step = c.ask.is_visible() || c.remote.panel.is_visible();
+        let running = |p: &Pane| p.session["stage"] == "ready";
+        let view = self.focus.get().view;
+        let running = self
+            .panes
+            .borrow()
+            .iter()
+            .any(|p| p.view == view && running(p));
+        self.sight.covered() || !self.screen.is_visible() && (running || !step)
+    }
+
+    /// Lets go of the picture once nobody can see it. Says whether it was taken again since, which
+    /// is under another binding: nothing that was meant for the one before arrives any more.
+    pub(super) fn watch(self: &Rc<Self>) -> bool {
+        let hidden = self.unseen();
+        let mut focus = self.focus.get();
+        if self.closing.get() || focus.view == 0 || self.sight.released.get() == hidden {
+            return false;
+        }
+        let status = if hidden {
+            self.close_find(false);
+            let nothing = Focus {
+                binding: focus.binding,
+                ..Focus::default()
+            };
+            self.host.surface(nothing, self.last_size())
+        } else {
+            focus.binding = self.next();
+            self.host.surface(focus, self.last_size())
+        };
+        if status == protocol::BUSY {
+            glib::timeout_add_local_once(
+                Duration::from_millis(16),
+                glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    move || ui.refresh()
+                ),
+            );
+        } else if self.submitted(status) {
+            self.sight.released.set(hidden);
+            self.focus.set(focus);
+            return !hidden;
+        }
+        false
+    }
+
+    pub(super) fn has_picture(&self) -> bool {
+        !self.sight.released.get()
+    }
+}

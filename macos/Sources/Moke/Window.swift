@@ -26,6 +26,9 @@ import CMoke
     private(set) var rows = [SessionRow]()
     private(set) var current: SessionRow?
     var sections = [Section]()
+    /// The window is minimized, hidden, on another desktop or behind others.
+    private(set) var covered = false
+    private var sideWatch: NSKeyValueObservation?
     private(set) var hostsPage: HostsView?
     private(set) var findBar: FindBar?
     private var copyOnSelection = false
@@ -106,6 +109,13 @@ import CMoke
         closed.install(self)
         sidebar.sessionMenu = { [weak self] row, anchor in self?.sessionMenu(row, anchor: anchor) }
         host.front(window.isMainWindow)
+        // The divider can hide the list, too.
+        sideWatch = side.observe(\.isCollapsed) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                self?.closed.layout()
+                self?.showNews()
+            }
+        }
         sidebar.otherSessions = { [weak self] row, anchor in self?.showOthers(row, anchor) }
         sidebar.showHosts = { [weak self] in self?.connect() }
         sidebar.rename = { [weak self] row in self?.editTitle(row) }
@@ -294,7 +304,7 @@ import CMoke
         } else {
             next.presented = { [weak host] in host?.presented(target.binding, $0) }
         }
-        next.resized = { [weak host] size in host?.surface(target, size) }
+        if !covered { next.resized = { [weak host] size in host?.surface(target, size) } }
         next.hiddenInput = target.question != 0
         next.updateSize()
         enableInput()
@@ -558,9 +568,7 @@ import CMoke
     @objc func toggleSidebar() {
         guard !checking else { return }
         side.isCollapsed.toggle()
-        closed.layout()
         if !narrow { prefersSidebar = !side.isCollapsed }
-        showNews()
     }
     func windowDidResize(_ note: Notification) { updateSidebarWidth(); feedback.position() }
     private func updateSidebarWidth() {
@@ -570,8 +578,6 @@ import CMoke
         if compact != narrow {
             narrow = compact
             side.isCollapsed = narrow || !prefersSidebar
-            closed.layout()
-            showNews()
         }
     }
     func windowDidResignKey(_ note: Notification) {
@@ -585,8 +591,13 @@ import CMoke
         if current != nil && hostsPage == nil && card == nil && !closing { bind() }
     }
     func windowDidChangeOcclusionState(_ note: Notification) {
-        guard !closing, hostsPage == nil, current != nil, window.isVisible || window.isMiniaturized else { return }
-        if window.occlusionState.contains(.visible) {
+        let shown = window.occlusionState.contains(.visible)
+        // One that was never shown is not covered either.
+        guard !closing, shown || window.isVisible || window.isMiniaturized || NSApp.isHidden else { return }
+        covered = !shown
+        showNews()
+        guard hostsPage == nil, current != nil else { return }
+        if shown {
             bind()
         } else {
             terminal.retire()
@@ -931,6 +942,8 @@ import CMoke
     private func retire() {
         transport.stop()
         closing = true
+        sideWatch = nil
+        sidebar.keepTime(false)
         feedback.removeFromSuperview()
         remotePopup?.close()
         remotePopup = nil

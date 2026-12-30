@@ -186,30 +186,40 @@ impl Window {
                 (n, false) => format!("{n} sessions need attention"),
                 (n, true) => format!("{n} 个会话需要处理"),
             }));
-        if ticks && !news.ticking.replace(true) {
-            glib::timeout_add_seconds_local(
-                1,
-                glib::clone!(
-                    #[weak(rename_to=ui)]
-                    self,
-                    #[upgrade_or]
-                    ControlFlow::Break,
-                    move || {
-                        let panes = ui.panes.borrow();
-                        for pane in panes.iter().filter(|p| p.ticks()) {
-                            pane.display();
-                        }
-                        let on = panes.iter().any(Pane::ticks);
-                        ui.controls.news.ticking.set(on);
-                        if on {
-                            ControlFlow::Continue
-                        } else {
-                            ControlFlow::Break
-                        }
-                    }
-                ),
-            );
+        if ticks && !news.ticking.get() {
+            self.keep_time();
         }
+    }
+
+    /// Keeps the times in the list right while somebody can read them.
+    pub(super) fn keep_time(self: &Rc<Self>) {
+        let ticking = &self.controls.news.ticking;
+        if !self.tell_time() || ticking.replace(true) {
+            return;
+        }
+        let ui = Rc::downgrade(self);
+        glib::timeout_add_seconds_local(1, move || {
+            let Some(ui) = ui.upgrade() else {
+                return ControlFlow::Break;
+            };
+            let on = ui.tell_time();
+            ui.controls.news.ticking.set(on);
+            if on {
+                ControlFlow::Continue
+            } else {
+                ControlFlow::Break
+            }
+        });
+    }
+
+    /// Says whether it has to be told again.
+    fn tell_time(&self) -> bool {
+        if self.sight.covered() || !self.split.shows_sidebar() {
+            return false;
+        }
+        let panes = self.panes.borrow();
+        let ticking = panes.iter().filter(|p| p.ticks());
+        ticking.map(Pane::display).count() > 0
     }
 
     /// Goes to the next session that needs the user, in the order of the list.

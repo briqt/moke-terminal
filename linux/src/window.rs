@@ -16,6 +16,7 @@ mod reports;
 mod rows;
 mod settings;
 mod sidebar;
+mod sight;
 mod telnet;
 #[cfg(test)]
 mod tests;
@@ -130,6 +131,7 @@ pub struct Window {
     title: adw::WindowTitle,
     list: gtk::ListBox,
     sidebar: sidebar::Sidebar,
+    sight: sight::Sight,
     screen: Terminal,
     mouse: pointer::PointerState,
     find: find::Find,
@@ -284,6 +286,7 @@ impl Window {
             title: adw::WindowTitle::new("Moke Terminal", ""),
             list: gtk::ListBox::new(),
             sidebar: Default::default(),
+            sight: Default::default(),
             toast: adw::ToastOverlay::new(),
             messages: RefCell::default(),
             controls: controls::Controls::new(),
@@ -310,6 +313,7 @@ impl Window {
         owner.setup();
         owner.screen.install(&owner);
         owner.install_pointer();
+        owner.install_sight();
         owner.window.connect_is_active_notify(glib::clone!(
             #[weak]
             owner,
@@ -428,7 +432,7 @@ impl Window {
             return;
         }
         let f = self.focus.get();
-        if f.view != 0 {
+        if f.view != 0 && self.has_picture() {
             let status = self.host.surface(f, size);
             if status == protocol::BUSY {
                 glib::timeout_add_local_once(
@@ -593,26 +597,7 @@ impl Window {
             {
                 offer.dismissed = false;
             }
-            let focus = Focus {
-                view,
-                binding: self.next(),
-                ..Focus::default()
-            };
-            let grid = self.screen.grid();
-            let size = self.size.get().unwrap_or_else(|| {
-                grid.size(
-                    120 * grid.width + 2 * PAD,
-                    30 * grid.height + 2 * PAD,
-                    self.screen.scale_factor(),
-                )
-            });
-            if !self.submitted(self.host.surface(focus, size)) {
-                return false;
-            }
-            self.close_find(false);
-            self.reset_pointer();
-            self.screen.clear();
-            self.focus.set(focus);
+            self.bind(view);
         }
         self.unfold(group.as_deref());
         self.list.select_row(Some(&row));
@@ -711,6 +696,7 @@ impl Window {
         let state = pane.session.clone();
         drop(panes);
         if self.controls.form.is_visible() {
+            self.watch();
             return;
         }
         let pending = control.as_ref().is_some_and(|o| o.command.is_some());
@@ -736,6 +722,10 @@ impl Window {
                 .hint
                 .update(&state, failure.as_deref(), remote);
             self.place_hint();
+        }
+        if self.watch() {
+            // Under its new binding.
+            self.refresh();
         }
     }
 
@@ -777,6 +767,7 @@ impl Window {
             self.screen.set_image(image);
             self.place_hint();
         }
+        self.ask_frames(1);
         ControlFlow::Continue
     }
     fn receive(self: &Rc<Self>, event: Value) {

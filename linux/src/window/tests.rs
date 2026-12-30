@@ -716,8 +716,16 @@ fn multiplex_session() {
     });
     assert!(c.detail.text().contains(fingerprint.trim()));
     c.answer.emit_clicked();
+    let covered = Cell::new(false);
     let login = || {
         if c.question.get().is_some() && c.password.is_visible() && c.answer.is_sensitive() {
+            // It can be asked for in the place of a terminal that goes on.
+            let view = ui.focus.get().view;
+            let running = |p: &Pane| p.view == view && p.session["stage"] == "ready";
+            if ui.panes.borrow().iter().any(running) {
+                assert!(!ui.has_picture());
+                covered.set(true);
+            }
             c.password.set_text(&secret);
             c.answer.emit_clicked();
         }
@@ -790,6 +798,7 @@ fn multiplex_session() {
     beside();
     until("verified session", || {
         known()
+            && ui.has_picture()
             && state()["remoteList"]["items"][0]["canManage"] == true
             && state()["remoteList"]["ownToken"] == state()["remoteList"]["items"][0]["token"]
     });
@@ -878,6 +887,7 @@ fn multiplex_session() {
         ui.screen.output().contains("session retained")
     });
     capture(&ui, &dir, "remote-return.png");
+    assert!(covered.get(), "nothing was asked for over a terminal");
     enter(&ui, "exit");
     until("remote session ended", || {
         c.hint.action.is_visible() || r.panel.is_visible() || ui.focus.get().view == local

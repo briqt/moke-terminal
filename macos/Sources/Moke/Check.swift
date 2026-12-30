@@ -661,8 +661,14 @@ import Network
         workspace.window.appearance = NSAppearance(named: .darkAqua)
         try capture(workspace, directory.appendingPathComponent("marks-dark.png"))
         workspace.window.appearance = appearance
-        workspace.toggleSidebar()
         let button = workspace.window.toolbar?.items.first { $0.itemIdentifier.rawValue == "sidebar" }
+        // The divider hides the list without the button.
+        try require(workspace.sidebar.tellsTime, "somebody reads the time")
+        workspace.side.isCollapsed = true
+        try require(button?.toolTip == label("oneWaits") && !workspace.sidebar.tellsTime, "hidden by the divider")
+        workspace.side.isCollapsed = false
+        try require(button?.toolTip == label("sidebar") && workspace.sidebar.tellsTime, "shown by the divider")
+        workspace.toggleSidebar()
         try require(button?.toolTip == label("oneWaits"), "told while the list is hidden")
         try capture(workspace, directory.appendingPathComponent("marks-hidden.png"))
         workspace.nextWaiting()

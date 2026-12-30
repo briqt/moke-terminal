@@ -121,6 +121,7 @@ extension SessionRow {
 extension Workspace {
     /// Tells how many sessions need the user while the list of them is out of sight.
     func showNews() {
+        sidebar.keepTime(!side.isCollapsed && !covered && !closing)
         guard let item = window.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "sidebar" }) else { return }
         let count = side.isCollapsed ? rows.count(where: \.wantsUser) : 0
         let text = count == 0 ? label("sidebar") : count == 1 ? label("oneWaits") : String(format: label("someWait"), count)

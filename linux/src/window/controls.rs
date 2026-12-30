@@ -601,6 +601,7 @@ impl Window {
         c.hosts.editor.set_visible(false);
         c.hosts.browse.set_visible(true);
         c.form.set_visible(true);
+        self.watch();
         if self.listing.get().is_none() && self.saving.get().is_none() {
             c.notice.set_visible(false);
             c.connect.set_sensitive(false);

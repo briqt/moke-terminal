@@ -15,7 +15,8 @@ struct Pending {
     draft: Option<(u64, Option<Value>, String)>,
     /// The session that was looked at before.
     from: u64,
-    original: Focus,
+    /// The session that is looked at since.
+    shown: u64,
     fresh: bool,
     refresh: bool,
     /// Nobody asked for it, and the list tells what came of it.
@@ -169,7 +170,7 @@ impl Window {
                 target: view,
                 draft: None,
                 from: view,
-                original: self.focus.get(),
+                shown: self.focus.get().view,
                 fresh: false,
                 refresh: true,
                 quiet: true,
@@ -534,7 +535,7 @@ impl Window {
                         (choice.view, item, name.to_owned())
                     }),
                     from,
-                    original: self.focus.get(),
+                    shown: self.focus.get().view,
                     fresh,
                     refresh,
                     quiet: false,
@@ -639,7 +640,7 @@ impl Window {
             target,
             draft,
             from,
-            original,
+            shown,
             fresh,
             refresh,
             quiet,
@@ -648,8 +649,7 @@ impl Window {
             return false;
         };
         let ok = event["status"] == "ok";
-        let active =
-            self.focus.get().binding == original.binding && !self.controls.form.is_visible();
+        let active = self.focus.get().view == shown && !self.controls.form.is_visible();
         let mut provisional = false;
         if let Some(pane) = self
             .panes

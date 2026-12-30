@@ -103,6 +103,65 @@ fn session_marks() {
     until("stopped", || ui.host.drained());
 }
 
+/// While nobody can see the terminal, nothing is drawn, and what happens there is news.
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn session_out_of_sight() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let ui = window(&dir);
+    let view = shell(&ui, true, "seq 200; printf 'the %s\\n' end");
+    let mark = || ui.panes.borrow()[0].session["mark"].clone();
+    until("output", || ui.screen.output().contains("the end"));
+
+    ui.window.present();
+    until("in front", || ui.window.is_active());
+    enter(&ui, "sleep 1; printf '\\007'; echo ra''ng");
+    ui.show_form();
+    until("news behind the form", || mark() == "attention");
+    ui.cancel_form();
+    ui.refresh();
+    ui.focus_input();
+    until("seen", || mark() == "none");
+    until("drawn again", || ui.screen.output().contains("rang"));
+    until("takes input", || ui.screen.context().is_some());
+
+    // The place in the history is the same afterwards.
+    until("presented", || ui.screen.presented().is_some());
+    let page = ui.screen.history_page().unwrap();
+    ui.page(2 * page);
+    until("scrolled", || !ui.screen.output().contains("rang"));
+    let before = ui.screen.output();
+    let workspace = |name: &str| {
+        let mut command = std::process::Command::new("swaymsg");
+        let done = command.args(["-q", "workspace", name]).status();
+        assert!(done.unwrap().success());
+    };
+    workspace("elsewhere");
+    until("away", || !ui.has_picture());
+    workspace("1");
+    until("back", || ui.has_picture());
+    until("same place", || ui.screen.output() == before);
+    until("presented again", || ui.screen.presented().is_some());
+    ui.page(-4 * page);
+    until("at the end", || ui.screen.output().contains("rang"));
+
+    enter(
+        &ui,
+        "for i in $(seq 40); do echo $i; sleep 0.1; done; printf '\\007'; echo do''ne",
+    );
+    workspace("elsewhere");
+    until("away again", || !ui.has_picture());
+    let last = ui.screen.output();
+    until("bell", || mark() == "attention");
+    assert_eq!(ui.screen.output(), last, "nothing is drawn");
+    workspace("1");
+    until("seen again", || mark() == "none");
+    until("all of it", || ui.screen.output().contains("done"));
+    assert_eq!(ui.focus.get().view, view);
+    ui.shutdown();
+    until("stopped", || ui.host.drained());
+}
+
 #[test]
 #[ignore = "requires an isolated Wayland session"]
 fn session_sections() {

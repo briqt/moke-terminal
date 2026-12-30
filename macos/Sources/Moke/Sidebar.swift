@@ -203,6 +203,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
     private let outline = Sessions()
     private var shape = [[ObjectIdentifier]]()
     private weak var shown: SessionRow?
+    private var read = true
     private var clock: Timer?
     var rename: ((SessionRow) -> Void)?
     var sessionMenu: ((SessionRow, NSView) -> NSMenu?)?
@@ -305,8 +306,15 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
             }
         }
     }
+    /// The times go on while somebody can read them.
+    func keepTime(_ read: Bool) {
+        if read && !self.read { refresh(\.ticks) }
+        self.read = read
+        keepTime()
+    }
+    var tellsTime: Bool { clock != nil }
     private func keepTime() {
-        guard groups.contains(where: { $0.rows.contains(where: \.ticks) }) else {
+        guard read, groups.contains(where: { $0.rows.contains(where: \.ticks) }) else {
             clock?.invalidate()
             clock = nil
             return
