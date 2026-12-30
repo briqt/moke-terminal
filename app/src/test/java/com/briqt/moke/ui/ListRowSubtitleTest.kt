@@ -62,6 +62,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -435,6 +436,39 @@ class ListRowSubtitleTest {
         }
     }
 
+    /** Beside a session there is little room for the lines. What the app calls this one is not a name to be cut. */
+    @Test fun aRemoteLineIsNamedInFullInEveryLanguage() {
+        val source = RemoteViewer("a", "a", TmuxScope("target", "a"), true, TmuxUiState(), 1, TmuxIntent.None, false, true, Destination.Shell)
+        val states = listOf(ListingState.KNOWN to 2, ListingState.KNOWN to 12, ListingState.OFFLINE to 0, ListingState.NOT_INSTALLED to 0, ListingState.UNREADABLE to 0)
+        for (language in listOf("en", "zh-rCN", "b+zh+Hant", "ja", "ko", "in", "de", "tr", "es", "pt", "fr", "it", "ru", "pl")) {
+            RuntimeEnvironment.setQualifiers("$language-w1280dp-h800dp-land-mdpi")
+            for (scale in listOf(1f, 2f)) for ((state, count) in states) {
+                val line = HostLine("a", "web-01", null, state, source, List(count) { TmuxSession("$it", "work", 1, 0, 1) }, emptyList())
+                var label = ""
+                render(fontScale = scale, content = {
+                    label = stringResource(R.string.remote_others)
+                    val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> SessionResult.Failure() }
+                    Column(Modifier.wrapContentSize(Alignment.TopStart).width(280.dp).sessionListViewport(4.dp, 12.dp)) {
+                        RemoteLines(listOf(line), true, remember { RemoteFolds(still = true) }, RemoteActions({}, {}, opener, {}))
+                    }
+                }) { nodes ->
+                    val texts = textNodes(nodes).toMap()
+                    val title = layoutOf(texts.getValue(label))
+                    val lines = (0 until title.lineCount).map { label.substring(title.getLineStart(it), title.getLineEnd(it, visibleEnd = true)) }
+                    val info = "$language $scale $state $count: $lines"
+                    for (whole in listOf(title, layoutOf(texts.getValue("web-01")))) assertFalse(info, whole.isLineEllipsized(whole.lineCount - 1))
+                    if (scale == 1f) {
+                        assertTrue(info, lines.size <= 2)
+                        if (' ' in label) assertEquals(info, label, lines.joinToString(" "))
+                    }
+                    if (state == ListingState.KNOWN) texts.getValue("$count").let {
+                        assertEquals(info, buttonFor(it).boundsInRoot.center.y, it.boundsInRoot.center.y, 1f)
+                    }
+                }
+            }
+        }
+    }
+
     @Test @Config(qualifiers = "zh-rCN-w411dp-h914dp-mdpi")
     fun aRemoteLineNamesItsHostBelowAndKeepsWhatIsBesideInTheMiddle() {
         val source = RemoteViewer("a", "a", TmuxScope("target", "a"), true, TmuxUiState(), 1, TmuxIntent.None, false, true, Destination.Shell)
@@ -454,7 +488,8 @@ class ListRowSubtitleTest {
                 val info = "$host $state $scale: ${title.boundsInRoot} $name ${beside.boundsInRoot}"
                 for (whole in listOf(title, beside)) layoutOf(whole).let { assertFalse(info, it.isLineEllipsized(it.lineCount - 1)) }
                 assertTrue(info, name.top >= title.boundsInRoot.bottom)
-                // With large type the reason goes below, where the host makes room for it.
+                if (scale == 1f) assertEquals(info, 1, layoutOf(texts.getValue(host)).lineCount)
+                // With large type the reason goes below the title, which has no room for it.
                 if (state == ListingState.UNREADABLE && scale > 1f) assertTrue(info, beside.boundsInRoot.top >= title.boundsInRoot.bottom)
                 else assertEquals(info, buttonFor(title).boundsInRoot.center.y, beside.boundsInRoot.center.y, 1f)
             }

@@ -357,16 +357,15 @@ private fun RemoteHeading(line: HostLine, named: Boolean, unfolded: Boolean, onF
     }?.let { stringResource(it) }
     val folds = unfolded || line.state == ListingState.KNOWN
     val leads = onList?.takeIf { !folds && progress == null }
-    val large = largeText()
     ListRow(
         mark = { RowGlyph(MokeIcons.Dashboard) },
         title = label,
-        // Where the host is not named above, it is in the second line, as in the rows of its sessions. Large type leaves no
-        // room for the reason beside the title.
-        subtitle = if (named) line.label else reason?.takeIf { large },
-        kept = listOfNotNull(reason?.takeIf { named && large }),
-        status = if (line.state == ListingState.KNOWN) line.others.size.toString() else reason?.takeIf { !large },
-        maxLines = if (large) 2 else 1,
+        wholeTitle = true,
+        // Where the host is not named above, it is in the second line, as in the rows of its sessions.
+        subtitle = line.label.takeIf { named },
+        status = if (line.state == ListingState.KNOWN) line.others.size.toString() else reason,
+        statusYields = reason != null,
+        maxLines = if (largeText()) 2 else 1,
         modifier = Modifier.semantics {
             if (progress != null) stateDescription = progress
             if (unfolded) collapse { onFold(); true } else if (folds) expand { onFold(); true }

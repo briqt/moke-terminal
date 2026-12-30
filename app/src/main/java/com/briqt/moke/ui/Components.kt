@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -88,6 +89,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.Layout
@@ -801,6 +803,8 @@ fun ListRow(
     dragHandle: Modifier? = null,
     dragging: Boolean = false,
     maxLines: Int = 1,
+    /** For a title that is wording of the app and not a name: it takes the lines it needs, and they end between words. */
+    wholeTitle: Boolean = false,
     /** What is shown in the middle, or in front. */
     current: Boolean = false,
     /** Over, but still there to open. */
@@ -814,6 +818,8 @@ fun ListRow(
     titleStatus: String? = null,
     /** Beside both lines and in the middle of the row, as [trailing] is. It takes no more than half of their width. */
     status: String? = null,
+    /** [status] goes below where the title does not fit in one line beside it. */
+    statusYields: Boolean = false,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val longClick: (() -> Unit)? = if (dragHandle != null) ({}) else onLongClick
@@ -836,14 +842,15 @@ fun ListRow(
     ) {
         Box(Modifier.size(RowIcon), contentAlignment = Alignment.Center) { mark() }
         val muted = MaterialTheme.colorScheme.onSurfaceVariant
-        val lines: @Composable (Modifier) -> Unit = { place ->
+        val titleStyle = MaterialTheme.typography.bodyLarge.let { if (wholeTitle) it.copy(lineBreak = LineBreak.Heading) else it }
+        val lines: @Composable (Modifier, String?) -> Unit = { place, below ->
             Column(place) {
                 val heading: @Composable (Modifier) -> Unit = { textModifier ->
                     Text(
                         title, textModifier,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = titleStyle,
                         color = if (faded) muted else MaterialTheme.colorScheme.onSurface,
-                        maxLines = maxLines, overflow = cut,
+                        maxLines = if (wholeTitle) Int.MAX_VALUE else maxLines, overflow = cut,
                     )
                 }
                 if (titleStatus == null) heading(Modifier) else BoxWithConstraints {
@@ -861,7 +868,10 @@ fun ListRow(
                         textModifier, style = style, color = muted, maxLines = maxLines, overflow = subtitleCut,
                     )
                 }
-                if (kept.isEmpty() && subtitle != null && subtitle.isEmpty()) {
+                if (below != null) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    description(Modifier.padding(end = 8.dp))
+                    Text(below, style = style, color = muted)
+                } else if (kept.isEmpty() && subtitle != null && subtitle.isEmpty()) {
                     // Reserve the second line without adding empty text to the accessibility tree.
                     Spacer(Modifier.height(with(LocalDensity.current) { style.lineHeight.toDp() }))
                 } else if (kept.isEmpty()) description(Modifier)
@@ -885,11 +895,17 @@ fun ListRow(
             }
         }
         val room = Modifier.weight(1f).padding(start = RowIconTextGap, end = 4.dp)
-        if (status == null) lines(room) else BoxWithConstraints(room) {
+        if (status == null) lines(room, null) else BoxWithConstraints(room) {
             val limit = maxWidth / 2
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                lines(Modifier.weight(1f))
-                Text(status, Modifier.widthIn(max = limit), style = MaterialTheme.typography.bodyMedium, color = muted, textAlign = TextAlign.End)
+            val gap = 8.dp
+            val style = MaterialTheme.typography.bodyMedium
+            val measurer = rememberTextMeasurer()
+            val below = statusYields && measurer.measure(title, titleStyle, softWrap = false).size.width +
+                with(LocalDensity.current) { gap.roundToPx() } + measurer.measure(status, style, softWrap = false).size.width > constraints.maxWidth
+            if (below) lines(Modifier, status)
+            else Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
+                lines(Modifier.weight(1f), null)
+                Text(status, Modifier.widthIn(max = limit), style = style, color = muted, textAlign = TextAlign.End)
             }
         }
         trailing()
