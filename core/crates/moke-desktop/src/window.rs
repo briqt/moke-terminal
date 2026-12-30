@@ -13,6 +13,18 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use start::{Action, Initial};
 
+/// Only platforms that can place a window supply an origin.
+pub(crate) fn valid_bounds(v: &Value) -> bool {
+    let coordinate = |key: &str| v[key].as_i64().is_some_and(|n| i32::try_from(n).is_ok());
+    let placed = coordinate("x") && coordinate("y");
+    v.is_null()
+        || ((placed || (cfg!(target_os = "linux") && v.get("x").is_none() && v.get("y").is_none()))
+            && v["maximized"].is_boolean()
+            && ["width", "height"]
+                .iter()
+                .all(|k| coordinate(k) && v[*k].as_i64() > Some(0)))
+}
+
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_TABS: usize = 256;
 

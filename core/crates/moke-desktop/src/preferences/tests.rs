@@ -63,10 +63,23 @@ fn only_supported_fields_and_current_shells_can_change_settings() {
 
 #[cfg(unix)]
 #[test]
-fn window_coordinates_and_drawing_surfaces_belong_to_windows() {
-    assert!(Patch::new(&json!({"window":null}), |_| unreachable!()).is_err());
-    let view = read(&Settings::default());
-    assert!(view.get("window").is_none() && view.get("drawingSurface").is_none());
+fn saved_geometry_round_trips_without_enabling_windows_surfaces() {
+    let mut data = Settings::default();
+    let frame = json!({"x":-750,"y":90,"width":1030,"height":590,"maximized":true});
+    Patch::new(
+        &json!({"window":frame,"collapsed":true,"sidebarWidth":310}),
+        |_| unreachable!(),
+    )
+    .unwrap()
+    .apply(&mut data, &mut Default::default());
+    let view = read(&data);
+    assert_eq!(view["window"], frame);
+    assert_eq!(view["sidebarWidth"], 310);
+    assert_eq!(view["collapsed"], true);
+    assert!(view.get("drawingSurface").is_none());
+    let mut invalid = frame;
+    invalid["width"] = 0.into();
+    assert!(Patch::new(&json!({"window":invalid}), |_| unreachable!()).is_err());
 }
 
 #[test]

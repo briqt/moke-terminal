@@ -40,16 +40,6 @@ use windows_sys::{
     core::GUID,
 };
 
-pub(crate) fn window_bounds(v: &serde_json::Value) -> bool {
-    v.is_null()
-        || (["x", "y", "width", "height"]
-            .iter()
-            .all(|k| v[*k].as_i64().is_some_and(|n| i32::try_from(n).is_ok()))
-            && v["maximized"].is_boolean()
-            && v["width"].as_i64() > Some(0)
-            && v["height"].as_i64() > Some(0))
-}
-
 /// Text service edits can contain uncommitted credentials.
 pub type Composition = zeroize::Zeroizing<Vec<u16>>;
 

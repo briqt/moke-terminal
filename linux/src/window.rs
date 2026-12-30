@@ -17,6 +17,7 @@ mod links;
 mod marks;
 mod network;
 mod operations;
+mod placement;
 mod pointer;
 mod remote;
 mod reports;
@@ -136,6 +137,7 @@ pub struct Window {
     pub(super) host: Host<Bell>,
     pub(super) window: adw::ApplicationWindow,
     split: adw::OverlaySplitView,
+    placement: placement::Placement,
     title: adw::WindowTitle,
     list: gtk::ListBox,
     sidebar: sidebar::Sidebar,
@@ -254,45 +256,11 @@ impl Window {
             .max_sidebar_width(248.)
             .sidebar_width_unit(adw::LengthUnit::Px)
             .build();
-        // A window breakpoint temporarily unmaps its content. Keep the
-        // terminal and its input context live throughout interactive resizing.
-        window.connect_realize(glib::clone!(
-            #[weak]
-            screen,
-            #[weak]
-            split,
-            move |window| {
-                let Some(clock) = window.frame_clock() else {
-                    return;
-                };
-                let wide_sidebar = Cell::new(true);
-                clock.connect_after_paint(glib::clone!(
-                    #[weak]
-                    screen,
-                    #[weak]
-                    split,
-                    move |_| {
-                        let narrow = split.width() < 248 + 80 * screen.grid().width + 2 * PAD;
-                        if split.width() > 0 && narrow != split.is_collapsed() {
-                            if narrow {
-                                wide_sidebar.set(split.shows_sidebar());
-                            }
-                            split.set_collapsed(narrow);
-                            if !narrow && !wide_sidebar.get() {
-                                split.set_show_sidebar(false);
-                            }
-                        } else if screen.is_mapped() {
-                            // Only send the final grid after the sidebar has moved.
-                            screen.resize();
-                        }
-                    }
-                ));
-            }
-        ));
         let owner = Rc::new(Self {
             host,
             window,
             split,
+            placement: Default::default(),
             screen,
             uploads: uploads::UploadBar::new(),
             clipboard: Default::default(),
@@ -328,6 +296,20 @@ impl Window {
         });
         owner.install_control();
         owner.watch_transport();
+        owner.install_placement();
+        owner.window.connect_realize(glib::clone!(
+            #[weak]
+            owner,
+            move |window| {
+                if let Some(clock) = window.frame_clock() {
+                    clock.connect_after_paint(glib::clone!(
+                        #[weak]
+                        owner,
+                        move |_| owner.update_split()
+                    ));
+                }
+            }
+        ));
         owner.install_colors();
         owner.install_imports();
         owner.setup();
@@ -382,8 +364,16 @@ impl Window {
         )
         .attach(None);
         marks::install_style();
-        owner.window.present();
-        owner.screen.grab_focus();
+        // GTK applies a saved default size before the first map. Storage failure
+        // or a blocked profile must not keep the window from appearing.
+        glib::timeout_add_local_once(
+            std::time::Duration::from_secs(2),
+            glib::clone!(
+                #[weak]
+                owner,
+                move || owner.restore_bounds(&Value::Null)
+            ),
+        );
         Ok(owner)
     }
 
@@ -1229,6 +1219,7 @@ impl Window {
         self.reset_pointer();
         self.screen.clear();
         self.window.set_sensitive(false);
+        self.save_bounds();
         self.host.shutdown();
     }
 }

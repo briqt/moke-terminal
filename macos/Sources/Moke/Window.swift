@@ -19,6 +19,7 @@ import CMoke
     let sidebar = Sidebar()
     let closed = ClosedTabs()
     let launcher = Launcher()
+    let placement = Placement()
     var canOperate: Bool { !closing && !checking }
     let split = NSSplitViewController()
     let content = NSViewController()
@@ -139,6 +140,7 @@ import CMoke
     }
 
     func applySettings(_ data: Payload) {
+        placement.restore(self, data)
         let theme = data.string("theme")
         NSApp.appearance = theme == "light" ? NSAppearance(named: .aqua) :
                            theme == "dark" ? NSAppearance(named: .darkAqua) : nil
@@ -627,8 +629,24 @@ import CMoke
         guard !checking else { return }
         side.isCollapsed.toggle()
         if !narrow { prefersSidebar = !side.isCollapsed }
+        placement.changed()
     }
-    func windowDidResize(_ note: Notification) { updateSidebarWidth(); feedback.position(); uploadPanel?.position() }
+    func restoreSidebar(_ data: Payload) {
+        sidebarWidth = min(360, max(200, (data["sidebarWidth"] as? NSNumber)?.doubleValue ?? 248))
+        prefersSidebar = data["collapsed"] as? Bool != true
+        split.splitView.setPosition(sidebarWidth, ofDividerAt: 0)
+        side.isCollapsed = narrow || !prefersSidebar
+        closed.layout()
+    }
+
+    func sidebarSettings() -> Payload {
+        if !narrow { prefersSidebar = !side.isCollapsed }
+        if !side.isCollapsed && !narrow { sidebarWidth = min(360,max(200,sidebar.view.bounds.width)) }
+        return ["sidebarWidth": Int(sidebarWidth.rounded()), "collapsed": !prefersSidebar]
+    }
+
+    func windowDidMove(_ note: Notification) { placement.changed() }
+    func windowDidResize(_ note: Notification) { updateSidebarWidth(); feedback.position(); uploadPanel?.position(); placement.changed() }
     private func updateSidebarWidth() {
         if !side.isCollapsed { sidebarWidth = max(200, sidebar.view.bounds.width) }
         let width = sidebarWidth
@@ -1018,6 +1036,7 @@ import CMoke
         terminal.retire()
     }
     private func finish() {
+        placement.flush()
         retire()
         host.shutdown()
     }

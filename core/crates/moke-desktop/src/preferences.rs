@@ -82,8 +82,7 @@ fn valid(key: &str, v: &Value) -> bool {
             v["at"].as_u64().is_some_and(|at| at <= LAST_DATE)
                 && v["tag"].as_str().is_some_and(|tag| tag.len() <= 64)
         }
-        #[cfg(windows)]
-        "window" => crate::windows::window_bounds(v),
+        "window" => crate::window::valid_bounds(v),
         "schemeDark" => v.as_str().is_some_and(|id| {
             let s = colors::schemes();
             s.pairs.iter().any(|p| p.dark == id) || s.more.iter().any(|m| m.id == id)
@@ -140,7 +139,6 @@ pub fn read(s: &Settings) -> Value {
         "checkUpdates",
         "previewUpdates",
         "updateCheck",
-        #[cfg(windows)]
         "window",
     ] {
         let fields = if matches!(key, "checkUpdates" | "previewUpdates" | "updateCheck") {

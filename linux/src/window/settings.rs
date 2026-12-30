@@ -320,6 +320,9 @@ impl Window {
         let ok = event["status"] == "ok";
         match kind {
             Request::Load | Request::Save => {
+                if kind == Request::Load {
+                    self.restore_bounds(data);
+                }
                 if ok {
                     s.values.replace(data.clone());
                     let scheme = match data["theme"].as_str() {
