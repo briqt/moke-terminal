@@ -988,7 +988,7 @@ import CMoke
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if endingSession { finish() } else { requestClose() }
+        requestClose()
         return false
     }
     @objc func closeCurrent() {
@@ -1012,6 +1012,7 @@ import CMoke
 
     var cancelledQuit: (() -> Void)?
     func requestClose(target row: SessionRow? = nil, force: Bool = false) {
+        if row == nil && endingSession { finish(); return }
         guard !closing, !checking else { return }
         if row == nil, hostsPage?.deferLeaving(cancelled: cancelledQuit, then: { [weak self] in
             self?.requestClose(force: force)
@@ -1072,11 +1073,11 @@ import CMoke
         checking = false
         clearPanel()
         hideFind(send:false)
-        hostsPage?.retire()
+        hostsPage?.retire(finishing: true)
         hostsPage = nil
         terminal.retire()
     }
-    func finish() {
+    private func finish() {
         guard !closing else { return }
         placement.flush()
         retire()

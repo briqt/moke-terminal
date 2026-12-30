@@ -617,12 +617,14 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 self.remember_window();
             }
         }
-        // A change of the settings can come right before the end.
+        // A save accepted just before shutdown may not have reached its writer yet.
         while let Ok(work) = rx.try_recv() {
-            if let Work::Command(c) = work
-                && c.op.is_preference_write()
-            {
-                self.settings(c);
+            if let Work::Command(c) = work {
+                match c.op {
+                    Op::SaveHost => self.directory(c, None),
+                    op if op.is_preference_write() => self.settings(c),
+                    _ => (),
+                }
             }
         }
     }

@@ -1277,6 +1277,10 @@ fn session_rows() {
         !ui.confirming.get() && ui.screen.context().is_some()
     });
     assert_eq!(ui.focus.get().view, view);
+    ui.show_form();
+    until("editor available", || ui.controls.hosts.add.is_sensitive());
+    ui.controls.hosts.add.emit_clicked();
+    ui.controls.name.set_text("Unsaved");
     let path = crate::storage::desktop_profile(Some(&dir))
         .settings
         .join("window.json");
@@ -1291,8 +1295,69 @@ fn session_rows() {
     app.emit_by_name::<()>("query-end", &[]);
     ui.window.close();
     assert!(ui.closing.get() && !ui.confirming.get());
+    assert!(ui.window.visible_dialog().is_none());
+    assert!(ui.window.is_visible());
     until("stopped", || ui.host.drained());
+    assert!(!ui.window.is_visible());
     assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+#[ignore = "requires an isolated desktop session"]
+fn logout_drains_pending_saves_before_the_application_returns() {
+    use moke_desktop::unix::storage::{ProfileData, Storage};
+    use zeroize::Zeroizing;
+
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let mut key = Zeroizing::new([0u8; 32]);
+    getrandom::fill(key.as_mut()).unwrap();
+    crate::fonts::register();
+    adw::init().unwrap();
+    let open = || {
+        let app = adw::Application::builder()
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let path = dir.join("hosts");
+        let key = key.clone();
+        let ui = Window::with_store(&app, Some(dir.clone()), None, move || {
+            let store = Storage::open_directory(&path, key.clone()).ok()?;
+            Some(ProfileData::Saved(std::sync::Arc::new(store)))
+        })
+        .unwrap();
+        until("initial shell", || ui.screen.context().is_some());
+        ui.show_form();
+        until("host list", || ui.controls.hosts.add.is_sensitive());
+        (app, ui)
+    };
+    let (app, ui) = open();
+    let controls = &ui.controls;
+    controls.hosts.add.emit_clicked();
+    controls.address.set_text("logout.invalid");
+    controls.user.set_text("tester");
+    ui.window.set_default_size(860, 520);
+    controls.save.emit_clicked();
+    assert!(ui.saving.get().is_some());
+    app.connect_activate(|app| {
+        app.emit_by_name::<()>("query-end", &[]);
+        app.quit();
+    });
+    assert_eq!(app.run_with_args(&["moke"]), glib::ExitCode::SUCCESS);
+    assert!(ui.host.drained());
+    drop(ui);
+    drop(app);
+
+    let (_app, ui) = open();
+    assert_eq!(ui.window.default_size(), (860, 520));
+    assert!(
+        ui.controls
+            .cards
+            .borrow()
+            .iter()
+            .any(|h| h["address"] == "logout.invalid")
+    );
+    ui.shutdown();
+    until("reopened host stopped", || ui.host.drained());
 }
 
 fn hint_geometry(ui: &Rc<Window>, dir: &Path) {

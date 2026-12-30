@@ -51,17 +51,19 @@ extension Bundle {
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard GridPainter.shared != nil, let host = Host() else { NSApp.terminate(nil); return }
         let controller = Workspace(host: host) { [weak self] in
-            guard let self else { return }
+            guard let self, !self.finished else { return }
             self.finished = true
-            if self.terminating { NSApp.reply(toApplicationShouldTerminate: true) }
-            else { NSApp.terminate(nil) }
+            if self.terminating {
+                self.terminating = false
+                NSApp.reply(toApplicationShouldTerminate: true)
+            } else { NSApp.terminate(nil) }
         }
         workspace = controller
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(powerOff),
             name: NSWorkspace.willPowerOffNotification, object: nil)
         controller.cancelledQuit = { [weak self, weak controller] in
+            guard let self, self.terminating, controller?.closing != true else { return }
             controller?.resumeSession()
-            guard let self, self.terminating else { return }
             self.terminating = false
             NSApp.reply(toApplicationShouldTerminate: false)
         }
@@ -83,12 +85,12 @@ extension Bundle {
     }
     @objc private func powerOff() {
         workspace?.sessionWillEnd()
-        if terminating { workspace?.finish() }
+        if terminating { workspace?.requestClose() }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !finished, let workspace else { return .terminateNow }
-        let reply = workspace.terminationReply(NSAppleEventManager.shared().currentAppleEvent)
+        let reply = workspace.terminationReply(NSAppleEventManager.shared().currentAppleEvent, pending: terminating)
         terminating = reply == .terminateLater
         return reply
     }
@@ -162,7 +164,7 @@ extension Bundle {
 
 extension Workspace {
     // The workspace notification and the reason on a quit event are independent signals.
-    func terminationReply(_ event: NSAppleEventDescriptor?) -> NSApplication.TerminateReply {
+    func terminationReply(_ event: NSAppleEventDescriptor?, pending: Bool) -> NSApplication.TerminateReply {
         if let event, event.eventID == kAEQuitApplication,
            let reason = event.paramDescriptor(forKeyword: kAEQuitReason) {
             let code = reason.descriptorType == typeEnumerated ? reason.enumCodeValue : reason.typeCodeValue
@@ -171,11 +173,12 @@ extension Workspace {
             }
         }
         if endingSession {
-            finish()
-            return .terminateNow
+            requestClose()
+        } else if !pending {
+            guard canRequestQuit else { return .terminateCancel }
+            requestClose()
         }
-        guard canRequestQuit else { return .terminateCancel }
-        requestClose()
+        // Repeated requests share the single reply sent when the host stops.
         return .terminateLater
     }
 }

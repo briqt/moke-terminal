@@ -309,7 +309,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private let status = NSTextField(wrappingLabelWithString: "")
     private var groups = [(heading: NSTextField, items: [HostCard])]()
     private var sessions = [SessionRow]()
-    private var pending: UInt64?
+    private var pending: (id: UInt64, saving: Bool)?
     private var ticket: UUID?
     private var shellsPending: UInt64?
     private var shellsTicket: UUID?
@@ -397,7 +397,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
     }
 
-    func retire() {
+    func retire(finishing: Bool = false) {
         filePicker?.cancel(nil)
         filePicker = nil
         importPanel?.retire()
@@ -405,7 +405,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         credentials?.retire()
         credentials = nil
         review = nil
-        abandonRequest()
+        abandonRequest(keepSave: finishing)
         abandonShells()
         open = nil
         openShell = nil
@@ -416,7 +416,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         guard review == nil else { return }
         credentials?.retire()
         interrupted = pending != nil || shellsPending != nil
-        abandonRequest()
+        abandonRequest(keepSave: true)
         abandonShells()
     }
     func resumeRequests() {
@@ -425,9 +425,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         else { credentials?.updateAuth() }
         interrupted = false
     }
-    private func abandonRequest() {
+    private func abandonRequest(keepSave: Bool = false) {
         ticket = nil
-        if let pending { host.cancel(pending) }
+        if let pending, !(keepSave && pending.saving) { host.cancel(pending.id) }
         pending = nil
     }
     private func abandonShells() {
@@ -444,7 +444,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             self.ticket = nil
             self.pending = nil
             result(reply)
-        }
+        }.map { ($0, body.string("op") == "saveHost") }
         if pending == nil { ticket = nil; result(["code":"busy"]) }
     }
 

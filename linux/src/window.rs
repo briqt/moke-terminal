@@ -225,6 +225,22 @@ fn error_code(event: &Value) -> &str {
 
 impl Window {
     pub fn open(app: &adw::Application, home: Option<PathBuf>) -> io::Result<Rc<Self>> {
+        let profile = home.is_none().then(Profile::default);
+        let storage = profile.clone();
+        Self::with_store(app, home, profile, move || match &storage {
+            Some(storage) => storage.open(),
+            None => Some(moke_desktop::unix::storage::ProfileData::Temporary(
+                moke_desktop::unix::storage::temporary(),
+            )),
+        })
+    }
+
+    fn with_store(
+        app: &adw::Application,
+        home: Option<PathBuf>,
+        profile: Option<Profile>,
+        open: impl Fn() -> Option<moke_desktop::unix::storage::ProfileData> + Send + Sync + 'static,
+    ) -> io::Result<Rc<Self>> {
         let (source, writer) = UnixStream::pair()?;
         let source = gio::Socket::from_fd(source.into()).map_err(io::Error::other)?;
         source.set_blocking(false);
@@ -233,21 +249,8 @@ impl Window {
             .first()
             .map(|s| s.to_string())
             .unwrap_or_default();
-        let profile = home.is_none().then(Profile::default);
         let desktop = crate::storage::desktop_profile(home.as_deref());
-        let storage = profile.clone();
-        let host = Host::with_data(
-            Bell(writer),
-            locale,
-            home,
-            Some(desktop),
-            move || match &storage {
-                Some(storage) => storage.open(),
-                None => Some(moke_desktop::unix::storage::ProfileData::Temporary(
-                    moke_desktop::unix::storage::temporary(),
-                )),
-            },
-        )?;
+        let host = Host::with_data(Bell(writer), locale, home, Some(desktop), open)?;
         let screen = Terminal::new();
         let grid = screen.grid();
         let window = adw::ApplicationWindow::builder()
@@ -315,6 +318,20 @@ impl Window {
                 owner.host.session_ending(true);
             }
         ));
+        // The session manager can quit the application without closing a window.
+        // Dispatch the host's final wake before the main loop goes away. The
+        // worker owns the same five-second deadline as a normal window close.
+        app.connect_shutdown(glib::clone!(
+            #[weak]
+            owner,
+            move |_| {
+                owner.shutdown();
+                let context = glib::MainContext::default();
+                while !owner.host.drained() {
+                    context.iteration(true);
+                }
+            }
+        ));
         // GTK has no matching cancellation signal. Resume on actual use, not on
         // focus changes caused by the session manager or another window closing.
         let input = gtk::EventControllerLegacy::new();
@@ -371,10 +388,6 @@ impl Window {
             #[upgrade_or]
             Propagation::Proceed,
             move |_| {
-                if owner.ending_session.get() {
-                    owner.shutdown();
-                    return Propagation::Proceed;
-                }
                 owner.check_close(0);
                 Propagation::Stop
             }
@@ -1188,6 +1201,10 @@ impl Window {
         self.panes.borrow().len() <= 1 || self.settings.enabled("confirmClose")
     }
     fn check_close(self: &Rc<Self>, view: u64) {
+        if view == 0 && self.ending_session.get() {
+            self.shutdown();
+            return;
+        }
         if view == 0 && self.guard_editor(false, |ui| ui.check_close(0)) {
             return;
         }
@@ -1280,6 +1297,7 @@ impl Window {
         }
         self.transport.take();
         self.stop_network_panel();
+        self.checking.take();
         self.controls.password.set_text("");
         self.controls.change.set_text("");
         gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);

@@ -148,8 +148,9 @@ import Network
     private static func checkRestoredWindow(_ parent: URL, _ directory: URL) throws {
         let home = parent.appendingPathComponent("layout")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let key = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
         for loading in [false,true] {
-            guard let host = Host(isolatedHome: home.path) else { throw Failure.failed("layout profile") }
+            guard let host = Host(isolatedHome: home.path, testKey: key) else { throw Failure.failed("layout profile") }
             let state = WindowCheck()
             let window = Workspace(host:host) { [state] in state.stopped = true }
             window.snapshot = { [weak window] screen in window?.terminal.didPresent(screen) }
@@ -204,17 +205,49 @@ import Network
                 try wait("another shell") { window.rows.count == 2 && window.current?.stage == "ready" && window.terminal.image != nil }
             }
             if loading {
-                window.requestClose()
+                window.connect()
+                try wait("host list for logout") { window.hostsPage?.cards != nil }
+                window.hostsPage?.edit(nil)
+                guard let form = window.hostsPage?.editorView,
+                      let address = find(NSTextField.self, in:form, { $0.accessibilityLabel() == label("address") }),
+                      let user = find(NSTextField.self, in:form, { $0.accessibilityLabel() == label("user") }),
+                      let save = find(HostButton.self, in:form, { $0.title == label("save") })
+                else { throw Failure.failed("logout form") }
+                address.stringValue = "logout.invalid"
+                user.stringValue = "tester"
+                window.window.setFrame(NSRect(x:60,y:60,width:860,height:520), display:false)
+                save.invoke()
                 let event = NSAppleEventDescriptor(eventClass:kCoreEventClass, eventID:kAEQuitApplication,
                                                     targetDescriptor:nil, returnID:AEReturnID(kAutoGenerateReturnID),
                                                     transactionID:AETransactionID(kAnyTransactionID))
                 event.setParam(NSAppleEventDescriptor(enumCode:kAEReallyLogOut), forKeyword:kAEQuitReason)
-                try require(window.terminationReply(event) == .terminateNow && window.endingSession,
-                            "logout bypasses pending close")
-            } else { window.requestClose() }
+                try require(window.terminationReply(event, pending:false) == .terminateLater && window.endingSession &&
+                            !state.stopped && !window.awaitingConfirmation && window.window.attachedSheet == nil,
+                            "logout waits for the host without a prompt")
+                try require(window.terminationReply(event, pending:true) == .terminateLater, "repeated logout")
+            } else {
+                try require(window.terminationReply(nil, pending:false) == .terminateLater, "regular quit")
+                try require(window.terminationReply(nil, pending:true) == .terminateLater, "repeated quit")
+            }
             try wait("close layout") { state.stopped || window.awaitingConfirmation }
             if !state.stopped { window.respond(true); try wait("layout stopped") { state.stopped } }
         }
+        guard let host = Host(isolatedHome:home.path, testKey:key) else { throw Failure.failed("reopen after logout") }
+        let check = WindowCheck()
+        host.stopped = { [check] in check.stopped = true }
+        host.send(["op":"settings"]) { [check] reply in
+            guard let frame = reply.data["window"] as? Payload else { return }
+            check.applied = frame.number("width") == 860 && frame.number("height") == 520
+        }
+        try wait("size saved on logout") { check.applied }
+        check.applied = false
+        host.send(["op":"hosts"]) { [check] reply in
+            check.applied = (reply.data["hosts"] as? [Payload])?.first?.string("address") == "logout.invalid"
+        }
+        try wait("host saved on logout") { check.applied }
+        host.shutdown()
+        try wait("reopened host stopped") { check.stopped }
+        log("Window size and pending host save survived logout")
     }
 
     private static func exercise() throws {
