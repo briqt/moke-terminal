@@ -59,8 +59,7 @@ public sealed partial class MainWindow
     {
         if (!remoteEnabled) return;
         if (choices.Children.Count > 0)
-            choices.Children.Add(new Rectangle { Height = 1, Margin = new Thickness(8, 4, 8, 4),
-                Fill = new TextBlock { Style = StyleFor("Subtle") }.Foreground, Opacity = 0.25 });
+            choices.Children.Add(new Rectangle { Style = StyleFor("PickerDivider") });
         foreach (var choice in hostChoices)
         {
             var target = (choice.Source == "config" ? configuration : savedHosts)?.Find(h => OpenChoice.For(h) == choice);

@@ -225,6 +225,11 @@
             <Style TargetType="ContentControl" x:Key="ConsoleIcon" BasedOn="{StaticResource ConsoleGlyph}">
                 <Setter Property="Foreground" Value="{ThemeResource Muted}"/>
             </Style>
+            <Style TargetType="Rectangle" x:Key="PickerDivider">
+                <Setter Property="Fill" Value="{ThemeResource Edge}"/>
+                <Setter Property="Height" Value="1"/>
+                <Setter Property="Margin" Value="8,4"/>
+            </Style>
             <Style TargetType="FlyoutPresenter" x:Key="PickerStyle">
                 <Setter Property="Background" Value="{ThemeResource MenuSurface}"/>
                 <Setter Property="Padding" Value="4"/>
