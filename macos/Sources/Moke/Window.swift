@@ -1054,7 +1054,7 @@ extension Workspace {
         target.managementAttempt = 0
         target.managing = management
         target.remoteError = ""
-        let complete: (Payload) -> Void = { [weak self, weak target, weak source, weak picker] result in
+        let complete: (Payload) -> Void = { [weak self, weak target, weak source, weak picker, draft] result in
             guard let self, let target, !self.closing, self.rows.contains(target),
                   target.openID == result.number("id") || (target.openID == nil && result["id"] == nil) else { return }
             target.openID = nil
