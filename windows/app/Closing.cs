@@ -34,7 +34,7 @@ public sealed partial class MainWindow
     {
         if (host.Phase != ClosePhase.Ready || row?.Hidden == true) return;
         if (row == null && DeferHostLeave(() => RequestClose(null, forceCheck))) return;
-        if (current == null) { host.Shutdown(); return; }
+        if (current == null) { if (restartRequested) PrepareUpdate(); else host.Shutdown(); return; }
         // The question is in the window itself, below any dialog.
         updatePanel?.Hide();
         if (row?.Remote is { Command: not 0 } connection)
@@ -140,6 +140,7 @@ public sealed partial class MainWindow
     private void CancelClose()
     {
         if (host.Closing) return;
+        restartRequested = false;
         Shield.Visibility = Visibility.Collapsed;
         host.Phase = ClosePhase.Ready;
         closeTarget = null;
@@ -164,7 +165,8 @@ public sealed partial class MainWindow
         Shield.Visibility = Visibility.Collapsed;
         if (row == null)
         {
-            host.Shutdown();
+            if (restartRequested) PrepareUpdate();
+            else host.Shutdown();
             return;
         }
         // A different session can exit between foreground inspection and close.

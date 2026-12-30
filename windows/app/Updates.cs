@@ -56,6 +56,7 @@ public sealed partial class MainWindow
             Save("checkUpdates", autoCheck.IsOn);
             // One that is on its way was not asked for by hand.
             if (!autoCheck.IsOn && updateState != UpdateState.Checking) StopCheck();
+            if (!autoCheck.IsOn && !manualDownload && packageStop != null) StopPackage();
             MarkUpdate();
             CheckUpdateWhenDue();
         };
@@ -65,6 +66,7 @@ public sealed partial class MainWindow
             chosenPreviews = previewUpdates.IsOn;
             // What was found among the others says nothing any more.
             StopCheck();
+            StopPackage();
             (updateTag, updatePage, updateAt) = ("", "", 0);
             Save(new JsonObject { ["previewUpdates"] = previewUpdates.IsOn, ["updateCheck"] = UpdateRecord() });
             ShowUpdateState(UpdateState.Unknown);
@@ -104,6 +106,7 @@ public sealed partial class MainWindow
         var found = RememberedUpdate();
         previewUpdates.IsOn = found.Flag("previews");
         updatePage = found.Str("page");
+        if (updatePage.Length == 0 && UpdateDownload.Allowed) _ = Task.Run(() => UpdateDownload.Clean());
         ShowUpdateState(updatePage.Length > 0 ? UpdateState.Newer : updateAt > 0 ? UpdateState.Current : UpdateState.Unknown);
     }
 
@@ -119,7 +122,9 @@ public sealed partial class MainWindow
 
     private void CheckUpdateWhenDue()
     {
-        if (autoCheck.IsOn && updateStop == null && !host.Closing && RememberedUpdate().Flag("due")) CheckUpdate(true);
+        if (!autoCheck.IsOn || updateStop != null || host.Closing || restartRequested || updatePanel != null) return;
+        if (RememberedUpdate().Flag("due")) CheckUpdate(true);
+        else if (updateState == UpdateState.Newer && packageState == "idle") FindPackage();
     }
 
     private void StopCheck()
@@ -160,11 +165,15 @@ public sealed partial class MainWindow
             ShowUpdateState(UpdateState.Failed);
             return;
         }
+        if (updateTag != result.Str("tag") || packageState == "failed" ||
+            (packageState == "installFailed" && !rejectedVersion)) StopPackage();
         (updateTag, updatePage) = (result.Str("tag"), result.Str("page"));
         updateAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         // Nobody waits for this to be saved. Without it, the next run only looks again.
         host.Send("set", args: new() { ["patch"] = new JsonObject { ["updateCheck"] = UpdateRecord() } });
         ShowUpdateState(updatePage.Length > 0 ? UpdateState.Newer : UpdateState.Current);
+        if (updateState == UpdateState.Newer) FindPackage();
+        else _ = Task.Run(() => UpdateDownload.Clean());
         if (view && updateState == UpdateState.Newer && ShowsAbout) ShowUpdate();
     }
 
@@ -197,7 +206,7 @@ public sealed partial class MainWindow
     private void MarkUpdate()
     {
         // Without automatic checks there is nothing to be told of either.
-        bool news = updateState == UpdateState.Newer && autoCheck.IsOn;
+        bool news = updateState == UpdateState.Newer && autoCheck.IsOn && InstallPlan().Flag("mark") && !rejectedVersion;
         SettingsMark.Visibility = aboutMark.Visibility = news ? Visibility.Visible : Visibility.Collapsed;
         string found = news ? ", " + Strings.NewVersion(VersionOf(updateTag)) : "";
         AutomationProperties.SetName(SettingsButton, Strings.Settings + found);
@@ -207,6 +216,7 @@ public sealed partial class MainWindow
     private async void ShowUpdate()
     {
         if (updatePanel != null || host.Closing || modal) return;
+        if (packageState == "idle") FindPackage();
         string tag = updateTag, page = updatePage;
         var line = new TextBlock { Style = StyleFor("PreferenceNote"), TextWrapping = TextWrapping.Wrap };
         var text = new StackPanel { Spacing = 8 };
@@ -224,10 +234,12 @@ public sealed partial class MainWindow
             Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8,
             Children = { close, download }
         };
+        var issue = new TextBlock { TextWrapping = TextWrapping.Wrap, Style = StyleFor("PreferenceNote") };
+        var controls = new StackPanel { Spacing = 8, Children = { issue, buttons } };
         var content = new Grid { RowSpacing = 16 };
         foreach (var height in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
             content.RowDefinitions.Add(new RowDefinition { Height = height });
-        foreach (var part in new FrameworkElement[] { line, body, buttons })
+        foreach (var part in new FrameworkElement[] { line, body, controls })
         {
             Grid.SetRow(part, content.Children.Count);
             content.Children.Add(part);
@@ -236,6 +248,7 @@ public sealed partial class MainWindow
         {
             XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme, Title = Strings.UpdateTitle(VersionOf(tag)), Content = content
         };
+        var primary = AddInstallButton(buttons, issue, dialog, tag);
         AutomationProperties.SetAutomationId(dialog, "UpdatePanel");
         // The buttons stay in sight. Only what is between them and the title scrolls. The width does
         // not depend on what there is to read.
@@ -243,8 +256,17 @@ public sealed partial class MainWindow
         {
             content.Width = Math.Clamp(Root.ActualWidth - 96, 240, 432);
             content.MaxHeight = Math.Clamp(Root.ActualHeight - 176, 120, 480);
+            bool compact = content.Width < 420 && primary.Visibility == Visibility.Visible;
+            buttons.Orientation = compact && content.Width < 340 ? Orientation.Vertical : Orientation.Horizontal;
+            foreach (var button in new[] { close, download, primary })
+            {
+                button.MinWidth = compact ? 0 : 96;
+                button.Padding = new Thickness(compact ? 6 : 12, 5, compact ? 6 : 12, 5);
+                button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            }
         }
         void Resized(object sender, SizeChangedEventArgs e) => Fit();
+        long visibility = primary.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => Fit());
         Fit();
         Root.SizeChanged += Resized;
         var stop = new CancellationTokenSource();
@@ -254,7 +276,12 @@ public sealed partial class MainWindow
         void Started(object sender, RoutedEventArgs e)
         {
             dialog.GotFocus -= Started;
-            DispatcherQueue.TryEnqueue(() => download.Focus(FocusState.Programmatic));
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (updatePanel != dialog || host.Closing) return;
+                var target = primary.Visibility == Visibility.Visible && primary.IsEnabled ? primary : download;
+                target.Focus(FocusState.Programmatic);
+            });
         }
         dialog.GotFocus += Started;
         void Show(JsonElement known, bool done) => FillUpdate(line, text, body, tag, page, known, done);
@@ -267,6 +294,8 @@ public sealed partial class MainWindow
         {
             stop.Cancel();
             Root.SizeChanged -= Resized;
+            primary.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, visibility);
+            refreshInstall = null;
             updatePanel = null;
             // It can go because the window asks something else, which has the focus by now.
             if (!host.Closing && !modal && ShowsAbout) updateButton.Focus(FocusState.Programmatic);

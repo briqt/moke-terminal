@@ -359,6 +359,7 @@ public sealed partial class MainWindow
         if (discardHost != null) return false;
         if (modal)
         {
+            if (restartRequested && host.Phase == ClosePhase.Removing) return true;
             if (key.Vk != 27) return false;
             if (down && !repeat)
             {

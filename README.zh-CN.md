@@ -55,7 +55,7 @@ macOS 与 Linux 版开发中，iOS、iPadOS 与 HarmonyOS 版计划中。
 | 滚屏历史查找 | ✓ | ✓ |
 | [会话提醒](docs/android.zh-CN.md#会话提醒) | ✓ | ✓ |
 | 加密备份 | ✓ | — |
-| 应用内更新 | ✓ | 仅检查新版本 |
+| 应用内更新 | ✓ | ✓ |
 
 本节功能以预览版为准，正式版包含的功能见[更新日志](CHANGELOG.zh-CN.md)。
 

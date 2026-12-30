@@ -69,6 +69,11 @@ void moke_host_edit_release(char *result);
 // 0 nowhere, 1 beside what it is about, 2 over the page.
 int32_t moke_notice(const uint8_t *place, size_t place_len, const uint8_t *code, size_t code_len, int32_t attached);
 
+// Exclusive verifier. End once on every path. Only a successful end authenticates the file.
+typedef struct MokeDownload MokeDownload;
+MokeDownload *moke_download_begin(const uint8_t *question, size_t len);
+int32_t moke_download_chunk(MokeDownload *state, const uint8_t *data, size_t len);
+int32_t moke_download_end(MokeDownload *state);
 // One question about updates and its answer, both UTF-8 JSON, on any thread and
 // without a host. MOKE_MORE reports the size of a longer answer.
 int32_t moke_update(const uint8_t *question, size_t len, uint8_t *out, size_t capacity, size_t *size);

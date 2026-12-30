@@ -12,7 +12,11 @@ The installer is not signed yet. Windows may warn about an unknown publisher: se
 
 It installs the terminal and the Windows App Runtime for the current user, without administrator rights. Uninstalling leaves your settings and hosts in the `.moke` folder of your user directory.
 
-The app checks for updates when it starts and while it runs, at most every six hours. A mark beside **Settings** in the sidebar means that there is a new version. **Settings → About** shows its release notes and opens the download page. To install it, close the terminal and run the newer installer. **Check for updates automatically** can be turned off. **Include pre-releases** is on by default if you installed one. A check only asks GitHub for version information and sends nothing about you.
+Open **Settings → About** to check for updates and read release notes. Automatic checks run at most once every six hours. **Include pre-releases** is on by default when running a pre-release.
+
+On an unmetered network the app downloads and verifies the installer in the background. Select **Restart and update** to install it. On a metered network or with **Check for updates automatically** off, select **Download** first. The app never restarts on its own. Restarting ends programs in local shells.
+
+If in-app installation is unavailable, including when running as administrator, select **Download from GitHub**. Close the terminal before running the installer.
 
 ## Local sessions
 

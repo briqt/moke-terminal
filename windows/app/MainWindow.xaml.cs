@@ -41,7 +41,7 @@ public sealed partial class MainWindow : Window
     private long navigationEpoch;
     private readonly DispatcherTimer elapsed = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool settings => Preferences.Visibility == Visibility.Visible;
-    private bool modal => host.Phase == ClosePhase.Confirming || discardHost != null;
+    private bool modal => host.Phase == ClosePhase.Confirming || discardHost != null || restartRequested;
     private ulong menuView;
     private string menuAction = "";
     private long menuEpoch;
@@ -228,6 +228,7 @@ public sealed partial class MainWindow : Window
             else Open();
             RememberBounds();
             CheckCrashNotice();
+            SignalUpdateReady();
             updateTimer.Start();
         }
         catch (Exception e) { Native.OutputDebugString($"Terminal setup {e.HResult}\n"); Notify(NoticeKind.Session, "start", Strings.Notice("start", "terminal")); }
@@ -539,6 +540,7 @@ public sealed partial class MainWindow : Window
         placement.Stop();
         undoDeadline.Stop();
         updateTimer.Stop();
+        packageStop?.Cancel();
         updateStop?.Cancel();
         updatePanel?.Hide();
         CancelDrop();

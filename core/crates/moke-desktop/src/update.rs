@@ -17,6 +17,7 @@ const INTERVAL: u64 = 6 * 60 * 60;
 pub fn answer(question: &Value, target: PackageTarget) -> Option<Value> {
     let text = |key: &str| question[key].as_str();
     match text("ask")? {
+        "install" => download::install(question),
         "package" => download::package(question, target),
         "action" => panel::action(question, target),
         "check" => {

@@ -40,6 +40,62 @@ pub fn download(q: &Value, target: PackageTarget) -> Option<Download> {
     Some(Download::new(&verified(q, target)?))
 }
 
+/// The network cost is the host's observation. Manual consent never overrides a missing
+/// signature, an unavailable installation method or an elevated process.
+pub(super) fn install(q: &Value) -> Option<Value> {
+    let zh = q["language"].as_str()?.starts_with("zh");
+    let tr = |en, cn| if zh { cn } else { en };
+    let automatic = q["automatic"].as_bool()?;
+    let allowed = q["allowed"].as_bool()?;
+    let manual = q["manual"] == true;
+    let metered = q["metered"] != false;
+    let state = q["state"].as_str()?;
+    let fetch = allowed && (manual || (automatic && !metered));
+    let mut issue = "";
+    let mut action = "";
+    let mut active = false;
+    let mut mark = automatic;
+    if allowed {
+        match state {
+            "idle" | "checking" => {
+                mark = false;
+            }
+            "offered" if !fetch => {
+                action = tr("Download", "下载");
+                active = true;
+            }
+            "offered" | "downloading" => {
+                mark = false;
+                if manual {
+                    action = tr("Downloading…", "正在下载…");
+                }
+            }
+            "ready" => {
+                action = tr("Restart and update", "重启并更新");
+                active = true;
+            }
+            "preparing" => action = tr("Preparing update…", "正在准备更新…"),
+            "installFailed" => {
+                issue = tr(
+                    "The update could not be installed. Download the installer from GitHub.",
+                    "无法安装更新。请前往 GitHub 下载安装程序。",
+                )
+            }
+            "failed" => {
+                mark = false;
+                if manual {
+                    issue = tr("The download or verification failed.", "下载或验证失败。");
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(
+        json!({"fetch":fetch,"action":action,"active":active,"issue":issue,"mark":mark,
+        "release":tr("Download from GitHub","前往 GitHub 下载")}),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,5 +114,27 @@ mod tests {
             .push(json!({"status":200,"text":"0".repeat(128)}));
         assert_eq!(ask(&q), json!({}));
         assert!(download(&q, super::super::tests::X64).is_none());
+    }
+
+    #[test]
+    fn consent_and_cost_do_not_override_installation_eligibility() {
+        for allowed in [false, true] {
+            for automatic in [false, true] {
+                for metered in [false, true] {
+                    for manual in [false, true] {
+                        let mut q = json!({"language":"zh","state":"offered","allowed":allowed,
+                            "automatic":automatic,"metered":metered,"manual":manual});
+                        let plan = install(&q).unwrap();
+                        assert_eq!(plan["fetch"], allowed && (manual || automatic && !metered));
+                        assert_eq!(
+                            plan["active"],
+                            allowed && !manual && (!automatic || metered)
+                        );
+                        q["state"] = "ready".into();
+                        assert_eq!(install(&q).unwrap()["active"], allowed);
+                    }
+                }
+            }
+        }
     }
 }

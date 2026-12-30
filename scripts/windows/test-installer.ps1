@@ -255,7 +255,7 @@ try {
         Test-Window ($phase -eq 'reinstall')
     }
     if ($env:GITHUB_ACTIONS -eq 'true') {
-        foreach ($case in 'locked','invalid','early') {
+        foreach ($case in 'locked','invalid','early','success') {
             if (Test-Path "$dir\update.failed") { Remove-Item -LiteralPath "$dir\update.failed" }
             Test-Update $case
         }

@@ -33,8 +33,19 @@ internal static class UpdateClient
             using var time = CancellationTokenSource.CreateLinkedTokenSource(stop);
             var left = shared ? Patience - waited.Elapsed : Patience;
             time.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
-            replies.Add(await Fetch(request, time.Token, stop));
+            replies.Add((JsonNode)await Fetch(request, time.Token, stop));
         }
+    }
+
+    internal static HttpBaseProtocolFilter Filter(bool follow)
+    {
+        var filter = new HttpBaseProtocolFilter
+        {
+            AllowUI = false, AllowAutoRedirect = follow, CookieUsageBehavior = HttpCookieUsageBehavior.NoCookies
+        };
+        filter.CacheControl.ReadBehavior = HttpCacheReadBehavior.NoCache;
+        filter.CacheControl.WriteBehavior = HttpCacheWriteBehavior.NoCache;
+        return filter;
     }
 
     private static async Task<JsonObject> Fetch(JsonElement request, CancellationToken time, CancellationToken stop)
@@ -44,12 +55,7 @@ internal static class UpdateClient
         try
         {
             // Nothing of it stays on the computer, and nothing is sent that the request does not name.
-            using var filter = new HttpBaseProtocolFilter
-            {
-                AllowUI = false, AllowAutoRedirect = follow, CookieUsageBehavior = HttpCookieUsageBehavior.NoCookies
-            };
-            filter.CacheControl.ReadBehavior = HttpCacheReadBehavior.NoCache;
-            filter.CacheControl.WriteBehavior = HttpCacheWriteBehavior.NoCache;
+            using var filter = Filter(follow);
             using var client = new HttpClient(filter);
             var address = new Uri(request.Str("url"));
             using var message = new HttpRequestMessage(HttpMethod.Get, address);

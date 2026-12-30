@@ -105,6 +105,19 @@ to ask and what the answers mean. Pass `moke_update` one question at a time:
   release that an earlier run found is still one to offer, whether `previews`
   count, and whether another automatic check is `due`. Times are in seconds since
   1970.
+- `{"ask":"package","tag":"v1.3.0","current":"1.2.0","replies":[]}` requests
+  the manifest and its detached signature. Only a signed, newer release matching
+  the tag and architecture returns a `file` and a `transfer` request.
+- `{"ask":"install","language","state","allowed","automatic","manual","metered"}`
+  returns the download decision, button label and availability, inline failure
+  message and notification state.
+
+For a transfer pass the final package question, including the original replies,
+to `moke_download_begin`. The caller owns the returned verifier exclusively.
+Pass each block to `moke_download_chunk` before writing it and stop on any error.
+Call `moke_download_end` exactly once, including after cancellation. Only a successful
+end verifies the length and digest. Repeat the verification on the open file before
+launching setup and deny other writers through launch.
 
 An answer with a `request` is not the last one. Make that GET request with its
 `userAgent` and `accept`, append `{"status","text"}` to `replies` and ask again.

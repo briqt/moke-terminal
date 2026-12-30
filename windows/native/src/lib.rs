@@ -688,16 +688,7 @@ pub unsafe extern "C" fn moke_notice(
     }))
     .unwrap_or(PANIC)
 }
-/// What to ask next about an update, or what came of it, as JSON. MORE reports
-/// the size that is needed. Takes no host and runs on any thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn moke_update(
-    question: *const u8,
-    len: usize,
-    out: *mut u8,
-    capacity: usize,
-    size: *mut usize,
-) -> i32 {
+fn update_target() -> moke_domain::update::PackageTarget {
     use moke_domain::update::{Arch, PackageKind, PackageTarget, Platform};
     const TARGET: PackageTarget = PackageTarget {
         platform: Platform::Windows,
@@ -708,6 +699,68 @@ pub unsafe extern "C" fn moke_update(
         },
         kind: PackageKind::Exe,
     };
+    TARGET
+}
+
+/// A single caller owns this verifier until moke_download_end, including after an error.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_download_begin(
+    data: *const u8,
+    len: usize,
+) -> *mut moke_domain::update::Download {
+    catch_unwind(|| {
+        if data.is_null() || len > 256 * 1024 {
+            return ptr::null_mut();
+        }
+        serde_json::from_slice(unsafe { slice::from_raw_parts(data, len) })
+            .ok()
+            .and_then(|q| moke_desktop::update::download(&q, update_target()))
+            .map_or(ptr::null_mut(), |d| Box::into_raw(Box::new(d)))
+    })
+    .unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_download_chunk(
+    state: *mut moke_domain::update::Download,
+    data: *const u8,
+    len: usize,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if state.is_null() || data.is_null() {
+            return INVALID;
+        }
+        if unsafe { (*state).accept(slice::from_raw_parts(data, len)) } {
+            OK
+        } else {
+            INVALID
+        }
+    }))
+    .unwrap_or(PANIC)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_download_end(state: *mut moke_domain::update::Download) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if !state.is_null() && unsafe { Box::from_raw(state) }.complete() {
+            OK
+        } else {
+            INVALID
+        }
+    }))
+    .unwrap_or(PANIC)
+}
+
+/// What to ask next about an update, or what came of it, as JSON. MORE reports
+/// the size that is needed. Takes no host and runs on any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_update(
+    question: *const u8,
+    len: usize,
+    out: *mut u8,
+    capacity: usize,
+    size: *mut usize,
+) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         if question.is_null() || size.is_null() || (out.is_null() && capacity != 0) {
             return INVALID;
@@ -715,7 +768,7 @@ pub unsafe extern "C" fn moke_update(
         let question = unsafe { slice::from_raw_parts(question, len) };
         let Some(answer) = serde_json::from_slice(question)
             .ok()
-            .and_then(|question| moke_desktop::update::answer(&question, TARGET))
+            .and_then(|question| moke_desktop::update::answer(&question, update_target()))
         else {
             return INVALID;
         };

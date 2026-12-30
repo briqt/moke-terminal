@@ -55,7 +55,7 @@ macOS and Linux are in development. iOS, iPadOS and HarmonyOS are planned.
 | Find in scrollback | ✓ | ✓ |
 | [Session alerts](docs/android.md#session-alerts) | ✓ | ✓ |
 | Encrypted backup | ✓ | — |
-| In-app updates | ✓ | Only checks for new versions |
+| In-app updates | ✓ | ✓ |
 
 This section describes the preview. For what each stable release includes, see the [changelog](CHANGELOG.md).
 
