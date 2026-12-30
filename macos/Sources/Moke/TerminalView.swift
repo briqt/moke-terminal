@@ -84,6 +84,10 @@ struct GridMetrics {
     private var discarding = false
     private var active = true
     private var rendered: UInt64?
+    #if DEBUG
+    /// As without a display, where nobody tells in time what was shown.
+    var untold = false
+    #endif
     private let preeditLayer = CATextLayer()
 
     init() {
@@ -293,6 +297,10 @@ struct GridMetrics {
         presented?(screen.frame.serial)
     }
 
+    private func didPresent(_ serial: UInt64) {
+        if let image, image.frame.serial == serial { didPresent(image) }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let screen = image, let painter = GridPainter.shared else { return }
         let scale = window?.backingScaleFactor ?? 1
@@ -322,10 +330,15 @@ struct GridMetrics {
             // Metal calls this on a thread of its own. Not every SDK says so.
             drawable.addPresentedHandler { @Sendable [weak self] _ in
                 DispatchQueue.main.async {
-                    guard let self, let frame = self.image, frame.frame.serial == serial else { return }
-                    self.didPresent(frame)
+                    #if DEBUG
+                    if self?.untold == true { return }
+                    #endif
+                    self?.didPresent(serial)
                 }
             }
+            // The next frame waits for this one. Without a display to time them, the call above can come
+            // half a minute late. A display is faster than this.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.didPresent(serial) }
         }
         command.present(drawable)
         command.commit()

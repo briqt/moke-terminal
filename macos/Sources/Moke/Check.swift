@@ -713,6 +713,7 @@ import Network
         try capture(workspace, directory.appendingPathComponent("renamed.png"))
         workspace.rename(last, title: "")
         try wait("automatic title") { last.sessionTitle == savedTitle }
+        try checkUnconfirmed(workspace)
         try checkReports(workspace)
         try checkMarks(workspace, six, directory)
         try checkFollowing(workspace, six)
@@ -1055,6 +1056,27 @@ import Network
         workspace.toggleSidebar()
         try wait("in view when the list is shown again") { shows(rows[4]) }
         log("The list follows the session on show, not the news")
+    }
+
+    /// The next frame comes even if nothing tells that the last one reached a display.
+    private static func checkUnconfirmed(_ workspace: Workspace) throws {
+        let snapshot = workspace.snapshot
+        workspace.snapshot = nil
+        workspace.terminal.untold = true
+        defer {
+            workspace.terminal.untold = false
+            workspace.snapshot = snapshot
+            if let image = workspace.terminal.image { workspace.terminal.didPresent(image) }
+        }
+        let start = ContinuousClock.now
+        for _ in 0..<5 {
+            guard let serial = workspace.terminal.image?.frame.serial else { throw Failure.failed("frame") }
+            workspace.terminal.sendText?(" ", false)
+            workspace.terminal.draw()
+            try wait("the next frame") { workspace.terminal.image?.frame.serial != serial }
+        }
+        try require(ContinuousClock.now - start < .seconds(3), "frames without a display")
+        log("Frames follow each other without a display")
     }
 
     /// What nobody needs to hear of is not told, and what costs something is told on every page.
