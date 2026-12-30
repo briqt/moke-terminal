@@ -7,7 +7,13 @@ use std::collections::HashSet;
 
 mod address;
 
-type CardUpdater = Rc<dyn Fn(&[Pane])>;
+type CardUpdater = Box<dyn Fn(&[Pane])>;
+
+struct Card {
+    target: Value,
+    row: gtk::Box,
+    update: CardUpdater,
+}
 
 pub(super) struct Hosts {
     pub browse: gtk::Box,
@@ -34,7 +40,9 @@ pub(super) struct Hosts {
     pub list_error: RefCell<Option<String>>,
     pub config_error: RefCell<Option<String>>,
     pub temporary: Cell<bool>,
-    pub card_updaters: RefCell<Vec<CardUpdater>>,
+    rendered: RefCell<Vec<Card>>,
+    pending_draw: Cell<bool>,
+    dragging_scrollbar: Cell<bool>,
 }
 
 pub(super) fn host_name(card: &Value) -> &str {
@@ -295,7 +303,9 @@ impl Hosts {
             list_error: RefCell::default(),
             config_error: RefCell::default(),
             temporary: Cell::default(),
-            card_updaters: RefCell::default(),
+            rendered: RefCell::default(),
+            pending_draw: Cell::default(),
+            dragging_scrollbar: Cell::default(),
         }
     }
 
@@ -311,6 +321,42 @@ impl Window {
         let h = &self.controls.hosts;
         h.header
             .insert_child_after(&self.network_button(), Some(&h.back));
+        if let Some(list) = h
+            .pages
+            .child_by_name("list")
+            .and_downcast::<gtk::ScrolledWindow>()
+        {
+            let bar = list.vscrollbar();
+            let input = gtk::EventControllerLegacy::new();
+            input.set_propagation_phase(gtk::PropagationPhase::Capture);
+            input.connect_event(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                #[upgrade_or]
+                Propagation::Proceed,
+                move |_, event| {
+                    use gdk::EventType::*;
+                    let hosts = &ui.controls.hosts;
+                    match event.event_type() {
+                        ButtonPress | TouchBegin => hosts.dragging_scrollbar.set(true),
+                        ButtonRelease | TouchEnd | TouchCancel | GrabBroken => {
+                            hosts.dragging_scrollbar.set(false);
+                            if hosts.pending_draw.get() {
+                                hosts.browse.queue_draw();
+                            }
+                        }
+                        _ => (),
+                    }
+                    Propagation::Proceed
+                }
+            ));
+            bar.add_controller(input);
+            bar.connect_unmap(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.controls.hosts.dragging_scrollbar.set(false)
+            ));
+        }
         h.filter.connect_search_changed(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -372,7 +418,7 @@ impl Window {
             h.toolbar
                 .reorder_child_after(&h.filter, (!inline).then_some(&h.header));
         }
-        if h.columns.replace(cols) != cols {
+        if h.columns.replace(cols) != cols || h.pending_draw.get() {
             self.draw_host_cards();
         }
     }
@@ -663,18 +709,61 @@ impl Window {
             return;
         }
         let panes = self.panes.borrow();
-        for update in self.controls.hosts.card_updaters.borrow().iter() {
-            update(&panes);
+        for card in self.controls.hosts.rendered.borrow().iter() {
+            (card.update)(&panes);
         }
     }
 
     pub(super) fn draw_host_cards(self: &Rc<Self>) {
+        let h = &self.controls.hosts;
+        // A menu grab reactivates the window, which refreshes both catalogs.
+        // Let the current interaction finish before replacing its widgets.
+        let focus = gtk::prelude::GtkWindowExt::focus(&self.window);
+        let menu = focus.as_ref().is_some_and(|w| {
+            w.is_ancestor(&h.browse)
+                && (w.is::<gtk::Popover>() || w.ancestor(gtk::Popover::static_type()).is_some())
+        });
+        if menu
+            || h.dragging_scrollbar.get()
+            || (h.catalog_drawn.get() && self.listing.get().is_some())
+        {
+            h.pending_draw.set(true);
+            return;
+        }
+        h.pending_draw.set(false);
+        let restore = focus.and_then(|w| {
+            let cards = h.rendered.borrow();
+            let card = cards.iter().find(|c| w.is_ancestor(&c.row))?;
+            let first = card.row.first_child()?;
+            Some((card.target.clone(), w != first && !w.is_ancestor(&first)))
+        });
+        self.rebuild_host_cards();
+        if let Some((target, secondary)) = restore {
+            let primary = h
+                .rendered
+                .borrow()
+                .iter()
+                .find(|c| c.target == target)
+                .and_then(|c| c.row.first_child());
+            if let Some(button) = primary {
+                if secondary && let Some(more) = button.next_sibling() {
+                    more.grab_focus();
+                } else {
+                    button.grab_focus();
+                }
+            } else {
+                h.filter.grab_focus();
+            }
+        }
+    }
+
+    fn rebuild_host_cards(self: &Rc<Self>) {
         let c = &self.controls;
         let h = &c.hosts;
         h.catalog_drawn.set(false);
         clear_box(&h.status_box);
         clear_box(&h.sections);
-        h.card_updaters.borrow_mut().clear();
+        h.rendered.borrow_mut().clear();
 
         if h.browse.width() > 0 {
             let (inset, cols) = columns_for(self.controls.form.width().max(h.browse.width()));
@@ -1095,11 +1184,10 @@ impl Window {
         }
 
         let watch_id = id.to_owned();
-        self.controls
-            .hosts
-            .card_updaters
-            .borrow_mut()
-            .push(Rc::new(move |panes| {
+        self.controls.hosts.rendered.borrow_mut().push(Card {
+            target: json!(id),
+            row: card.clone(),
+            update: Box::new(move |panes| {
                 let count = panes
                     .iter()
                     .filter(|p| pane_matches_shell(p, &watch_id))
@@ -1111,7 +1199,8 @@ impl Window {
                 };
                 activity.set_visible(!text.is_empty());
                 activity.set_label(&text);
-            }));
+            }),
+        });
         card
     }
 
@@ -1260,11 +1349,10 @@ impl Window {
         card.add_controller(right);
 
         let watched = item.clone();
-        self.controls
-            .hosts
-            .card_updaters
-            .borrow_mut()
-            .push(Rc::new(move |panes| {
+        self.controls.hosts.rendered.borrow_mut().push(Card {
+            target: defaults::target(item),
+            row: card.clone(),
+            update: Box::new(move |panes| {
                 let active: Vec<&Pane> = panes
                     .iter()
                     .filter(|p| pane_matches_host(p, &watched))
@@ -1278,7 +1366,8 @@ impl Window {
                 };
                 activity.set_visible(!text.is_empty());
                 activity.set_label(&text);
-            }));
+            }),
+        });
         card
     }
 

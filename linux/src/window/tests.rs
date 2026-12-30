@@ -2061,12 +2061,41 @@ fn hosts_parity() {
     // A keyboard menu can bring the window back to the foreground.
     // Refreshing an unchanged source must keep its anchor alive.
     let more = find_widget::<gtk::MenuButton>(c.hosts.sections.upcast_ref(), &|_| true).unwrap();
-    assert!(more.popover().is_some_and(|p| p.is::<gtk::PopoverMenu>()));
+    let menu = more
+        .popover()
+        .unwrap()
+        .downcast::<gtk::PopoverMenu>()
+        .unwrap();
+    assert!(more.grab_focus());
+    more.popup();
+    until("host menu mapped", || menu.is_mapped());
     ui.reload_sources();
     until("unchanged sources", || {
         ui.listing.get().is_none() && c.hosts.shells_listing.get().is_none()
     });
-    assert!(more.is_ancestor(&c.hosts.sections));
+    assert!(menu.is_mapped() && more.is_ancestor(&c.hosts.sections));
+    // A real change must wait for the menu and then reach the list.
+    ui.request(json!({
+        "op":"saveHost", "name":"Added while open", "user":"dev",
+        "address":"new.invalid", "protocol":"ssh", "port":22, "auth":"password"
+    }))
+    .unwrap();
+    ui.reload_sources();
+    until("changed source", || {
+        ui.listing.get().is_none()
+            && c.cards
+                .borrow()
+                .iter()
+                .any(|h| h["name"] == "Added while open")
+    });
+    assert!(menu.is_mapped() && more.is_ancestor(&c.hosts.sections));
+    menu.popdown();
+    until("show queued host", || {
+        find_widget::<gtk::Label>(c.hosts.sections.upcast_ref(), &|l| {
+            l.text() == "Added while open"
+        })
+        .is_some()
+    });
 
     ui.patch(json!({"theme": "dark"}));
     until("dark theme", || adw::StyleManager::default().is_dark());
@@ -2117,8 +2146,11 @@ fn hosts_parity() {
     wait_for_write("Prod Bastion Remote");
     c.name.set_text("Prod Bastion Draft");
     ui.window.set_default_size(760, 420);
-    let editor = c.conflict_box.ancestor(gtk::ScrolledWindow::static_type())
-        .and_downcast::<gtk::ScrolledWindow>().unwrap();
+    let editor = c
+        .conflict_box
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast::<gtk::ScrolledWindow>()
+        .unwrap();
     let scroll = editor.vadjustment();
     until("scrollable editor", || scroll.upper() > scroll.page_size());
     scroll.set_value(scroll.upper());

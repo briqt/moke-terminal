@@ -40,7 +40,8 @@ impl Window {
             #[weak]
             widget,
             move || {
-                if let Some(popup) = widget.ancestor(gtk::Popover::static_type())
+                if let Some(popup) = widget
+                    .ancestor(gtk::Popover::static_type())
                     .and_downcast::<gtk::Popover>()
                 {
                     popup.popdown();
