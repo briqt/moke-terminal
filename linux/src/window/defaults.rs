@@ -34,80 +34,73 @@ impl Window {
         clean: bool,
     ) {
         let widget = row.clone().upcast::<gtk::Widget>();
+        let menu = context::Menu::new();
+        let section = menu.section();
+        let close_launcher = glib::clone!(
+            #[weak]
+            widget,
+            move || {
+                if let Some(popup) = widget.ancestor(gtk::Popover::static_type())
+                    .and_downcast::<gtk::Popover>()
+                {
+                    popup.popdown();
+                }
+            }
+        );
+        let shell = id.as_str().map(str::to_owned);
+        menu.item(
+            &section,
+            "default",
+            tr("Set as default", "设为默认"),
+            true,
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                #[strong]
+                close_launcher,
+                move || {
+                    close_launcher();
+                    ui.patch(json!({"defaultShell":id,"defaultHostName":name}));
+                }
+            ),
+        );
+        if clean && let Some(shell) = shell {
+            menu.item(
+                &section,
+                "clean",
+                tr("Start without profiles", "不加载配置文件启动"),
+                true,
+                glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    move || {
+                        close_launcher();
+                        ui.open_from(None, Some(&shell), None, true);
+                    }
+                ),
+            );
+        }
+        let menu = Rc::new(menu);
+        context::shortcuts(
+            &widget,
+            glib::clone!(
+                #[weak]
+                widget,
+                #[strong]
+                menu,
+                move || menu.show(&widget, 0., f64::from(widget.height()))
+            ),
+        );
         let gesture = gtk::GestureClick::builder()
             .button(3)
             .propagation_phase(gtk::PropagationPhase::Capture)
             .build();
         gesture.connect_pressed(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
             #[weak]
             widget,
             move |gesture, _, x, y| {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
-                let menu = gtk::Popover::new();
-                // A directory refresh may replace the card as the menu takes focus.
-                let anchor = if widget.is_ancestor(&ui.controls.form) {
-                    ui.controls.form.upcast_ref::<gtk::Widget>()
-                } else {
-                    &widget
-                };
-                let Some(point) =
-                    widget.compute_point(anchor, &gtk::graphene::Point::new(x as f32, y as f32))
-                else {
-                    return;
-                };
-                let (x, y) = (point.x(), point.y());
-                menu.set_parent(anchor);
-                menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-                let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
-                let make = gtk::Button::with_label(tr("Set as default", "设为默认"));
-                make.add_css_class("flat");
-                let launcher = widget
-                    .ancestor(gtk::Popover::static_type())
-                    .and_downcast::<gtk::Popover>();
-                make.connect_clicked(glib::clone!(
-                    #[weak]
-                    ui,
-                    #[weak]
-                    menu,
-                    #[strong]
-                    id,
-                    #[strong]
-                    name,
-                    #[strong]
-                    launcher,
-                    move |_| {
-                        menu.popdown();
-                        if let Some(p) = &launcher {
-                            p.popdown();
-                        }
-                        ui.patch(json!({"defaultShell":id,"defaultHostName":name}));
-                    }
-                ));
-                list.append(&make);
-                if clean && let Some(shell) = id.as_str().map(str::to_owned) {
-                    let start =
-                        gtk::Button::with_label(tr("Start without profiles", "不加载配置文件启动"));
-                    start.add_css_class("flat");
-                    start.connect_clicked(glib::clone!(
-                        #[weak]
-                        ui,
-                        #[weak]
-                        menu,
-                        move |_| {
-                            menu.popdown();
-                            if let Some(p) = &launcher {
-                                p.popdown();
-                            }
-                            ui.open_from(None, Some(&shell), None, true);
-                        }
-                    ));
-                    list.append(&start);
-                }
-                menu.set_child(Some(&list));
-                menu.connect_closed(|menu| menu.unparent());
-                menu.popup();
+                menu.show(&widget, x, y);
             }
         ));
         widget.add_controller(gesture);
