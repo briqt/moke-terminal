@@ -39,13 +39,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let Some(pane) = self.panes.get(&view) else {
             let starting = self.starting.get(&view).map(|s| &s.reference);
             let reference = starting.or_else(|| self.failed.get(&view));
+            let field = |key: &str| reference.and_then(|r| r[key].as_str());
             let host = match reference {
-                Some(reference) => reference["id"].as_str().unwrap_or_default().to_owned(),
+                Some(_) => field("id").unwrap_or_default().to_owned(),
                 None => self.chosen_host(view)?,
             };
+            let name = named(&host).or_else(|| field("name").map(str::to_owned));
             return Some(Member {
                 view,
-                name: named(&host).unwrap_or_default(),
+                name: name.unwrap_or_default(),
                 host,
                 changed: true,
                 ..Default::default()

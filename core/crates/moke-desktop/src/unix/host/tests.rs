@@ -2112,6 +2112,26 @@ fn only_a_missing_default_host_falls_back_to_the_login_shell() {
 }
 
 #[test]
+fn a_default_host_that_can_not_be_opened_stands_apart_from_this_computer() {
+    let mut p = Probe::with_settings("default-section", || Some(temporary()), true);
+    p.shell(1);
+    std::fs::create_dir(p.home.join(".ssh")).unwrap();
+    let entry = "Host build\n HostName box.invalid\n ProxyCommand nc %h %p\n";
+    std::fs::write(p.home.join(".ssh/config"), entry).unwrap();
+    let patch = json!({"defaultShell":{"sshConfig":"build"}});
+    let set = p.call(json!({"op":"set","patch":patch}));
+    assert_eq!(set["status"], "ok", "{set}");
+    for op in ["open", "restart"] {
+        let refused = p.call(json!({"op":op,"view":2}));
+        assert_eq!(refused["code"], "unsupported", "{refused}");
+        p.until("section of its own", |p| {
+            p.sections == [":[1]", "build:[2]"]
+        });
+    }
+    p.quit();
+}
+
+#[test]
 fn restoring_a_window_waits_for_selection_and_rejects_a_changed_route_on_retry() {
     use crate::window::{Open, Pane as Tab, Window as Layout};
     let mut p = Probe::with_settings("layout", || Some(temporary()), true);

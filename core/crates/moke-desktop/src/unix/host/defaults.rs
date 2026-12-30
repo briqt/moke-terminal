@@ -92,19 +92,17 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
             Err(_) if target.is_object() => {
                 // This is display information only. A retry must resolve the original identity.
-                let source = if target["host"].is_string() {
-                    "saved"
-                } else {
-                    "config"
+                // An entry of the configuration goes by its alias as long as it isn't found.
+                let (source, id) = match target["host"].as_str() {
+                    Some(id) => ("saved", id),
+                    None => ("config", target["sshConfig"].as_str().unwrap_or_default()),
                 };
-                self.shared.events.notify(
-                    view,
-                    "resolvedHost",
-                    json!({
-                        "source":source, "id":target["host"], "name":name
-                    }),
-                );
-                s.reference = json!({"default":target});
+                let mut card = json!({"source":source,"id":id,"name":name});
+                self.shared
+                    .events
+                    .notify(view, "resolvedHost", card.clone());
+                card["default"] = target;
+                s.reference = card;
             }
             _ => (),
         }
