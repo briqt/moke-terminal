@@ -89,6 +89,10 @@ pub(super) struct Sidebar {
     headings: RefCell<HashMap<String, Heading>>,
     others: RefCell<HashMap<String, Others>>,
     folded: RefCell<HashSet<String>>,
+    /// The list keeps the session on show in view until the user scrolls it.
+    follows: Cell<bool>,
+    /// The position, the length and the height of the list when it was last drawn.
+    scrolled: Cell<(f64, f64, f64)>,
 }
 
 /// What is known of the remote sessions that are not open, in a word or a number.
@@ -129,6 +133,28 @@ impl Window {
             self,
             move |_, _| ui.select_current()
         ));
+    }
+
+    /// After each frame, when the rows are in their places.
+    pub(super) fn follow(&self) {
+        let side = &self.sidebar;
+        let Some(place) = self.list.adjustment() else {
+            return;
+        };
+        let (value, upper, page) = side.scrolled.get();
+        if (upper, page) == (place.upper(), place.page_size()) && value != place.value() {
+            side.follows.set(false);
+        }
+        if side.follows.get()
+            && let Some(row) = self.list.selected_row().filter(|row| row.is_mapped())
+            && let Some(view) = self.list.parent()
+            && let Some(bounds) = row.compute_bounds(&view)
+        {
+            let top = place.value() + f64::from(bounds.y());
+            place.clamp_page(top, top + f64::from(bounds.height()));
+        }
+        let now = (place.value(), place.upper(), place.page_size());
+        side.scrolled.set(now);
     }
 
     /// Only the session on show is selected, and none while a page is in its place.
@@ -197,6 +223,7 @@ impl Window {
 
     /// Shows a session that is to be looked at, whatever was hidden.
     pub(super) fn unfold(self: &Rc<Self>, group: Option<&str>) {
+        self.sidebar.follows.set(true);
         if self
             .sidebar
             .folded

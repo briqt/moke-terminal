@@ -359,7 +359,10 @@ impl Window {
                     clock.connect_after_paint(glib::clone!(
                         #[weak]
                         owner,
-                        move |_| owner.update_split()
+                        move |_| {
+                            owner.update_split();
+                            owner.follow();
+                        }
                     ));
                 }
             }

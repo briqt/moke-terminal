@@ -32,7 +32,7 @@ trap cleanup EXIT
 # A name that matches nothing would pass.
 scenarios=(desktop_session multiplex_session upload_clipboard session_rows terminal_keys terminal_symbols)
 "$tests" --list --ignored --format terse >"$work/tests"
-cases=("${scenarios[@]/#/window::tests::}" window::network::tests::deleting_the_network_of_the_last_session_keeps_the_result_visible)
+cases=("${scenarios[@]/#/window::tests::}" window::tests::sidebar::current_session_in_view window::network::tests::deleting_the_network_of_the_last_session_keeps_the_result_visible)
 for name in "${cases[@]}" storage::tests::isolated_keyring; do
   [[ $(grep -cxF "$name: test" "$work/tests") == 1 ]] || { echo "Expected one test named $name" >&2; exit 1; }
 done

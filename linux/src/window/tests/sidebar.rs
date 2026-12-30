@@ -228,3 +228,58 @@ fn session_sections() {
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }
+
+/// The list goes along with the session on show until the user scrolls it, and marks no other one.
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn current_session_in_view() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let ui = window(&dir);
+    let first = shell(&ui, true, "");
+    for _ in 0..16 {
+        ui.open_pane(None);
+    }
+    let last = ui.focus.get().view;
+    let place = ui.list.adjustment().unwrap();
+    let selected = || ui.list.selected_row().unwrap();
+    // What of the row on show is out of sight.
+    let hidden = || {
+        let view = ui.list.parent().unwrap();
+        let bounds = selected().compute_bounds(&view).unwrap();
+        let (top, bottom) = (bounds.y(), bounds.y() + bounds.height());
+        (-top).max(bottom - place.page_size() as f32)
+    };
+    let shows = |view: u64| ui.focus.get().view == view && hidden() <= 0.5;
+    until("the new one in view", || {
+        place.upper() > place.page_size() && shows(last)
+    });
+    capture(&ui, &dir, "current-in-view.png");
+    let frames = |n: u32| {
+        let clock = ui.window.frame_clock().unwrap();
+        let end = clock.frame_counter() + i64::from(n);
+        ui.window.queue_draw();
+        until("frames", || {
+            ui.window.queue_draw();
+            clock.frame_counter() >= end
+        });
+    };
+    place.set_value(0.);
+    frames(2);
+    // News of a session is no reason to take the list away from the user.
+    ui.arrange();
+    ui.refresh();
+    frames(3);
+    assert_eq!(place.value(), 0.);
+    ui.cycle(false);
+    until("around to the first", || shows(first));
+    ui.cycle(true);
+    until("back to the last", || shows(last));
+
+    let row = selected();
+    let other = ui.list.row_at_index(2).unwrap();
+    other.child_focus(gtk::DirectionType::TabForward);
+    assert!(other.has_focus() && !other.is_selected());
+    assert_eq!(selected(), row);
+    ui.shutdown();
+    until("stopped", || ui.host.drained());
+}
