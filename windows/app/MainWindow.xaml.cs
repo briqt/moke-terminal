@@ -540,6 +540,7 @@ public sealed partial class MainWindow : Window
         placement.Stop();
         undoDeadline.Stop();
         updateTimer.Stop();
+        networkTimer?.Stop();
         packageStop?.Cancel();
         updateStop?.Cancel();
         updatePanel?.Hide();

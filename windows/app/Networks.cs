@@ -20,6 +20,7 @@ public sealed partial class MainWindow
     private bool networkReady, networkWatching, networkPolling, networkEditorReturn;
     private long networkWatchId;
     private bool networkWatchPending;
+    private Action<string?>? networkOpening;
     private string officialControl = "";
     private bool networkListRead, networkListFailed;
     private bool networksVisible => NetworkPanel.Visibility == Visibility.Visible;
@@ -39,6 +40,7 @@ public sealed partial class MainWindow
         ClearNetworkSecret();
         networkSecret = null;
         networkPage++;
+        networkOpening = null;
         networkBack = networkUpdate = null;
     }
 
@@ -101,11 +103,11 @@ public sealed partial class MainWindow
     }
 
     // Poll only visible pages. The kernel owns the login even when this page is hidden.
-    private void WatchNetworks()
+    private void WatchNetworks(bool restart = false)
     {
         bool on = networksVisible && browsing && !settings && !host.Closing && networkReady;
         if (!on) ClearNetworkSecret();
-        if (networkWatching == on) return;
+        if (networkWatching == on && !(on && restart)) return;
         networkWatching = on;
         ++networkWatchId;
         networkPolling = false;
@@ -126,12 +128,17 @@ public sealed partial class MainWindow
             if (host.Closing) return;
             if (id != networkWatchId) { ApplyNetworkWatch(); return; }
             if (!networkWatching) return;
+            var opening = networkOpening;
+            networkOpening = null;
             if (!result.Ok())
             {
                 ClearNetworkSecret();
                 networkLive.Clear();
                 networkUpdate?.Invoke();
-                NetworkFailed(result.Str("code") == "networkRead" ? "networkRead" : "bridgeLost");
+                string code = result.Str("code");
+                if (code is not ("networkRead" or "BUSY")) code = "bridgeLost";
+                if (opening != null) opening(code);
+                else NetworkFailed(code);
                 return;
             }
             if (networkTimer == null)
@@ -141,6 +148,7 @@ public sealed partial class MainWindow
                 networkTimer.Tick += (_, _) => RefreshNetworkState();
             }
             networkTimer.Start();
+            opening?.Invoke(null);
             RefreshNetworkState();
         }
         if (!host.Send("networkWatch", args: new() { ["on"] = networkWatching }, complete: Done))
@@ -229,16 +237,36 @@ public sealed partial class MainWindow
         networkEditorReturn = HostEditor.Visibility == Visibility.Visible;
         HostEditor.Visibility = HostList.Visibility = Visibility.Collapsed;
         NetworkPanel.Visibility = Visibility.Visible;
-        NetworkPage(Strings.Net("menu_network"), LeaveNetworks).Children.Add(NetworkNote(Strings.Net("networks_loading")));
-        int ticket = networkPage;
-        EnsureNetwork(ok =>
+        Begin();
+        void Begin()
         {
-            if (!networksVisible || ticket != networkPage) return;
-            if (!ok) { LeaveNetworks(); return; }
-            WatchNetworks();
-            if (initial != null) initial();
-            else NetworkList();
-        });
+            var page = NetworkPage(Strings.Net(initial == null ? "menu_network" : "tailnet_choose_device"), LeaveNetworks);
+            int ticket = networkPage;
+            bool Current() => ticket == networkPage && networksVisible && !host.Closing;
+            page.Children.Add(NetworkNote(Strings.Net("networks_loading")));
+            EnsureNetwork(ok =>
+            {
+                if (!Current()) return;
+                if (!ok)
+                {
+                    page.Children.Clear();
+                    page.Children.Add(NetworkAction(Strings.Retry, Begin));
+                    return;
+                }
+                networkOpening = code =>
+                {
+                    if (!Current()) return;
+                    if (code != null)
+                    {
+                        page.Children.Clear();
+                        page.Children.Add(Bar(Strings.NetworkError(code), false, (Strings.Retry, Begin)));
+                    }
+                    else if (initial != null) initial();
+                    else NetworkList();
+                };
+                WatchNetworks(restart: true);
+            });
+        }
     }
 
     private void CloseNetworkPage()
