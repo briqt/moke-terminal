@@ -164,7 +164,7 @@ fn website(previews: bool) -> UpdateRequest {
     }
 }
 
-fn request(url: String, accept: Option<&str>, limit: usize, follow: bool) -> UpdateRequest {
+pub(super) fn request(url: String, accept: Option<&str>, limit: usize, follow: bool) -> UpdateRequest {
     UpdateRequest {
         url,
         user_agent: "moke-terminal".into(),

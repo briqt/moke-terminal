@@ -3,9 +3,11 @@
 
 //! Update checks for windows that are not written in Rust, as questions and answers in JSON. The
 //! window makes the requests, and asks again with what has come of them until it gets no other.
+mod download;
 mod panel;
+pub use download::download;
 use moke_domain::update::*;
-pub use moke_domain::update::{Arch, PackageKind, PackageTarget, Platform};
+pub use moke_domain::update::{Arch, Download, PackageKind, PackageTarget, Platform};
 use serde_json::{Value, json};
 
 /// Seconds from one automatic check to the next.
@@ -15,6 +17,7 @@ const INTERVAL: u64 = 6 * 60 * 60;
 pub fn answer(question: &Value, target: PackageTarget) -> Option<Value> {
     let text = |key: &str| question[key].as_str();
     match text("ask")? {
+        "package" => download::package(question, target),
         "action" => panel::action(question, target),
         "check" => {
             let current = text("current")?;

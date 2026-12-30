@@ -85,7 +85,7 @@ pub(super) fn notes_url(tag: &str) -> Option<String> {
     Some(address(tag, NOTES))
 }
 
-fn address(tag: &str, file: &str) -> String {
+pub(super) fn address(tag: &str, file: &str) -> String {
     format!("{REPOSITORY}/releases/download/{tag}/{file}")
 }
 

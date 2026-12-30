@@ -6,6 +6,7 @@
 
 mod feed;
 mod files;
+mod manifest;
 mod notes;
 mod requests;
 mod version;
@@ -13,6 +14,7 @@ mod version;
 use serde_json::Value;
 
 pub use files::*;
+pub use manifest::*;
 pub use notes::*;
 pub use requests::*;
 pub use version::{includes_previews, is_version_newer};

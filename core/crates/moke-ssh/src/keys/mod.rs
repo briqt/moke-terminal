@@ -30,6 +30,14 @@ pub use text::{normalize_pem, sanitize_comment};
 
 pub(crate) use text::starts_with_ignore_case;
 
+/// Verify a detached Ed25519 signature over the original message, without SSH framing.
+pub fn verify_ed25519(public: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
+    use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+    UnparsedPublicKey::new(&ED25519, public)
+        .verify(message, signature)
+        .is_ok()
+}
+
 /// Existing name-based UUID for a normalized key and its exact passphrase.
 pub fn storage_id(normalized: &str, passphrase: &str) -> String {
     let input = Zeroizing::new(format!("moke-key-v1:{normalized}\0{passphrase}"));
