@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Run release-assets.py on made-up packages, with the release notes that the kernel tests read and a made-up API."""
+import argparse
 import hashlib
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -143,11 +145,21 @@ class ReleaseAssetsTest(unittest.TestCase):
         result = self.collect()
         self.assertEqual(result.returncode, 0, result.stderr)
         files = {path.name: path.read_bytes() for path in self.dist.iterdir()}
-        self.assertEqual(sorted(files), sorted([*PACKAGES, "release-notes.json", "SHA256SUMS.txt"]))
+        self.assertEqual(sorted(files), sorted([*PACKAGES, "release-notes.json", "SHA256SUMS.txt", "update.json"]))
         self.assertEqual(files[PACKAGES[0]], f"content of {PACKAGES[0]}".encode())
+        manifest = json.loads(files.pop("update.json"))
+        self.assertEqual(manifest["version"], TAG[1:])
+        self.assertEqual(sorted((f["name"], f["size"], f["sha256"]) for f in manifest["files"]),
+                         sorted((name, len(body), hashlib.sha256(body).hexdigest()) for name, body in files.items()))
         sums = files.pop("SHA256SUMS.txt").decode()
         self.assertEqual(sorted(sums.splitlines()), sorted(
             f"{hashlib.sha256(content).hexdigest()}  {name}" for name, content in files.items()))
+
+    def test_dist_must_still_match_the_manifest_before_upload(self):
+        self.assertEqual(self.collect().returncode, 0)
+        (self.dist / PACKAGES[0]).write_bytes(b"changed")
+        self.assertIn("differ from the update manifest", self.upload().stderr)
+        self.assertFalse(self.api.changes)
 
     def test_nothing_is_collected_unless_it_is_exactly_what_was_announced(self):
         name = PACKAGES[3]
@@ -194,7 +206,7 @@ class ReleaseAssetsTest(unittest.TestCase):
         release = self.api.releases[number]
         self.assertTrue(release["draft"])
         self.assertEqual(release["target_commitish"], COMMIT)
-        self.assertEqual(len(release["assets"]), 10)
+        self.assertEqual(len(release["assets"]), 11)
         types = {Path(item["name"]).suffix: item["content_type"] for item in release["assets"]}
         generic = "application/octet-stream"
         self.assertEqual(types, {
@@ -277,6 +289,68 @@ class ReleaseAssetsTest(unittest.TestCase):
         (self.dist / PACKAGES[0]).unlink()
         self.assertNotEqual(self.publish(number).returncode, 0)
         self.assertEqual(self.api.changes, [])
+
+    def test_sign_only_a_complete_published_release_without_a_signature(self):
+        signing = runpy.run_path(str(SCRIPT.with_name("sign-update.py")))
+        self.assertEqual(self.collect().returncode, 0)
+        manifest = (self.dist / "update.json").read_bytes()
+        original = [{**asset(file.name, file.read_bytes()), "size": file.stat().st_size}
+                    for file in self.dist.iterdir()]
+        original_release = {"tag_name": TAG, "id": 7, "draft": False, "assets": original}
+        writes, calls = [], []
+
+        def request(path, *, content=None):
+            if content is not None:
+                writes.append((path, content))
+                return asset("update.json.sig", content)
+            if path == f"releases/tags/{TAG}":
+                return release
+            if path == f"git/ref/tags/{TAG}":
+                return {"object": {"type": "commit", "sha": target}}
+            self.fail(path)
+
+        def publish(signer):
+            signing["publish"](TAG, COMMIT, signer, request, lambda tag: manifest)
+
+        target = COMMIT
+        first, *others = original
+        duplicate = asset("update.json.sig", b"other")
+        for release in [{**original_release, "draft": True}, {**original_release, "tag_name": "v1.0.0"}] + [
+            {**original_release, "assets": files} for files in [
+                others, [*original, duplicate], [*original, first], [{**first, "size": 0}, *others],
+                [{**first, "digest": "sha256:" + "0"*64}, *others], [{**first, "state": "starter"}, *others]]]:
+            with self.assertRaises(ValueError):
+                publish(calls.append)
+        release = original_release.copy()
+        with self.assertRaises(ValueError):
+            signing["publish"](TAG, COMMIT, calls.append, request, lambda tag: manifest + b" ")
+        target = OTHER
+        with self.assertRaises(ValueError):
+            publish(calls.append)
+        self.assertFalse(calls)
+        target = COMMIT
+
+        def race(body):
+            release["assets"] = [*original, duplicate]
+            return b"0" * 128
+
+        with self.assertRaises(ValueError):
+            publish(race)
+        self.assertFalse(writes)
+
+        release = original_release
+        options = argparse.Namespace(key=self.root / "test-key", public=self.root / "test-public",
+                                     passfile=self.root / "test-pass", openssl="openssl")
+        options.passfile.write_bytes(os.urandom(32).hex().encode())
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-aes-256-cbc",
+                        "-pass", "file:" + str(options.passfile), "-out", options.key],
+                       stdin=subprocess.DEVNULL, check=True, timeout=30)
+        subprocess.run(["openssl", "pkey", "-in", options.key, "-passin", "file:" + str(options.passfile),
+                        "-pubout", "-out", options.public], stdin=subprocess.DEVNULL, check=True, timeout=30)
+        publish(lambda data: signing["sign"](data, options))
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0][0], "releases/7/assets?name=update.json.sig")
+        self.assertRegex(writes[0][1], b"^[0-9a-f]{128}$")
 
 
 if __name__ == "__main__":

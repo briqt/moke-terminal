@@ -6,7 +6,7 @@
     release-assets.py publish ID DIST PAGE TAG COMMIT
 
 PACKAGES holds what the platforms have built. The packages in release-notes.json have to be there, each of them
-once, and no others. DIST then has them with the notes and the checksums.
+once, and no others. DIST then has them with the notes, checksums and update manifest.
 
 `upload` prints the ID of the draft. It never touches a release that is public. A run that stopped half-way
 continues with its draft. `publish` changes that one release, after comparing it with DIST and PAGE. Both stop
@@ -23,6 +23,7 @@ from pathlib import Path
 
 NOTES = "release-notes.json"
 SUMS = "SHA256SUMS.txt"
+MANIFEST = "update.json"
 PACKAGES = 8
 # What a download is served as. Some phone browsers only take an APK for one by its type.
 TYPES = {".apk": "application/vnd.android.package-archive", ".json": "application/json", ".txt": "text/plain"}
@@ -48,14 +49,30 @@ def collect(packages, notes, dist, tag):
     dist.mkdir()
     for path in [*built, notes / NOTES]:
         path.rename(dist / path.name)
-    lines = [f"{digest(dist / name)}  {name}\n" for name in [*names, NOTES]]
-    (dist / SUMS).write_text("".join(lines), encoding="utf-8")
+    entries = []
+    for name in [*names, NOTES, SUMS]:
+        if name == SUMS:
+            lines = [f"{item['sha256']}  {item['name']}\n" for item in entries]
+            (dist / SUMS).write_bytes("".join(lines).encode())
+        path = dist / name
+        entries.append({"name": name, "size": path.stat().st_size, "sha256": digest(path)})
+    # Sign these exact bytes after publication. The checksums cover the packages and notes,
+    # and the manifest covers those same files plus the checksums themselves.
+    manifest = {"version": data["version"], "files": entries}
+    (dist / MANIFEST).write_bytes((json.dumps(manifest, indent=2) + "\n").encode())
 
 
-def collected(dist):
+def collected(dist, tag):
     files = {path.name: f"sha256:{digest(path)}" for path in dist.iterdir()}
-    if len(files) != PACKAGES + 2 or not {NOTES, SUMS} <= files.keys():
-        sys.exit(f"Expected {PACKAGES} packages, {NOTES} and {SUMS}, found {sorted(files)}")
+    if len(files) != PACKAGES + 3 or not {NOTES, SUMS, MANIFEST} <= files.keys():
+        sys.exit(f"Expected {PACKAGES} packages, {NOTES}, {SUMS} and {MANIFEST}, found {sorted(files)}")
+    manifest = json.loads((dist / MANIFEST).read_bytes())
+    if manifest["version"] != tag.removeprefix("v"):
+        sys.exit("Unexpected update manifest version")
+    entries = manifest["files"]
+    expected = sorted((name, (dist / name).stat().st_size, value) for name, value in files.items() if name != MANIFEST)
+    if sorted((item["name"], item["size"], "sha256:" + item["sha256"]) for item in entries) != expected:
+        sys.exit("Files differ from the update manifest")
     return files
 
 
@@ -97,7 +114,7 @@ def text(tag, page):
 
 
 def upload(dist, page, tag, commit):
-    files = collected(dist)
+    files = collected(dist, tag)
     check_tag(tag, commit)
     release = find_draft(tag)
     kept = {asset["name"]: asset for asset in release["assets"]} if release else {}
@@ -122,7 +139,7 @@ def upload(dist, page, tag, commit):
 
 
 def publish(release_id, dist, page, tag, commit):
-    files = collected(dist)
+    files = collected(dist, tag)
     release = find_draft(tag)
     if not release or str(release["id"]) != release_id:
         sys.exit(f"The draft {release_id} for {tag} is gone")
