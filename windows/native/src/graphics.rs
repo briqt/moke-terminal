@@ -70,7 +70,7 @@ impl Presented {
         let bottom = (margin + i32::from(frame.size.rows) * height).min(size.height as i32);
         let y = margin + (row + 1) * height - self.crop;
         let x = size.padding() + i32::from(frame.cursor.col) * i32::from(frame.size.cell_width);
-        if y <= margin || y - height >= bottom || x >= size.width as i32 {
+        if bottom <= margin || y <= margin || y - height >= bottom || x >= size.width as i32 {
             return None;
         }
         Some((x, y.min(bottom - 1)))

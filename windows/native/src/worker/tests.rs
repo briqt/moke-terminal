@@ -883,6 +883,19 @@ fn the_shown_picture_tells_which_rows_somebody_follows() {
             let drawn = graphics::Presented::from(&scene);
             assert_eq!(drawn.menu_point(hidden.size, hidden.generation), None);
             hidden.close(&kernel).await;
+
+            let mut top =
+                shown(async |size| Shell::sample(&kernel, 3, size, b"top".to_vec()).await).await;
+            wait_for_line(&mut top, "top").await;
+            let mut scene = top.draw.borrow().clone().unwrap();
+            // Fractional scrolling moves the first row into the top margin.
+            scene.crop = 7;
+            for (height, expected) in [(9, None), (10, None), (11, Some((38, 10)))] {
+                scene.size.height = height;
+                let drawn = graphics::Presented::from(&scene);
+                assert_eq!(drawn.menu_point(scene.size, scene.generation), expected);
+            }
+            top.close(&kernel).await;
         })
         .await
         .unwrap();
