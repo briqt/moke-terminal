@@ -40,6 +40,40 @@ function Find-Control($Window, $Id) {
     $Window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+# The process may own other top-level windows, including an input indicator.
+# Close the window that actually displayed the shell prompt, not a fresh lookup
+# of Process.MainWindowHandle.
+Add-Type -Namespace Moke -Name TestWindow -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+private static extern uint GetWindowThreadProcessId(IntPtr window, out uint owner);
+[System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessageW")]
+private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+public static bool Close(IntPtr window, uint pid) {
+    uint owner;
+    return GetWindowThreadProcessId(window, out owner) != 0 && owner == pid &&
+           PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+}
+'@
+
+function Find-TerminalWindow($Process) {
+    $owner = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$Process.Id)
+    $desktop = [Windows.Automation.AutomationElement]::RootElement
+    foreach ($window in $desktop.FindAll([Windows.Automation.TreeScope]::Children, $owner)) {
+        try {
+            if (Find-Control $window 'Location') { return $window }
+        } catch [Windows.Automation.ElementNotAvailableException] {
+            # A transient window may disappear while enumerating.
+        }
+    }
+}
+
+function Request-WindowClose($Process, $Window) {
+    if ($Process.HasExited -or ![Moke.TestWindow]::Close([IntPtr]$Window.Current.NativeWindowHandle, $Process.Id)) {
+        throw 'Could not request window closure'
+    }
+}
+
 function Show-WindowState($Process) {
     try {
         $snapshot = Get-CimInstance Win32_Process -Property Name,ProcessId,ParentProcessId
@@ -54,9 +88,8 @@ function Show-WindowState($Process) {
         }
     } catch { Write-Warning "Process diagnostics failed: $_" }
     try {
-        $Process.Refresh()
-        $window = [Windows.Automation.AutomationElement]::FromHandle($Process.MainWindowHandle)
-        if (!$window -or $window.Current.ProcessId -ne $Process.Id) { throw 'No application window' }
+        $window = Find-TerminalWindow $Process
+        if (!$window) { throw 'No application window' }
         $nodes = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
             [Windows.Automation.Condition]::TrueCondition)
         foreach ($node in $nodes) {
@@ -86,6 +119,10 @@ function Send-ShellCommand($Process, $Shell, $Command) {
     # The hosted Arm64 desktop may keep focus in another process even after activation.
     # Address only this app's local console and verify the same output and exit.
     Write-Host "Inactive desktop (focus: $($owner.ProcessName)). Targeting the test console."
+    Send-ConsoleCommand $Process $Shell $Command
+}
+
+function Send-ConsoleCommand($Process, $Shell, $Command) {
     $helper = "$out\ShellInput.exe"
     if (!(Test-Path $helper)) {
         Add-Type -Path "$PSScriptRoot\ShellInput.cs" -OutputAssembly $helper -OutputType WindowsApplication
@@ -107,32 +144,52 @@ function Send-ShellCommand($Process, $Shell, $Command) {
     }
 }
 
+# A restored tab can show the saved directory before its shell has even started.
+# Require a new prompt from this shell, observed through the terminal, then put
+# the shell back in its original directory for the command and shutdown tests.
+function Wait-ShellPrompt($Process, $Timer, [int]$Deadline) {
+    $filter = "ParentProcessId=$($Process.Id) AND Name='pwsh.exe'"
+    do {
+        if ($Process.WaitForExit(100)) { throw 'Exited before the shell started' }
+        if ($Timer.Elapsed.TotalSeconds -gt $Deadline) { throw 'No terminal window with a local PowerShell process' }
+        $window = Find-TerminalWindow $Process
+        if ($window) { $shells = @(Get-CimInstance Win32_Process -Filter $filter) }
+    } until ($window -and $shells.Count)
+    if ($shells.Count -ne 1) { throw 'Expected one local PowerShell process' }
+    $shell = $shells[0]
+    $leaf = 'moke-' + [guid]::NewGuid().ToString('N')
+    $probe = Join-Path $env:USERPROFILE $leaf
+    New-Item -ItemType Directory -Path $probe | Out-Null
+    try {
+        foreach ($target in $probe, $env:USERPROFILE) {
+            $path = if ($target -eq $probe) { $leaf } else { '..' }
+            Send-ConsoleCommand $Process $shell "Set-Location -LiteralPath $path"
+            do {
+                if ($Process.WaitForExit(100)) { throw 'Exited before the shell prompt' }
+                $location = Find-Control $window 'Location'
+                if ($Timer.Elapsed.TotalSeconds -gt $Deadline) { throw "No prompt in $target" }
+            } until ($location -and $location.Current.Name -eq $target)
+        }
+    } finally {
+        # Never delete files in the test directory or mask the original failure.
+        try { [IO.Directory]::Delete($probe, $false) } catch { Write-Warning "Could not remove $probe" }
+    }
+    Write-Host "Verified a fresh shell prompt after $($Timer.ElapsedMilliseconds) ms"
+    return @{ Window = $window; Shell = $shell }
+}
+
 function Test-Window([bool]$Busy) {
     $token = [guid]::NewGuid().ToString('N')
     $receipt = Join-Path $env:USERPROFILE "moke-$token.txt"
     $process = Start-Process $app -PassThru
     try {
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        do {
-            if ($process.WaitForExit(100)) { throw "Early exit $($process.ExitCode)" }
-            $process.Refresh()
-            if ($timer.Elapsed.TotalSeconds -gt 45) { throw 'No main window' }
-        } until ($process.MainWindowHandle -ne 0 -and $process.Responding)
-        $window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
-        if (!$window -or $window.Current.ProcessId -ne $process.Id) { throw 'Unexpected window owner' }
-
-        # On a fresh profile PowerShell reports its directory at the first prompt.
-        do {
-            if ($process.WaitForExit(100)) { throw 'Exited before the first prompt' }
-            $location = Find-Control $window 'Location'
-            if ($timer.Elapsed.TotalSeconds -gt 45) { throw 'No shell directory' }
-        } until ($location -and $location.Current.Name -eq $env:USERPROFILE)
-        Write-Host "Shell ready after $($timer.ElapsedMilliseconds) ms"
+        $session = Wait-ShellPrompt $process $timer 45
+        $window = $session.Window
+        $shell = $session.Shell
         $again = Start-Process $app -PassThru
         if (!$again.WaitForExit(15000)) { $again.Kill(); throw 'A second start opened another window' }
         if ($again.ExitCode -or $process.HasExited) { throw 'A second start did not use the open window' }
-        $shell = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id) AND Name='pwsh.exe'"
-        if (!$shell) { throw 'No local PowerShell process' }
         if (!$Busy) {
             # Tee the shell output to a unique file as well as the terminal.
             Send-ShellCommand $process $shell "echo $token | tee moke-$token.txt"
@@ -149,7 +206,7 @@ function Test-Window([bool]$Busy) {
                 if ($timer.Elapsed.TotalSeconds -gt 60) { throw 'No foreground command' }
             } until ($command)
         }
-        if (!$process.CloseMainWindow()) { throw 'Could not request window closure' }
+        Request-WindowClose $process $window
         if ($Busy) {
             $timer.Restart()
             do {
@@ -176,30 +233,24 @@ function Test-Window([bool]$Busy) {
 
 function Close-UpdatedWindow([string]$Case) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
+    # A second start may still be redirecting to the first window.
     do {
-        $windows = @(Get-Process MokeTerminal -ErrorAction SilentlyContinue | Where-Object {
-            $_.Path -eq $app -and $_.MainWindowHandle -ne 0
-        })
-        if ($timer.Elapsed.TotalSeconds -gt 45) { throw "No window after $Case" }
-        if (!$windows.Count) { Start-Sleep -Milliseconds 100 }
-    } until ($windows.Count)
-    if ($windows.Count -ne 1) { throw "Unexpected window count after $Case" }
-    # Closing during shell startup may itself require confirmation.
-    do {
-        $window = [Windows.Automation.AutomationElement]::FromHandle($windows[0].MainWindowHandle)
-        $location = Find-Control $window 'Location'
-        if ($timer.Elapsed.TotalSeconds -gt 60) { throw "No shell after $Case" }
-        if (!$location -or !$location.Current.Name) { Start-Sleep -Milliseconds 100 }
-    } until ($location -and $location.Current.Name)
-    if ($Case -eq 'shortcut') {
-        do {
-            $copies = @(Get-Process MokeTerminal -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app })
-            if ($timer.Elapsed.TotalSeconds -gt 65) { throw 'The redirected process did not exit' }
-            if ($copies.Count -gt 1) { Start-Sleep -Milliseconds 100 }
-        } until ($copies.Count -eq 1)
-    }
-    if (!$windows[0].CloseMainWindow() -or !$windows[0].WaitForExit(30000)) {
-        throw "Cannot close the window after $Case"
+        $copies = @(Get-Process MokeTerminal -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app })
+        if ($timer.Elapsed.TotalSeconds -gt 45) { throw "Expected one running copy after $Case" }
+        if ($copies.Count -ne 1) { Start-Sleep -Milliseconds 100 }
+    } until ($copies.Count -eq 1)
+    $process = $copies[0]
+    try {
+        $session = Wait-ShellPrompt $process $timer 60
+        Request-WindowClose $process $session.Window
+        if (!$process.WaitForExit(30000)) {
+            throw "Cannot close the window after $Case"
+        }
+    } catch {
+        Show-WindowState $process
+        throw
+    } finally {
+        $process.Dispose()
     }
 }
 
