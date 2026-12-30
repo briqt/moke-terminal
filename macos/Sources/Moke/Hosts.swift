@@ -364,6 +364,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private var formWidth: NSLayoutConstraint?
     private var formActions = [AnyObject]()
     private var routeCheck: (() -> Void)?
+    private var edited: ((NSTextField) -> Void)?
     private var tools = [NSButton]()
     private(set) var shells = [LocalShell]()
     private var shellsLoaded = false
@@ -515,6 +516,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         form = nil
         formActions.removeAll()
         routeCheck = nil
+        edited = nil
         readingDetails = false
         localEnd = nil
         configStart = nil
@@ -618,7 +620,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     }
     func controlTextDidChange(_ obj: Notification) {
         if form == nil && cards != nil { populate() }
-        else if form != nil { routeCheck?() }
+        else if form != nil {
+            routeCheck?()
+            if let field = obj.object as? NSTextField { edited?(field) }
+        }
     }
     private func clearList() {
         localEnd = nil
@@ -853,7 +858,6 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let user = field("user", entry?.string("user") ?? "")
         let address = field("address", entry?.string("address") ?? "")
         let port = field("port", entry.map { String($0.number("port")) } ?? "22")
-        for watched in [user, address, port] { watched.delegate = self }
 
         let telnetWarning = NSTextField(wrappingLabelWithString: label("telnetWarning"))
         telnetWarning.textColor = .secondaryLabelColor
@@ -914,6 +918,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         loginScroll.documentView = loginText
 
         let forwards = field("forwardPorts", entry?.string("forwardPorts") ?? "", placeholder: "5173, 8080")
+        for watched in [user, address, port, forwards] { watched.delegate = self }
 
         let basicGrid = makeGrid([("hostName", name), ("group", group), ("protocol", proto),
                                   ("user", user), ("address", address), ("port", port)])
@@ -944,7 +949,12 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         self.credentials = credentials
         let networks = NetworkPicker(host: host, draft: entry, address: address)
         networkPicker = networks
-        networks.changed = { [weak self] in self?.routeCheck?(); self?.needsLayout = true }
+        networks.changed = { [weak self] in
+            self?.status.stringValue = ""
+            self?.routeCheck?()
+            self?.needsLayout = true
+        }
+        networks.picked = { [weak self] in self?.edited?(address) }
         let basic = HostFormLayout.section("hostSection", [basicGrid, telnetWarning])
         let accessTitle = NSTextField(labelWithString: label("hostAccess"))
         let access = HostFormLayout.section(accessTitle, [credentials, networks, moshJumpNote])
@@ -983,20 +993,31 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         invalid.font = .systemFont(ofSize: 12)
         invalid.textColor = .systemRed
         invalid.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        weak var refused: NSTextField?
         func clearValidation() {
+            refused = nil
             for grid in [basicGrid, sshOptionsGrid] {
                 if let row = grid.cell(for: invalid)?.row {
                     grid.removeRow(at: grid.index(of: row))
                 }
             }
+            // A grid keeps the view of a row that it removes.
+            invalid.removeFromSuperview()
         }
         func reveal(_ code: String, _ field: NSTextField, in grid: NSGridView) {
             guard let row = grid.cell(for: field)?.row else { return }
             invalid.stringValue = hostError(code)
+            refused = field
             grid.insertRow(at: grid.index(of: row) + 1, with: [NSGridCell.emptyContentView, invalid])
             field.window?.makeFirstResponder(field)
             grid.window?.contentView?.layoutSubtreeIfNeeded()
             grid.scrollToVisible(field.frame.union(invalid.frame).insetBy(dx: 0, dy: -6))
+        }
+        // What was wrong is being put right. Another field says nothing about it.
+        edited = { [weak self] field in
+            guard field === refused else { return }
+            clearValidation()
+            self?.needsLayout = true
         }
 
         func showProtocolFields(_ telnet: Bool) {

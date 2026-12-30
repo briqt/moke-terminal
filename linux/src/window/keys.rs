@@ -180,6 +180,7 @@ impl Keys {
         });
         self.set_key(&card["keyId"]);
     }
+    /// Fails with the code of an error.
     pub fn apply(&self, command: &mut Value, telnet: bool) -> Result<(), &'static str> {
         if !telnet {
             command["auth"] = match self.auth.selected() {
@@ -188,12 +189,12 @@ impl Keys {
                     let key = self
                         .selected()
                         .filter(|key| key["id"] == *self.wanted_key_id.borrow())
-                        .ok_or(message("selectKey"))?;
+                        .ok_or("selectKey")?;
                     command["keyId"] = key["id"].clone();
                     "key"
                 }
                 2 => "agent",
-                _ => return Err(message("selectAuth")),
+                _ => return Err("selectAuth"),
             }
             .into();
         }
@@ -201,10 +202,8 @@ impl Keys {
             0 => command["jumpHostId"] = "".into(),
             n => {
                 let candidates = self.jump_candidates.borrow();
-                let (_, card) = candidates
-                    .get(n as usize - 1)
-                    .ok_or(message("selectJump"))?;
-                let card = card.as_ref().ok_or(message("jumpMissing"))?;
+                let (_, card) = candidates.get(n as usize - 1).ok_or("selectJump")?;
+                let card = card.as_ref().ok_or("jumpMissing")?;
                 command["jumpHostId"] = card["id"].clone();
                 command["jumpRevision"] = card["revision"].clone();
             }

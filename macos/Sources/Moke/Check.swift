@@ -1538,6 +1538,32 @@ import Network
         _ = proto.sendAction(proto.action, to: proto.target)
         try require(portField.stringValue == "2200", "custom port preserved")
 
+        // An error goes when the field it is about changes, and stays while another one does.
+        func enter(_ text: String, in field: NSTextField) {
+            field.stringValue = text
+            field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
+        }
+        func told(_ code: String) -> Bool {
+            all(editor, as: NSTextField.self).contains { $0.stringValue == hostError(code) && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        guard let submit = all(editor, as: HostButton.self).first(where: { $0.title == label("save") }) else {
+            throw Failure.failed("save button")
+        }
+        proto.selectedSegment = 0
+        _ = proto.sendAction(proto.action, to: proto.target)
+        for (code, wrong, right, other) in [("address", "", "node.invalid", userField), ("user", "", "ops", input),
+                                            ("port", "0", "2222", input)] {
+            let wanted = try field(code)
+            for (field, text) in [(input, "node.invalid"), (userField, "ops"), (portField, "22"), (wanted, wrong)] { enter(text, in: field) }
+            submit.performClick(nil)
+            try require(told(code), "\(code) refused")
+            if code == "port" { try captureWindow(workspace, directory.appendingPathComponent("editor-port.png")) }
+            enter(other.stringValue + "x", in: other)
+            try require(told(code), "\(code) still wrong")
+            enter(right, in: wanted)
+            try require(!told(code), "\(code) put right")
+        }
+
         // Verify Telnet hosts are excluded from jump candidates and mosh + jump shows hint.
         let popups = all(editor, as: NSPopUpButton.self)
         guard let jumpPopup = popups.first(where: { $0.accessibilityLabel() == label("jumpHost") }) else {
@@ -1597,7 +1623,8 @@ import Network
         }
         try require(forwards.currentEditor() != nil, "focus refused port forwarding")
         try require(password.stringValue == "second" && password.isEnabled, "password kept after a refusal")
-        forwards.stringValue = ""
+        enter("", in: forwards)
+        try require(!all(page, as: NSTextField.self).contains { $0.stringValue == hostError("forwardPorts") }, "ports put right")
         // Edit the same host elsewhere to advance its revision, and clear its password there.
         var remoteEdit = prodCard.reference
         remoteEdit["op"] = "saveHost"

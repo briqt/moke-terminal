@@ -50,6 +50,9 @@ impl Picker {
             loading: Cell::new(true),
         }
     }
+    pub(in crate::window) fn field(&self) -> &adw::ComboRow {
+        &self.row
+    }
     pub(in crate::window) fn id(&self) -> String {
         self.selected.borrow().clone()
     }
@@ -119,6 +122,7 @@ impl Window {
                 };
                 picker.selected.replace(id);
                 picker.display(false);
+                ui.edited(row);
                 ui.update_password_editor();
             }
         ));

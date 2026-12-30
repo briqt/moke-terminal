@@ -42,6 +42,8 @@ pub(super) struct Controls {
     pub connect: gtk::Button,
     notice: gtk::Label,
     pub invalid: gtk::Label,
+    /// The field that it is about.
+    pub refused: RefCell<Option<gtk::Widget>>,
     pub ask: gtk::Box,
     pub question: Cell<Option<(u64, u64, u64)>>,
     pub detail: gtk::Label,
@@ -288,6 +290,7 @@ impl Controls {
             hint: hint::Hint::new(),
             notice,
             invalid,
+            refused: RefCell::default(),
             address,
             user,
             port,
@@ -440,6 +443,7 @@ impl Window {
                 move |_| ui.update_password_editor()
             ));
         }
+        self.watch_fields();
         c.port.connect_value_notify(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -672,10 +676,60 @@ impl Window {
             tr("Save and connect", "保存并连接")
         });
     }
-    pub(super) fn form_error(&self, message: &str) {
-        let invalid = &self.controls.invalid;
-        invalid.set_text(message);
-        invalid.set_visible(true);
+    /// Tells what is wrong until the field that it is about changes, or the host is saved again.
+    pub(super) fn form_error(&self, message: &str, field: Option<gtk::Widget>) {
+        let c = &self.controls;
+        c.refused.replace(field);
+        c.invalid.set_text(message);
+        c.invalid.set_visible(true);
+    }
+    /// What was wrong is being put right. Another field says nothing about it.
+    pub(super) fn edited(&self, field: &impl IsA<gtk::Widget>) {
+        let c = &self.controls;
+        let refused = |f: &mut gtk::Widget| f == field.upcast_ref();
+        if c.refused.borrow_mut().take_if(refused).is_some() {
+            c.invalid.set_visible(false);
+        }
+    }
+    fn watch_fields(self: &Rc<Self>) {
+        let c = &self.controls;
+        for field in [&c.address, &c.user, &c.forward_ports, c.change.upcast_ref()] {
+            field.connect_changed(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |field| ui.edited(field)
+            ));
+        }
+        c.port.connect_changed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |field| ui.edited(field)
+        ));
+        for field in [&c.keys.auth, &c.keys.choose, &c.keys.jump] {
+            field.connect_selected_notify(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |field| ui.edited(field)
+            ));
+        }
+    }
+    fn field_of(&self, code: &str) -> Option<gtk::Widget> {
+        let c = &self.controls;
+        Some(match code {
+            "address" => c.address.clone().upcast(),
+            "user" => c.user.clone().upcast(),
+            "port" => c.port.clone().upcast(),
+            "forwardPorts" => c.forward_ports.clone().upcast(),
+            "selectAuth" => c.keys.auth.clone().upcast(),
+            "selectKey" | "keyMissing" => c.keys.choose.clone().upcast(),
+            "selectJump" | "jumpMissing" | "jumpCycle" | "jumpChain" | "jumpUnsupported"
+            | "jumpKeyMissing" => c.keys.jump.clone().upcast(),
+            "networkMissing" | "CONTROL_CHANGED" => match c.keys.has_jump() {
+                true => c.keys.jump.clone().upcast(),
+                false => c.network.field().clone().upcast(),
+            },
+            _ => return None,
+        })
     }
     pub(super) fn storage_error<'a>(&self, code: &'a str) -> &'a str {
         match (code, self.profile.as_ref().and_then(Profile::status)) {
@@ -689,7 +743,7 @@ impl Window {
     pub(super) fn host_error(&self, code: &str) {
         let text = message(self.storage_error(code));
         if self.controls.hosts.editing_page() {
-            self.form_error(text);
+            self.form_error(text, self.field_of(code));
         } else {
             self.controls
                 .hosts
@@ -1003,19 +1057,19 @@ impl Window {
             _ => "ssh",
         };
         if c.address.text().trim().is_empty() {
-            self.form_error(message("address"));
+            self.host_error("address");
             c.address.grab_focus();
             return;
         }
         if !telnet && c.user.text().trim().is_empty() {
-            self.form_error(message("user"));
+            self.host_error("user");
             c.user.grab_focus();
             return;
         }
         c.port.update();
         let port = c.port.value() as u16;
         if port == 0 {
-            self.form_error(message("port"));
+            self.host_error("port");
             c.port.grab_focus();
             return;
         }
@@ -1057,8 +1111,8 @@ impl Window {
                 command[name] = card[name].clone();
             }
         }
-        if let Err(message) = c.keys.apply(&mut command, telnet) {
-            self.form_error(message);
+        if let Err(code) = c.keys.apply(&mut command, telnet) {
+            self.host_error(code);
             return;
         }
         self.save_action(command, connect);

@@ -71,10 +71,11 @@ impl Window {
     }
 
     pub(super) fn prompt_password(&self) {
-        self.form_error(tr(
+        let text = tr(
             "The connection changed. Enter the password again.",
             "连接信息已更改，请重新输入密码。",
-        ));
+        );
+        self.form_error(text, Some(self.controls.change.clone().upcast()));
     }
 
     pub(super) fn leave_editor(self: &Rc<Self>) {

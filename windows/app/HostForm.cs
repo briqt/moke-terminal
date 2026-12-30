@@ -93,6 +93,15 @@ public sealed partial class MainWindow
         var issue = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         var userIssue = new StackPanel();
         Action? layoutEndpoint = null;
+        // The fields that take back the warning about them, and what the last one had in it.
+        var watched = new HashSet<Control>();
+        string? refused = null;
+        void ClearWarning()
+        {
+            issue.Visibility = Visibility.Collapsed;
+            warningFocus = null;
+            layoutEndpoint?.Invoke();
+        }
         if (delete)
         {
             fields.Children.Add(new TextBlock { Text = original!.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
@@ -146,8 +155,7 @@ public sealed partial class MainWindow
                 for (FrameworkElement? item = warningFocus; item != null && item != fields; item = item.Parent as FrameworkElement)
                 {
                     if (item.Visibility != Visibility.Collapsed) continue;
-                    issue.Visibility = Visibility.Collapsed;
-                    warningFocus = null;
+                    ClearWarning();
                     break;
                 }
             }
@@ -213,8 +221,11 @@ public sealed partial class MainWindow
         cancel.Click += (_, _) => LeaveHost(true);
         if (promptPassword)
         {
+            var ask = Bar(Strings.RoutePassword, false);
             issue.Visibility = Visibility.Visible;
-            issue.Children.Add(Bar(Strings.RoutePassword, false));
+            issue.Children.Add(ask);
+            if (hostPassword is { } typed)
+                typed.PasswordChanged += (_, _) => { if (issue.Children.Contains(ask)) ClearWarning(); };
         }
 
         // A text box can request a caret scroll even after focus has moved to
@@ -231,6 +242,18 @@ public sealed partial class MainWindow
             args.TargetRect = new Windows.Foundation.Rect(0, top, fields.ActualWidth, y + issue.ActualHeight - top);
             args.AnimationDesired = false;
         };
+
+        // What was wrong is being put right. Another field says nothing about it.
+        void Watch(Control field)
+        {
+            refused = (field as TextBox)?.Text;
+            if (!watched.Add(field)) return;
+            if (field is TextBox text)
+                // The change to what was refused can be told after that.
+                text.TextChanged += (_, _) => { if (warningFocus == text && text.Text != refused) ClearWarning(); };
+            else if (field is ComboBox choice)
+                choice.SelectionChanged += (_, _) => { if (warningFocus == choice) ClearWarning(); };
+        }
 
         void Warning(string code)
         {
@@ -262,6 +285,7 @@ public sealed partial class MainWindow
                 ? Strings.NetworkError(code) : Strings.HostError(code), false);
             issue.Children.Add(message);
             warningFocus = field ?? message.Children.OfType<Button>().FirstOrDefault();
+            if (field != null) Watch(field);
             layoutEndpoint?.Invoke();
             Root.UpdateLayout();
             warningFocus?.Focus(FocusState.Programmatic);

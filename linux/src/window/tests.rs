@@ -1945,7 +1945,22 @@ fn hosts_parity() {
     assert_eq!(c.invalid.text(), message("forwardPorts"));
     // What was typed stays for the next attempt when a host is not saved.
     assert_eq!(c.change.text(), "initial-secret");
+    // An error goes when the field it is about changes, and stays while another one does.
+    c.name.set_text("Prod Bastion 2");
+    c.address.set_text("bastion2.invalid");
+    assert!(c.invalid.is_visible());
     c.forward_ports.set_text("5173, 8080");
+    assert!(!c.invalid.is_visible());
+    c.name.set_text("Prod Bastion");
+    for (field, code) in [(&c.address, "address"), (&c.user, "user")] {
+        let right = field.text();
+        field.set_text(" ");
+        c.save.emit_clicked();
+        assert!(c.invalid.is_visible() && c.invalid.text() == message(code));
+        field.set_text(&right);
+        assert!(!c.invalid.is_visible());
+    }
+    c.address.set_text("bastion.invalid");
     c.save.emit_clicked();
     until("saved prod bastion", || {
         !c.hosts.editing_page() && c.cards.borrow().iter().any(|h| h["name"] == "Prod Bastion")
@@ -2354,6 +2369,9 @@ fn hosts_parity() {
     assert_eq!(c.keys.selected_jump_id(), prod["id"].as_str().unwrap());
     c.save.emit_clicked();
     assert_eq!(c.invalid.text(), message("jumpMissing"));
+    assert!(c.invalid.is_visible());
+    c.keys.jump.set_selected(0);
+    assert!(!c.invalid.is_visible());
 
     ui.cancel_editor();
     let removed = card("App Node").unwrap();
@@ -2414,7 +2432,8 @@ fn hosts_parity() {
     until("back behind the form", || ui.panes.borrow().len() == 2);
     assert!(c.hosts.editing_page() && c.name.text() == "Kept");
     ui.show_browse_page();
-    assert!(counted(2));
+    // Its shell arrives after its row.
+    until("counted again", || counted(2));
     c.hosts.back.emit_clicked();
     until("the session that was left", || {
         ui.screen.context().is_some()
