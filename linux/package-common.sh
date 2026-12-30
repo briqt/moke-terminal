@@ -30,6 +30,12 @@ elf=$(readelf -h "$input")
 prefix="$out/moke-terminal-$tag-linux-$arch"
 app=com.mokelabs.terminal
 bin=usr/bin/moke-terminal
+helper=usr/libexec/moke-terminal/moke-netbridge
+bridge="$PWD/build/netbridge/linux-$deb_arch/moke-netbridge"
+[[ -x $bridge && ! -L $bridge && -s $bridge.licenses.txt ]]
+[[ $(readelf -h "$bridge" | awk -F': +' '/Machine:/{print $2}') == "$machine" ]]
+digest=$(sha256sum "$bridge" | cut -d ' ' -f 1)
+grep -aFq "$digest" "$input" || { echo "Mismatched network helper" >&2; exit 1; }
 icons=usr/share/icons/hicolor
 fontdir=usr/share/moke-terminal/fonts
 fonts=(noto_sans_symbols2.ttf symbols_nerd_font.ttf)

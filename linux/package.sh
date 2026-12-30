@@ -10,6 +10,7 @@ mkdir -p "$out"
 desktop-file-validate "linux/$app.desktop"
 root="$work/root"
 install -Dm755 "$input" "$root/$bin"
+install -Dm755 "$bridge" "$root/$helper"
 install -Dm644 "linux/$app.desktop" "$root/$desktop"
 install -Dm644 "linux/$app-48.png" "$root/$icons/48x48/apps/$app.png"
 install -Dm644 "linux/$app.png" "$root/$icons/256x256/apps/$app.png"
@@ -35,7 +36,7 @@ sed -n '/^Noto Sans Symbols 2: Copyright/,$p' app/src/main/assets/notices/app.tx
     sed -e 's/(see AndroidX)/(see Apache License below)/' \
         -e 's/(see JetBrains Mono)/(see SIL Open Font License above)/g' >"$work/fonts.txt"
 test -s "$work/fonts.txt"
-cat COPYRIGHT.md LICENSE "$notices" "$work/rust.txt" \
+cat COPYRIGHT.md LICENSE "$notices" "$bridge.licenses.txt" "$work/rust.txt" \
     "$work/fonts.txt" LICENSE-APACHE-2.0.txt >"$work/copyright"
 
 # Build both distribution packages from the same executable and license texts.

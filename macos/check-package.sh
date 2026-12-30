@@ -45,11 +45,22 @@ mac_check_app() {
     mac_fail "Expected a macOS 15.0 deployment target"
   for item in macos/Resources/*.lproj; do
     diff -qr "$item" "$resources/${item##*/}"
+    plutil -extract NSLocalNetworkUsageDescription raw "$item/InfoPlist.strings" | grep -q .
   done
   for item in app/src/main/res/font/*.ttf; do
     cmp "$item" "$resources/${item##*/}"
   done
   cmp macos/Resources/Moke.icns "$resources/Moke.icns"
+  local helper="$app/Contents/Helpers/moke-netbridge" digest
+  [[ -x $helper && -f $helper && $(xcrun lipo -archs "$helper") == arm64 &&
+     $(stat -f '%Lp' "$helper") == 755 ]] || mac_fail "Invalid network helper"
+  codesign --verify --strict -R="identifier \"$id.netbridge\"" "$helper"
+  digest=$(shasum -a 256 "$helper" | cut -d ' ' -f 1)
+  LC_ALL=C grep -aFq "$digest" "$exe" || mac_fail "Mismatched network helper"
+  digest=$(codesign --display -vvvv "$helper" 2>&1 | sed -n 's/^CDHash=//p')
+  [[ $digest =~ ^[0-9a-f]{40}$ ]] && LC_ALL=C grep -aFq "$digest" "$exe" ||
+    mac_fail "Mismatched network code signature"
+  grep -Fq '== Go ' "$resources/licenses/network.txt" || mac_fail "Missing network licenses"
   cmp LICENSE "$resources/licenses/LICENSE"
   for item in fonts rust terminal; do
     [[ -s "$resources/licenses/$item.txt" ]] || mac_fail "Missing $item notices"

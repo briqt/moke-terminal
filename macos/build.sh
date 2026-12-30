@@ -15,6 +15,14 @@ case $config in
 esac
 mac_version "${@:2}"
 export MACOSX_DEPLOYMENT_TARGET=15.0
+bash scripts/build-netbridge-host.sh darwin arm64
+helper="$root/build/netbridge/darwin-arm64/moke-netbridge"
+# Sign nested code first. The application accepts only this signed image.
+codesign --force --sign - --timestamp=none --identifier "$identifier.netbridge" "$helper"
+MOKE_NETBRIDGE_SHA256=$(shasum -a 256 "$helper" | cut -d ' ' -f 1)
+MOKE_NETBRIDGE_CDHASH=$(codesign --display -vvvv "$helper" 2>&1 | sed -n 's/^CDHash=//p')
+[[ $MOKE_NETBRIDGE_CDHASH =~ ^[0-9a-f]{40}$ ]] || mac_fail "Missing network code signature"
+export MOKE_NETBRIDGE_SHA256 MOKE_NETBRIDGE_CDHASH
 if [[ -n ${MOKE_VT_NATIVE:-} ]]; then
   MOKE_VT_NATIVE=$(cd "$MOKE_VT_NATIVE" && pwd -P)
 elif [[ ! -s app/libs/rust-core/native/host/libghostty-vt.a ]]; then
@@ -42,7 +50,9 @@ bundle="$stage/Moke Terminal.app"
 plist="$bundle/Contents/Info.plist"
 resources="$bundle/Contents/Resources"
 licenses="$resources/licenses"
-mkdir -p "$bundle/Contents/MacOS" "$licenses"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Helpers" "$licenses"
+install -m 755 "$helper" "$bundle/Contents/Helpers/moke-netbridge"
+install -m 644 "$helper.licenses.txt" "$licenses/network.txt"
 install -m 755 "$bin/Moke" "$bundle/Contents/MacOS/Moke"
 install -m 644 macos/Info.plist "$plist"
 plutil -replace CFBundleIdentifier -string "$identifier" "$plist"
@@ -72,4 +82,5 @@ install -m 644 "${MOKE_VT_NATIVE:-app/libs/rust-core/native}/NOTICES.txt" "$lice
 )
 codesign --force --sign - --timestamp=none "$bundle"
 mac_check_app "$bundle" "$identifier"
+cmp "$helper.licenses.txt" "$licenses/network.txt"
 printf '%s\n' "$bundle"

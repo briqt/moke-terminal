@@ -1,6 +1,8 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#[cfg(target_os = "macos")]
+pub(super) mod signature;
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},

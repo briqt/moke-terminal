@@ -40,6 +40,8 @@ mkdir "$work/rpm"
 for root in "$work/deb" "$work/rpm"; do
     [[ -x $root/$bin && ! -L $root/$bin ]]
     cmp "$input" "$root/$bin"
+    [[ -x $root/$helper && ! -L $root/$helper && $(stat -c %a "$root/$helper") == 755 ]]
+    cmp "$bridge" "$root/$helper"
     desktop-file-validate "$root/$desktop"
     cmp "linux/$app.desktop" "$root/$desktop"
     cmp "linux/$app-48.png" "$root/$icons/48x48/apps/$app.png"
@@ -54,8 +56,8 @@ for root in "$work/deb" "$work/rpm"; do
 done
 copyright=usr/share/doc/moke-terminal/copyright
 # The texts of the app and of the terminal engine, the crates and the standard library, the fonts, and Apache-2.0.
-start=$(cat COPYRIGHT.md LICENSE "$notices" | wc -c)
-cat COPYRIGHT.md LICENSE "$notices" | cmp -n "$start" - "$work/deb/$copyright"
+start=$(cat COPYRIGHT.md LICENSE "$notices" "$bridge.licenses.txt" | wc -c)
+cat COPYRIGHT.md LICENSE "$notices" "$bridge.licenses.txt" | cmp -n "$start" - "$work/deb/$copyright"
 tail -c "$(wc -c <LICENSE-APACHE-2.0.txt)" "$work/deb/$copyright" | cmp - LICENSE-APACHE-2.0.txt
 for part in 'russh' 'aws-lc-sys' 'gtk4' 'Rust standard library' 'Terminal color schemes' \
     'Noto Sans Symbols 2: Copyright' '== Symbols Nerd Font Mono =='; do

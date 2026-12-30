@@ -87,6 +87,8 @@ fn launch(program: &Path, temp: &Path) -> io::Result<Process> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(helper) = helper {
         helper.confirm(program)?;
+        #[cfg(target_os = "macos")]
+        super::unix::signature::check(process.child.id())?;
     }
     Ok(process)
 }

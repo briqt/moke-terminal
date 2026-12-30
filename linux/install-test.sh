@@ -33,6 +33,7 @@ case "$1" in
         fonts=(/usr/share/moke-terminal/fonts/{noto_sans_symbols2,symbols_nerd_font}.ttf)
         for file in "${icons[@]}" "${fonts[@]}"; do test -s "$file"; done
         test -x /usr/bin/moke-terminal
+        test -x /usr/libexec/moke-terminal/moke-netbridge
         ldd /usr/bin/moke-terminal
         su -s /bin/bash terminal-test -c 'cd "$HOME" && dbus-run-session -- bash /tmp/install-test.sh launch'
         path="/home/terminal-test/.local/share/$app/marker"
@@ -43,11 +44,12 @@ case "$1" in
             rpm -U --replacepkgs /tmp/moke-terminal.rpm
         fi
         test -x /usr/bin/moke-terminal
+        test -x /usr/libexec/moke-terminal/moke-netbridge
         test -s "$path"
         su -s /bin/bash terminal-test -c 'cd "$HOME" && dbus-run-session -- bash /tmp/install-test.sh launch'
         if [[ $2 == deb ]]; then dpkg -r moke-terminal; else rpm -e moke-terminal; fi
         test -s "$path"
-        for file in /usr/bin/moke-terminal "/usr/share/applications/$app.desktop" \
+        for file in /usr/bin/moke-terminal /usr/libexec/moke-terminal/moke-netbridge "/usr/share/applications/$app.desktop" \
                     "${icons[@]}" "${fonts[@]}"; do
             [[ ! -e $file ]]
         done

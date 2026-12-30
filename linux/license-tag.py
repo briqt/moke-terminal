@@ -14,6 +14,8 @@ expressions = [crates[crate] for crate in linked]
 expressions += [p["license"] for p in engine["packages"] if p["use"] == "linked"]
 # What no lock file tells the license of.
 expressions += [
+    # Go runtime and the linked network packages
+    "BSD-2-Clause AND BSD-3-Clause AND Apache-2.0 AND MIT AND ISC",
     # Rust standard library
     "(MIT OR Apache-2.0) AND Apache-2.0 WITH LLVM-exception AND Unicode-3.0",
     # libghostty-vt, the Zig runtime and the terminal color schemes

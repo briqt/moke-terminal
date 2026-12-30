@@ -11,6 +11,6 @@
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSLocalNetworkUsageDescription</key><string>Connect to the SSH host you selected on your local network.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Connect to the hosts and proxies you select on your local network.</string>
 </dict>
 </plist>
