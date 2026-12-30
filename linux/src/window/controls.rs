@@ -8,6 +8,7 @@ pub(super) struct Controls {
     pub hosts: hosts::Hosts,
     pub news: marks::News,
     pub keys: keys::Keys,
+    pub network: network::Picker,
     pub remote: remote::Remote,
     pub form: gtk::Box,
     pub group: adw::EntryRow,
@@ -111,6 +112,7 @@ impl Controls {
         fields.append(&change);
         fields.append(&clear);
         fields.append(&keys.jump);
+        let network = network::Picker::new(&fields);
         let remote = remote::Remote::new();
         fields.append(&remote.enable);
         let startup_command = adw::EntryRow::builder()
@@ -274,6 +276,7 @@ impl Controls {
                 .valign(gtk::Align::Center)
                 .build(),
             keys,
+            network,
             remote,
             name,
             editing: RefCell::default(),
@@ -315,7 +318,7 @@ impl Window {
     pub(super) fn setup(self: &Rc<Self>) {
         self.install_keys();
         self.install_hosts();
-        self.controls.form.prepend(&self.network_button());
+        self.install_network_picker();
         let side = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
         header.set_title_widget(Some(&adw::WindowTitle::new(tr("Sessions", "会话"), "")));
@@ -719,7 +722,7 @@ impl Window {
     pub(super) fn editor_draft_snapshot(&self) -> String {
         let c = &self.controls;
         format!(
-            "{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
+            "{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
             c.name.text(),
             c.group.text(),
             c.protocol.selected(),
@@ -729,6 +732,7 @@ impl Window {
             c.keys.auth.selected(),
             c.keys.choose.selected(),
             c.keys.jump.selected(),
+            c.network.id(),
             c.remote.enable.is_active(),
             c.startup_command.text(),
             c.telnet_charset.selected(),
@@ -794,6 +798,7 @@ impl Window {
                     && h["user"].as_str().unwrap_or_default() == c.user.text().trim()
                     && h["address"].as_str().unwrap_or_default() == c.address.text().trim()
                     && h["port"].as_u64() == Some(c.port.value() as u64)
+                    && h["networkId"].as_str().unwrap_or_default() == c.network.id()
                     && h["jumpHostId"].as_str().unwrap_or_default() == c.keys.selected_jump_id()
             });
         c.clear.set_visible(saved);
@@ -855,6 +860,7 @@ impl Window {
                 .unwrap_or(if telnet { 23. } else { 22. }),
         );
         c.keys.edit(item, &c.cards.borrow());
+        self.edit_network(item);
         c.remote.enable.set_active(!telnet && item["tmux"] == true);
         c.startup_command
             .set_text(item["startupCommand"].as_str().unwrap_or_default());
@@ -990,6 +996,7 @@ impl Window {
         };
         let mut command = json!({
             "op": "saveHost",
+            "networkId": c.network.id(),
             "protocol": protocol,
             "name": c.name.text().as_str(),
             "group": c.group.text().as_str(),

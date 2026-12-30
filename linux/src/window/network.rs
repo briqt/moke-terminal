@@ -1,11 +1,12 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod picker;
+pub(super) use picker::Picker;
 use super::*;
 use std::{collections::HashMap, rc::Weak};
 
 type Reply = Box<dyn FnOnce(&Rc<Window>, &Value)>;
-type DeviceSelection = Box<dyn Fn(&Value, &str) -> bool>;
 type Update = Box<dyn Fn(&Panel)>;
 type Draft = Box<dyn Fn(bool) -> Value>;
 
@@ -13,8 +14,6 @@ type Draft = Box<dyn Fn(bool) -> Value>;
 pub(super) struct Networks {
     replies: RefCell<HashMap<u64, Reply>>,
     panel: RefCell<Option<Rc<Panel>>>,
-    picked: RefCell<Option<DeviceSelection>>,
-    refresh: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 fn text(value: &Value) -> &str {
@@ -153,10 +152,7 @@ impl Panel {
                         None,
                         Box::new(|_, _| {}),
                     );
-                    ui.networks.picked.take();
-                    if let Some(refresh) = ui.networks.refresh.borrow().as_ref() {
-                        refresh();
-                    }
+                    ui.refresh_network_choices();
                 }
             }
         ));
@@ -845,12 +841,7 @@ impl Panel {
                                 if !data["items"].as_array().is_some_and(|rows| {
                                     rows.iter()
                                         .any(|r| r["id"] == row["id"] && r["stamp"] == row["stamp"])
-                                }) || !ui
-                                    .networks
-                                    .picked
-                                    .borrow()
-                                    .as_ref()
-                                    .is_some_and(|choose| choose(&row, &address))
+                                }) || !ui.choose_device(&row, &address)
                                 {
                                     p.report("conflict");
                                     return;

@@ -765,14 +765,16 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let credentials = Credentials(host: host, draft: entry, candidates: cards ?? [])
         self.credentials = credentials
+        let networks = NetworkPicker(host: host, draft: entry, address: address)
+        networks.changed = { [weak self] in self?.routeCheck?(); self?.needsLayout = true }
         let stack = NSStackView(views: [
-            conflictBox, basicGrid, telnetWarning, credentials, moshJumpNote,
+            conflictBox, basicGrid, telnetWarning, credentials, networks, moshJumpNote,
             sshOptionsGrid, telnetOptionsGrid, loginGrid, note, buttons
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 14
-        for subview in [basicGrid, telnetWarning, credentials, moshJumpNote,
+        for subview in [basicGrid, telnetWarning, credentials, networks, moshJumpNote,
                         sshOptionsGrid, telnetOptionsGrid, loginGrid, conflictBox, note] as [NSView] {
             subview.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
@@ -785,6 +787,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
         let updateSubmitButtons: () -> Void = { [weak self, weak credentials, weak save, weak dial, weak buttons, weak note] in
             guard let self, let credentials, self.credentials === credentials else { return }
+            networks.viaJump = credentials.hasJumpHost
             let editingKey = credentials.editingKey
             buttons?.isHidden = editingKey
             note?.isHidden = editingKey
@@ -816,7 +819,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
         routeCheck = { [weak credentials] in
             guard let credentials, let base = pinned else { return }
-            let same = user.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == base.string("user") &&
+            let same = networks.id == base.string("networkId") &&
+                user.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == base.string("user") &&
                 address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == base.string("address") &&
                 port.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == String(base.number("port"))
             credentials.setRouteMatches(same)
@@ -832,6 +836,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
         func setFormEnabled(_ enabled: Bool) {
             credentials.setSaving(!enabled)
+            networks.setSaving(!enabled)
             proto.isEnabled = enabled
             textFields.forEach { $0.isEnabled = enabled }
             tmux.isEnabled = enabled
@@ -978,6 +983,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             request["group"] = group.stringValue
             request["user"] = telnet ? "" : user.stringValue
             request["address"] = address.stringValue
+            request["networkId"] = networks.id
             request["port"] = parsedPort
             request["loginCommand"] = loginText.string
             request["telnetCharset"] = (charset.selectedItem?.representedObject as? String) ?? "UTF_8"

@@ -13,15 +13,20 @@ private func networkText(_ key: String) -> String {
 
 @MainActor private final class Choice: NSPopUpButton {
     var changed: () -> Void = {}
+    private(set) var previous = 0
     init(_ items: [String], _ current: Int = 0) {
         super.init(frame: .zero, pullsDown: false)
         addItems(withTitles: items)
+        previous = current
         selectItem(at: current)
         target = self
         action = #selector(selectValue)
     }
     required init?(coder: NSCoder) { fatalError() }
-    @objc private func selectValue() { changed() }
+    @objc private func selectValue() {
+        changed()
+        previous = indexOfSelectedItem
+    }
 }
 
 // A sheet owns its draft. Returning to the host form never reconstructs that form.
@@ -223,7 +228,7 @@ private func networkText(_ key: String) -> String {
                 add(NSBox.separator())
             }
             add(line(label("netHint")))
-            update = { [weak self] in
+            update = { [weak self, states] in
                 for (id, text) in states { text.stringValue = self?.summary(id) ?? "" }
             }
             update?()
@@ -323,7 +328,7 @@ private func networkText(_ key: String) -> String {
         } else {
             let types = ["SOCKS5","SOCKS4","HTTP","HTTPS"]
             let ports = [1080,1080,8080,443]
-            var selected = types.firstIndex(of: row.string("proxyType")) ?? 0
+            let selected = types.firstIndex(of: row.string("proxyType")) ?? 0
             let kind = Choice(types, selected)
             let address = NSTextField(string: row.string("proxyHost"))
             let port = NSTextField(string: id.isEmpty ? "1080" : String(row.number("proxyPort")))
@@ -352,8 +357,6 @@ private func networkText(_ key: String) -> String {
             login.isHidden = true
             update = {
                 let next = kind.indexOfSelectedItem
-                if port.stringValue == String(ports[selected]) { port.stringValue = String(ports[next]) }
-                selected = next
                 let socks4 = next == 1
                 keepRow.isHidden = socks4 || row["hasPassword"] as? Bool != true
                 passRow.isHidden = socks4 || (!keepRow.isHidden && keep.indexOfSelectedItem == 0)
@@ -362,10 +365,17 @@ private func networkText(_ key: String) -> String {
                 (userRow.cell(at: 0).contentView as? NSTextField)?.stringValue = label(socks4 ? "netUserId" : "netUser")
                 hint.stringValue = networkText(next == 0 ? "udp" : "noUdp") + (next == 2 ? " " + networkText("plain") : "")
             }
-            kind.changed = { [weak self] in self?.update?() }
-            keep.changed = kind.changed
+            kind.changed = { [weak self, weak kind] in
+                guard let kind else { return }
+                if port.stringValue == String(ports[kind.previous]) {
+                    port.stringValue = String(ports[kind.indexOfSelectedItem])
+                }
+                self?.update?()
+            }
+            keep.changed = { [weak self] in self?.update?() }
             draft = { _ in
-                ["proxyType":types[selected],"proxyHost":address.stringValue,"proxyPort":Int(port.stringValue) ?? 0,
+                let selected = kind.indexOfSelectedItem
+                return ["proxyType":types[selected],"proxyHost":address.stringValue,"proxyPort":Int(port.stringValue) ?? 0,
                  "username":user.stringValue,"keepPassword":!keepRow.isHidden && keep.indexOfSelectedItem == 0,
                  "password":passRow.isHidden ? "" : password.stringValue,
                  "extraCaPem":selected == 3 ? ca.string.replacingOccurrences(of:"\r\n",with:"\n") : ""]
@@ -463,7 +473,7 @@ private func networkText(_ key: String) -> String {
                 add(button)
             }
             if rows.isEmpty { add(line(label("netNoDevices"))) }
-            filter = { term in
+            filter = { [items] term in
                 for (title, button) in items { button.isHidden = !term.isEmpty && !title.localizedCaseInsensitiveContains(term) }
             }
         }

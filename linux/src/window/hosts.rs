@@ -13,6 +13,7 @@ pub(super) struct Hosts {
     pub editor_body: gtk::Box,
     pub back: gtk::Button,
     pub add: gtk::Button,
+    header: gtk::Box,
     pub editor_back: gtk::Button,
     pub editor_title: gtk::Label,
     pub filter: gtk::SearchEntry,
@@ -256,6 +257,7 @@ impl Hosts {
             editor_body,
             back,
             add,
+            header,
             editor_back,
             editor_title,
             filter,
@@ -284,6 +286,7 @@ impl Hosts {
 impl Window {
     pub(super) fn install_hosts(self: &Rc<Self>) {
         let h = &self.controls.hosts;
+        h.header.insert_child_after(&self.network_button(), Some(&h.back));
         h.filter.connect_search_changed(glib::clone!(
             #[weak(rename_to=ui)]
             self,
