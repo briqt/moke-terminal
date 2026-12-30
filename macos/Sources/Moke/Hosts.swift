@@ -304,8 +304,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     }
     @objc private func importHost() { if let entry { page?.importHosts(only: entry.string("name")) } }
     @objc private func showDetails() { if let entry { page?.describe(entry) } }
-    @objc private func edit() { if let entry { page?.edit(entry) } }
-    @objc private func remove() { if let entry { page?.confirmDelete(entry) } }
+    @objc private func edit() { if let entry, page?.cards != nil { page?.edit(entry) } }
+    @objc private func remove() { if let entry, page?.cards != nil { page?.confirmDelete(entry) } }
 
     func status(_ rows: [SessionRow]) {
         switch target {
@@ -526,8 +526,13 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     }
 
     func reload() {
-        if credentials != nil { slide(.fromLeft) }
+        let returning = credentials != nil && cards != nil
+        if returning { slide(.fromLeft) }
         reset("hosts")
+        // Show the previous list during the transition. Only the new reply
+        // makes its cards actionable again.
+        if returning { populate() }
+        else { status.stringValue = label("loading") }
         cards = nil
         configured = []
         configError = ""
@@ -554,7 +559,6 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
         tools = [back,networks,add,files]
         tools.forEach { document.addSubview($0) }
-        status.stringValue = label("loading")
         needsLayout = true
         window?.makeFirstResponder(search)
         let shellToken = UUID()
@@ -578,6 +582,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         send(["op":"hosts"]) { [weak self] reply in
             guard let self else { return }
             guard reply.ok, let saved = reply.data["hosts"] as? [Payload], saved.allSatisfy(\.isSavedHost) else {
+                if returning { clearList() }
                 status.stringValue = hostError(reply.string("code"), defaultKey: "read")
                 let retry = HostButton(label("retry")) { [weak self] in self?.reload() }
                 tools = [back,networks,retry,files]
@@ -601,13 +606,19 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         if form == nil && cards != nil { populate() }
         else if form != nil { routeCheck?() }
     }
-    private func populate() {
-        guard let cards else { return }
+    private func clearList() {
+        localEnd = nil
+        configStart = nil
+        [configTitle, configHelp, configAction, importButton].forEach { $0.removeFromSuperview() }
         groups.forEach { group in
             group.heading.removeFromSuperview()
             group.items.forEach { $0.removeFromSuperview() }
         }
         groups.removeAll()
+    }
+    private func populate() {
+        guard let cards else { return }
+        clearList()
         let needle = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         func append(_ name: String, _ entries: [CardTarget]) {
             let title = NSTextField(labelWithString: name)
@@ -628,8 +639,6 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         if !matchedShells.isEmpty {
             append(label("local"), matchedShells.map { .shell($0) })
             localEnd = groups.count
-        } else {
-            localEnd = nil
         }
         func matches(_ card: Payload) -> Bool {
             let fields = [card.hostName, card.endpoint, card.string("group"), card.string("file")] + card.aliases
@@ -644,8 +653,6 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 append(group.isEmpty ? label("myHosts") : group, (grouped[group] ?? []).map { .host($0) })
             }
         }
-        configStart = nil
-        [configTitle, configHelp, configAction, importButton].forEach { $0.removeFromSuperview() }
         let hidden = configured.filter { $0["hidden"] as? Bool == true }.count
         let visible = configured.filter {
             (showHidden || !needle.isEmpty || $0["hidden"] as? Bool != true) && matches($0)
