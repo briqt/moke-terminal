@@ -110,7 +110,7 @@ import CMoke
         refreshAppearance()
         closed.install(self)
         sidebar.sessionMenu = { [weak self] row, anchor in self?.sessionMenu(row, anchor: anchor) }
-        host.front(window.isMainWindow)
+        programCopy.visibility(window,host,active:window.isKeyWindow,covered:covered)
         // The divider can hide the list, too.
         sideWatch = side.observe(\.isCollapsed) { [weak self] _, _ in
             MainActor.assumeIsolated {
@@ -294,9 +294,8 @@ import CMoke
             case .files(let paths):
                 host.send(["op":"dropFiles","view":target.view,"attempt":target.attempt,
                            "binding":target.binding,"paths":paths]) { [weak self] reply in
-                    guard let self, binding == target.binding, !reply.ok,
-                          !["stale","busy","cancelled"].contains(reply.string("code")) else { return }
-                    notice(hostError(reply.string("code"),defaultKey:"operation"))
+                    guard let self, let row = current, binding == target.binding, !reply.ok else { return }
+                    report("drop", reply.string("code"), about: row)
                 }
             case .picture(let data): host.picture(target,data)
             case .text: break
@@ -325,7 +324,7 @@ import CMoke
         } else {
             next.presented = { [weak host] in host?.presented(target.binding, $0) }
         }
-        if !covered { next.resized = { [weak host] size in host?.surface(target, size) } }
+        next.resized = { [weak host] size in host?.surface(target, size) }
         next.hiddenInput = target.question != 0
         next.updateSize()
         enableInput()
@@ -618,32 +617,25 @@ import CMoke
     }
     func windowDidResignKey(_ note: Notification) {
         inactive = true
-        programCopy.visibility(window,host,active:false)
+        programCopy.visibility(window,host,active:false,covered:covered)
         copyTicket = nil
         terminal.acceptsInput = false
     }
     func windowDidBecomeKey(_ note: Notification) {
         inactive = false
-        programCopy.visibility(window,host,active:true)
+        programCopy.visibility(window,host,active:true,covered:covered)
         if !checking && !closing { hostsPage?.refreshSource() }
         if current != nil && hostsPage == nil && card == nil && !closing {
             if terminal.retired { bind() } else { enableInput() }
         }
     }
     func windowDidChangeOcclusionState(_ note: Notification) {
-        programCopy.visibility(window,host,active:window.isKeyWindow)
         let shown = window.occlusionState.contains(.visible)
         // One that was never shown is not covered either.
         guard !closing, shown || window.isVisible || window.isMiniaturized || NSApp.isHidden else { return }
         covered = !shown
+        programCopy.visibility(window,host,active:window.isKeyWindow,covered:covered)
         showNews()
-        guard hostsPage == nil, current != nil else { return }
-        if shown {
-            if terminal.retired { bind() }
-        } else {
-            terminal.retire()
-            host.surface(MokeFocus(view: 0, binding: binding, attempt: 0, question: 0), MokeSize())
-        }
     }
 
     // All questions live in the originating pane. Changing selection replaces

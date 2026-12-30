@@ -66,9 +66,8 @@ int32_t moke_composing(Moke *, MokeFocus, uint8_t active);
 size_t moke_image_pixels(void);
 int32_t moke_begin_read(Moke *, MokeFocus, uint64_t id);
 int32_t moke_finish_read(Moke *, uint64_t id, uint8_t kind, const uint8_t *, size_t);
-int32_t moke_activity(Moke *, uint64_t window, uint64_t sequence, uint64_t (*version)(void));
+int32_t moke_activity(Moke *, uint64_t window, uint64_t sequence, uint8_t covered, uint64_t (*version)(void));
 int32_t moke_appearance(Moke *, uint8_t dark, uint8_t system_high);
-int32_t moke_front(Moke *, uint8_t front);
 int32_t moke_surface(Moke *, MokeFocus, MokeSize);
 int32_t moke_text(Moke *, MokeFocus, const uint8_t *, size_t, uint8_t paste);
 // Takes ownership even on failure. Encode is called at most once on a worker.

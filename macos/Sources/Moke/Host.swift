@@ -143,14 +143,11 @@ private final class Endpoint {
     func composing(_ focus: MokeFocus, _ on: Bool) {
         if let handle { check(moke_composing(handle,focus,on ? 1 : 0)) }
     }
-    func activity(_ window: UInt64, _ sequence: UInt64) {
-        if let handle { check(moke_activity(handle, window, sequence, pasteboardVersion)) }
+    func activity(_ window: UInt64, _ sequence: UInt64, covered: Bool = false) {
+        if let handle { check(moke_activity(handle, window, sequence, covered ? 1 : 0, pasteboardVersion)) }
     }
     func surface(_ focus: MokeFocus, _ size: MokeSize) {
         if let handle { check(moke_surface(handle, focus, size)) }
-    }
-    func front(_ front: Bool) {
-        if let handle { check(moke_front(handle, front ? 1 : 0)) }
     }
     func pointer(_ focus: MokeFocus, _ serial: UInt64, _ event: MokePointer) {
         if let handle { check(moke_pointer(handle, focus, serial, event)) }

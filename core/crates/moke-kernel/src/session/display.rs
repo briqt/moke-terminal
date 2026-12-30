@@ -210,7 +210,6 @@ pub struct Display {
     pub(crate) size: Size,
     pub(crate) queue: Writes,
     pub(crate) context: Context,
-    pub(super) attended: bool,
     // A background window can still be visible and receive output. Its
     // clipboard permission has a separate lifetime from the input context.
     pub(super) foreground: bool,
@@ -291,7 +290,6 @@ impl Display {
             update,
             changed,
             context: Context::default(),
-            attended: true,
             foreground: true,
             clipboard_epoch: None,
             console: false,
@@ -418,7 +416,7 @@ impl Display {
     pub(super) fn feed(&mut self, bytes: Vec<u8>) -> moke_vt::Result<()> {
         self.apply(Mutation::Feed {
             bytes,
-            visible: self.context.visible && self.foreground,
+            visible: self.looked_at(),
             visibility_epoch: self.clipboard_epoch.unwrap_or(self.context.epoch),
         })
     }
@@ -443,7 +441,7 @@ impl Display {
     }
 
     fn visible(&self) -> Option<u64> {
-        (self.context.visible && self.foreground)
+        self.looked_at()
             .then_some(self.clipboard_epoch.unwrap_or(self.context.epoch) as u64)
     }
 
@@ -632,8 +630,12 @@ impl Display {
     /// Retire both complete and partial clipboard escapes, even on a rapid
     /// round trip through the background. Keep the viewport and paste intact.
     pub fn window_activation(&mut self, foreground: bool) -> moke_vt::Result<()> {
+        let changed = self.foreground != foreground;
         self.foreground = foreground;
         *self.clipboard_epoch.get_or_insert(self.context.epoch) += 1;
+        if changed {
+            self.focus.seen(self.looked_at(), self.now());
+        }
         self.publish_view();
         if !self.stage.terminal() {
             self.feed(Vec::new())?;
@@ -675,16 +677,8 @@ impl Display {
         }
         Ok(())
     }
-    /// Whether the window of a terminal on show is the one in front. Until told otherwise it is.
-    /// Only the program and what counts as news hear of it: the terminal is on show as before.
-    pub fn attend(&mut self, attended: bool) {
-        if self.attended != attended {
-            self.attended = attended;
-            self.focus.seen(self.looked_at(), self.now());
-        }
-    }
     pub(super) fn looked_at(&self) -> bool {
-        self.context.visible && self.attended
+        self.context.visible && self.foreground
     }
     pub fn control(&mut self, m: Mutation) -> moke_vt::Result<()> {
         match m {

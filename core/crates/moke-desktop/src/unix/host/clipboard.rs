@@ -11,6 +11,13 @@ pub(super) struct Activity {
     pub window: u64,
     sequence: u64,
     enabled: bool,
+    covered: bool,
+}
+
+impl<W> Shared<W> {
+    pub(super) fn covered(&self) -> bool {
+        self.activity.lock().unwrap().covered
+    }
 }
 
 impl<W: Wake + Send + Sync + 'static> Host<W> {
@@ -21,14 +28,17 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
 
     /// Publish synchronously, even when a delivery or a visibility change
     /// from an earlier activation is still queued on the worker.
-    pub fn activity(&self, window: u64, sequence: u64) {
+    /// A covered window stops drawing without detaching its input binding.
+    pub fn activity(&self, window: u64, sequence: u64, covered: bool) {
+        let window = if covered { 0 } else { window };
         let changed = {
             let mut state = self.shared.activity.lock().unwrap();
-            let changed = state.window != window || !state.enabled;
+            let changed = state.window != window || state.covered != covered || !state.enabled;
             *state = Activity {
                 window,
                 sequence,
                 enabled: true,
+                covered,
             };
             changed
         };

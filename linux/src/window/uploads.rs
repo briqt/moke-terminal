@@ -10,6 +10,14 @@ pub(super) struct UploadBar {
 }
 
 impl UploadBar {
+    #[cfg(test)]
+    pub(super) fn state(&self, view: u64) -> Value {
+        self.states
+            .borrow()
+            .get(&view)
+            .map_or(Value::Null, |s| s["state"].clone())
+    }
+
     pub fn new() -> Self {
         let body = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)

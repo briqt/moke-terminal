@@ -95,10 +95,8 @@ extension Workspace {
             guard let self, let row, current === row, self.terminal === terminal,
                   row.upload?.number("token") == data.number("token") else { return }
             host.send(["op":"upload", "view":row.id, "binding":target.binding, "attempt":target.attempt,
-                       "token":data.number("token"), "action":action]) { [weak self] reply in
-                if !reply.ok && reply.string("code") != "stale" {
-                    self?.feedback.show(hostError(reply.string("code"), defaultKey:"operation"))
-                }
+                       "token":data.number("token"), "action":action]) { [weak self, weak row] reply in
+                if let row, !reply.ok { self?.report("upload", reply.string("code"), about: row) }
             }
         }
         area.addSubview(panel)

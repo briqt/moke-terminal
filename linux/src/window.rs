@@ -332,7 +332,6 @@ impl Window {
             move |window| {
                 owner.clipboard_visibility();
                 owner.screen.sync_im();
-                owner.host.front(window.is_active());
                 if window.is_active() {
                     owner.reload_sources();
                 } else {
@@ -373,7 +372,6 @@ impl Window {
         )
         .attach(None);
         marks::install_style();
-        owner.host.front(owner.window.is_active());
         owner.window.present();
         owner.screen.grab_focus();
         Ok(owner)
@@ -438,7 +436,7 @@ impl Window {
             return;
         }
         let f = self.focus.get();
-        if f.view != 0 && self.has_picture() {
+        if f.view != 0 && self.sight.bound() {
             let status = self.host.surface(f, size);
             if status == protocol::BUSY {
                 glib::timeout_add_local_once(

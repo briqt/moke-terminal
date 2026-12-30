@@ -78,6 +78,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 p.stop_paste(events).await;
                 p.close_find(self.active.binding, events).await;
                 if self.active.view == view {
+                    p.session.moved_on();
                     p.show(false, self.active.binding, self.size).await;
                     self.active.view = 0;
                     self.clear_screen();

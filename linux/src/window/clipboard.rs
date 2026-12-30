@@ -34,11 +34,13 @@ impl Window {
                 0
             },
             sequence,
+            self.sight.covered(),
         );
     }
     pub(super) fn program_copy(&self, view: u64, data: &Value) {
         let Some(f) = self.screen.focus() else { return };
         if self.window.is_active()
+            && !self.sight.covered()
             && self.screen.is_mapped()
             && !self.screen.reading_clipboard()
             && !self.mouse.copying()

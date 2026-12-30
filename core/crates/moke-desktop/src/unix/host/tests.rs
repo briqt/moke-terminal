@@ -925,16 +925,16 @@ fn a_row_tells_what_goes_on_while_nobody_looks() {
     let done = "\\033]7501;state=done:app=build:msg=T0s\\007";
     let gone = "\\033]7501;state=clear\\007";
     p.enter(first, "sleep 1; printf '\\007'");
-    assert_eq!(p.host.front(false), OK);
+    p.host.activity(0, 0, false);
     p.until("bell", shows("attention", "bell"));
     assert!(p.shown.1.contains("sleep 1; printf"));
-    assert_eq!(p.host.front(true), OK);
+    p.host.activity(1, 0, false);
     p.until("heard", shows("none", "directory"));
     p.enter(
         first,
         &format!("sleep 1; printf '{done}'; read -r x; printf '{gone}'"),
     );
-    assert_eq!(p.host.front(false), OK);
+    p.host.activity(0, 0, false);
     p.until("done", shows("unread", "done"));
     let row = p.rows[&1].clone();
     assert_eq!(
@@ -944,7 +944,7 @@ fn a_row_tells_what_goes_on_while_nobody_looks() {
     std::thread::sleep(Duration::from_millis(1200));
     p.call(json!({"op":"shells"}));
     assert_eq!(p.rows[&1]["mark"], "unread", "it stays while nobody looks");
-    assert_eq!(p.host.front(true), OK);
+    p.host.activity(2, 0, false);
     p.until("read", |p| p.rows[&1]["mark"] == "none");
     p.enter(first, "");
     p.until("at the prompt", shows("none", "directory"));
@@ -1603,6 +1603,10 @@ fn a_question_that_nobody_shows_does_not_hold_the_keyboard() {
         });
         last = p.asked.last().unwrap()["token"].clone();
     }
+    // A covered window keeps the binding and the outstanding decision.
+    p.host.activity(0, 0, true);
+    p.call(json!({"op":"shells"}));
+    p.host.activity(1, 0, false);
     let decide = json!({"op":"pasteDecision","view":1,"token":last,"accept":true});
     assert_eq!(p.call(decide)["status"], "ok");
     p.until("pasted", |p| {
@@ -1770,7 +1774,7 @@ fn link_menu_requires_the_drawn_target_and_never_opens_loopback() {
 #[test]
 fn clipboard_writes_belong_to_the_foreground_activation_and_pane() {
     let mut p = Probe::new("copy");
-    p.host.activity(1, 9);
+    p.host.activity(1, 9, false);
     let f = p.shell(1);
     p.answers(f, "first");
     p.enter(f, r"printf '\033]52;c;b25l\007'");
@@ -1779,9 +1783,9 @@ fn clipboard_writes_belong_to_the_foreground_activation_and_pane() {
     assert_eq!(p.copies[0]["window"], 1);
     p.enter(f,r"printf 'start%s\033]52;c;dHdv' marker; read -r x; printf '\007\033]52;c;?\007end%s' marker");
     p.until("split escape", |p| p.shown.1.contains("startmarker"));
-    p.host.activity(0, 10);
+    p.host.activity(0, 10, false);
     p.call(json!({"op":"foreground"}));
-    p.host.activity(2, 11);
+    p.host.activity(2, 11, false);
     p.call(json!({"op":"foreground"}));
     p.enter(f, "");
     p.until("new activation", |p| p.shown.1.contains("endmarker"));
@@ -1798,7 +1802,7 @@ fn file_paste_is_one_literal_argument_with_no_submit_and_no_retargeting() {
     let mut p = Probe::new("paths");
     let f = p.shell(1);
     p.answers(f, "started");
-    p.host.activity(0, 1);
+    p.host.activity(0, 1, false);
     p.call(json!({"op":"foreground"}));
     p.answers(f, "inactive");
     let name = "中文 $x 'quoted' &.txt";
@@ -1806,7 +1810,7 @@ fn file_paste_is_one_literal_argument_with_no_submit_and_no_retargeting() {
     let submit = json!({"op":"dropFiles","view":f.view,"attempt":f.attempt,"binding":f.binding,"paths":[&path]});
     assert_eq!(p.host.text(f, "printf '%s' ", false), OK);
     assert_eq!(p.call(submit.clone())["status"], "ok");
-    p.host.activity(2, 2);
+    p.host.activity(2, 2, false);
     p.enter(f, "> receipt; echo all''done");
     p.until("suffix followed the pasted argument", |p| {
         p.shown.1.contains("alldone")

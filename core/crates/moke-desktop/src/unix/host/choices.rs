@@ -360,7 +360,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             let attaching = p.stage == Stage::Ready && link.ready_stage() == "opening";
             link.visibility(
                 &self.desktop.port,
-                p.context.visible || attaching,
+                (p.context.visible && !self.shared.covered()) || attaching,
                 link.pending(),
             )
             .await;

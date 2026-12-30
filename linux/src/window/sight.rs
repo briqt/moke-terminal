@@ -20,11 +20,15 @@ pub(super) struct Sight {
     /// drawn. The next waits until the desktop has shown it.
     asked: Cell<Option<(Instant, u8)>>,
     waiting: Cell<bool>,
-    /// The session of the terminal has no picture.
+    /// The terminal has given up its input binding to another page.
     released: Cell<bool>,
 }
 
 impl Sight {
+    pub fn bound(&self) -> bool {
+        !self.released.get()
+    }
+
     pub fn covered(&self) -> bool {
         self.told.get() || self.still.get()
     }
@@ -67,9 +71,7 @@ impl Window {
                         use gdk::ToplevelState as State;
                         let away = State::MINIMIZED | State::SUSPENDED;
                         let away = toplevel.state().intersects(away);
-                        if ui.sight.told.replace(away) != away {
-                            ui.look_again();
-                        }
+                        ui.cover(away);
                     }
                 ));
                 clock.connect_after_paint(glib::clone!(
@@ -88,7 +90,14 @@ impl Window {
         ));
     }
 
+    pub(super) fn cover(self: &Rc<Self>, away: bool) {
+        if self.sight.told.replace(away) != away {
+            self.look_again();
+        }
+    }
+
     fn look_again(self: &Rc<Self>) {
+        self.clipboard_visibility();
         self.refresh();
         self.keep_time();
     }
@@ -130,7 +139,7 @@ impl Window {
         );
     }
 
-    /// Turns to another session. It gets a picture once it can be seen.
+    /// Turns to another session. It gets a binding once its terminal is selected.
     pub(super) fn bind(&self, view: u64) {
         self.close_find(false);
         self.reset_pointer();
@@ -166,7 +175,7 @@ impl Window {
             .borrow()
             .iter()
             .any(|p| p.view == view && running(p));
-        self.sight.covered() || !self.screen.is_visible() && (running || !step)
+        !self.screen.is_visible() && (running || !step)
     }
 
     /// Lets go of the picture once nobody can see it. Says whether it was taken again since, which
@@ -205,7 +214,8 @@ impl Window {
         false
     }
 
+    #[cfg(test)]
     pub(super) fn has_picture(&self) -> bool {
-        !self.sight.released.get()
+        self.sight.bound() && !self.sight.covered()
     }
 }

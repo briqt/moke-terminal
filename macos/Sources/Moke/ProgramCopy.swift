@@ -11,16 +11,18 @@ nonisolated func pasteboardVersion() -> UInt64 {
     private var era: UInt64 = 0
     private var sequence: UInt64 = 0
     private var visible = false
+    private var covered = false
 
-    func visibility(_ window: NSWindow, _ host: Host, active: Bool) {
-        visible = active && window.occlusionState.contains(.visible)
+    func visibility(_ window: NSWindow, _ host: Host, active: Bool, covered: Bool) {
+        self.covered = covered
+        visible = active && !covered && window.occlusionState.contains(.visible)
         era &+= 1
         changed(host)
     }
 
     func changed(_ host: Host) {
         sequence &+= 1
-        host.activity(visible ? era : 0, sequence)
+        host.activity(visible ? era : 0, sequence, covered: covered)
     }
 
     func received(_ data: Payload, host: Host, window: NSWindow, terminal: TerminalView) {

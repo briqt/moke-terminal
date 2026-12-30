@@ -265,9 +265,6 @@ impl Terminal {
             self.discard();
             self.sync_im();
         }
-        let Some(context) = self.context() else {
-            return;
-        };
         let Some(owner) = self.owner() else { return };
         let Some(ticket) = owner.start_read(focus) else {
             return;
@@ -297,7 +294,6 @@ impl Terminal {
             let Some(window) = view.owner() else { return };
             let value = if !request.is_cancelled()
                 && view.focus() == Some(focus)
-                && view.context().as_ref() == Some(&context)
                 && (primary.is_none() || primary == view.presented())
             {
                 offer.ok_or("no_text").and_then(|o| o.data())
@@ -313,6 +309,9 @@ impl Terminal {
         for cancel in self.imp().paste.take() {
             cancel.cancel();
         }
+        self.discard_composition();
+    }
+    fn discard_composition(&self) {
         // A reset can synchronously commit. Retire the context before calling it.
         if let Some(im) = self.imp().im.take() {
             im.focus_out();
@@ -326,7 +325,7 @@ impl Terminal {
             || self.owner().is_none_or(|w| !w.window.is_active())
             || self.focus().is_none()
         {
-            self.discard();
+            self.discard_composition();
             return;
         }
         if self.context().is_some() {

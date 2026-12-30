@@ -203,13 +203,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             slot.uploads.interrupt().await;
         }
         self.check_upload_target(&pane);
+        pane.foreground_window(self.shared).await;
         self.failed.remove(&view);
         let previous = self.panes.remove(&view);
         if self.active.view == view {
             self.clear_screen();
             pane.show(true, self.active.binding, self.size).await;
         }
-        pane.attend(self.front).await;
         pane.status.changed = true;
         if let Some(mut previous) = previous {
             pane.row.custom.clone_from(&previous.row.custom);
@@ -299,7 +299,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let view = previous.view;
         previous.row.custom.clone_from(&pane.row.custom);
         previous.status.changed = true;
-        previous.attend(self.front).await;
+        previous.foreground_window(self.shared).await;
         if self.active.view == view {
             self.clear_screen();
             previous.show(true, self.active.binding, self.size).await;

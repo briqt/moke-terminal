@@ -174,8 +174,6 @@ struct Command {
 enum Work {
     Command(Command),
     Appearance(bool, bool),
-    /// Whether the window is the one that the user looks at.
-    Front(bool),
     Sampled(u64, u64, crate::session::status::Foreground),
     Surface(Focus, Size),
     Pointer(Focus, u64, Pointer),
@@ -350,10 +348,6 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
     pub fn appearance(&self, dark: bool, system_high: bool) -> i32 {
         self.post(Work::Appearance(dark, system_high))
     }
-    /// What happens in a session on show is news as well while the window is not in front.
-    pub fn front(&self, front: bool) -> i32 {
-        self.post(Work::Front(front))
-    }
     pub fn surface(&self, focus: Focus, size: Size) -> i32 {
         if focus.view != 0
             && (focus.view >= PREVIEW
@@ -455,7 +449,6 @@ struct Window<'a, W> {
     /// the window reports it. No session starts before that, as its program can ask for the
     /// colors at once.
     look: Option<(bool, bool)>,
-    front: bool,
     /// What is ready to open and waits for the look.
     prepared: Vec<(u64, u64, Result<open::Found>)>,
     shared: &'a Arc<Shared<W>>,
@@ -491,7 +484,6 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             starting: HashMap::new(),
             desktop,
             look: None,
-            front: true,
             prepared: vec![],
             marks: Default::default(),
             order: Default::default(),
@@ -635,6 +627,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 }
                 self.size = size;
                 if let Some(p) = self.panes.get_mut(&focus.view) {
+                    p.foreground_window(self.shared).await;
                     p.show(true, focus.binding, size).await;
                 }
             }
@@ -677,12 +670,6 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                         events.reject_management(id, code)
                     }
                     Err(code) => events.complete(id, Err(code)),
-                }
-            }
-            Work::Front(front) => {
-                self.front = front;
-                for p in self.panes.values_mut() {
-                    p.attend(front).await;
                 }
             }
             Work::Sampled(view, attempt, found) => {
@@ -894,6 +881,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         self.expire_tabs().await;
         self.give_up().await;
         let active = self.active;
+        if let Some(p) = self.panes.get_mut(&active.view) {
+            p.foreground_window(self.shared).await;
+        }
         let sample = self.panes.get(&active.view).map(|p| p.context.sample);
         if !self.choices.is_empty()
             || self
@@ -910,7 +900,6 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         let Some(p) = self.panes.get_mut(&active.view) else {
             return;
         };
-        p.foreground_window(self.shared).await;
         if p.asks() && p.stage != Stage::Ready {
             p.stop_paste(&self.shared.events).await;
         }
@@ -944,7 +933,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 }
             }
         }
-        if !p.dirty
+        if self.shared.covered()
+            || !p.dirty
             || self.pending.is_some()
             || p.stage == Stage::Ready
                 && p.link().is_some_and(|l| {

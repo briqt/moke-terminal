@@ -164,11 +164,12 @@ extern "C" fn moke_activity(
     app: *const App,
     window: u64,
     sequence: u64,
+    covered: u8,
     read: extern "C" fn() -> u64,
 ) -> i32 {
     enter(app, |h| {
         h.sample_changes(read);
-        h.activity(window, sequence);
+        h.activity(window, sequence, covered != 0);
         OK
     })
 }
@@ -205,11 +206,6 @@ struct Grid {
 #[unsafe(no_mangle)]
 extern "C" fn moke_appearance(app: *const App, dark: u8, high: u8) -> i32 {
     enter(app, |h| h.appearance(dark != 0, high != 0))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn moke_front(app: *const App, front: u8) -> i32 {
-    enter(app, |h| h.front(front != 0))
 }
 
 /// Whether a notice belongs at the bottom of its pane, see `notice::below`. The rows are those of

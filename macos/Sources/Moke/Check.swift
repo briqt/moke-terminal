@@ -727,8 +727,8 @@ import Network
 
     /// What the list tells of sessions that nobody looks at.
     private static func checkMarks(_ workspace: Workspace, _ rows: [SessionRow], _ directory: URL) throws {
-        let note = Notification(name: NSWindow.didBecomeMainNotification)
-        workspace.windowDidBecomeMain(note)
+        // An offscreen window never becomes key.
+        workspace.host.activity(5, 0)
         func run(_ row: SessionRow, _ command: String) throws {
             workspace.select(row)
             try wait("ready for a command") { workspace.terminal.image != nil && workspace.terminal.acceptsInput }
@@ -773,9 +773,9 @@ import Network
         workspace.toggleSidebar()
         // The window is still there to see, but the user is somewhere else.
         try run(rows[3], "sleep 1")
-        workspace.windowDidResignMain(note)
+        workspace.host.activity(0, 0)
         try wait("ended while away") { rows[3].mark == .unread }
-        workspace.windowDidBecomeMain(note)
+        workspace.host.activity(6, 0)
         try wait("back") { rows[3].mark == .none }
         for row in [rows[1], rows[2]] {
             try run(row, "")
@@ -929,6 +929,10 @@ import Network
         }
         paste()
         try wait("paste asks") { workspace.asking }
+        let confirmation = workspace.card
+        workspace.host.activity(0, 0, covered:true)
+        workspace.host.activity(4, 0)
+        try require(workspace.asking && workspace.card === confirmation, "same paste question after uncovering")
         try capture(workspace, directory.appendingPathComponent("paste.png"))
         workspace.requestClose()
         try wait("close asks instead") { workspace.awaitingConfirmation }

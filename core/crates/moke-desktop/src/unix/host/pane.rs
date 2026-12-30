@@ -28,8 +28,7 @@ pub(super) struct Pane {
     pub shell: Option<String>,
     pub row: rows::Row,
     pub status: Status,
-    /// Whether the window is in front, and whether the row went by that already.
-    pub attended: bool,
+    /// Whether the row has already accounted for its current visibility.
     pub noticed: bool,
     /// Why it was never usable. A session that worked before it ended has none.
     pub reason: Option<&'static str>,
@@ -200,7 +199,6 @@ impl Pane {
             shell,
             row: Default::default(),
             status: Default::default(),
-            attended: true,
             noticed: false,
             reason: None,
             session,
@@ -361,7 +359,6 @@ impl Pane {
         if self.context == ctx && !resize {
             return;
         }
-        self.window_epoch = None;
         self.mouse.reset();
         let ok = self
             .session

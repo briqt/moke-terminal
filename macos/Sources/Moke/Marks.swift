@@ -137,6 +137,4 @@ extension Workspace {
         if let row = (rows[start...] + rows[..<start]).first(where: \.wantsUser) { select(row) }
     }
 
-    func windowDidBecomeMain(_ note: Notification) { host.front(true) }
-    func windowDidResignMain(_ note: Notification) { host.front(false) }
 }

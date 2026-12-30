@@ -63,14 +63,7 @@ impl Pane {
 
     /// Whether the user looks at it: it is on show in the window in front.
     pub(super) fn seen(&self) -> bool {
-        self.context.visible && self.attended
-    }
-
-    pub(super) async fn attend(&mut self, front: bool) {
-        if self.attended != front {
-            self.attended = front;
-            let _ = self.session.turn(move |d| d.attend(front)).await;
-        }
+        self.context.visible && self.window_epoch != Some(0)
     }
 
     /// The words of a row, and the section it is numbered in. One that still asks for the remote

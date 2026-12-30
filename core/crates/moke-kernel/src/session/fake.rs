@@ -2065,6 +2065,15 @@ async fn a_late_insert_goes_only_where_nothing_was_put_since() {
         assert_eq!(sent.await, InputResult::Accepted);
         assert_eq!(late(place).await, InputResult::Stale);
 
+        // A covered window cannot insert now. Returning to the same
+        // binding still permits the original operation.
+        let place = session.place().await;
+        let active = |on| session.turn(move |d| d.window_activation(on));
+        active(false).await.unwrap().unwrap();
+        assert_eq!(late(place).await, InputResult::Stale);
+        active(true).await.unwrap().unwrap();
+        assert_eq!(late(place).await, InputResult::Accepted);
+
         // Another session or page came to the front in between.
         let place = session.place().await;
         session.moved_on();
@@ -2102,7 +2111,7 @@ async fn a_late_insert_goes_only_where_nothing_was_put_since() {
             .writes()
             .into_iter()
             .filter(|w| matches!(w, Write::Data(bytes, Source::Attachment(_)) if bytes == b"late"));
-        assert_eq!(inserted.count(), 3);
+        assert_eq!(inserted.count(), 4);
         finish(&port, op(1), &session).await;
         assert!(session.takes_files().await);
     })

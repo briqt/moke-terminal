@@ -74,8 +74,7 @@ extension TerminalView {
         let count = NSPasteboard.general.changeCount
         Task { [weak self, weak host] in
             let offer = await Task.detached(priority:.userInitiated) { TerminalOffer.read(.general) }.value
-            let current = self?.acceptsInput == true && self?.window?.isKeyWindow == true &&
-                self?.window?.firstResponder === self && NSPasteboard.general.changeCount == count
+            let current = self?.retired == false && NSPasteboard.general.changeCount == count
             host?.finishRead(target, ticket, current ? offer : nil)
         }
     }

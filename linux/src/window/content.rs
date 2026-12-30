@@ -122,7 +122,7 @@ impl Window {
             Ok(ClipboardData::Files(paths))=>self.request(json!({"op":"dropFiles","view":f.view,"attempt":f.attempt,"binding":f.binding,"paths":paths})).is_some(),
             Ok(ClipboardData::Picture(encode))=>self.submitted(self.host.picture(f,encode)),
             Ok(ClipboardData::Text(_))=>false,
-            Err(code)=>{self.error(message(code));false}
+            Err(code)=>{self.report_session(f.view,code);false}
         }
     }
 }

@@ -681,6 +681,22 @@ fn measure(ui: &Window) {
     }
 }
 
+// Hold the encoder after the worker has captured the original session and
+// insertion point. The terminal remains usable while the image is prepared.
+fn hold_picture(ui: &Window, path: &Path) -> impl FnOnce() + use<> {
+    let png = fs::read(path).unwrap();
+    let f = ui.focus.get();
+    let (send, wait) = std::sync::mpsc::channel();
+    let status = ui.host.picture(f, move || {
+        wait.recv_timeout(Duration::from_secs(60))
+            .map_err(|_| "cancelled")?;
+        Ok(png)
+    });
+    assert_eq!(status, protocol::OK);
+    until("picture reserved", || ui.uploads.state(f.view) == "reading");
+    move || send.send(()).unwrap()
+}
+
 #[test]
 #[ignore = "requires an isolated compositor and a disposable SSH account with tmux"]
 fn multiplex_session() {
@@ -892,7 +908,7 @@ fn multiplex_session() {
     until("detached", || {
         ui.focus.get().view == local && ui.window.visible_dialog().is_none()
     });
-    ui.open_pane(Some(host));
+    ui.open_pane(Some(host.clone()));
     until("retained session", || {
         known() && state()["remoteList"]["items"][0]["name"] == "renamed"
     });
@@ -910,10 +926,43 @@ fn multiplex_session() {
     });
     capture(&ui, &dir, "remote-return.png");
     assert!(covered.get(), "nothing was asked for over a terminal");
+
+    // A new destination on the same host must not inherit the old upload.
+    enter(&ui, "tmux new-session -d -s other && echo made''other");
+    until("another session", || {
+        ui.screen.output().contains("madeother")
+    });
+    let finish = hold_picture(&ui, &dir.join("remote-return.png"));
     enter(&ui, "exit");
     until("remote session ended", || {
         c.hint.action.is_visible() || r.panel.is_visible() || ui.focus.get().view == local
     });
+    if ui.focus.get().view == local {
+        ui.open_pane(Some(host));
+    } else if c.hint.action.is_visible() {
+        c.hint.action.emit_clicked();
+    }
+    until("another choice", || {
+        known() && r.panel.is_visible() && line("other").is_some()
+    });
+    activate("other");
+    until("other terminal", || {
+        login();
+        ui.screen.context().is_some() && state()["remoteName"] == "other"
+    });
+    finish();
+    until("previous upload settled", || {
+        matches!(
+            ui.uploads.state(attached).as_str(),
+            None | Some("failed" | "sent")
+        )
+    });
+    enter(&ui, "echo other''ready");
+    until("new session still usable", || {
+        ui.screen.output().contains("otherready")
+    });
+    assert!(!ui.screen.output().contains("/tmp/moke-terminal-"));
+    capture(&ui, &dir, "upload-other.png");
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }
@@ -2006,6 +2055,8 @@ fn upload_clipboard() {
     until("shell", || screen.context().is_some());
     ui.show_form();
     let c = &ui.controls;
+    until("host list", || c.hosts.add.is_sensitive());
+    c.hosts.add.emit_clicked();
     c.address
         .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
     c.user.set_text(&user);
@@ -2061,6 +2112,11 @@ fn upload_clipboard() {
         .collect();
     offer(&batch);
     until("upload preview", || bar.is_visible());
+    let f = ui.focus.get();
+    ui.cover(true);
+    ui.cover(false);
+    assert_eq!(ui.focus.get(), f);
+    assert_eq!(ui.uploads.state(f.view), "asking");
     capture(&ui, &dir, "upload.png");
     assert_eq!(shape, (screen.width(), screen.height()));
     assert!(screen.has_focus() && !screen.output().contains(path.to_str().unwrap()));
@@ -2086,6 +2142,40 @@ fn upload_clipboard() {
     };
     clear_line();
     until("clear", || !screen.output().contains("/tmp/moke-terminal-"));
+    let picture = dir.join("upload.png");
+    let finish = hold_picture(&ui, &picture);
+    ui.cover(true);
+    assert!(!ui.has_picture());
+    ui.cover(false);
+    assert_eq!(ui.focus.get(), f);
+    finish();
+    until("insert after uncovering", || {
+        screen.output().contains(".png") && !bar.is_visible()
+    });
+    clear_line();
+    until("clear picture", || {
+        !screen.output().contains("/tmp/moke-terminal-")
+    });
+
+    let finish = hold_picture(&ui, &picture);
+    ui.show_form();
+    until("hosts open", || {
+        c.form.is_visible() && ui.listing.get().is_none()
+    });
+    assert!(!ui.has_picture());
+    finish();
+    until("upload behind hosts", || ui.uploads.state(f.view) == "sent");
+    c.hosts.back.emit_clicked();
+    until("uninserted upload", || {
+        screen.context().is_some() && bar.is_visible()
+    });
+    assert_ne!(ui.focus.get().binding, f.binding);
+    assert_eq!(ui.uploads.state(f.view), "sent");
+    assert!(!screen.output().contains("/tmp/moke-terminal-"));
+    capture(&ui, &dir, "upload-after-hosts.png");
+    decide(false);
+    until("dismiss receipt", || !bar.is_visible());
+
     let texture = gdk::Texture::from_file(&gio::File::for_path(dir.join("upload.png"))).unwrap();
     screen.preedit("text");
     assert!(ui.receive_offer(ui.focus.get(), content::Offer::Picture(texture)));
