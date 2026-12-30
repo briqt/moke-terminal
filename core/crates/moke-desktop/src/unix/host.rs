@@ -13,6 +13,7 @@ mod pane;
 mod paste;
 mod profile;
 mod rows;
+mod sections;
 mod transport;
 mod work;
 use super::{Foreground, Launch};
@@ -427,6 +428,7 @@ struct Window<'a, W> {
     ending: tokio::task::JoinSet<()>,
     starting: HashMap<u64, open::Starting>,
     marks: moke_domain::SessionRowMarks,
+    order: sections::Order,
     home: String,
     /// Whether the window is dark, and whether the system asks for high contrast. Unknown until
     /// the window reports it. No session starts before that, as its program can ask for the
@@ -470,6 +472,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             front: true,
             prepared: vec![],
             marks: Default::default(),
+            order: Default::default(),
             home: String::new(),
             options,
             shared,
@@ -852,6 +855,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 .any(|p| p.link().is_some_and(|l| l.enabled))
         {
             self.sync_remote().await;
+        } else {
+            self.arrange();
         }
         self.settle().await;
         self.labels();

@@ -697,6 +697,8 @@ struct Probe {
     id: u64,
     replies: HashMap<u64, Value>,
     rows: HashMap<u64, Value>,
+    /// The sections of the list, each with its name and its views.
+    sections: Vec<String>,
     /// The views that are gone.
     gone: Vec<u64>,
     /// What the last picture says, and of which view.
@@ -729,6 +731,7 @@ impl Probe {
             id: 0,
             replies: HashMap::new(),
             rows: HashMap::new(),
+            sections: vec![],
             gone: vec![],
             shown: Default::default(),
             drawn: (0, false),
@@ -763,6 +766,11 @@ impl Probe {
                 } else if event["event"] == "session" {
                     let view = event["view"].as_u64().unwrap();
                     self.rows.insert(view, event["value"].take());
+                } else if event["event"] == "sections" {
+                    let sections = event["value"].as_array().unwrap().iter();
+                    let line =
+                        |s: &Value| format!("{}:{}", s["name"].as_str().unwrap(), s["views"]);
+                    self.sections = sections.map(line).collect();
                 } else if event["event"] == "error" {
                     self.failed.push(event["code"].take());
                 } else if event["event"] == "pasteConfirm" {
@@ -957,6 +965,62 @@ fn a_row_tells_what_goes_on_while_nobody_looks() {
     p.until("own words again", |p| p.rows[&1]["title"] != "Index tests");
     p.enter(first, "exit");
     p.until("over", shows("ended", "ended"));
+}
+
+#[test]
+fn sessions_stand_with_their_host_behind_the_one_they_were_opened_from() {
+    let mut p = Probe::new("sections");
+    p.shell(1);
+    assert_eq!(p.call(json!({"op":"open","view":2}))["status"], "ok");
+    assert_eq!(
+        p.call(json!({"op":"open","view":3,"after":1}))["status"],
+        "ok"
+    );
+    p.until("behind the first", |p| p.sections == [":[1,3,2]"]);
+    // Two hosts with the same address are two hosts. Nobody listens there.
+    let address = "127.0.0.1";
+    let open = |p: &mut Probe, view: u64, name: &str| {
+        let host = json!({"op":"saveHost","address":address,"port":1,"user":"u","name":name});
+        let card = p.call(host)["data"].clone();
+        let reply = p.call(json!({"op":"open","view":view,"host":card,"after":1}));
+        assert_eq!(reply["status"], "error");
+        card
+    };
+    let web = open(&mut p, 4, "web");
+    open(&mut p, 5, "");
+    p.until("a section each", |p| {
+        p.sections == [":[1,3,2]", "web:[4]", "127.0.0.1:[5]"]
+    });
+    let mut renamed = json!({"op":"saveHost","name":"cedar"});
+    for key in [
+        "id", "source", "revision", "address", "port", "user", "auth",
+    ] {
+        renamed[key] = web[key].clone();
+    }
+    let mut reply = p.call(renamed);
+    assert_eq!(reply["status"], "ok", "{reply}");
+    p.until("new name", |p| p.sections[1] == "cedar:[4]");
+    // Its session outlives the host, under the name that it had.
+    let mut deleted = reply["data"].take();
+    deleted["op"] = "deleteHost".into();
+    assert_eq!(p.call(deleted)["status"], "ok");
+    p.call(json!({"op":"open","view":6,"after":1}));
+    p.until("the name it had", |p| {
+        p.sections == [":[1,6,3,2]", "cedar:[4]", "127.0.0.1:[5]"]
+    });
+    assert_eq!(p.call(json!({"op":"close","view":4}))["status"], "ok");
+    p.until("last one gone", |p| {
+        p.sections == [":[1,6,3,2]", "127.0.0.1:[5]"]
+    });
+    // A closed one can come back for a while. Until then it is in no section, and then in its place.
+    assert_eq!(p.call(json!({"op":"close","view":3}))["data"]["undo"], true);
+    p.until("closed", |p| p.sections[0] == ":[1,6,2]");
+    assert_eq!(p.call(json!({"op":"undo","view":3}))["status"], "ok");
+    p.until("back in its place", |p| p.sections[0] == ":[1,6,3,2]");
+    let attempt = p.rows[&1]["attempt"].clone();
+    let copy = json!({"op":"open","view":7,"duplicate":1,"sourceAttempt":attempt});
+    assert_eq!(p.call(copy)["status"], "ok");
+    p.until("behind its original", |p| p.sections[0] == ":[1,7,6,3,2]");
 }
 
 #[test]
@@ -1448,6 +1512,7 @@ fn a_session_starts_once_the_look_of_the_window_is_known_and_hears_of_changes() 
         id: 0,
         replies: HashMap::new(),
         rows: HashMap::new(),
+        sections: vec![],
         gone: vec![],
         shown: Default::default(),
         drawn: (0, false),

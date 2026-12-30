@@ -86,12 +86,14 @@ impl Directory {
                 .as_ref()
                 .is_some_and(|j| changed(j, &host.card["jump"]))
     }
+    fn known(&self, id: &str) -> Option<&(String, moke_domain::RouteHost)> {
+        self.saved.get(id).or_else(|| self.configured.get(id))
+    }
+    pub fn label(&self, id: &str) -> Option<&str> {
+        self.known(id).map(|(label, _)| label.as_str())
+    }
     pub fn group(&self, host: &moke_domain::RouteHost) -> (Option<&str>, bool) {
-        match self
-            .saved
-            .get(&host.id)
-            .or_else(|| self.configured.get(&host.id))
-        {
+        match self.known(&host.id) {
             Some((label, live)) => (Some(label), live != host),
             None => (None, true),
         }

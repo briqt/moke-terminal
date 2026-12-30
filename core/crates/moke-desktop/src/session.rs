@@ -3,6 +3,7 @@
 
 //! What every terminal session of a desktop app has in common.
 
+pub mod list;
 pub mod status;
 
 use moke_domain::{EffectiveTarget, RouteAuth, RouteEndpoint, RouteHost};

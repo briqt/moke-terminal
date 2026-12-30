@@ -1,15 +1,11 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Both desktop hosts render the same immutable session list and must
-//! validate a choice against the same source and suggested landing pane.
-use super::{
-    Link, Operation, Result,
-    projection::{Projection, state_name, token},
-};
+//! Both desktop hosts must validate a choice of a remote session against
+//! the same source and suggested landing pane.
+use super::{Link, Operation, Result};
 use crate::protocol::Op;
-use moke_domain::{Landing, ListedSession, ListingState, landing, remote_places};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::{Duration, Instant};
 
 // A remote attach can finish after the first observation. Retry early,
@@ -40,70 +36,6 @@ impl Attachment {
         }
         Ok(true)
     }
-}
-
-pub fn lists(
-    views: &[u64],
-    all: &[ListedSession],
-    projections: &[Option<Projection>],
-    active: u64,
-    management: bool,
-) -> Vec<Value> {
-    let front = views.iter().position(|id| *id == active).map(|n| n as u32);
-    let front_id = front
-        .and_then(|i| projections[i as usize].as_ref())
-        .map(|p| p.connection.scope.connection_id.as_str());
-    let peers = projections
-        .iter()
-        .flatten()
-        .map(|p| p.connection.clone())
-        .collect::<Vec<_>>();
-    projections.iter().enumerate().map(|(n, projection)|{
-            let Some(p)=projection else{return Value::Null};
-                let catalog = all[n].catalog.as_ref().unwrap();
-                let state = if all[n].changed {
-                    ListingState::Offline
-                } else {
-                    catalog.state
-                };
-                let manage = state == ListingState::Known && management;
-                let mut own_token = "";
-                let mut items = vec![];
-                if state == ListingState::Known {
-                    let places = remote_places(&peers, &p.connection.scope.connection_id, front_id);
-                    for ((row, place), key) in p.rows.iter().zip(places).zip(&catalog.keys) {
-                        let target = match landing(all, n as u32, Some(key), front) {
-                            Landing::New => 0,
-                            Landing::Row { index } | Landing::Undecided { index } => {
-                                views[index as usize]
-                            }
-                        };
-                        let token = token(key);
-                        if manage && p.can_manage && p.own_token.as_ref() == Some(&token) {
-                            own_token = p.own_token.as_deref().unwrap_or_default();
-                        }
-                        items.push(json!({"token":token,"name":row.name,"doing":row.doing.as_deref().unwrap_or(""),
-                            "canManage":manage && p.can_manage,"windows":row.windows,"elsewhere":place.elsewhere,
-                            "ownClientsExcluded":row.clients > place.elsewhere,"here":place.here,"front":place.front,
-                            "selected":!place.here && p.remembered.as_ref()==Some(&row.name),"landing":target}));
-                    }
-                }
-                let creation = match landing(all, n as u32, None, front) {
-                    Landing::Undecided { index } => views[index as usize],
-                    _ => 0,
-                };
-                let can_create = manage && p.can_create;
-                let default_name = if can_create {
-                    p.default_name(&all[n].row.display_name)
-                } else {
-                    String::new()
-                };
-                json!({
-                    "canCreate":can_create, "defaultName":default_name, "landing":creation,
-                    "ownToken":own_token, "state":state_name(state), "generation":p.generation,
-                    "busy":p.busy, "shell":p.shell && !all[n].changed, "ended":p.ended, "items":items
-                })
-        }).collect()
 }
 
 #[test]

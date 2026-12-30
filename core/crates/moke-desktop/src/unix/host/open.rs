@@ -50,6 +50,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             if c.args.get("duplicate").is_some() {
                 self.copy_shell(&mut c.args)?;
             }
+            self.order.follow(view, c.args["after"].as_u64());
         } else if self.starting.contains_key(&view) || self.chosen_for(view) {
             return Err("busy");
         } else if let Some(p) = self.panes.get(&view) {

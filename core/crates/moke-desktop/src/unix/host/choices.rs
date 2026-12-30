@@ -6,12 +6,9 @@
 use super::{open::Found, *};
 use crate::remote::{
     Login,
-    sessions::{
-        Answer, Link, Operation, Request,
-        desktop::{self, Attachment},
-    },
+    sessions::{Answer, Link, Operation, Request, desktop::Attachment},
 };
-use moke_domain::{Destination, ListedSession, SessionListRow, TmuxSessionRef, tmux_catalog};
+use moke_domain::{Destination, TmuxSessionRef};
 use tokio::time::Instant;
 
 fn management_event(event: &'static str) -> &'static str {
@@ -72,6 +69,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         self.choices.values().any(landing)
     }
 
+    /// The host of a session that is still being chosen for a new view.
+    pub(super) fn chosen_host(&self, view: u64) -> Option<String> {
+        let choice = self.choices.values().find(|c| c.command.view == view)?;
+        Some(choice.request.source().host.target.host.id.clone())
+    }
+
     pub(super) async fn choose(&mut self, c: Command) -> Result<Option<Value>> {
         let source = if matches!(c.op, Op::RemoteSelect | Op::RemoteCreate) {
             c.args["sourceView"].as_u64().ok_or("invalid")?
@@ -118,6 +121,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     return Err("stale");
                 }
                 self.high = c.view;
+                self.order.follow(c.view, Some(source));
                 replace = true;
                 original = None;
             } else {
@@ -325,13 +329,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         self.cancel_choices(false).await;
         let mut views = self.visible_panes().map(|p| p.view).collect::<Vec<_>>();
         views.sort_unstable();
-        let mut projections = Vec::new();
-        let mut all = Vec::new();
         let mut ids = Vec::new();
         let mut remote = Vec::new();
         let mut completed = Vec::new();
         let mut retire = Vec::new();
-        let directory = self.desktop.catalog.directory().borrow().clone();
         for id in views {
             let p = self.panes.get_mut(&id).unwrap();
             let Some(link) = p.link().cloned() else {
@@ -412,31 +413,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     .refresh_open(self.attempt, link.clone())
                     .await;
             }
-            let projection = link.project(!p.stage.terminal(), p.stage == Stage::Ready);
-            let target = &link.host.target;
-            let (label, _) = directory.group(&target.host);
-            let name = label
-                .filter(|s| !s.is_empty())
-                .unwrap_or(&target.host.endpoint.address);
-            all.push(ListedSession {
-                host: target.host.id.clone(),
-                row: SessionListRow {
-                    display_name: name.to_owned(),
-                    group: String::new(),
-                    target_key: link.scope.target_stamp.clone(),
-                    path: None,
-                    directory_key: None,
-                    directory_label: None,
-                    started_at: id as i64,
-                    last_activity_at: 0,
-                },
-                epoch: 0,
-                changed: directory.changed(&link.host) || projection.connection.target_changed,
-                destination: projection.destination.clone(),
-                catalog: Some(tmux_catalog(&projection.connection)),
-            });
             remote.push(id);
-            projections.push(Some(projection));
         }
         // Removing a connection from the order would close it before Undo expires.
         ids.extend(
@@ -446,24 +423,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 .map(|l| l.scope.connection_id.clone()),
         );
         self.desktop.sessions.order(ids).await;
-        let lists = desktop::lists(&remote, &all, &projections, self.active.view, true);
-        for ((id, list), projection) in remote.into_iter().zip(lists).zip(projections) {
+        self.arrange();
+        for id in remote {
             let p = self.panes.get_mut(&id).unwrap();
-            let projection = projection.unwrap();
-            let destination = match projection.destination {
-                Destination::Undecided => "pending",
-                Destination::Shell => "shell",
-                Destination::Remote { .. } => "remote",
-            };
-            p.status.changed |= p.destination != destination;
-            p.destination = destination;
-            if p.remote_name != projection.name {
-                p.remote_name = projection.name;
-                p.status.changed = true;
-            }
-            p.status.changed |= p.row.pane != projection.pane;
-            p.row.pane = projection.pane;
-            p.list = list;
             p.publish(&self.shared.events);
         }
         for (id, command, result) in completed {

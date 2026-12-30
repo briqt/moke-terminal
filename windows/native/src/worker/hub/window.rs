@@ -107,7 +107,7 @@ impl Hub {
             return;
         }
         let mut panes = Vec::new();
-        for section in &self.sections {
+        for section in self.sections.last() {
             for id in section["views"]
                 .as_array()
                 .into_iter()
