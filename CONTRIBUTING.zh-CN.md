@@ -186,10 +186,10 @@ Android 新增语言还需加入 `LocaleManager.kt` 的 `Language`、`languages.
 
 ## 发布规范
 
-- 正式版 tag 使用 `vX.Y.Z`，预发布使用 `vX.Y.Z-rc.1` 之类的 SemVer 后缀；`app/build.gradle.kts` 的 `versionName` 与 `windows/app/MokeTerminal.csproj` 的 `Version` 都等于去掉前导 `v` 的 tag。
+- 正式版 tag 使用 `vX.Y.Z`，预发布使用 `vX.Y.Z-rc.N`，N 从 1 开始，其他写法无法发布；`app/build.gradle.kts` 的 `versionName` 与 `windows/app/MokeTerminal.csproj` 的 `Version` 都等于去掉前导 `v` 的 tag。
 - 每个分发的 APK 都必须递增 `versionCode`，同一 `X.Y.Z` 的预发布转正式版也不例外。
-- 带 SemVer 后缀的 tag 发布为 GitHub Pre-release，不占用 Latest。应用内默认检查最新正式版，用户可在设置中开启包含预览版。
-- 打 tag 前更新 `CHANGELOG.md` 与 `CHANGELOG.zh-CN.md`，两份条目与次序相同，并执行上述测试、Debug 构建与 lint。每个版本下按平台写 `### Android` 或 `### Windows`，各自先写一至三条要点，其余归入 `####` 分组，每条一行、以 `- ` 开头。发布工作流校验 tag 与这两处版本，发布签名 APK、Windows 安装程序、中英双语的说明页，以及按平台和语言存放说明的 `release-notes.json`。
+- 预发布 tag 发布为 GitHub Pre-release，不占用 Latest。应用内检查更新时，已安装预览版的默认包含预览版，已安装正式版的默认只检查正式版，用户可在设置中更改。
+- 打 tag 前更新 `CHANGELOG.md` 与 `CHANGELOG.zh-CN.md`，两份条目与次序相同，并执行上述测试、Debug 构建与 lint。两份都遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。每个版本写作 `## [X.Y.Z] - YYYY-MM-DD`，并在文件末尾链接到对应的发布页。其下为每个有改动的平台写 `### Android`、`### Windows`、`### macOS` 或 `### Linux`，先用一至三条概括这一版，再在 `#### 新增`、`变更`、`弃用`、`移除`、`修复`、`安全`、`已知问题` 下列出全部改动，按此次序，没有内容的不写。每条一行，以 `- ` 开头，其中只有 `代码`、`**粗体**` 与 `[链接](https://…)` 是标记。发布工作流校验 tag 与这两处版本，并据此生成发布页与 `release-notes.json`。
 
 ## 许可
 

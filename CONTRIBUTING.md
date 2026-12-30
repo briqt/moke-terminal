@@ -186,10 +186,10 @@ A new Android language also has to be added to `Language` in `LocaleManager.kt`,
 
 ## Release convention
 
-- Stable tags use `vX.Y.Z`; pre-releases use a SemVer suffix such as `vX.Y.Z-rc.1`. `versionName` in `app/build.gradle.kts` and `Version` in `windows/app/MokeTerminal.csproj` are the tag without the leading `v`.
+- Stable tags use `vX.Y.Z`; pre-releases use `vX.Y.Z-rc.N`, with N from 1. No other form can be released. `versionName` in `app/build.gradle.kts` and `Version` in `windows/app/MokeTerminal.csproj` are the tag without the leading `v`.
 - Increase `versionCode` for every distributed APK, including a stable release following a pre-release of the same `X.Y.Z`.
-- Tags with a SemVer suffix are published as GitHub Pre-releases and never become Latest. In-app update checks use the latest stable release by default; users can opt into pre-releases in Settings.
-- Before tagging, update `CHANGELOG.md` and `CHANGELOG.zh-CN.md` with the same items in the same order, and run the tests, debug build and lint checks above. Each version has a `### Android` or `### Windows` heading per platform. Start each with one to three highlights, then group the rest under `####` headings, every item a single line beginning with `- `. The release workflow validates the tag against both versions and publishes the signed APK, the Windows installer, a release page in both languages and `release-notes.json`, which holds the notes by platform and language.
+- Pre-release tags are published as GitHub Pre-releases and never become Latest. In-app update checks look for pre-releases when a pre-release is installed, and only for stable releases otherwise. Users can change this in Settings.
+- Before tagging, update `CHANGELOG.md` and `CHANGELOG.zh-CN.md` with the same items in the same order, and run the tests, debug build and lint checks above. Both follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Write each version as `## [X.Y.Z] - YYYY-MM-DD` and link it to its release page at the end of the file. Below it, give every platform that changed a `### Android`, `### Windows`, `### macOS` or `### Linux` heading, one to three items that sum up the version, then the complete list of changes under `#### Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security` and `Known issues`, in this order and without empty groups. Every item is a single line beginning with `- `, in which only `code`, `**bold**` and `[links](https://…)` are markup. The release workflow validates the tag against both versions and makes the release page and `release-notes.json` of these notes.
 
 ## License
 
