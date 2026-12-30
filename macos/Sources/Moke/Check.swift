@@ -1176,6 +1176,27 @@ import Network
             try picture.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("others.png"))
         }
         log("The other sessions of a host are in sight in a popover")
+        // The line below the sessions of a host may cut its own name but not what is known.
+        let width = workspace.sidebar.view.frame.width
+        workspace.split.splitView.setPosition(workspace.side.minimumThickness, ofDividerAt: 0)
+        defer {
+            workspace.split.splitView.setPosition(width, ofDividerAt: 0)
+            workspace.updateSidebar()
+        }
+        for state in ["notInstalled", "unreadable", "known"] {
+            let section = Section(["host":"box", "name":"this-mac", "views":[row.id],
+                                   "remote":["view":row.id, "state":state, "count":12] as Payload])
+            workspace.sidebar.update([row], [section], current: row, showingHosts: false)
+            workspace.window.layoutIfNeeded()
+            guard let line = workspace.sidebar.others(of: row) else { throw Failure.failed("line of other sessions") }
+            line.layoutSubtreeIfNeeded()
+            guard let known = line as? NSButton ?? find(NSButton.self, in: line, { $0.title == section.others }) else {
+                throw Failure.failed("what is known of other sessions")
+            }
+            try require(known.title.hasSuffix(section.others) && known.frame.width >= known.intrinsicContentSize.width,
+                        "all of \(section.others) in \(line.frame.width)")
+            if state == "notInstalled" { try capture(workspace, directory.appendingPathComponent("others-line.png")) }
+        }
     }
 
     private static func editPassword(_ workspace: Workspace) throws -> (NSSecureTextField, NSText) {

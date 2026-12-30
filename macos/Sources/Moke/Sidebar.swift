@@ -214,6 +214,42 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             mark.mark = kind
         }
     }
+    /// The last line of a host with remote sessions. What is known of them is never cut.
+    private final class OtherLine: NSTableCellView {
+        private let name = HostButton(label("otherSessions"))
+        private let state = HostButton("")
+        init(_ open: @escaping (NSView) -> Void) {
+            super.init(frame: .zero)
+            name.alignment = .left
+            name.lineBreakMode = .byTruncatingTail
+            name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            name.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            // Read together with the name.
+            state.setAccessibilityElement(false)
+            for button in [name, state] {
+                button.isBordered = false
+                button.font = .systemFont(ofSize: 12)
+                button.invoke = { [weak self] in self.map(open) }
+                button.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(button)
+                button.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
+            }
+            NSLayoutConstraint.activate([
+                name.leadingAnchor.constraint(equalTo: leadingAnchor),
+                name.trailingAnchor.constraint(equalTo: state.leadingAnchor, constant: -4),
+                state.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4)
+            ])
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        func show(_ section: Section) {
+            state.title = section.others
+            name.isEnabled = section.opensOthers
+            state.isEnabled = section.opensOthers
+            let whole = name.title + "  " + section.others
+            name.setAccessibilityLabel(whole)
+            toolTip = whole
+        }
+    }
     private let outline = Sessions()
     private var shape = [[ObjectIdentifier]]()
     private weak var shown: SessionRow?
@@ -345,7 +381,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             switch outline.item(atRow: index) {
             case let row as SessionRow: if fits(row) { (view as? Cell)?.show(row) }
             case let group as Group: (view as? SectionHeader)?.show(group.rows.first?.group ?? "", group.rows, folded: !outline.isItemExpanded(group))
-            case let other as Other: (view as? HostButton).map { show(other, in: $0) }
+            case let other as Other: if let section = other.group?.section { (view as? OtherLine)?.show(section) }
             default: break
             }
         }
@@ -367,11 +403,6 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh(\.ticks) }
         }
-    }
-    private func show(_ other: Other, in button: HostButton) {
-        guard let section = other.group?.section else { return }
-        button.title = label("otherSessions") + "  " + section.others
-        button.isEnabled = section.opensOthers
     }
 
     /// Whether the section of a session is folded away.
@@ -408,18 +439,13 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             return header
         }
         if let other = item as? Other {
-            let button = HostButton("")
-            show(other, in: button)
-            button.isBordered = false
-            button.alignment = .left
-            button.lineBreakMode = .byTruncatingTail
-            button.font = .systemFont(ofSize: 12)
-            button.invoke = { [weak self, weak button, weak other] in
-                guard let button, let id = other?.group?.section?.source,
+            let line = OtherLine { [weak self, weak other] line in
+                guard let id = other?.group?.section?.source,
                       let source = other?.group?.rows.first(where: { $0.id == id }) else { return }
-                self?.otherSessions?(source,button)
+                self?.otherSessions?(source, line)
             }
-            return button
+            if let section = other.group?.section { line.show(section) }
+            return line
         }
         guard let row = item as? SessionRow else { return nil }
         let cell = Cell()
