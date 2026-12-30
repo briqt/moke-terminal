@@ -23,6 +23,14 @@ SIGNATURE = MANIFEST + ".sig"
 METADATA = runpy.run_path(str(Path(__file__).with_name("release-metadata.py")))
 
 
+def trusted_keys():
+    source = Path(__file__).resolve().parents[1] / "core/crates/moke-domain/src/update/public-keys.txt"
+    keys = {bytes.fromhex(line) for line in source.read_text(encoding="ascii").splitlines()}
+    if len(keys) != 2 or any(len(key) != 32 for key in keys):
+        raise ValueError("Invalid embedded update keys")
+    return keys
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
@@ -89,6 +97,11 @@ def sign(body, options):
         # stdin=DEVNULL is the equivalent of </dev/null, also when reading a passphrase file.
         return subprocess.run([options.openssl, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               check=True, timeout=30, env={k: v for k, v in os.environ.items() if k != "GH_TOKEN"}).stdout
+
+    # Ed25519 SubjectPublicKeyInfo has a fixed algorithm identifier and a 32-byte BIT STRING.
+    public = openssl("pkey", "-pubin", "-in", options.public, "-outform", "DER")
+    if public not in {bytes.fromhex("302a300506032b6570032100") + key for key in trusted_keys()}:
+        raise ValueError("Public key is not an embedded update key")
 
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / MANIFEST

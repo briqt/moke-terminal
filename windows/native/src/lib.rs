@@ -727,7 +727,7 @@ pub unsafe extern "C" fn moke_download_chunk(
     len: usize,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
-        if state.is_null() || data.is_null() {
+        if state.is_null() || data.is_null() || len > 64 * 1024 {
             return INVALID;
         }
         if unsafe { (*state).accept(slice::from_raw_parts(data, len)) } {
@@ -762,7 +762,9 @@ pub unsafe extern "C" fn moke_update(
     size: *mut usize,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
-        if question.is_null() || size.is_null() || (out.is_null() && capacity != 0) {
+        if question.is_null() || size.is_null() || len > isize::MAX as usize
+            || capacity > isize::MAX as usize || (out.is_null() && capacity != 0)
+        {
             return INVALID;
         }
         let question = unsafe { slice::from_raw_parts(question, len) };

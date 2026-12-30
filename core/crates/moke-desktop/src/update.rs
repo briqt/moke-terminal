@@ -177,7 +177,12 @@ unsafe extern "C" fn moke_update(
         kind: PackageKind::Dmg,
     };
     catch_unwind(AssertUnwindSafe(|| {
-        if question.is_null() || size.is_null() || (out.is_null() && capacity != 0) {
+        if question.is_null()
+            || size.is_null()
+            || len > isize::MAX as usize
+            || capacity > isize::MAX as usize
+            || (out.is_null() && capacity != 0)
+        {
             return INVALID;
         }
         let question = unsafe { slice::from_raw_parts(question, len) };

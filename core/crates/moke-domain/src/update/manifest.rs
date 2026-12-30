@@ -72,8 +72,7 @@ pub fn signed_package(
     verify: impl Fn(&[u8; 32], &[u8], &[u8; 64]) -> bool,
 ) -> Option<SignedPackage> {
     let signature = hex(signature)?;
-    if manifest.len() > MANIFEST_LIMIT || !KEYS.iter().any(|key| verify(key, manifest, &signature))
-    {
+    if manifest.len() > MANIFEST_LIMIT || !keys().any(|key| verify(&key, manifest, &signature)) {
         return None;
     }
     select(manifest, tag, current, target)
@@ -133,16 +132,11 @@ impl Download {
 }
 
 // Primary and recovery Ed25519 public keys.
-const KEYS: [[u8; 32]; 2] = [
-    [
-        121, 155, 62, 132, 216, 62, 168, 129, 113, 124, 246, 63, 248, 163, 156, 43, 32, 184, 29,
-        123, 91, 168, 163, 141, 35, 184, 227, 36, 92, 76, 45, 128,
-    ],
-    [
-        185, 152, 203, 231, 61, 158, 113, 154, 70, 140, 202, 184, 100, 128, 131, 103, 8, 225, 67,
-        168, 35, 125, 143, 75, 227, 139, 102, 51, 230, 73, 210, 1,
-    ],
-];
+const PUBLIC_KEYS: &str = include_str!("public-keys.txt");
+
+fn keys() -> impl Iterator<Item = [u8; 32]> {
+    PUBLIC_KEYS.lines().filter_map(hex)
+}
 
 #[cfg(test)]
 mod tests {
@@ -163,7 +157,7 @@ mod tests {
         let bytes = data.to_string();
         let sig = "ab".repeat(64);
         let verify = |key: &[u8; 32], body: &[u8], s: &[u8; 64]| {
-            key == &KEYS[1] && body == bytes.as_bytes() && s == &[0xab; 64]
+            key == &keys().nth(1).unwrap() && body == bytes.as_bytes() && s == &[0xab; 64]
         };
         let package = signed_package(bytes.as_bytes(), &sig, tag, "1.1.0", TARGET, verify).unwrap();
         assert_eq!(package.file, file);

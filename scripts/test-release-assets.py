@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -347,7 +348,13 @@ class ReleaseAssetsTest(unittest.TestCase):
                        stdin=subprocess.DEVNULL, check=True, timeout=30)
         subprocess.run(["openssl", "pkey", "-in", options.key, "-passin", "file:" + str(options.passfile),
                         "-pubout", "-out", options.public], stdin=subprocess.DEVNULL, check=True, timeout=30)
-        publish(lambda data: signing["sign"](data, options))
+        with self.assertRaisesRegex(ValueError, "not an embedded"):
+            publish(lambda data: signing["sign"](data, options))
+        self.assertFalse(writes)
+        public = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", options.public, "-outform", "DER"],
+                                         stdin=subprocess.DEVNULL, timeout=30)
+        with patch.dict(signing["sign"].__globals__, trusted_keys=lambda: {public[-32:]}):
+            publish(lambda data: signing["sign"](data, options))
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0][0], "releases/7/assets?name=update.json.sig")
         self.assertRegex(writes[0][1], b"^[0-9a-f]{128}$")
