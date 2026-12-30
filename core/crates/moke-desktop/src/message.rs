@@ -387,6 +387,11 @@ const TEXTS: &[Entry] = &[
         "Remote sessions changed. Select again.",
     ),
     Entry(
+        &["manage.review"],
+        "远端会话列表已变更，请确认名称后重试。",
+        "The remote session list changed. Check the name and try again.",
+    ),
+    Entry(
         &["manage.notInstalled"],
         "未安装 tmux。",
         "tmux isn't installed.",

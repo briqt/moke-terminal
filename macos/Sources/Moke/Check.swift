@@ -442,6 +442,8 @@ import Network
             try require(cleared?.ok == true && cleared?.data["passwordSaved"] as? Bool != true,
                         "clear password " + (cleared?.string("code") ?? ""))
             log("Same pane, stale answer rejection, encrypted password reuse and clear passed")
+            guard let card else { throw Failure.failed("saved host") }
+            try checkRemote(workspace, card, fixturePassword, directory)
         }
         workspace.select(original)
         try wait("return to original") { workspace.terminal.image != nil }
@@ -518,6 +520,64 @@ import Network
         try wait("stopped") { stopped }
         try require(!workspace.window.isVisible && !NSApp.isActive && errors.isEmpty, "invisible drain")
         log("Idle close, drain and destroy passed")
+    }
+
+    private static func find<T: NSView>(_ type: T.Type, in view: NSView, _ fits: (T) -> Bool = { _ in true }) -> T? {
+        if let view = view as? T, !view.isHiddenOrHasHiddenAncestor, fits(view) { return view }
+        for child in view.subviews { if let found = find(type, in: child, fits) { return found } }
+        return nil
+    }
+
+    /// Sessions of a host with remote sessions on.
+    private static func checkRemote(_ workspace: Workspace, _ card: Payload, _ password: String, _ directory: URL) throws {
+        let host = workspace.host
+        var change = card.reference
+        for key in ["address","port","name","user","auth"] { change[key] = card[key] }
+        change["op"] = "saveHost"
+        change["tmux"] = true
+        change["password"] = password
+        var saved: Payload?
+        host.send(change) { saved = $0 }
+        try wait("remote sessions on") { saved != nil }
+        guard let saved, saved.ok else { throw Failure.failed("remote sessions on") }
+        workspace.connect()
+        try wait("changed card") {
+            workspace.hostsPage?.cards?.contains { $0.string("id") == card.string("id") && $0["tmux"] as? Bool == true } == true
+        }
+        workspace.open(saved.data)
+        guard let row = workspace.current else { throw Failure.failed("remote row") }
+        func picker() -> RemotePicker? { workspace.card as? RemotePicker }
+        func editor() -> NSTextField? {
+            picker().flatMap { find(NSTextField.self, in: $0) { $0.isEditable && !($0 is NSSearchField) } }
+        }
+        func create() { picker().flatMap { find(HostButton.self, in: $0) { $0.title == label("createRemote") } }?.performClick(nil) }
+        var last = Payload()
+        let inspect = workspace.inspect
+        workspace.inspect = { value in
+            if value.string("event") == "session", value.number("view") == row.id { last = value }
+            inspect?(value)
+        }
+        defer { workspace.inspect = inspect }
+        try wait("no remote session yet") { row.selecting && row.remote.state == "known" && editor() != nil }
+        // The list has changed since it was shown, so the name is not sent.
+        let current = last
+        var value = last["value"] as? Payload ?? [:], list = value["remoteList"] as? Payload ?? [:]
+        list["generation"] = NSNumber(value: list.number("generation") + 7)
+        value["remoteList"] = list
+        host.event?(["event":"session", "view":row.id, "value":value])
+        editor()?.stringValue = "work"
+        create()
+        try wait("name to check") { picker().flatMap { find(NSTextField.self, in: $0) { $0.stringValue == hostError("manage.review") } } != nil }
+        try require(editor()?.stringValue == "work" && row.remoteName.isEmpty, "name kept")
+        try capture(workspace, directory.appendingPathComponent("remote-review.png"))
+        host.event?(current)
+        create()
+        try wait("first remote session") { row.stage == "ready" && row.remoteName == "work" && row.remote.items.count == 1 }
+        workspace.closeCurrent()
+        try wait("question before it is disconnected") { workspace.awaitingConfirmation }
+        workspace.respond(true)
+        try wait("disconnected session leaves") { !workspace.rows.contains(row) }
+        log("Remote session created with a name that was refused first")
     }
 
     private static func editPassword(_ workspace: Workspace) throws -> (NSSecureTextField, NSText) {

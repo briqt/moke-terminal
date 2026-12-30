@@ -233,6 +233,13 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         }
     }
 
+    /// Where the list of other remote sessions of a host opens.
+    func others(of row: SessionRow) -> NSView? {
+        guard let group = groups.first(where: { $0.rows.contains(row) }), let other = group.other else { return nil }
+        let index = outline.row(forItem: other)
+        return index < 0 ? nil : outline.view(atColumn: 0, row: index, makeIfNecessary: true)
+    }
+
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         guard let group = item as? Group else { return groups.count }
         return group.rows.count + (group.source == nil ? 0 : 1)

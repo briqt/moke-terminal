@@ -31,7 +31,7 @@ fn host(enabled: bool) -> Host {
         remembered: None,
     }
 }
-fn object() -> TmuxSessionRef {
+pub(crate) fn object() -> TmuxSessionRef {
     TmuxSessionRef {
         server: TmuxWireServer {
             pid: 40,
@@ -94,6 +94,31 @@ fn binding(link: &Link, session: TmuxSessionRef) -> TmuxBinding {
         },
         session,
     }
+}
+
+/// The link shows `target`, whose pane has a title and a directory. That was read with another
+/// list if it is `late`.
+pub(crate) fn attached(link: &Link, target: TmuxSessionRef, late: bool) {
+    observe(link, &target, 4);
+    let mut v = (*link.state().unwrap()).clone();
+    let binding = binding(link, target);
+    v.pane = Some(TmuxPaneSample {
+        binding: binding.clone(),
+        generation: 4 - i64::from(late),
+        pane: TmuxWirePane {
+            id: "%1".into(),
+            title: "Index tests".into(),
+            path: Some("/srv/api".into()),
+            command: None,
+            in_mode: false,
+            window_panes: 1,
+            wants_mouse: None,
+            full_screen: None,
+        },
+    });
+    v.presence = SessionTmuxPresence::Attached { binding };
+    *link.observed.lock().unwrap() = Some(Arc::new(v));
+    link.confirmed.store(true, Ordering::Release);
 }
 
 fn with_sessions<F: AsyncFnOnce(&Arc<Sessions>)>(run: F) {

@@ -163,6 +163,16 @@ enum RemoteAction {
         error = text
         update()
     }
+    /// Goes on with a name that was not sent. False if what it was meant for has gone.
+    func review(_ name: String, for token: String?, was old: String, _ text: String) -> Bool {
+        let item = token.flatMap(list.item)
+        guard !pending, token == nil || item?.string("name") == old else { return false }
+        beginEditing(item)
+        guard editing else { return false }
+        editor.stringValue = name
+        showError(text)
+        return true
+    }
     func update() {
         guard attempt == source.attempt else { return }
         list = source.remote

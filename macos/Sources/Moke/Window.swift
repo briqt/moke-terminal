@@ -33,7 +33,7 @@ import CMoke
     private var nextView: UInt64 = 0
     private var binding: UInt64 = 0
     private var navigation: UInt64 = 0
-    private var remotePopup: NSPopover?
+    private(set) var remotePopup: NSPopover?
     private var prefersSidebar = true
     private var narrow = false
     private var sidebarWidth: CGFloat = 248
@@ -42,7 +42,7 @@ import CMoke
     private var checking = false
     var canRequestQuit: Bool { !checking || closing }
     let feedback = Notice()
-    private var card: NSView?
+    private(set) var card: NSView?
     private weak var passwordField: NSSecureTextField?
     private var inactive = false
     private weak var paste: PasteAnswer?
@@ -977,6 +977,7 @@ extension Workspace {
         var landing = source.id
         var management = false
         var follow = false
+        var draft: (name: String, token: String?, was: String)?
         switch operation {
         case .refresh:
             command["op"] = "remoteRefresh"
@@ -993,6 +994,7 @@ extension Workspace {
             guard list.canCreate else { picker.showError(hostError("manage.stale")); return }
             command["op"] = "remoteCreate"
             command["name"] = name
+            draft = (name, nil, "")
             landing = list.landing
             management = true
             follow = true
@@ -1001,6 +1003,7 @@ extension Workspace {
             command["op"] = "remoteRename"
             command["token"] = token
             command["name"] = name
+            draft = (name, token, list.item(token)?.string("name") ?? "")
             management = true
         }
         let fresh = landing == 0
@@ -1039,6 +1042,7 @@ extension Workspace {
                 if self.current === target && !self.checking { self.dismiss() }
             }
             let active = self.navigation == origin && !self.checking && self.hostsPage == nil
+            let refused = result["notApplied"] as? Bool == true && target.attempt == before
             let actual = self.rows.first { $0.id == result.data.number("view") && $0.hostID == target.hostID }
             if fresh && target.attempt == 0 && (!result.ok || actual !== target) {
                 self.rows.removeAll { $0 === target }
@@ -1047,6 +1051,10 @@ extension Workspace {
                     else if let next = self.rows.last { self.select(next) }
                     else { self.finish() }
                 }
+            }
+            if refused && active, let draft, let source,
+               self.review(draft.name, for: draft.token, was: draft.was, in: source, result.string("code")) {
+                return
             }
             if result.ok {
                 if active && follow, let actual { self.select(actual) }
@@ -1080,6 +1088,22 @@ extension Workspace {
         if !picker.inline && (follow || management) { remotePopup?.close() }
         picker.update()
         updateSidebar()
+    }
+
+    private func review(_ name: String, for token: String?, was: String, in source: SessionRow, _ code: String) -> Bool {
+        guard rows.contains(source), source.otherSource else { return false }
+        updateSidebar()
+        if source.selecting {
+            guard current === source else { return false }
+            if card == nil { showState(source) }
+        } else if remotePopup?.isShown != true {
+            guard !side.isCollapsed, let anchor = sidebar.others(of: source) else { return false }
+            showOthers(source, anchor)
+        }
+        let picker = card as? RemotePicker ?? remotePopup?.contentViewController?.view as? RemotePicker
+        guard let picker, picker.source === source else { return false }
+        picker.update()
+        return picker.review(name, for: token, was: was, hostError("manage." + (code == "stale" ? "review" : code)))
     }
 
     private func closePending(_ row: SessionRow) {

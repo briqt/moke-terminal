@@ -453,14 +453,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 p.remote_name = projection.name;
                 p.row.dirty = true;
             }
-            let state = p.link().and_then(|l| l.state());
-            p.row.tmux(
-                state
-                    .as_ref()
-                    .filter(|_| projection.connection.verified)
-                    .and_then(|s| s.pane.as_ref())
-                    .map(|sample| &sample.pane),
-            );
+            p.row.tmux(projection.pane.as_ref());
             p.list = list;
             p.publish(&self.shared.events);
         }
@@ -562,19 +555,7 @@ pub(super) mod tests {
             open(w, 2).await;
 
             // The first one is a session of a host that still asks which remote session to use.
-            let saved = json!({"address":"127.0.0.1","user":"u","port":9,"tmux":true});
-            let flag = AtomicBool::new(false);
-            let card = desktop
-                .catalog
-                .save_with(&saved, None, &flag)
-                .await
-                .unwrap();
-            let host = desktop.catalog.resolve(&card).await.unwrap();
-            let link = desktop.sessions.first(host.clone()).await.unwrap();
-            let port = desktop.port.clone();
-            let catalog = desktop.catalog.clone();
-            let login = Login::new(port, host, 90, catalog, Flag::default(), |_, _| {});
-            w.panes.get_mut(&1).unwrap().remote = Some((login, link.clone()));
+            let link = remote(w, 1).await;
             let attempt = w.panes[&1].attempt;
             let shell = json!({"attempt":attempt,"generation":0});
 
@@ -633,6 +614,75 @@ pub(super) mod tests {
                 assert_ne!(answer["status"], "ok");
                 assert_eq!(answer["code"], code, "{answer}");
                 assert_eq!(w.panes[&2].attempt, own);
+            }
+        });
+    }
+
+    /// `view` shows a session of a host with remote sessions from now on.
+    async fn remote(w: &mut Window<'_, Bell>, view: u64) -> Arc<Link> {
+        let desktop = w.desktop;
+        let saved = json!({"address":"127.0.0.1","user":"u","port":9,"tmux":true});
+        let flag = AtomicBool::new(false);
+        let card = desktop.catalog.save_with(&saved, None, &flag).await;
+        let host = desktop.catalog.resolve(&card.unwrap()).await.unwrap();
+        let link = desktop.sessions.first(host.clone()).await.unwrap();
+        let (port, catalog) = (desktop.port.clone(), desktop.catalog.clone());
+        let login = Login::new(port, host, 90, catalog, Flag::default(), |_, _| {});
+        w.panes.get_mut(&view).unwrap().remote = Some((login, link.clone()));
+        link
+    }
+
+    #[test]
+    fn a_row_shows_what_its_own_pane_does() {
+        use crate::remote::sessions::tests::{attached, object};
+        alone(async |w| {
+            open(w, 1).await;
+            let link = remote(w, 1).await;
+            for (late, title, idle) in [
+                (false, "same · Index tests", "/srv/api"),
+                (true, "same", "u@127.0.0.1"),
+            ] {
+                // What is really known of the host may arrive in between.
+                let shown = async {
+                    loop {
+                        if link.state().is_some() {
+                            attached(&link, object(), late);
+                            w.sync_remote().await;
+                            w.labels();
+                            let text = &w.panes[&1].row.text;
+                            if (text.title.as_str(), text.idle.as_str()) == (title, idle) {
+                                break;
+                            }
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                };
+                let shown = tokio::time::timeout(Duration::from_secs(10), shown).await;
+                assert!(shown.is_ok(), "{title}: {}", w.panes[&1].row.text.title);
+            }
+        });
+    }
+
+    #[test]
+    fn a_name_that_was_not_sent_is_said_to_be_so() {
+        alone(async |w| {
+            open(w, 1).await;
+            remote(w, 1).await;
+            let shared = w.shared.clone();
+            let attempt = w.panes[&1].attempt;
+            let args = json!({"attempt":attempt,"generation":1,"name":"logs","token":"gone"});
+            for (id, op, told) in [
+                (1, Op::RemoteRename, json!(true)),
+                (2, Op::RemoteCreate, json!(true)),
+                (3, Op::RemoteSelect, Value::Null),
+            ] {
+                let mut args = args.clone();
+                args["sourceView"] = 1.into();
+                w.handle(Work::Command(command(&shared, id, op, 1, args)))
+                    .await;
+                let answer = answer(&shared, id).unwrap();
+                assert_eq!(answer["status"], "error");
+                assert_eq!(answer["notApplied"], told, "{answer}");
             }
         });
     }

@@ -766,8 +766,27 @@ fn multiplex_session() {
         }
         None
     }
+    let generation = state()["remoteList"]["generation"].clone();
     edit(row.upcast_ref()).unwrap().emit_clicked();
+    until("rename dialog", || ui.window.visible_dialog().is_some());
+    // The list changes while the name is typed, so it is not sent.
+    activate(2);
+    until("list read again", || {
+        known() && state()["remoteList"]["generation"] != generation
+    });
     apply("renamed");
+    let asked = || {
+        let dialog = ui.window.visible_dialog();
+        dialog.and_then(|d| d.downcast::<adw::AlertDialog>().ok())
+    };
+    until("name to check", || {
+        asked().is_some_and(|d| d.body() == message("manage.review"))
+    });
+    capture(&ui, &dir, "remote-review.png");
+    let entry = asked().unwrap().extra_child().unwrap();
+    assert_eq!(entry.downcast::<gtk::Entry>().unwrap().text(), "renamed");
+    assert_eq!(state()["remoteName"], "work");
+    respond(&ui, &asked().unwrap(), "apply");
     until("renamed", || {
         login();
         state()["remoteName"] == "renamed" && ui.screen.context().is_some()

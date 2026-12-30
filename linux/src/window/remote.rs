@@ -11,6 +11,8 @@ struct Choice {
 
 struct Pending {
     target: u64,
+    /// The session whose list this name was entered in, and what it was meant for.
+    draft: Option<(u64, Option<Value>, String)>,
     original: Focus,
     fresh: bool,
     refresh: bool,
@@ -167,7 +169,7 @@ impl Window {
                     choice,
                     #[strong]
                     value,
-                    move |_| ui.remote_name(choice.clone(), Some(value.clone()))
+                    move |_| ui.remote_name(choice.clone(), Some(value.clone()), None)
                 ));
                 row.add_suffix(&edit);
             }
@@ -207,7 +209,7 @@ impl Window {
                 choice,
                 move |_| {
                     if op == "remoteCreate" {
-                        ui.remote_name(choice.clone(), None);
+                        ui.remote_name(choice.clone(), None, None);
                     } else {
                         ui.remote_action(&choice, op, &Value::Null, None);
                     }
@@ -218,21 +220,27 @@ impl Window {
         true
     }
 
-    fn remote_name(self: &Rc<Self>, choice: Rc<Choice>, item: Option<Value>) {
+    /// Asks for a name, or goes on with one that was not sent for a reason.
+    fn remote_name(
+        self: &Rc<Self>,
+        choice: Rc<Choice>,
+        item: Option<Value>,
+        draft: Option<(&str, &str)>,
+    ) {
         let rename = item.is_some();
         let title = if rename {
             tr("Rename remote session", "重命名远端会话")
         } else {
             tr("New remote session", "新建远端会话")
         };
-        let dialog = adw::AlertDialog::new(Some(title), None);
+        let dialog = adw::AlertDialog::new(Some(title), draft.map(|d| d.1));
         let initial =
             item.as_ref().map_or(
                 &choice.session["remoteList"]["defaultName"],
                 |item| &item["name"],
             );
         let entry = gtk::Entry::builder()
-            .text(initial.as_str().unwrap_or_default())
+            .text(draft.map_or(initial.as_str().unwrap_or_default(), |d| d.0))
             .activates_default(true)
             .build();
         dialog.set_extra_child(Some(&entry));
@@ -335,6 +343,10 @@ impl Window {
                 id,
                 Pending {
                     target,
+                    draft: name.map(|name| {
+                        let item = Some(item.clone()).filter(Value::is_object);
+                        (source.view, item, name.to_owned())
+                    }),
                     original: self.focus.get(),
                     fresh,
                     refresh: op == "remoteRefresh",
@@ -433,6 +445,7 @@ impl Window {
         let pending = remote.pending.borrow_mut().remove(&id);
         let Some(Pending {
             target,
+            draft,
             original,
             fresh,
             refresh,
@@ -465,6 +478,11 @@ impl Window {
         {
             remote.browse.set(false);
             self.select(actual);
+        } else if active
+            && event["notApplied"] == true
+            && let Some((source, item, name)) = draft
+            && self.review_name(source, item, &name, error_code(event))
+        {
         } else if !ok && event["status"] != "cancelled" && event["code"] != "busy" {
             let code = format!("manage.{}", error_code(event));
             self.error(
@@ -473,6 +491,48 @@ impl Window {
             );
         }
         self.refresh();
+        true
+    }
+
+    /// The list may have changed meanwhile. False if what the name was meant for has gone.
+    fn review_name(
+        self: &Rc<Self>,
+        source: u64,
+        item: Option<Value>,
+        name: &str,
+        code: &str,
+    ) -> bool {
+        let focus = self.focus.get();
+        let session = self
+            .panes
+            .borrow()
+            .iter()
+            .find(|p| p.view == source)
+            .map(|p| p.session.clone());
+        let Some(session) = session.filter(|_| focus.view == source && !self.closing.get()) else {
+            return false;
+        };
+        let list = &session["remoteList"];
+        let item = match item {
+            None if list["canCreate"] == true => None,
+            None => return false,
+            Some(old) => {
+                let mut items = list["items"].as_array().into_iter().flatten();
+                let same = |i: &&Value| i["token"] == old["token"] && i["name"] == old["name"];
+                let Some(item) = items.find(|i| same(i) && i["canManage"] == true) else {
+                    return false;
+                };
+                Some(item.clone())
+            }
+        };
+        let code = if code == "stale" { "review" } else { code };
+        let text = message(&format!("manage.{code}"));
+        let choice = Rc::new(Choice {
+            source: focus,
+            session,
+        });
+        self.refresh();
+        self.remote_name(choice, item, Some((name, text)));
         true
     }
 

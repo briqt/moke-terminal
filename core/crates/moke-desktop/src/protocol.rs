@@ -396,6 +396,7 @@ impl<W: Wake> Events<W> {
     pub fn complete_open(&self, view: u64, id: u64, result: Result<Option<Value>, &str>) {
         self.complete_for(Some(view), id, result, false)
     }
+    /// The server was not asked, so the name can be corrected and sent again.
     pub fn reject_management(&self, id: u64, code: &str) {
         self.complete_for(None, id, Err(code), true)
     }

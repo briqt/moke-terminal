@@ -615,6 +615,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     Err(code) if matches!(op, Op::Open | Op::Restart) => {
                         self.refused(view, id, op, reference, code.into()).await;
                     }
+                    Err(code) if matches!(op, Op::RemoteCreate | Op::RemoteRename) => {
+                        events.reject_management(id, code)
+                    }
                     Err(code) => events.complete(id, Err(code)),
                 }
             }
