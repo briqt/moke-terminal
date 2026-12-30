@@ -418,6 +418,23 @@ class ListRowSubtitleTest {
         }
     }
 
+    @Test fun aRemoteLineKeepsItsNameBesideTheReason() {
+        val source = RemoteViewer("a", "a", TmuxScope("target", "a"), true, TmuxUiState(), 1, TmuxIntent.None, false, true, Destination.Shell)
+        val line = HostLine("a", "a", "a", ListingState.UNREADABLE, source, emptyList(), emptyList())
+        for (scale in listOf(1f, 1.8f)) render(fontScale = scale, content = {
+            val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> SessionResult.Failure() }
+            Column(Modifier.wrapContentSize(Alignment.TopStart).width(280.dp).sessionListViewport(4.dp, 12.dp)) {
+                RemoteLines(listOf(line), false, remember { RemoteFolds(still = true) }, RemoteActions({}, {}, opener, {}))
+            }
+        }) { nodes ->
+            val texts = textNodes(nodes).toMap()
+            val name = texts.getValue("Other remote sessions").boundsInRoot
+            val reason = texts.getValue("Check failed").boundsInRoot
+            assertTrue("$name $reason", name.width >= reason.width && reason.width > 0)
+            assertTrue("$name $reason", name.right <= reason.left || name.bottom <= reason.top)
+        }
+    }
+
     @Test fun lastOpenedSharesTheNameBaselineAndOpeningKeepsCountsAndRowsInPlace() {
         val row = TmuxSession("1", "project-with-a-long-name", 2, 3, 1, "/work/" + "project/".repeat(12))
         val rows = listOf(row, TmuxSession("2", "next", 1, 0, 2))

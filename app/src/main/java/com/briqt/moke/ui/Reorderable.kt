@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -57,10 +56,11 @@ fun <T> ReorderableGroups(
     onReorderGroups: (List<String>) -> Unit = {},
     header: (@Composable (group: ReorderGroup<T>, dragging: Boolean, handle: Modifier) -> Unit)? = null,
     footers: Set<String> = emptySet(),
-    footer: @Composable (String) -> Unit = {},
+    /** Told whether the rows stand apart, in more than one column. */
+    footer: @Composable (group: String, apart: Boolean) -> Unit = { _, _ -> },
     /** The item that is in sight from the start. */
     startAt: String? = null,
-    afterGroups: LazyGridScope.() -> Unit = {},
+    afterGroups: (@Composable () -> Unit)? = null,
     itemContent: @Composable (item: T, dragging: Boolean, handle: Modifier) -> Unit,
 ) {
     val grid = rememberLazyGridState(remember {
@@ -126,6 +126,8 @@ fun <T> ReorderableGroups(
     }
 
     val aside by remember { derivedStateOf { grid.layoutInfo.maxSpan > 1 } }
+    // What takes the whole width lines up with the rows of several columns.
+    val beside = if (aside) Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp) else Modifier
     val lifted = { key: String ->
         if (key == dragged) Modifier.zIndex(1f).graphicsLayer { translationX = offset.x; translationY = offset.y } else Modifier
     }
@@ -179,19 +181,20 @@ fun <T> ReorderableGroups(
                         },
                         drop = { moved, _ -> if (moved) reorderItems(group.key, siblings()) else hold(item) },
                     )
-                    val outerGap = if (aside) Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp) else Modifier
-                    Box(outerGap.then(lifted(key))) {
+                    Box(beside.then(lifted(key))) {
                         SegmentSlot(first = aside || index == 0, last = aside || index == group.items.lastIndex && group.key !in footers) {
                             itemContent(item, key == dragged, dragHandle)
                         }
                     }
                 }
                 if (group.key in footers) item(key = "\u0000footer:" + group.key, span = { GridItemSpan(maxLineSpan) }) {
-                    footer(group.key)
+                    Box(beside) { footer(group.key, aside) }
                 }
             }
         }
-        afterGroups()
+        if (afterGroups != null) item(span = { GridItemSpan(maxLineSpan) }) {
+            Box(beside.padding(top = 8.dp)) { afterGroups() }
+        }
     }
 }
 

@@ -934,10 +934,46 @@ class RemoteListTest {
     fun failedReadDisablesTheFrozenItems() = onPage {
         val ts = open(host, null)
         toSession(ts)
-        ServerWithSessions.failReads = true
         switcher()
+        until { shows("build") }
+        ServerWithSessions.failReads = true
+        vm.refreshTmux(ts)
         until { shows(text(R.string.remote_check_failed)) && shows("build") }
         assertFalse(open("build"))
+    }
+
+    @Test(timeout = 90_000)
+    fun aListThatFailedBeforeLeadsToTheReason() = onPage {
+        val ts = open(host, "api")
+        ServerWithSessions.failReads = true
+        val asked = vm.refreshTmux(ts)
+        until { asked.isCompleted }
+        toSession(ts)
+        switcher()
+        until { shows(text(R.string.remote_check_failed)) }
+        assertFalse(shows("build"))
+        tap(heading)
+        until { shows(text(R.string.tmux_title, "web")) }
+    }
+
+    @Test(timeout = 90_000)
+    fun aListThatWentWithItsConnectionStaysFolded() = onPage {
+        val ts = open(host, "api")
+        open(plain, null)
+        toSessions()
+        tap(heading)
+        until { shows("build") }
+        lose(ts)
+        until { shows(text(R.string.remote_offline)) && !shows("build") }
+        tap(text(R.string.action_more_of, ts.displayTitle.value))
+        until { shows(text(R.string.tmux_open)) }
+        assertFalse(open(text(R.string.tmux_open)))
+        tap(text(R.string.session_set_title)); tap(text(R.string.action_cancel))
+        val again = open(host, "agent")
+        until { count(1) || count(2) }
+        settle()
+        assertFalse(shows("build"))
+        app.sessions.close(again.id)
     }
 
     @Test(timeout = 90_000)

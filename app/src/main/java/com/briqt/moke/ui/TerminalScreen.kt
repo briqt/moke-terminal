@@ -819,23 +819,7 @@ fun TerminalScreen(
                     onSwitch = onSwitchSession?.let { switch -> { putKeyboardAway(); switch() } },
                     othersWant = othersWant,
                     onOpenPanel = openPanel,
-                    remoteItem = { close ->
-                        if (!ts.host.isTelnet && (ts.host.tmuxEnabled || tmuxShown.value.currentBinding != null)) {
-                            val source = if (alive && dataReady) ts else {
-                                val peer = remoteViewers(sessions).firstOrNull {
-                                    it.host == ts.host.id && it.scope.targetStamp == ts.scopeKey.targetStamp &&
-                                        it.scope.networkEpoch == ts.scopeKey.networkEpoch && it.alive && it.ready && !it.state.targetChanged
-                                }
-                                sessions.firstOrNull { it.scopeKey == peer?.scope }
-                            }
-                            MenuItem(
-                                text = { Text(stringResource(R.string.tmux_open)) },
-                                leadingIcon = { Icon(MokeIcons.Dashboard, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                                enabled = source != null,
-                                onClick = { close(); source?.let(onOpenRemote) },
-                            )
-                        }
-                    },
+                    remoteItem = { close -> RemoteMenuItem(ts, sessions) { close(); onOpenRemote(it) } },
                     onPaste = { expectedUpload, token ->
                         if (alive && !connectFailed && !nonSelectionInputBlocked &&
                             controller.view === view && view.currentSession === ts.session

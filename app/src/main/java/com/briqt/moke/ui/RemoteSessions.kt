@@ -2,6 +2,7 @@ package com.briqt.moke.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
@@ -21,9 +22,13 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.collapse
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -137,6 +142,12 @@ internal class RemoteFolds(private val still: Boolean) {
 
     fun toggle(line: HostLine) { if (open.remove(line.host) == null) open[line.host] = line }
 
+    /** What is folded because its connection or its host went stays so when that is back. */
+    fun forget(lines: List<HostLine>) {
+        val listed = lines.filter { below(it) != null }.map { it.host }
+        open.keys.retainAll { it in listed }
+    }
+
     /** What is listed below [line], or null while it is folded. */
     fun below(line: HostLine): HostLine? = open[line.host]?.let { then ->
         if (still) then else line.takeIf { it.state == ListingState.KNOWN || it.targets.isNotEmpty() }
@@ -201,7 +212,9 @@ internal fun rememberRemoteActions(
     val page = app.nav.screen
     val held = sheetHeld ?: remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val opener = remember(page, held) { RemoteOpener(scope, held) { id, session -> app.openRemote(id, session, page) } }
+    // On a wide screen the list stays while another session comes in front.
+    val shown by rememberUpdatedState(page)
+    val opener = remember(held) { RemoteOpener(scope, held) { id, session -> app.openRemote(id, session, shown) } }
     var creating by remember(page) { mutableStateOf<TermSession?>(null) }
     val source = creating?.takeIf { it in sessions }
     val state = source?.tmuxState?.collectAsState()?.value
@@ -266,18 +279,21 @@ internal fun RefreshRemotes(lines: List<HostLine>, actions: RemoteActions) {
 
 /** Below the open sessions of each host: a line that unfolds the others in place, and makes a new one. */
 @Composable
-internal fun RemoteLines(lines: List<HostLine>, named: Boolean, folds: RemoteFolds, actions: RemoteActions) {
+internal fun RemoteLines(lines: List<HostLine>, named: Boolean, folds: RemoteFolds, actions: RemoteActions, apart: Boolean = false) {
     for ((index, line) in lines.withIndex()) key(line.host) {
         val active = line.source?.takeIf { it.ready }
         val below = folds.below(line)
-        val last = index == lines.lastIndex
-        SegmentSlot(first = line.section == null && index == 0, last = last && below == null) {
+        // Without rows of its host above it, each line starts a group of its own.
+        val alone = line.section == null
+        val last = alone || index == lines.lastIndex
+        if (alone && index > 0) Spacer(Modifier.height(8.dp))
+        SegmentSlot(first = alone || apart && index == 0, last = last && below == null) {
             RemoteHeading(line, named, below != null, onFold = { folds.toggle(line) },
                 onList = active?.takeIf { actions.opener.opening == null }?.let { { actions.onList(it.id) } })
         }
         if (below != null) {
             // A touch stays with its session, should the list change under the finger.
-            below.targets.forEachIndexed { i, target -> key(target) {
+            below.targets.forEachIndexed { i, target -> key(target.id, target.created) {
                 val now = line.targets.indexOfFirst { it.sameInstance(target) }
                 val row = line.others.getOrNull(now) ?: below.others[i]
                 SegmentSlot(first = false, last = false) {
@@ -297,41 +313,69 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, folds: RemoteFol
     }
 }
 
+/** Leads from [ts] to all sessions at its host, by its own connection or another one to the same target. */
+@Composable
+internal fun RemoteMenuItem(ts: TermSession, sessions: List<TermSession>, enabled: Boolean = true, onOpen: (TermSession) -> Unit) {
+    val state by ts.tmuxShown.collectAsState()
+    if (ts.host.isTelnet || !ts.host.tmuxEnabled && state.currentBinding == null) return
+    val alive by ts.alive.collectAsState()
+    val ready by ts.dataReady.collectAsState()
+    val source = if (alive && ready) ts else {
+        val peer = remoteViewers(sessions).firstOrNull {
+            it.host == ts.host.id && it.scope.targetStamp == ts.scopeKey.targetStamp &&
+                it.scope.networkEpoch == ts.scopeKey.networkEpoch && it.alive && it.ready && !it.state.targetChanged
+        }
+        sessions.firstOrNull { it.scopeKey == peer?.scope }
+    }
+    MenuItem(
+        text = { Text(stringResource(R.string.tmux_open)) },
+        leadingIcon = { Icon(MokeIcons.Dashboard, contentDescription = null, modifier = Modifier.size(20.dp)) },
+        enabled = enabled && source != null,
+        onClick = { source?.let(onOpen) },
+    )
+}
+
 /** Its arrow tells what a tap does: it folds or unfolds the list, or leads to the page that tells why there is none. */
 @Composable
 private fun RemoteHeading(line: HostLine, named: Boolean, unfolded: Boolean, onFold: () -> Unit, onList: (() -> Unit)?) {
     val label = stringResource(R.string.remote_others)
-    val reading = line.state == ListingState.CONNECTING || line.state == ListingState.CHECKING
+    val progress = when (line.state) {
+        ListingState.CONNECTING -> stringResource(R.string.session_connecting)
+        ListingState.CHECKING -> stringResource(R.string.tmux_checking)
+        else -> null
+    }
+    val reason = when (line.state) {
+        ListingState.OFFLINE -> R.string.remote_offline
+        ListingState.NOT_INSTALLED -> R.string.remote_not_installed
+        ListingState.UNREADABLE -> R.string.remote_check_failed
+        else -> null
+    }?.let { stringResource(it) }
     val folds = unfolded || line.state == ListingState.KNOWN
-    val leads = onList?.takeIf { !folds && !reading }
+    val leads = onList?.takeIf { !folds && progress == null }
     ListRow(
         mark = { RowGlyph(MokeIcons.Dashboard) },
         title = if (named) "${line.label} · $label" else label,
-        subtitle = null,
+        // Large type leaves no room for both in one line.
+        subtitle = reason?.takeIf { largeText() },
+        titleStatus = if (line.state == ListingState.KNOWN) line.others.size.toString() else reason?.takeIf { !largeText() },
         maxLines = if (largeText()) 2 else 1,
+        modifier = Modifier.semantics {
+            if (progress != null) stateDescription = progress
+            if (unfolded) collapse { onFold(); true } else if (folds) expand { onFold(); true }
+        },
+        onClickLabel = if (leads != null) stringResource(R.string.tmux_open) else null,
         onClick = if (folds) onFold else leads,
     ) {
-        val style = MaterialTheme.typography.bodyMedium
-        val muted = MaterialTheme.colorScheme.onSurfaceVariant
-        when {
-            line.state == ListingState.KNOWN -> Text(line.others.size.toString(), style = style, color = muted)
-            reading -> CircularProgressIndicator(Modifier.size(16.dp).semantics { stateDescription = label }, strokeWidth = 2.dp)
-            else -> Text(stringResource(when (line.state) {
-                ListingState.OFFLINE -> R.string.remote_offline
-                ListingState.NOT_INSTALLED -> R.string.remote_not_installed
-                else -> R.string.remote_check_failed
-            }), style = style, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        if (progress != null) CircularProgressIndicator(Modifier.size(16.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
         // Its place is kept, so that nothing beside it moves when the answer comes.
-        Box(Modifier.padding(start = 6.dp, end = 15.dp).size(18.dp)) {
+        Box(Modifier.padding(start = 4.dp, end = 15.dp).size(18.dp)) {
             val arrow = when {
-                unfolded -> MokeIcons.KeyboardArrowUp to R.string.group_collapse
-                folds -> MokeIcons.KeyboardArrowDown to R.string.group_expand
-                leads != null -> MokeIcons.KeyboardArrowRight to null
+                unfolded -> MokeIcons.KeyboardArrowUp
+                folds -> MokeIcons.KeyboardArrowDown
+                leads != null -> MokeIcons.KeyboardArrowRight
                 else -> null
             }
-            if (arrow != null) Icon(arrow.first, contentDescription = arrow.second?.let { stringResource(it) },
-                tint = MaterialTheme.colorScheme.outline)
+            if (arrow != null) Icon(arrow, contentDescription = null, tint = MaterialTheme.colorScheme.outline)
         }
     }
 }
@@ -339,8 +383,8 @@ private fun RemoteHeading(line: HostLine, named: Boolean, unfolded: Boolean, onF
 @Composable
 private fun RemoteOne(source: RemoteViewer?, session: TmuxSession, target: TmuxSessionRef, opener: RemoteOpener) {
     val working = stringResource(R.string.action_working)
-    val opening = opener.opening == target
-    val failure = opener.failed?.takeIf { it.target == target }
+    val opening = opener.opening?.sameInstance(target) == true
+    val failure = opener.failed?.takeIf { it.target.sameInstance(target) }
     ListRow(
         mark = { if (opening) RemoteOpeningIndicator() else StateDot(false) },
         title = session.name,

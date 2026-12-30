@@ -85,9 +85,7 @@ class ReorderableGroupsTest {
                     Text("hdr:${group.label}", Modifier.fillMaxWidth().height(48.dp))
                 },
                 afterGroups = {
-                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                        Text("end", Modifier.fillMaxWidth().height(44.dp))
-                    }
+                    Text("end", Modifier.fillMaxWidth().height(44.dp))
                 },
             ) { item, _, _ ->
                 Box(Modifier.fillMaxWidth().height(64.dp)) { Text("row:$item") }
@@ -106,7 +104,9 @@ class ReorderableGroupsTest {
             assertTrue(s2.left > s1.left)
 
             assertTrue(end.top >= s5.bottom)
-            assertEquals(header.width, end.width, 1f)
+            // As wide as both columns, from the edge of their rows.
+            assertEquals(s1.left, end.left, 1f)
+            assertEquals(header.right - (s1.left - header.left), end.right, 1f)
             assertTrue(end.right > s5.right)
 
             // Standalone headerless hosts sit below web-01 (never in col 1 beside s3) and pair cleanly side by side.

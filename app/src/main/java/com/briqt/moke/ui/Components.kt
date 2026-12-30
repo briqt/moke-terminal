@@ -822,7 +822,7 @@ fun ListRow(
             .then(
                 if (longClick != null) Modifier.combinedClickable(enabled, onClickLabel, onClick = onClick ?: {}, onLongClick = longClick)
                 else if (onClick != null) Modifier.clickable(enabled, onClickLabel, onClick = onClick)
-                else Modifier
+                else Modifier.semantics(mergeDescendants = true) {}
             )
             // 拖动检测要排在点击之后（更靠内，先拿到事件）：点击的长按判定一触发就吞掉后续事件，排在前面拖动就收不到。
             .then(dragHandle ?: Modifier)
