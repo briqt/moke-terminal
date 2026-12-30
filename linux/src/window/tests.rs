@@ -39,6 +39,12 @@ fn labelled(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
     None
 }
 
+/// A line break adds nothing to it.
+fn whole(label: &gtk::Label) -> bool {
+    let shown = label.attributes().map(|a| a.to_str().to_string());
+    shown.is_some_and(|a| a.contains("insert-hyphens false"))
+}
+
 fn enter(ui: &Window, command: &str) {
     ui.screen
         .context()
@@ -199,18 +205,7 @@ fn desktop_session() {
         c.question.get().is_some() && c.detail.is_visible()
     });
     assert!(c.detail.text().contains(fingerprint.trim()));
-    // A line break must not add anything to it, nor to an address in a question.
-    let whole = |label: &gtk::Label| {
-        let shown = label.attributes().map(|a| a.to_str().to_string());
-        shown.is_some_and(|a| a.contains("insert-hyphens false"))
-    };
     assert!(whole(&c.detail));
-    let asks = destructive("", "sample.invalid", "ok", "");
-    asks.present(Some(&ui.window));
-    until("question about an address", || {
-        labelled(asks.upcast_ref(), "sample.invalid").is_some_and(|label| whole(&label))
-    });
-    asks.force_close();
     assert!(c.cancel_login.has_focus());
     assert!(!c.answer.has_css_class("suggested-action"));
     capture(&ui, &dir, "fingerprint.png");
@@ -1305,6 +1300,9 @@ fn session_rows() {
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
+    let note = question.body();
+    assert!(note.contains("cat"), "{note}");
+    assert!(whole(&labelled(question.upcast_ref(), &note).unwrap()));
     let cancel = reachable(&ui, &question);
     capture(&ui, &dir, "confirm.png");
     cancel.emit_clicked();
