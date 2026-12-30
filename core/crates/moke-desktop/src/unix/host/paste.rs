@@ -243,11 +243,19 @@ mod tests {
             };
             pane.show(true, 1, w.size).await;
             let (session, context) = (pane.session.clone(), pane.context);
-            let revision = session.turn(|d| d.encoding_revision()).await.unwrap();
-            let paste = session.prepare_paste("text".into(), revision, context);
-            let Ok(paste) = paste.await else {
-                panic!("not prepared")
+            // The shell still sets up its terminal, which makes one that is prepared too early stale.
+            let prepared = async {
+                loop {
+                    let revision = session.turn(|d| d.encoding_revision()).await.unwrap();
+                    let paste = session.prepare_paste("text".into(), revision, context);
+                    if let Ok(paste) = paste.await {
+                        break paste;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
             };
+            let paste = tokio::time::timeout(Duration::from_secs(10), prepared);
+            let paste = paste.await.unwrap();
             pane.transfer = Some(Transfer {
                 focus,
                 cancel: Flag::default(),
