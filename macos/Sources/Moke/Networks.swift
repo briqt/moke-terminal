@@ -202,6 +202,33 @@ private func networkText(_ key: String) -> String {
         return field
     }
 
+    private func networkRow(_ item: Payload, state: NSTextField) -> NSView {
+        let name = NSTextField(labelWithString: item.string("name"))
+        name.lineBreakMode = .byTruncatingMiddle
+        name.setAccessibilityElement(false)
+        name.setContentHuggingPriority(.init(1), for: .horizontal)
+        name.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let arrow = NSImageView()
+        arrow.image = NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: nil)
+        arrow.contentTintColor = .secondaryLabelColor
+        let row = NSStackView(views: [name, state, arrow])
+        let open = HostButton("") { [weak self] in self?.edit(item) }
+        open.isBordered = false
+        open.setAccessibilityRole(.button)
+        open.setAccessibilityLabel(name.stringValue)
+        open.toolTip = name.stringValue
+        open.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(open)
+        NSLayoutConstraint.activate([
+            open.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            open.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            open.heightAnchor.constraint(greaterThanOrEqualToConstant: 30),
+            open.topAnchor.constraint(equalTo: row.topAnchor),
+            open.bottomAnchor.constraint(equalTo: row.bottomAnchor)
+        ])
+        return row
+    }
+
     private func list(edit id: String? = nil, result: Payload = [:]) {
         reset(label("networks"))
         let notices = ["uploadStopped", "offline"].filter { result[$0] as? Bool == true }
@@ -229,12 +256,9 @@ private func networkText(_ key: String) -> String {
                 addItem.isEnabled = !tail || rows.count < 8
                 add(NSStackView(views: [title, NSView(), addItem]))
                 for item in rows {
-                    let button = HostButton(item.string("name")) { [weak self] in self?.edit(item) }
-                    button.cell?.lineBreakMode = .byTruncatingMiddle
-                    button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                     let state = line(item.string("proxyType"))
                     if tail { states.append((item.string("id"), state)) }
-                    add(NSStackView(views: [button, NSView(), state]))
+                    add(networkRow(item, state: state))
                 }
                 add(NSBox.separator())
             }
