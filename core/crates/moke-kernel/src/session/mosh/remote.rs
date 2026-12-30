@@ -29,8 +29,16 @@ pub(crate) fn server_command(startup: Option<&str>, nonce: &str) -> Option<Strin
     if !hex(nonce, 32) {
         return None;
     }
+    // Keep the child argv outside the shell program. Its quoting and
+    // environment are independent of how the server was found.
+    let program = format!(
+        r#"{}moke_fallback mosh-server || moke_binary=mosh-server
+exec "$moke_binary" "$@""#,
+        moke_domain::REMOTE_TOOL_LOOKUP
+    );
     let mut command = format!(
-        "MOSH_SERVER_NETWORK_TMOUT={NETWORK_TIMEOUT_SECONDS} mosh-server new -s -c 256 -l LANG=en_US.UTF-8 -l MOKE_MOSH_INSTANCE={nonce}"
+        "MOSH_SERVER_NETWORK_TMOUT={NETWORK_TIMEOUT_SECONDS} sh -c {} moke-mosh new -s -c 256 -l LANG=en_US.UTF-8 -l MOKE_MOSH_INSTANCE={nonce}",
+        quote(&program)
     );
     if let Some(startup) = startup.filter(|s| !s.trim().is_empty()) {
         command.push_str(" -- ");

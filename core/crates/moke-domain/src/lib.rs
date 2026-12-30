@@ -49,6 +49,10 @@ pub use tmux_probe::*;
 pub use tmux_wire::*;
 pub use transfer_plan::*;
 
+/// Resolve an installed helper only if the command shell cannot find it.
+/// The extra directories are visible only to the lookup in the subshell.
+pub const REMOTE_TOOL_LOOKUP: &str = include_str!("remote_tool.sh");
+
 // The persisted identifiers use Char.isWhitespace (including non-breaking spaces).
 fn whitespace(c: char) -> bool {
     (c.is_whitespace() && c != '\u{85}') || ('\u{1c}'..='\u{1f}').contains(&c)

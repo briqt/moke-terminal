@@ -69,6 +69,18 @@ fn quote(s: &str) -> String {
 }
 
 fn shell(body: &str, args: &[&str]) -> String {
+    // Keep the original environment for the server and any panes it creates.
+    let program = format!(
+        r#"{}if moke_fallback tmux; then
+    tmux() {{ "$moke_binary" "$@"; }}
+fi
+{body}"#,
+        crate::REMOTE_TOOL_LOOKUP
+    );
+    raw_shell(&program, args)
+}
+
+fn raw_shell(body: &str, args: &[&str]) -> String {
     let mut out = format!("sh -c {} moke-tmux", quote(body));
     for arg in args {
         out.push(' ');

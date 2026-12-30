@@ -198,6 +198,17 @@ fn every_command_does_its_work_and_no_other_starts_a_server() {
     }
 
     // Nothing is there, and looking changes nothing.
+    if place.system == Some(TmuxSystem::Darwin)
+        && matches!(
+            place.run("command -v tmux").trim(),
+            "/opt/homebrew/bin/tmux" | "/usr/local/bin/tmux" | "/opt/local/bin/tmux"
+        )
+    {
+        let read = observe("minimal", None, false, None, None, place.system).unwrap();
+        let reply = place.run(&format!("PATH=/usr/bin:/bin:/usr/sbin:/sbin\n{read}"));
+        let observed = tmux_parse_observation(&reply, "minimal").unwrap();
+        assert_eq!(observed.kind, TmuxWireKind::NoServer);
+    }
     let none = place.read(None, None);
     assert_eq!(none.kind, TmuxWireKind::NoServer);
     assert!(tmux_verified(&none, None, false, Some(&place.socket)));

@@ -7,7 +7,7 @@ use super::remote::*;
 
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
 const BOOT: &str = "01234567-89ab-cdef-0123-456789abcdef";
-const PREFIX: &str = "MOSH_SERVER_NETWORK_TMOUT=86400 mosh-server new -s -c 256 -l LANG=en_US.UTF-8";
+const PREFIX: &str = " moke-mosh new -s -c 256 -l LANG=en_US.UTF-8";
 
 fn identity() -> Identity {
     Identity::new(123, 1000, BOOT, 4567, NONCE).unwrap()
@@ -26,13 +26,60 @@ fn the_server_command_marks_the_instance_before_any_child_command() {
         (Some(words.as_str()), format!(" -- {words}")),
         (Some(tmux.as_str()), format!(" -- {tmux}")),
     ] {
-        assert_eq!(
-            server_command(startup, NONCE).unwrap(),
-            format!("{PREFIX}{marker}{child}")
-        );
+        let command = server_command(startup, NONCE).unwrap();
+        assert!(command.starts_with("MOSH_SERVER_NETWORK_TMOUT=86400 sh -c "));
+        assert!(command.ends_with(&format!("{PREFIX}{marker}{child}")));
     }
     assert!(server_command(None, "not hex").is_none());
     assert_eq!(instance_nonce([0xab; 16]), "ab".repeat(16));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_outside_the_command_path_keeps_the_child_environment() {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
+    let mut random = [0; 16];
+    getrandom::getrandom(&mut random).unwrap();
+    let dir = std::env::temp_dir().join(format!("moke-mosh-{}", instance_nonce(random)));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let extra = dir.join("extra programs");
+    std::fs::create_dir(&extra).unwrap();
+    symlink("/bin/sh", dir.join("sh")).unwrap();
+    symlink("/usr/bin/uname", dir.join("uname")).unwrap();
+    let install = |root: &std::path::Path| {
+        let file = root.join("mosh-server");
+        std::fs::write(&file, "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$PATH\" \"$@\"\n").unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    let command = server_command(Some("sh -c 'echo hello'"), NONCE)
+        .unwrap()
+        .replace("/opt/homebrew/bin", "$EXTRA")
+        .replace("/usr/local/bin", "$EXTRA")
+        .replace("/opt/local/bin", "$EXTRA");
+    let run = || {
+        std::process::Command::new("/bin/sh")
+            .env_clear()
+            .env("PATH", &dir)
+            .env("EXTRA", &extra)
+            .args(["-c", &command])
+            .output()
+            .unwrap()
+    };
+    install(&extra);
+    let fallback = run();
+    install(&dir);
+    let original = run();
+    std::fs::remove_dir_all(&dir).unwrap();
+    for (result, root) in [(fallback, &extra), (original, &dir)] {
+        assert!(result.status.success(), "{result:?}");
+        let actual = String::from_utf8(result.stdout).unwrap();
+        let mut lines = actual.lines();
+        assert_eq!(lines.next(), root.join("mosh-server").to_str());
+        assert_eq!(lines.next(), dir.to_str());
+        assert!(actual.ends_with(&format!(
+            "MOKE_MOSH_INSTANCE={NONCE}\n--\nsh\n-c\necho hello\n"
+        )));
+    }
 }
 
 #[test]

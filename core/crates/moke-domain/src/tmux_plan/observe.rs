@@ -256,7 +256,7 @@ pub fn shell_cwd(token: &str) -> Option<String> {
     if !nonce(token) {
         return None;
     }
-    let probe = shell(include_str!("scripts/probe.sh"), &[token]);
+    let probe = super::raw_shell(include_str!("scripts/probe.sh"), &[token]);
     let unavailable = r#"printf '__MOKE_TMUX_V1__|SHELL_CWD_BEGIN\n__MOKE_TMUX_V1__|UNAVAILABLE\n__MOKE_TMUX_V1__|SHELL_CWD_END|0\n'; exit 0"#;
     let body = render(
         include_str!("scripts/shell_cwd.sh.in"),
@@ -266,5 +266,5 @@ pub fn shell_cwd(token: &str) -> Option<String> {
             ("nonce", &quote(token)),
         ],
     );
-    Some(shell(&body, &[]))
+    Some(super::raw_shell(&body, &[]))
 }
