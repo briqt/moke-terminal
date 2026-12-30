@@ -3,6 +3,7 @@
 
 #if DEBUG
 import AppKit
+import CoreServices
 import CMoke
 import Metal
 import Network
@@ -178,12 +179,23 @@ import Network
                 try wait("third tab") { window.rows.count == 3 && window.current?.stage == "ready" && window.terminal.image != nil }
                 try capture(window, directory.appendingPathComponent("shortcut.png"))
             } else {
+                window.sessionWillEnd()
+                window.resumeSession()
+                try require(!window.endingSession, "cancelled logout")
                 window.rename(window.current!,title:"Build")
                 try wait("custom title") { window.current?.userTitle == "Build" }
                 window.newShell()
                 try wait("another shell") { window.rows.count == 2 && window.current?.stage == "ready" && window.terminal.image != nil }
             }
-            window.requestClose()
+            if loading {
+                window.requestClose()
+                let event = NSAppleEventDescriptor(eventClass:kCoreEventClass, eventID:kAEQuitApplication,
+                                                    targetDescriptor:nil, returnID:AEReturnID(kAutoGenerateReturnID),
+                                                    transactionID:AETransactionID(kAnyTransactionID))
+                event.setParam(NSAppleEventDescriptor(enumCode:kAEReallyLogOut), forKeyword:kAEQuitReason)
+                try require(window.terminationReply(event) == .terminateNow && window.endingSession,
+                            "logout bypasses pending close")
+            } else { window.requestClose() }
             try wait("close layout") { state.stopped || window.awaitingConfirmation }
             if !state.stopped { window.respond(true); try wait("layout stopped") { state.stopped } }
         }

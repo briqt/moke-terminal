@@ -174,6 +174,7 @@ pub struct Window {
     checking: Cell<Option<(u64, u64, bool)>>,
     clearing: Cell<Option<(u64, Focus)>>,
     closing: Cell<bool>,
+    ending_session: Cell<bool>,
     confirming: Cell<bool>,
     /// The question about a paste that is on the screen.
     pasting: RefCell<Option<(Value, adw::AlertDialog)>>,
@@ -298,6 +299,7 @@ impl Window {
             checking: Cell::default(),
             clearing: Cell::default(),
             closing: Cell::default(),
+            ending_session: Cell::default(),
             confirming: Cell::default(),
             import: RefCell::default(),
             transport: RefCell::default(),
@@ -308,8 +310,26 @@ impl Window {
         app.connect_query_end(glib::clone!(
             #[weak]
             owner,
-            move |_| owner.host.session_ending(true)
+            move |_| {
+                owner.ending_session.set(true);
+                owner.host.session_ending(true);
+            }
         ));
+        // GTK has no matching cancellation signal. Resume on actual use, not on
+        // focus changes caused by the session manager or another window closing.
+        let input = gtk::EventControllerLegacy::new();
+        input.set_propagation_phase(gtk::PropagationPhase::Capture);
+        input.connect_event(glib::clone!(
+            #[weak]
+            owner,
+            #[upgrade_or]
+            Propagation::Proceed,
+            move |_, event| {
+                owner.resume_session(event.event_type());
+                Propagation::Proceed
+            }
+        ));
+        owner.window.add_controller(input);
         owner.install_placement();
         owner.window.connect_realize(glib::clone!(
             #[weak]
@@ -351,6 +371,10 @@ impl Window {
             #[upgrade_or]
             Propagation::Proceed,
             move |_| {
+                if owner.ending_session.get() {
+                    owner.shutdown();
+                    return Propagation::Proceed;
+                }
                 owner.check_close(0);
                 Propagation::Stop
             }
@@ -1235,6 +1259,16 @@ impl Window {
             self.request(json!({"op":"close","view":view}));
         }
     }
+    fn resume_session(&self, event: gdk::EventType) {
+        use gdk::EventType::{ButtonPress, KeyPress, Scroll, TouchBegin};
+        if matches!(event, ButtonPress | KeyPress | Scroll | TouchBegin)
+            && !self.closing.get()
+            && self.ending_session.replace(false)
+        {
+            self.host.session_ending(false);
+        }
+    }
+
     fn shutdown(&self) {
         if self.closing.replace(true) {
             return;

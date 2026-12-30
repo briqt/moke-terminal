@@ -7,6 +7,11 @@ import AppKit
     weak var owner: Workspace?
 
     override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
+            owner?.resumeSession()
+        default: break
+        }
         if event.type == .keyDown && owner?.routeShortcut(event) == true { return }
         super.sendEvent(event)
     }

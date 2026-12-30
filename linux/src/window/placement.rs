@@ -31,6 +31,7 @@ impl Window {
         self.placement.wide.set(show);
         self.split
             .set_show_sidebar(show && !self.split.is_collapsed());
+        self.placement.saved.replace(self.bounds_patch());
         self.placement.ready.set(true);
         self.window.present();
         self.screen.grab_focus();
@@ -147,16 +148,20 @@ impl Window {
         if !self.placement.ready.get() || self.window.is_fullscreen() {
             return;
         }
-        let (width, height) = self.window.default_size();
-        if width <= 0 || height <= 0 {
-            return;
-        }
-        let patch = json!({"sidebarWidth":self.split.min_sidebar_width() as i32,
-            "collapsed":!self.placement.wide.get(),
-            "window":{"width":width,"height":height,"maximized":self.window.is_maximized()}});
-        if *self.placement.saved.borrow() != patch {
+        let patch = self.bounds_patch();
+        if !patch.is_null() && *self.placement.saved.borrow() != patch {
             self.patch(patch.clone());
             self.placement.saved.replace(patch);
         }
+    }
+
+    fn bounds_patch(&self) -> Value {
+        let (width, height) = self.window.default_size();
+        if width <= 0 || height <= 0 {
+            return Value::Null;
+        }
+        json!({"sidebarWidth":self.split.min_sidebar_width() as i32,
+            "collapsed":!self.placement.wide.get(),
+            "window":{"width":width,"height":height,"maximized":self.window.is_maximized()}})
     }
 }

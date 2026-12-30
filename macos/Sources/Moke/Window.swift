@@ -55,6 +55,19 @@ import CMoke
     var canRequestQuit: Bool {
         closing || (!checking && window.attachedSheet == nil && hostsPage?.canRequestQuit != false)
     }
+    private(set) var endingSession = false
+
+    func sessionWillEnd() {
+        endingSession = true
+        host.sessionEnding(true)
+    }
+
+    func resumeSession() {
+        guard endingSession, !closing else { return }
+        endingSession = false
+        host.sessionEnding(false)
+    }
+
     let feedback = Notice()
     private(set) var card: NSView?
     private weak var passwordField: NSSecureTextField?
@@ -967,7 +980,10 @@ import CMoke
         if hostsPage == nil { window.makeFirstResponder(terminal); showStatus() }
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool { requestClose(); return false }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if endingSession { finish() } else { requestClose() }
+        return false
+    }
     @objc func closeCurrent() {
         if let hostsPage { hostsPage.back?() }
         else if let row = current { closeSession(row) }
@@ -1053,7 +1069,8 @@ import CMoke
         hostsPage = nil
         terminal.retire()
     }
-    private func finish() {
+    func finish() {
+        guard !closing else { return }
         placement.flush()
         retire()
         host.shutdown()

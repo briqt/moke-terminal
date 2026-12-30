@@ -1163,6 +1163,11 @@ fn session_rows() {
                 && ui.screen.output().contains(&format!("session {}", n + 1))
         });
     }
+    app.emit_by_name::<()>("query-end", &[]);
+    ui.resume_session(gdk::EventType::FocusChange);
+    assert!(ui.ending_session.get());
+    ui.resume_session(gdk::EventType::KeyPress);
+    assert!(!ui.ending_session.get());
     let last = views[5];
     let row = ui.panes.borrow()[5].row.clone();
     ui.row_menu(last, &row, 40., 15.);
@@ -1248,8 +1253,22 @@ fn session_rows() {
         !ui.confirming.get() && ui.screen.context().is_some()
     });
     assert_eq!(ui.focus.get().view, view);
-    ui.shutdown();
+    let path = crate::storage::desktop_profile(Some(&dir))
+        .settings
+        .join("window.json");
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(
+        moke_desktop::window::Window::decode(&bytes)
+            .unwrap()
+            .tabs
+            .len(),
+        4
+    );
+    app.emit_by_name::<()>("query-end", &[]);
+    ui.window.close();
+    assert!(ui.closing.get() && !ui.confirming.get());
     until("stopped", || ui.host.drained());
+    assert_eq!(fs::read(path).unwrap(), bytes);
 }
 
 fn hint_geometry(ui: &Rc<Window>, dir: &Path) {

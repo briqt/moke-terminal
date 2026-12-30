@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AppKit
+import CoreServices
 
 extension Bundle {
     // When launched through a link to the executable, Foundation may treat
@@ -59,8 +60,8 @@ extension Bundle {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(powerOff),
             name: NSWorkspace.willPowerOffNotification, object: nil)
         controller.cancelledQuit = { [weak self, weak controller] in
-            guard let self, let controller, self.terminating else { return }
-            controller.host.sessionEnding(false)
+            controller?.resumeSession()
+            guard let self, self.terminating else { return }
             self.terminating = false
             NSApp.reply(toApplicationShouldTerminate: false)
         }
@@ -80,14 +81,16 @@ extension Bundle {
             }
         }
     }
-    @objc private func powerOff() { workspace?.host.sessionEnding(true) }
+    @objc private func powerOff() {
+        workspace?.sessionWillEnd()
+        if terminating { workspace?.finish() }
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !finished, let workspace else { return .terminateNow }
-        guard workspace.canRequestQuit else { return .terminateCancel }
-        terminating = true
-        workspace.requestClose()
-        return .terminateLater
+        let reply = workspace.terminationReply(NSAppleEventManager.shared().currentAppleEvent)
+        terminating = reply == .terminateLater
+        return reply
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         workspace?.window.makeKeyAndOrderFront(nil)
@@ -154,5 +157,25 @@ extension Bundle {
         add(windows,"focusSessions",#selector(Workspace.focusSessions),"\u{f709}",owner,.command)
         NSApp.windowsMenu = windows
         return main
+    }
+}
+
+extension Workspace {
+    // The workspace notification and the reason on a quit event are independent signals.
+    func terminationReply(_ event: NSAppleEventDescriptor?) -> NSApplication.TerminateReply {
+        if let event, event.eventID == kAEQuitApplication,
+           let reason = event.paramDescriptor(forKeyword: kAEQuitReason) {
+            let code = reason.descriptorType == typeEnumerated ? reason.enumCodeValue : reason.typeCodeValue
+            if [kAEShutDown, kAERestart, kAEReallyLogOut, kAELogOut].contains(code) {
+                sessionWillEnd()
+            }
+        }
+        if endingSession {
+            finish()
+            return .terminateNow
+        }
+        guard canRequestQuit else { return .terminateCancel }
+        requestClose()
+        return .terminateLater
     }
 }

@@ -19,7 +19,7 @@ import AppKit
                                    height: Double(frame.number("height")))
             let screens = NSScreen.screens
             let screen = screens.first { $0.visibleFrame.contains(NSPoint(x: requested.midX, y: requested.maxY - 16)) }
-                ?? window.screen ?? NSScreen.main
+                ?? window.screen ?? NSScreen.main ?? screens.first
             if let screen {
                 let visible = screen.visibleFrame
                 let w = min(visible.width, max(window.minSize.width,requested.width))
@@ -36,6 +36,7 @@ import AppKit
         }
         NotificationCenter.default.addObserver(self, selector: #selector(divider(_:)),
             name: NSSplitView.didResizeSubviewsNotification, object: owner.split.splitView)
+        saved = snapshot(owner) as NSDictionary
         workspace = owner
         ready = true
     }
@@ -55,12 +56,17 @@ import AppKit
     func flush() {
         pending?.cancel()
         guard ready, let owner = workspace, !owner.window.styleMask.contains(.fullScreen) else { return }
+        let patch = snapshot(owner)
+        guard !saved.isEqual(to: patch) else { return }
+        if owner.host.send(["op":"set","patch":patch]) != nil { saved = patch as NSDictionary }
+    }
+
+    private func snapshot(_ owner: Workspace) -> Payload {
         let zoom = owner.window.isZoomed
         if !zoom { normal = owner.window.frame }
         var patch = owner.sidebarSettings()
         patch["window"] = ["x":Int(normal.minX.rounded()),"y":Int(normal.minY.rounded()),
                            "width":Int(normal.width.rounded()),"height":Int(normal.height.rounded()),"maximized":zoom] as Payload
-        guard !saved.isEqual(to: patch) else { return }
-        if owner.host.send(["op":"set","patch":patch]) != nil { saved = patch as NSDictionary }
+        return patch
     }
 }
