@@ -163,13 +163,9 @@ impl Panel {
     fn watch(self: &Rc<Self>, devices: Option<Value>) {
         self.clear();
         let target = devices.clone();
-        self.body.append(&self.button(tr("Retry", "重试"), move |p| {
-            p.watch(target.clone());
-        }));
-        self.send(
+        self.read(
             json!({"op":"networkWatch","on":true}),
-            None,
-            false,
+            move |p| p.watch(target.clone()),
             move |p, _| {
                 if let Some(row) = devices {
                     p.devices(&row);
@@ -223,11 +219,58 @@ impl Panel {
         self.dialog.set_can_close(!busy);
     }
 
+    fn read(
+        self: &Rc<Self>,
+        request: Value,
+        retry: impl Fn(&Rc<Self>) + 'static,
+        done: impl FnOnce(&Rc<Self>, &Value) + 'static,
+    ) {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let note = gtk::Label::builder()
+            .label(tr("Loading…", "正在读取…"))
+            .hexpand(true)
+            .xalign(0.)
+            .wrap(true)
+            .build();
+        let button = self.button(tr("Retry", "重试"), retry);
+        button.set_valign(gtk::Align::Center);
+        button.set_visible(false);
+        row.append(&note);
+        row.append(&button);
+        self.body.append(&row);
+        self.send_with_error(
+            request,
+            None,
+            false,
+            move |_, code| {
+                let silent = moke_desktop::notice::route("network", code, true)
+                    == moke_desktop::notice::Route::Silent;
+                note.set_text(if silent { "" } else { net(code) });
+                button.set_visible(true);
+            },
+            move |p, data| {
+                p.body.remove(&row);
+                done(p, data);
+            },
+        );
+    }
+
     fn send(
         self: &Rc<Self>,
         request: Value,
         secret: Option<&str>,
         write: bool,
+        done: impl FnOnce(&Rc<Self>, &Value) + 'static,
+    ) {
+        self.send_with_error(request, secret, write, Self::report, done);
+    }
+
+    fn send_with_error(
+        self: &Rc<Self>,
+        request: Value,
+        secret: Option<&str>,
+        write: bool,
+        failed: impl Fn(&Self, &str) + Clone + 'static,
         done: impl FnOnce(&Rc<Self>, &Value) + 'static,
     ) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -239,6 +282,7 @@ impl Panel {
             self.busy(true);
         }
         let weak = Rc::downgrade(self);
+        let rejected = failed.clone();
         if !ui.network_request(
             request,
             secret,
@@ -252,12 +296,12 @@ impl Panel {
                 if reply["status"] == "ok" {
                     done(&p, &reply["data"]);
                 } else {
-                    p.report(error_code(reply));
+                    failed(&p, error_code(reply));
                 }
             }),
         ) {
             self.busy(false);
-            self.report("BUSY");
+            rejected(self, "BUSY");
         }
     }
 
@@ -340,10 +384,7 @@ impl Panel {
     fn list(self: &Rc<Self>, edit: Option<Value>) {
         self.clear();
         self.heading.set_title(tr("Network", "网络"));
-        let retry = self.button(tr("Refresh", "刷新"), |p| p.list(None));
-        self.body.append(&retry);
-        self.send(json!({"op":"networkList"}), None, false, move |p, data| {
-            p.body.remove(&retry);
+        self.read(json!({"op":"networkList"}), |p| p.list(None), move |p, data| {
             let Some(items) = data["items"].as_array() else {
                 p.report("read");
                 return;

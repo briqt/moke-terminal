@@ -113,8 +113,7 @@ private func networkText(_ key: String) -> String {
 
     private func watch(_ devices: Payload?) {
         reset(label(devices == nil ? "networks" : "netChoose"))
-        add(HostButton(label("retry")) { [weak self] in self?.watch(devices) })
-        send(["op":"networkWatch", "on":true]) { [weak self] _ in
+        read(["op":"networkWatch", "on":true], retry: { [weak self] in self?.watch(devices) }) { [weak self] _ in
             guard let self else { return }
             if let devices { showDevices(devices) } else { list() }
             poll()
@@ -153,7 +152,24 @@ private func networkText(_ key: String) -> String {
         note.stringValue = networkText(code)
     }
 
-    private func send(_ request: Payload, write: Bool = false, then: @escaping (Payload) -> Void) {
+    private func read(_ request: Payload, retry: @escaping () -> Void, then: @escaping (Payload) -> Void) {
+        let message = line(label("loading"))
+        message.setContentHuggingPriority(.init(1), for: .horizontal)
+        let button = HostButton(label("netRetry"), action: retry)
+        button.isHidden = true
+        let row = NSStackView(views: [message, button])
+        add(row)
+        send(request, failed: { code in
+            message.stringValue = networkText(code)
+            button.isHidden = false
+        }) { data in
+            row.removeFromSuperview()
+            then(data)
+        }
+    }
+
+    private func send(_ request: Payload, write: Bool = false, failed: ((String) -> Void)? = nil,
+                      then: @escaping (Payload) -> Void) {
         guard !writing else { return }
         let token = page
         if write {
@@ -164,7 +180,11 @@ private func networkText(_ key: String) -> String {
         let reply: (Payload) -> Void = { [weak self] result in
             guard let self, page == token, parentPanel?.sheetParent != nil else { return }
             if write { writing = false; done.isEnabled = true }
-            guard result.ok else { report(result.string("code")); return }
+            guard result.ok else {
+                if let failed { failed(result.string("code")) }
+                else { report(result.string("code")) }
+                return
+            }
             then(result.data)
         }
         if host.send(request, completion: reply) == nil { reply(["code":"busy"]) }
@@ -242,11 +262,9 @@ private func networkText(_ key: String) -> String {
             note.stringValue = notices.map(networkText).joined(separator: "\n")
             note.isHidden = false
         }
-        add(HostButton(label("retry")) { [weak self] in self?.list() })
-        send(["op":"networkList"]) { [weak self] data in
+        read(["op":"networkList"], retry: { [weak self] in self?.list() }) { [weak self] data in
             guard let self, let entries = data["items"] as? [Payload] else { return }
             control = data.string("defaultControl")
-            content.arrangedSubviews.first?.removeFromSuperview()
             if let id, let item = entries.first(where: { $0.string("id") == id }) {
                 edit(item)
                 return

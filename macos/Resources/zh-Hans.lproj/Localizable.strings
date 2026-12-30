@@ -277,6 +277,7 @@
 "netReopen" = "打开授权页";
 "netLogout" = "退出登录";
 "netDelete" = "删除网络";
+"netRetry" = "重试";
 "netChoose" = "选择设备";
 "netNoDevices" = "未找到设备";
 "netOnline" = "在线";
