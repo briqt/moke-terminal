@@ -162,6 +162,27 @@ fn session_out_of_sight() {
     until("stopped", || ui.host.drained());
 }
 
+fn toast_above_hint(ui: &Window, dir: &Path, name: &str) {
+    let bar = &ui.controls.hint.bar;
+    let message = || {
+        find_widget::<gtk::Widget>(ui.toast.upcast_ref(), &|w| {
+            w.css_name() == "toast" && w.is_mapped()
+        })
+    };
+    until("toast and notice", || {
+        bar.is_mapped() && message().is_some()
+    });
+    capture(ui, dir, name);
+    assert_eq!(bar.valign(), gtk::Align::End);
+    let notice = bar.compute_bounds(&ui.window).unwrap();
+    let toast = message().unwrap().compute_bounds(&ui.window).unwrap();
+    assert!(toast.height() > 0. && notice.height() > 0.);
+    assert!(
+        toast.y() + toast.height() < notice.y(),
+        "{name}: {toast:?} {notice:?}"
+    );
+}
+
 /// What an attempt found out is told before the answer that it failed, and stays. One that never
 /// began has only its reason to tell.
 fn failures(ui: &Rc<Window>, dir: &Path) {
@@ -314,10 +335,10 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     assert!(hint.action.is_visible());
     capture(ui, dir, "live-key-replaced.png");
     // Hold the old reply while the new comparison is acted on.
-    snapshot(&live);
+    snapshot(&target);
     let pending = clear();
     ui.retired.borrow_mut().insert(pending);
-    snapshot(&target);
+    snapshot(&state);
     let second = clear();
     ui.receive(json!({"id":second,"status":"error","code":"busy"}));
     ui.retired.borrow_mut().insert(second);
@@ -332,7 +353,7 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     until("closed after clear", || {
         ui.window.visible_dialog().is_none()
     });
-    snapshot(&state);
+    toast_above_hint(ui, dir, "busy-disconnected.png");
     ui.close(view);
     until("closed", || {
         ui.panes.borrow().iter().all(|p| p.view != view)
@@ -369,7 +390,7 @@ fn session_sections() {
     assert_eq!(hint.text.text(), message("session.missing"));
     assert!(!ui.controls.details.is_visible());
     assert_eq!(hint.action.label().unwrap(), tr("Hosts", "主机"));
-    capture(&ui, &dir, "missing-host.png");
+    toast_above_hint(&ui, &dir, "missing-host.png");
     hint.action.emit_clicked();
     assert!(ui.controls.form.is_visible());
     ui.select(first);

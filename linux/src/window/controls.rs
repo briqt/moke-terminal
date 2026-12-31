@@ -600,8 +600,7 @@ impl Window {
         overlay.add_overlay(&self.uploads.body);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);
-        self.toast.set_child(Some(&content));
-        main.set_content(Some(&self.toast));
+        main.set_content(Some(&c.hint.with_toasts(&content, &self.toast)));
         self.split.set_content(Some(&main));
         self.window.set_content(Some(&self.split));
         context::keep_menus_clear(&self.window);

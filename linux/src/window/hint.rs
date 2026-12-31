@@ -81,6 +81,33 @@ impl Hint {
         }
     }
 
+    pub fn with_toasts(&self, content: &gtk::Box, toast: &adw::ToastOverlay) -> gtk::Overlay {
+        // A margin on the toast itself still lets it slide across the buttons.
+        // Keep its whole animation inside the space above the notice.
+        let layer = gtk::Overlay::new();
+        layer.set_child(Some(content));
+        toast.set_halign(gtk::Align::Center);
+        toast.set_valign(gtk::Align::End);
+        toast.set_overflow(gtk::Overflow::Hidden);
+        layer.add_overlay(toast);
+        let bar = self.bar.clone();
+        layer.connect_get_child_position(move |layer, _| {
+            if !bar.is_visible() || bar.valign() != gtk::Align::End {
+                return None;
+            }
+            let top = bar.compute_bounds(layer)?.y() as i32;
+            Some(gdk::Rectangle::new(0, 0, layer.width(), top.max(0)))
+        });
+        // Keep the native dismiss shortcut after the focused control has had Escape.
+        let keys = gtk::EventControllerKey::new();
+        let toast = toast.clone();
+        keys.connect_key_pressed(move |keys, key, _, _| {
+            (key == gdk::Key::Escape && keys.forward(&toast)).into()
+        });
+        content.add_controller(keys);
+        layer
+    }
+
     pub fn update(&self, session: &Value, failure: Option<&str>, remote: bool) {
         self.text.set_single_line_mode(true);
         self.login.set_visible(false);
@@ -210,6 +237,9 @@ impl Window {
             // A change of edge alone does not change the child's requisition.
             if let Some(overlay) = bar.parent() {
                 overlay.queue_allocate();
+            }
+            if let Some(layer) = self.toast.parent() {
+                layer.queue_allocate();
             }
         }
     }
