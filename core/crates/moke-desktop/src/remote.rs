@@ -3,6 +3,7 @@
 
 //! Desktop sources and commands for the shared catalog.
 use crate::catalog;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use crate::catalog::now;
 pub use crate::catalog::{
     ConfigLogin, Directory, Host, HostWrite, InputText, KeyInput, Login, Prompt, Result, mosh_wait,
