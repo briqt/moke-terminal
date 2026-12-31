@@ -69,20 +69,24 @@ impl Pane {
     /// The words of a row, and the section it is numbered in. One that still asks for the remote
     /// session has no title of its own yet.
     fn label(
-        &self,
+        &mut self,
         home: &str,
         directory: &crate::remote::Directory,
     ) -> (SessionRowText, Option<String>) {
         let host = self.remote.as_ref().map(|(login, _)| &login.host);
-        let field = |key: &str| host.and_then(|h| h.card[key].as_str()).unwrap_or("");
+        let id = host.map_or("", |h| h.target.host.id.as_str());
+        // Keep the last label that described this connection. A new address
+        // may itself be the label of an unnamed host.
+        if let Some(host) = host
+            && !directory.changed(host)
+            && let Some(label) = directory.label(id)
+            && label != self.name
+        {
+            label.clone_into(&mut self.name);
+        }
         let text = self.status.text(&Names {
             custom: &self.row.custom,
-            label: directory
-                .label(field("id"))
-                .unwrap_or_else(|| match field("name") {
-                    "" => &self.name,
-                    name => name,
-                }),
+            label: &self.name,
             host: host.map(|h| &h.target.host),
             mosh: host.is_some_and(|h| h.uses_mosh()),
             remote_session: &self.remote_name,
@@ -91,7 +95,7 @@ impl Pane {
             computer: None,
         });
         let asks = self.phase_stage().1 == "selecting";
-        (text, (!asks).then(|| field("id").to_owned()))
+        (text, (!asks).then(|| id.to_owned()))
     }
 }
 

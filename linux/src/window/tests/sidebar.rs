@@ -319,7 +319,15 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     ui.retired.borrow_mut().insert(pending);
     snapshot(&target);
     let second = clear();
+    ui.receive(json!({"id":second,"status":"error","code":"busy"}));
     ui.retired.borrow_mut().insert(second);
+    assert!(
+        ui.messages
+            .borrow()
+            .iter()
+            .filter_map(|m| m.upgrade())
+            .any(|toast| toast.title().as_deref() == Some(message("busy")))
+    );
     assert!(hint.action.is_visible());
     until("closed after clear", || {
         ui.window.visible_dialog().is_none()

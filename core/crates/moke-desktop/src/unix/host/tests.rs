@@ -989,6 +989,27 @@ fn a_row_tells_what_goes_on_while_nobody_looks() {
 }
 
 #[test]
+fn an_unnamed_host_does_not_retitle_an_older_destination() {
+    let mut p = Probe::new("unnamed");
+    let mut edit = json!({"op":"saveHost","address":"127.0.0.1","port":1,"user":"u"});
+    let host = p.call(edit.clone())["data"].clone();
+    let reply = p.call(json!({"op":"open","view":1,"host":host}));
+    assert_eq!(reply["status"], "error");
+    for key in ["id", "source", "revision"] {
+        edit[key] = host[key].clone();
+    }
+    edit["address"] = "moved.invalid".into();
+    assert_eq!(p.call(edit)["status"], "ok");
+    p.until("old endpoint", |p| {
+        p.rows
+            .get(&1)
+            .is_some_and(|row| row["endpoint"] == "u@127.0.0.1:1")
+    });
+    assert_eq!(p.rows[&1]["title"], "127.0.0.1");
+    p.quit();
+}
+
+#[test]
 fn sessions_stand_with_their_host_behind_the_one_they_were_opened_from() {
     let mut p = Probe::new("sections");
     p.shell(1);

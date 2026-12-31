@@ -1767,6 +1767,22 @@ import Network
                         workspace.window.firstResponder === workspace.terminal, "terminal after \(action)")
             _ = try button("clearPin", in: workspace.feedback)
         }
+        // The picker can refresh with the same comparison before a clear reply.
+        row.tmux = true
+        var choosing = changed
+        choosing["stage"] = "selecting"
+        show(choosing)
+        try button("clearPin", in: workspace.feedback).performClick(nil)
+        workspace.respond(true)
+        guard let clearID = row.clearID else { throw Failure.failed("clear request") }
+        choosing["remoteList"] = ["state":"known", "generation":2, "items":[Payload]()] as Payload
+        show(choosing)
+        try require(workspace.card is RemotePicker && row.clearing, "picker while clearing")
+        host.deliver(["id":clearID, "status":"ok"])
+        try require(!row.clearing && row.oldFingerprint == "old", "release clear without losing the current comparison")
+        _ = try button("clearPin", in: workspace.feedback)
+        show(changed)
+        row.tmux = false
         try button("clearPin", in: workspace.feedback).performClick(nil)
         try capture(workspace, directory.appendingPathComponent("key-live.png"))
         changed["newFingerprint"] = "replacement"

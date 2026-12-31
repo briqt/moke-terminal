@@ -180,6 +180,8 @@ pub struct Window {
     networks: network::Networks,
     profile: Option<Profile>,
     checking: Cell<Option<(u64, u64, bool)>>,
+    // A reply to one clear must not block a decision about another hop.
+    clear_requests: RefCell<std::collections::HashSet<u64>>,
     fingerprint_dialog: glib::WeakRef<adw::AlertDialog>,
     closing: Cell<bool>,
     ending_session: Cell<bool>,
@@ -336,6 +338,7 @@ impl Window {
             networks: Default::default(),
             profile,
             checking: Cell::default(),
+            clear_requests: RefCell::default(),
             fingerprint_dialog: glib::WeakRef::new(),
             closing: Cell::default(),
             ending_session: Cell::default(),
@@ -505,14 +508,25 @@ impl Window {
         false
     }
     fn request(&self, command: Value) -> Option<u64> {
-        let opening = matches!(command["op"].as_str(), Some("open" | "restart"));
-        self.issue(command.to_string().as_bytes(), opening)
+        let place = match command["op"].as_str() {
+            Some("open" | "restart") => Some("launch"),
+            Some("clearFingerprint") => Some("login"),
+            _ => None,
+        };
+        let id = self.issue(command.to_string().as_bytes(), place)?;
+        if command["op"] == "clearFingerprint" {
+            self.clear_requests.borrow_mut().insert(id);
+        }
+        Some(id)
     }
-    fn issue(&self, command: &[u8], opening: bool) -> Option<u64> {
+    fn issue(&self, command: &[u8], place: Option<&str>) -> Option<u64> {
         let id = self.next();
         let status = self.host.command(id, command);
-        if opening && status == protocol::BUSY && !self.closing.get() {
-            self.report("launch", "busy", false);
+        if let Some(place) = place
+            && status == protocol::BUSY
+            && !self.closing.get()
+        {
+            self.report(place, "busy", false);
         }
         self.submitted(status).then_some(id)
     }
@@ -1142,7 +1156,14 @@ impl Window {
         self.host.cancel(id);
     }
     fn completed(self: &Rc<Self>, id: u64, event: Value) {
+        let clear = self.clear_requests.borrow_mut().remove(&id);
         if self.retired.borrow_mut().remove(&id) {
+            return;
+        }
+        if clear {
+            if event["status"] != "ok" {
+                self.report("login", error_code(&event), true);
+            }
             return;
         }
         if self.restored(id, &event)

@@ -151,8 +151,11 @@ impl Pane {
                 cancel.clone(),
                 move |event, body| shared.events.notify(view, event, body),
             );
-            let name = login.host.card["address"].as_str().unwrap_or_default();
-            let name = name.to_owned();
+            let name = login.host.card["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&login.host.target.host.endpoint.address)
+                .to_owned();
             // Before anything that the login asks.
             w.shared.events.notify(
                 view,

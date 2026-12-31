@@ -230,6 +230,22 @@ fn matching_global_pin_cannot_authorize_a_conflicting_network() {
             assert_eq!(count, 0);
             assert!(asked.is_empty());
             assert_eq!(direct.change(), Some(("private".into(), "global".into())));
+            let active = Login::new(
+                d.port.clone(),
+                direct.host.clone(),
+                8,
+                d.catalog.clone(),
+                Default::default(),
+                |_, _| panic!("unexpected prompt"),
+            );
+            let mut id = request(&d);
+            id.owner.serial = active.attempt;
+            assert!(matches!(
+                active
+                    .reply(id, HostRequest::Authenticated { approval: None }, u64::MAX)
+                    .await,
+                HostAnswer::Done
+            ));
             let (jump, asked, count) = connect(&d, 2, "via", &[(true, "global")]).await;
             assert_eq!(count, 0);
             assert!(asked.is_empty());
@@ -250,6 +266,26 @@ fn matching_global_pin_cannot_authorize_a_conflicting_network() {
                 direct.clear_fingerprint(1, false, "private", &flag).await,
                 Err("stale")
             );
+
+            // A secondary connection still compares with the original server.
+            // The other tab already trusted the new one before this report.
+            active.heard(
+                false,
+                moke_ssh::hooks::Report::DifferentServer {
+                    expected: "private",
+                    presented: "global",
+                },
+            );
+            let wake = d.catalog.comparison_changes();
+            let before = *d.catalog.writes.lock().await;
+            assert_eq!(
+                active.clear_fingerprint(8, false, "private", &flag).await,
+                Ok(())
+            );
+            assert!(wake.has_changed().unwrap());
+            assert!(active.change().is_none());
+            assert_eq!(*d.catalog.writes.lock().await, before);
+            assert_eq!(pins(&d).await["first/node:2200"], "global");
 
             // Even if the original key later returns, an old comparison must
             // not clear a new trust decision about that key.

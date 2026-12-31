@@ -105,7 +105,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     var oldFingerprint: String { state.string("oldFingerprint") }
     var newFingerprint: String { state.string("newFingerprint") }
     var comparison: (Bool, String, String) { (jump, oldFingerprint, newFingerprint) }
-    var clearing = false
+    var clearID: UInt64?
+    var clearing: Bool { clearID != nil }
     init(_ id: UInt64, host: Payload?, shell: String? = nil) {
         self.id = id
         self.hostID = host?.string("id")

@@ -818,7 +818,7 @@ impl Login {
         if let Some(code) = self.catalog.directory.borrow().problem(&self.host) {
             return Err(code);
         }
-        let (key, revision) = {
+        let (key, revision, presented) = {
             let s = self.state.lock().unwrap();
             let change = s.comparison.pair().ok_or("stale")?;
             if self.attempt != attempt
@@ -828,29 +828,39 @@ impl Login {
             {
                 return Err("stale");
             }
-            (change.key.clone(), change.revision)
+            (
+                change.key.clone(),
+                change.revision,
+                change.presented.clone(),
+            )
         };
         let (bytes, _) = self.catalog.read(Block::Trust).await?;
         let pins = parse(bytes.as_ref()).map_err(|_| "read")?;
         // Comparing the bytes alone cannot distinguish a key trusted again
         // since the comparison was shown. Keep an absent record idempotent.
-        if !pins[&key].is_null()
-            && (self.catalog.directory.borrow().pin_revision(&key) != revision
-                || pins[&key].as_str() != Some(saved))
-        {
+        let current = &pins[&key];
+        if !current.is_null() && self.catalog.directory.borrow().pin_revision(&key) != revision {
             return Err("stale");
         }
-        self.catalog
-            .submit(
-                &mut guard,
-                StoreEdit::TrustSet {
-                    key: key.clone(),
-                    expected: Some(saved.to_owned()),
-                    waiter: None,
-                },
-                cancel,
-            )
-            .await?;
+        // A secondary connection compares with the original session's key.
+        // Another tab may already have trusted this peer before the report.
+        let already_trusted = current.as_str() == Some(&presented);
+        if !already_trusted {
+            if !current.is_null() && current.as_str() != Some(saved) {
+                return Err("stale");
+            }
+            self.catalog
+                .submit(
+                    &mut guard,
+                    StoreEdit::TrustSet {
+                        key: key.clone(),
+                        expected: Some(saved.to_owned()),
+                        waiter: None,
+                    },
+                    cancel,
+                )
+                .await?;
+        }
         let mut state = self.state.lock().unwrap();
         // Publishing the write can already have allowed a new comparison.
         if state
@@ -858,7 +868,11 @@ impl Login {
             .pair()
             .is_some_and(|c| c.key == key && c.revision == revision)
         {
-            state.comparison = Comparison::Cleared;
+            state.comparison = if already_trusted {
+                Comparison::None
+            } else {
+                Comparison::Cleared
+            };
             drop(state);
             // The directory wakeup can precede this attempt's own result.
             self.catalog.comparisons.send_replace(());

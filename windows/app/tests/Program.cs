@@ -740,6 +740,17 @@ internal static unsafe class Program
         if (login.AwaitNetwork(needed)) throw new Exception("A listed host waited for its network");
     }
 
+    private static void CheckRestoredRoute()
+    {
+        var login = new Connection(new RemoteHost("web", "", "web", "", "", 0, "", 0));
+        static JsonElement End(string reason) => Parse($$"""
+            {"source":"saved","host":"web","attempt":4,"phase":"ended","stage":"disconnected","reason":"{{reason}}"}
+            """);
+        if (!login.Snapshot(End("")) || !login.Snapshot(End("conflict")) || login.Error != "conflict" ||
+            !login.Snapshot(End("")) || login.Error.Length != 0 || login.Stage != "disconnected")
+            throw new Exception("A restored route kept the conflict instead of offering reconnect");
+    }
+
     private static void CheckUntried()
     {
         var login = new Connection(new RemoteHost("web", "", "web", "", "", 0, "", 0));
@@ -980,6 +991,7 @@ internal static unsafe class Program
         CheckTitleEdits();
         CheckNetworkWait();
         CheckUntried();
+        CheckRestoredRoute();
         CheckImportChoices();
         Expect(sizeof(Native.Size), 24);
         Expect(sizeof(Native.Pointer), 28);

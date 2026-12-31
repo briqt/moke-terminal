@@ -676,6 +676,6 @@ impl Window {
             serde_json::to_writer(&mut *bytes, text).unwrap();
         }
         bytes.push(b'}');
-        self.issue(&bytes, false)
+        self.issue(&bytes, None)
     }
 }

@@ -593,7 +593,8 @@ internal sealed class Connection(RemoteHost target)
         if (stage == "disconnected")
         {
             ControlRequired = ControlChallenge = false;
-            if (value.Str("reason") is { Length: > 0 } reason) Error = reason;
+            string reason = value.Str("reason");
+            if (reason.Length > 0 || value.Str("phase") == "ended") Error = reason;
             Question = null;
         }
         else if (!ControlPending && stage is ("ready" or "asking" or "opening" or "selecting")) Question = null;
