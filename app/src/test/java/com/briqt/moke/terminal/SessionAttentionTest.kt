@@ -91,7 +91,9 @@ class SessionAttentionTest {
         assertEquals("Work", shell.displayTitle.value)
         pending.dataReady.value = true
         assertTrue(app.sessions.settle(pending))
-        assertEquals("Work (2)", shell.displayTitle.value)
+        // The other shell already owns the unnumbered title.
+        assertEquals("Work", shell.displayTitle.value)
+        assertEquals("Work (2)", pending.displayTitle.value)
     }
 
     @Test fun aStartupCommandIsNotAChoiceToStayInTheShell() {

@@ -68,15 +68,21 @@ impl Pane {
 
     /// The words of a row, and the section it is numbered in. One that still asks for the remote
     /// session has no title of its own yet.
-    fn label(&self, home: &str, directory: &crate::remote::Directory) -> (SessionRowText, Option<String>) {
+    fn label(
+        &self,
+        home: &str,
+        directory: &crate::remote::Directory,
+    ) -> (SessionRowText, Option<String>) {
         let host = self.remote.as_ref().map(|(login, _)| &login.host);
         let field = |key: &str| host.and_then(|h| h.card[key].as_str()).unwrap_or("");
         let text = self.status.text(&Names {
             custom: &self.row.custom,
-            label: directory.label(field("id")).unwrap_or_else(|| match field("name") {
-                "" => &self.name,
-                name => name,
-            }),
+            label: directory
+                .label(field("id"))
+                .unwrap_or_else(|| match field("name") {
+                    "" => &self.name,
+                    name => name,
+                }),
             host: host.map(|h| &h.target.host),
             mosh: host.is_some_and(|h| h.uses_mosh()),
             remote_session: &self.remote_name,
@@ -153,7 +159,11 @@ impl<W: Wake> Window<'_, W> {
                 p.row.text = text;
             }
         }
-        for p in self.panes.values_mut().filter(|p| !self.hidden.contains_key(&p.view)) {
+        for p in self
+            .panes
+            .values_mut()
+            .filter(|p| !self.hidden.contains_key(&p.view))
+        {
             p.publish(&self.shared.events);
         }
     }

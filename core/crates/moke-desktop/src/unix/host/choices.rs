@@ -807,17 +807,26 @@ pub(super) mod tests {
             assert_eq!(w.panes[&2].row.text.title, "work (2)");
             w.panes.get_mut(&2).unwrap().destination = "pending";
             let rename = |w: &mut Window<'_, Bell>, id, name: &str| {
-                w.panes.get_mut(&id).unwrap().rename(&json!({"title":name})).unwrap();
+                w.panes
+                    .get_mut(&id)
+                    .unwrap()
+                    .rename(&json!({"title":name}))
+                    .unwrap();
                 w.labels();
             };
             rename(w, 2, "deploy");
             assert_eq!(w.panes[&2].row.text.title, "deploy");
             rename(w, 2, "");
-            let mut edit = json!({"user":"u","address":"127.0.0.1","port":9,"tmux":true,"name":"Oak"});
+            let mut edit =
+                json!({"user":"u","address":"127.0.0.1","port":9,"tmux":true,"name":"Oak"});
             for k in ["id", "source", "revision"] {
                 edit[k] = login.host.card[k].clone();
             }
-            w.desktop.catalog.save(&edit, &AtomicBool::new(false)).await.unwrap();
+            w.desktop
+                .catalog
+                .save(&edit, &AtomicBool::new(false))
+                .await
+                .unwrap();
             w.panes.get_mut(&2).unwrap().status.changed = true;
             w.labels();
             assert_eq!(w.panes[&2].row.text.title, "Oak");

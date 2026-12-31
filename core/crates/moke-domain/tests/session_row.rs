@@ -115,10 +115,7 @@ fn session_row_numbers_follow_creation_not_position() {
         ["ui (3)", "ui", "ui", "ui (2)"]
     );
     assert_eq!(titles(&[(4, "a", "ui")]), ["ui (3)"]);
-    assert_eq!(
-        titles(&[(5, "a", "ui"), (4, "a", "ui")]),
-        ["ui", "ui (3)"]
-    );
+    assert_eq!(titles(&[(5, "a", "ui"), (4, "a", "ui")]), ["ui", "ui (3)"]);
     assert_eq!(
         titles(&[(5, "a", "other"), (4, "c", "ui")]),
         ["other", "ui"]
@@ -129,10 +126,17 @@ fn session_row_numbers_follow_creation_not_position() {
 fn an_earlier_tab_cannot_take_the_original_title_from_an_existing_row() {
     let mut marks = SessionRowMarks::default();
     let mut titles = |a: &str, group: &str| {
-        let mut rows = [(1, group, a), (2, "host", "work"), (3, "host", "work")]
-            .map(|(id, host, title)| (id, host.to_owned(), SessionRowText {
-                title: title.to_owned(), ..Default::default()
-            }));
+        let mut rows =
+            [(1, group, a), (2, "host", "work"), (3, "host", "work")].map(|(id, host, title)| {
+                (
+                    id,
+                    host.to_owned(),
+                    SessionRowText {
+                        title: title.to_owned(),
+                        ..Default::default()
+                    },
+                )
+            });
         marks.apply(&mut rows);
         rows.map(|(_, _, row)| row.title)
     };
