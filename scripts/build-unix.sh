@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (C) 2026 briqt
+# Copyright (C) 2026 郑州墨客智能科技有限公司
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Build, test and package the macOS or Linux app on a GitHub-hosted runner of that system:

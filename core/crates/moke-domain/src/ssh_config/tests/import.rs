@@ -1,4 +1,4 @@
-// Copyright (C) 2026 briqt
+// Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! From a preview to the records that are stored, and back again with the next version of the file.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 briqt
+// Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Pull-based terminal and forwarding channels. The SSH reader never calls the

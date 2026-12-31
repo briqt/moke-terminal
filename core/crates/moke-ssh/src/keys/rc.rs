@@ -1,4 +1,4 @@
-// Copyright (C) 2026 briqt
+// Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Decryption-only RC2-CBC (RFC 2268) and RC4, used solely to open legacy PKCS #8 files

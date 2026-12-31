@@ -1,4 +1,4 @@
-// Copyright (C) 2026 briqt
+// Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Process APIs can stall indefinitely. Only bounded, detached OS threads

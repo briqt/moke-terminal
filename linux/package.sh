@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (C) 2026 briqt
+# Copyright (C) 2026 郑州墨客智能科技有限公司
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 export LC_ALL=C
@@ -56,7 +56,7 @@ cp "$top/RPMS/$rpm_arch/moke-terminal-$version-1.$rpm_arch.rpm" "$prefix.rpm"
 doc="$root/usr/share/doc/moke-terminal"
 install -Dm644 "$work/copyright" "$doc/copyright"
 mkdir -p "$root/DEBIAN" "$work/debian"
-maintainer='briqt <briqt@users.noreply.github.com>'
+maintainer='Moke Labs <briqt@users.noreply.github.com>'
 cat >"$work/debian/control" <<CONTROL
 Source: moke-terminal
 Section: x11

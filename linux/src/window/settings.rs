@@ -1,4 +1,4 @@
-// Copyright (C) 2026 briqt
+// Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
@@ -429,7 +429,7 @@ impl Window {
         let dialog = adw::AboutDialog::builder()
             .application_name("Moke Terminal")
             .application_icon(crate::storage::APPLICATION)
-            .developer_name("briqt")
+            .developer_name("Moke Labs")
             .version(env!("MOKE_VERSION"))
             .license_type(gtk::License::Gpl30)
             .build();

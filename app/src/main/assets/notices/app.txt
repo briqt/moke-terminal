@@ -1,6 +1,6 @@
 == Moke Terminal ==
 
-Copyright (C) 2026 briqt
+Copyright (C) 2026 郑州墨客智能科技有限公司
 
 Moke Terminal is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 
