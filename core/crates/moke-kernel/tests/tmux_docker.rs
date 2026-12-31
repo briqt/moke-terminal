@@ -391,6 +391,21 @@ async fn exercise(kernel: &Kernel, base: u64, jump: bool) {
 #[test]
 #[ignore = "requires a local secure shell fixture"]
 fn borrowed_observation_and_independent_mutations() {
+    use picker::Case::*;
+    for case in [
+        UnrelatedWrite,
+        ClearedPin,
+        ChangedRoute,
+        DifferentServer,
+        Disconnected,
+    ] {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            tokio::time::timeout(Duration::from_secs(25), picker::pick(&kernel, case))
+                .await
+                .unwrap_or_else(|_| panic!("picker timed out: {case:?}"));
+        });
+    }
     let kernel = Kernel::new();
     kernel.handle().block_on(async {
         kernel.port.tmux_start().await.unwrap();
@@ -401,3 +416,6 @@ fn borrowed_observation_and_independent_mutations() {
         }
     });
 }
+
+#[path = "support/picker.rs"]
+mod picker;

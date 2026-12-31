@@ -12,7 +12,6 @@ pub(crate) struct Replacement {
     pub receiver: Incoming,
     pub session: crate::session::Session,
     pub target: TmuxSessionRef,
-    pub changes: watch::Receiver<()>,
 }
 
 const LIFETIME: Duration = Duration::from_secs(5);
@@ -20,7 +19,6 @@ const LIFETIME: Duration = Duration::from_secs(5);
 pub(super) struct Offer {
     pub job: u64,
     pub until: Duration,
-    pub changes: watch::Receiver<()>,
     pub destination: Option<String>,
     source: Weak<Outgoing>,
     source_id: String,
@@ -58,20 +56,15 @@ impl Driver {
         let Some(n) = self.native(&step.scope) else {
             return;
         };
-        if n.ended
-            || n.target.host.use_mosh
-            || !n.session.approved()
-            || n.port.configured_ssh.is_some()
-        {
+        if n.ended || n.target.host.use_mosh || n.port.configured_ssh.is_some() {
             return;
         }
-        let Some((send, incoming)) = n.session.outgoing.offer() else {
+        let Some((send, incoming)) = n.session.offer_ssh() else {
             return;
         };
         self.offers.push(Offer {
             job: step.op_id,
             until: self.time + LIFETIME,
-            changes: n.port.handoff_changes.subscribe(),
             source: Arc::downgrade(&n.session.outgoing),
             source_id: n.scope.connection_id.clone(),
             destination: None,
@@ -128,7 +121,7 @@ impl Driver {
         })?;
         let offer = &mut self.offers[index];
         if n.ended
-            || !n.session.approved()
+            || n.session.stopped()
             || !reg.persistent
             || reg.network_id.as_ref() != n.target.network.as_ref().map(|network| &network.id)
             || reg.uses_mosh
@@ -147,7 +140,6 @@ impl Driver {
             receiver: offer.incoming.take()?,
             session: n.session.clone(),
             target: target.clone(),
-            changes: offer.changes.clone(),
         };
         if offer.send.is_some() {
             // The destination started before Opened. Bind the sender to this
@@ -277,31 +269,32 @@ mod tests {
             };
             assert!(t.register(reg).accepted);
             t.attach(op(2), &seed, new.clone(), port.clone(), executor, false);
-            let mut early =
-                (step == "early" || step == "cancel").then(|| t.incoming(op(2)).unwrap());
+            let early = (step == "early" || step == "cancel").then(|| t.incoming(op(2)).unwrap());
             let destination = if step == "cancel" { "other" } else { "new" };
             t.opened(3, Some(destination.into()));
             if step == "expiry" {
                 t.advance(LIFETIME);
             }
-            if step == "cancel" {
-                assert!(matches!(
-                    early.as_mut().unwrap().receiver.try_recv(),
-                    Err(tokio::sync::oneshot::error::TryRecvError::Closed)
-                ));
-            }
             let receiver = early.or_else(|| t.incoming(op(2)));
             assert_eq!(
                 receiver.is_some(),
-                matches!(step, "early" | "late" | "cancel"),
+                matches!(step, "early" | "late" | "cancel" | "trust"),
                 "{step}"
             );
             assert!(t.incoming(op(2)).is_none());
             assert_eq!(
-                old.outgoing.offer().is_none(),
-                matches!(step, "early" | "late"),
+                old.offer_ssh().is_none(),
+                matches!(step, "early" | "late" | "trust"),
                 "{step}"
             );
+            if step == "cancel" {
+                assert!(
+                    tokio::time::timeout(Duration::ZERO, receiver.unwrap().receiver.take())
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            }
             old.stop();
             new.stop();
         }

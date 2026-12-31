@@ -1677,7 +1677,7 @@ fn overloaded_jump_with_delayed_credit_finishes_or_disconnects() {
 }
 
 #[test]
-fn only_an_explicit_open_refusal_can_retry_a_scripted_terminal() {
+fn a_terminal_may_retry_only_before_queuing_the_command() {
     with_server(
         Server {
             grants: Some(0),
@@ -1685,22 +1685,64 @@ fn only_an_explicit_open_refusal_can_retry_a_scripted_terminal() {
         },
         async |session| {
             assert!(matches!(
-                session.open_scripted_shell(PTY, "exit", || true).await,
+                session
+                    .open_scripted_shell(PTY, "exit", || async { true })
+                    .await,
                 Ok(None)
             ));
             assert!(session.alive());
         },
     );
     with_session(async |session| {
+        session.close();
+        assert!(matches!(
+            session
+                .open_scripted_shell(PTY, "exit", || async { true })
+                .await,
+            Ok(None)
+        ));
+    });
+    let (tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    with_config(
+        identified_as("SSH-2.0-dropbear_2025.89"),
+        Server {
+            commands: Some(tx),
+            ..Default::default()
+        },
+        async |session| {
+            let command = "echo terminal\n".repeat(200);
+            assert!(matches!(
+                session
+                    .open_scripted_shell(PTY, &command, || async { true })
+                    .await,
+                Ok(None)
+            ));
+            assert!(requests.try_recv().unwrap().starts_with(b"exec sh -c "));
+        },
+    );
+    with_session(async |session| {
+        // A refused PTY cannot have run a command.
+        let wrong = Pty {
+            cols: PTY.cols + 1,
+            ..PTY
+        };
+        assert!(matches!(
+            session
+                .open_scripted_shell(wrong, "exit", || async { true })
+                .await,
+            Ok(None)
+        ));
+    });
+    with_session(async |session| {
         assert!(
             session
-                .open_scripted_shell(PTY, "none", || true)
+                .open_scripted_shell(PTY, "none", || async { true })
                 .await
                 .is_err()
         );
         assert!(
             session
-                .open_scripted_shell(PTY, "end-probe", || true)
+                .open_scripted_shell(PTY, "end-probe", || async { true })
                 .await
                 .is_err()
         );
@@ -1718,9 +1760,11 @@ fn withdrawn_authority_after_pty_allocation_keeps_the_command_local() {
         async |session| {
             let first = AtomicBool::new(true);
             let result = session
-                .open_scripted_shell(PTY, "exit", || first.swap(false, Ordering::SeqCst))
+                .open_scripted_shell(PTY, "exit", || async {
+                    first.swap(false, Ordering::SeqCst)
+                })
                 .await;
-            assert!(matches!(result, Err(SshError::Cancelled)));
+            assert!(matches!(result, Ok(None)));
             assert!(rx.try_recv().is_err());
         },
     );

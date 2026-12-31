@@ -10,14 +10,30 @@ const OTHER_SERVER: &str = "ssh-keygen -q -t ed25519 -N '' -f /tmp/other-$$ && \
 /// Stands for the name of a host: connections to the returned port go on to
 /// wherever it `leads` at the time.
 async fn front(leads: tokio::sync::watch::Receiver<String>) -> u16 {
+    front_with_cut(leads, None).await
+}
+
+async fn front_with_cut(
+    leads: tokio::sync::watch::Receiver<String>,
+    mut cut: Option<tokio::sync::watch::Receiver<()>>,
+) -> u16 {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         while let Ok((mut near, _)) = listener.accept().await {
             let leads = leads.borrow().clone();
+            let cut = cut.take();
             tokio::spawn(async move {
                 if let Ok(mut far) = tokio::net::TcpStream::connect(leads).await {
-                    let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
+                    let relay = tokio::io::copy_bidirectional(&mut near, &mut far);
+                    if let Some(mut cut) = cut {
+                        tokio::select! {
+                            _ = cut.changed() => (),
+                            _ = relay => (),
+                        }
+                    } else {
+                        let _ = relay.await;
+                    }
                 }
             });
         }

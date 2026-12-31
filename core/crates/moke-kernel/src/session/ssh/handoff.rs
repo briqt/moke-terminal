@@ -3,7 +3,10 @@
 
 use super::*;
 use crate::platform::NetworkDial;
-use tokio::sync::oneshot;
+use tokio::{sync::oneshot, time::timeout};
+
+const RETIRE_START: Duration = Duration::from_millis(150);
+const CHECK_LIMIT: Duration = Duration::from_secs(3);
 
 /// The sole right to close a transport. Borrowers of the Arc own only their channels.
 pub(crate) struct Owned {
@@ -19,7 +22,50 @@ impl Drop for Owned {
 }
 
 pub(crate) type SendRoute = oneshot::Sender<Owned>;
-pub(crate) type Incoming = oneshot::Receiver<Owned>;
+pub(crate) struct Incoming {
+    retiring: watch::Receiver<bool>,
+    delivery: oneshot::Receiver<Owned>,
+}
+
+impl Incoming {
+    pub(crate) async fn take(mut self) -> Option<Owned> {
+        // Reopening an ended row may keep the picker until the new terminal
+        // is ready. Only wait for teardown once it has actually started.
+        tokio::select! {
+            result = &mut self.delivery => return result.ok(),
+            started = timeout(RETIRE_START, self.retiring.wait_for(|v| *v)) => {
+                if !matches!(started, Ok(Ok(_))) {return None;}
+            }
+        }
+        timeout(CHECK_LIMIT, self.delivery).await.ok()?.ok()
+    }
+}
+
+impl Session {
+    fn revoked(&self) -> bool {
+        self.stopped() || self.resume.borrow().1 == Some(false)
+    }
+
+    pub(crate) fn offer_ssh(&self) -> Option<(SendRoute, Incoming)> {
+        if self.revoked() {
+            return None;
+        }
+        let state = self.outgoing.0.lock().unwrap();
+        match &*state {
+            State::Ineligible => return None,
+            State::Armed(tx) if !tx.is_closed() => return None,
+            _ => (),
+        }
+        let (tx, delivery) = oneshot::channel();
+        Some((
+            tx,
+            Incoming {
+                retiring: self.stop.subscribe(),
+                delivery,
+            },
+        ))
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Outgoing(Mutex<State>);
@@ -38,14 +84,6 @@ impl Outgoing {
     }
     pub(crate) fn disarm(&self) {
         *self.0.lock().unwrap() = State::Ineligible;
-    }
-    pub(crate) fn offer(&self) -> Option<(SendRoute, Incoming)> {
-        let state = self.0.lock().unwrap();
-        match &*state {
-            State::Ineligible => None,
-            State::Armed(tx) if !tx.is_closed() => None,
-            _ => Some(oneshot::channel()),
-        }
     }
     pub(crate) fn arm(&self, sender: SendRoute) -> bool {
         let mut state = self.0.lock().unwrap();
@@ -82,19 +120,14 @@ pub(super) async fn receive(
         return Ok(None);
     };
     let port = &platform.port;
-    let Some(mut incoming) = port.incoming_ssh(platform.root).await else {
+    let Some(incoming) = port.incoming_ssh(platform.root).await else {
         return Ok(None);
     };
     if tmux_plan::open(&incoming.target, false, None, false).as_ref() != Some(command) {
         return Ok(None);
     }
-    let owner = tokio::select! {
-        biased;
-        _ = incoming.changes.changed() => return Ok(None),
-        result = tokio::time::timeout(Duration::from_secs(3), incoming.receiver) => match result {
-            Ok(Ok(owner)) => owner,
-            _ => return Ok(None),
-        }
+    let Some(owner) = incoming.receiver.take().await else {
+        return Ok(None);
     };
     if !owner.route.alive() || &owner.route.host_keys() != expected {
         return Ok(None);
@@ -107,39 +140,86 @@ pub(super) async fn receive(
     ) else {
         return Ok(None);
     };
-    let authorized = || {
-        incoming.session.approved()
-            && owner.route.alive()
-            && !incoming.changes.has_changed().unwrap_or(true)
-    };
-    // Do not strand a parked socket on a stalled host read. No command
-    // has been submitted, so a missed checkout can still use normal login.
-    let check = async {
-        platform.confirm_route().await
-            && port
-                .storage
-                .still_trusted(port, &platform.target, expected)
-                .await
-    };
-    let checked = tokio::select! {
-        _ = owner.route.wait_disconnected() => false,
-        result = tokio::time::timeout(Duration::from_secs(3), check) => matches!(result, Ok(true)),
-    };
-    if !checked || !authorized() || !owner.dial.adopt(port, platform.root) {
+    let session = &incoming.session;
+    let mut changes = port.handoff_changes.subscribe();
+    changes.mark_changed();
+    let verified = validate(platform, session, &owner.route, expected, &mut changes).await;
+    if !verified || !owner.dial.adopt(port, platform.root) {
         return Ok(None);
     }
     let pty = pty(*size.borrow());
-    let Some(channel) = owner
-        .route
-        .open_scripted_shell(pty, &script, authorized)
-        .await?
-    else {
+    let check = || async {
+        let mut latest = changes.clone();
+        validate(platform, session, &owner.route, expected, &mut latest).await
+    };
+    let Some(channel) = owner.route.open_scripted_shell(pty, &script, check).await? else {
         return Ok(None);
     };
-    // No retry after a terminal request was sent.
+    // The command is committed. Unrelated writes cannot fail an open terminal.
     platform.ask(platform.authenticated()).await?;
-    if !authorized() {
+    if session.revoked() || !owner.route.alive() {
         return Err(SshError::Cancelled);
     }
     Ok(Some((owner, channel)))
+}
+
+async fn validate(
+    platform: &Platform,
+    session: &Session,
+    route: &SshSession,
+    expected: &HostKeys,
+    changes: &mut watch::Receiver<()>,
+) -> bool {
+    // A store notification covers every host. Validate this route against
+    // current data and repeat if either block changed during the read.
+    let check = async {
+        loop {
+            if !session.approved() {
+                session.await_review().await;
+                if !session.approved() {
+                    return false;
+                }
+                changes.mark_changed();
+            }
+            match changes.has_changed() {
+                Ok(false) => return route.alive(),
+                Err(_) => return false,
+                Ok(true) => (),
+            }
+            changes.borrow_and_update();
+            let port = &platform.port;
+            if !platform.confirm_route().await
+                || !port
+                    .storage
+                    .still_trusted(port, &platform.target, expected)
+                    .await
+            {
+                return false;
+            }
+        }
+    };
+    tokio::select! {
+        _ = route.wait_disconnected() => false,
+        result = timeout(CHECK_LIMIT, check) => matches!(result, Ok(true)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn reopening_an_ended_row_does_not_wait_for_the_picker_to_close() {
+        // The host cannot close the source until the destination is ready.
+        let (_source, retiring) = watch::channel(false);
+        let (sender, delivery) = oneshot::channel();
+        let incoming = Incoming { retiring, delivery };
+        assert!(
+            timeout(Duration::from_millis(250), incoming.take())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(sender.is_closed());
+    }
 }

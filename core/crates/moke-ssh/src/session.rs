@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use crate::channel::Submission;
 use crate::exec::CommandError;
 use crate::hooks::{AsyncHooks, Report};
 use crate::known_hosts::{HostStatus, Records};
@@ -881,9 +882,16 @@ impl SshSession {
     ) -> Result<crate::ShellChannel, SshError> {
         let end = Instant::now() + HANDSHAKE_TIMEOUT;
         let channel = self.terminal_channel(end).await?;
-        self.start_shell(end, channel, pty, command, false, || true)
-            .await?
-            .ok_or_else(|| SshError::protocol("terminal request refused"))
+        self.start_shell(
+            end,
+            channel,
+            pty,
+            command,
+            false,
+            &mut Submission::new(|| std::future::ready(true)),
+        )
+        .await?
+        .ok_or_else(|| SshError::protocol("terminal request refused"))
     }
 
     /// Whether a terminal channel can be retired without closing the connection.
@@ -898,36 +906,30 @@ impl SshSession {
     }
 
     /// Start a generated terminal command on an authenticated connection.
-    /// Only a refused channel open permits trying a fresh connection.
-    pub async fn open_scripted_shell(
+    /// None means no command was queued, so a fresh login is safe. After
+    /// submission even a missing acknowledgement must never cause a replay.
+    pub async fn open_scripted_shell<F: Future<Output = bool>>(
         &self,
         pty: crate::Pty,
         command: &str,
-        authorized: impl Fn() -> bool,
+        check: impl FnMut() -> F,
     ) -> Result<Option<crate::ShellChannel>, SshError> {
         let end = Instant::now() + HANDSHAKE_TIMEOUT;
-        let channel = tokio::select! {
-            biased;
-            _ = self.route.target.cancelled() => return Err(SshError::Cancelled),
-            opened = timeout_at(end, self.target.handle.channel_open_session()) => match opened? {
-                Err(russh::Error::ChannelOpenFailure(_)) => return Ok(None),
-                other => other?,
-            }
-        };
-        match self
-            .start_shell(
+        let mut submission = Submission::new(check);
+        let attempt = async {
+            let channel = self.terminal_channel(end).await?;
+            self.start_shell(
                 end,
                 channel,
                 pty,
                 Some(command),
                 self.short_exec,
-                authorized,
+                &mut submission,
             )
-            .await?
-        {
-            Some(shell) => Ok(Some(shell)),
-            None => Err(SshError::protocol("terminal request refused")),
+            .await
         }
+        .await;
+        if submission.queued { attempt } else { Ok(None) }
     }
 
     /// Probe before deciding which generated program should start the terminal.
@@ -973,7 +975,7 @@ impl SshSession {
                 pty,
                 command.as_deref(),
                 self.short_exec,
-                || true,
+                &mut Submission::new(|| std::future::ready(true)),
             )
             .await?
         {
@@ -982,7 +984,14 @@ impl SshSession {
         // No script bytes were sent. Never replay a submitted script.
         let channel = self.terminal_channel(end).await?;
         let mut shell = self
-            .start_shell(end, channel, pty, None, false, || true)
+            .start_shell(
+                end,
+                channel,
+                pty,
+                None,
+                false,
+                &mut Submission::new(|| std::future::ready(true)),
+            )
             .await?
             .ok_or_else(|| SshError::protocol("terminal request refused"))?;
         shell.script_refused = true;
@@ -1060,14 +1069,14 @@ impl SshSession {
         }
     }
 
-    async fn start_shell(
+    async fn start_shell<F: Future<Output = bool>>(
         &self,
         end: Instant,
         channel: Channel<client::Msg>,
         pty: crate::Pty,
         command: Option<&str>,
         scripted: bool,
-        authorized: impl Fn() -> bool,
+        submission: &mut Submission<impl FnMut() -> F>,
     ) -> Result<Option<crate::ShellChannel>, SshError> {
         let stop = self.route.target.clone();
         let start = crate::ShellChannel::start(
@@ -1077,7 +1086,7 @@ impl SshSession {
             pty,
             command,
             scripted,
-            authorized,
+            submission,
         );
         tokio::select! {
             biased;

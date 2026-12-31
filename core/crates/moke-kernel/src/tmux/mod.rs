@@ -345,8 +345,7 @@ impl Driver {
     pub(crate) fn advance(&mut self, now: Duration) {
         self.time = now;
         #[cfg(feature = "vt")]
-        self.offers
-            .retain(|o| o.until > now && !o.changes.has_changed().unwrap_or(true));
+        self.offers.retain(|o| o.until > now);
         if self.hub_deadline().is_some_and(|at| at <= now) {
             self.tick()
         }

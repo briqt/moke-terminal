@@ -14,7 +14,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use russh::{Channel, ChannelMsg, ChannelReadHalf, ChannelWriteHalf, client::Msg};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::sync::{Mutex, Notify};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
@@ -709,18 +709,34 @@ pub struct ShellChannel {
     pub(crate) script_refused: bool,
 }
 
+// Kept by the caller so that cancellation while waiting for the server's
+// answer cannot be mistaken for failure to submit the command.
+pub(crate) struct Submission<F> {
+    pub check: F,
+    pub queued: bool,
+}
+
+impl<F> Submission<F> {
+    pub fn new(check: F) -> Self {
+        Self {
+            check,
+            queued: false,
+        }
+    }
+}
+
 impl ShellChannel {
-    pub(crate) async fn start(
+    pub(crate) async fn start<F: Future<Output = bool>>(
         executor: SshExecutor,
         channel: Channel<Msg>,
         connection: Stop,
         pty: Pty,
         command: Option<&str>,
         scripted: bool,
-        authorized: impl Fn() -> bool,
+        submission: &mut Submission<impl FnMut() -> F>,
     ) -> Result<Option<Self>, SshError> {
         let (stream, mut pump) = Stream::pair(executor, channel, connection, Flow::Terminal);
-        if !authorized() {
+        if !(submission.check)().await {
             return Err(SshError::Cancelled);
         }
         stream
@@ -752,20 +768,31 @@ impl ShellChannel {
             ) {
                 return Ok(None);
             }
-            if !authorized() {
+            if !(submission.check)().await {
                 return Err(SshError::Cancelled);
             }
             stream.start(pump, true);
-            stream.write(&script.input).await?;
+            // A single data_bytes call can queue several packets and fail
+            // midway. A successful write marks the first packet in the queue.
+            stream
+                .send(async {
+                    let mut writer = stream.writer.make_writer();
+                    let n = writer.write(&script.input).await?;
+                    submission.queued = true;
+                    writer.write_all(&script.input[n..]).await?;
+                    Ok(())
+                })
+                .await?;
         } else {
             pump.expect_success(None).await?;
-            if !authorized() {
+            if !(submission.check)().await {
                 return Err(SshError::Cancelled);
             }
             match command {
                 Some(command) => stream.writer.exec(true, command).await?,
                 None => stream.writer.request_shell(true).await?,
             }
+            submission.queued = true;
             pump.expect_success(None).await?;
             stream.start(pump, true);
         }
