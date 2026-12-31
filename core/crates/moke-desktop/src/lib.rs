@@ -3,24 +3,37 @@
 
 //! Application workflows, platform adapters and the native desktop UI protocol.
 
+mod id;
+use id::new_id;
 mod catalog;
 mod config;
-mod reader;
-mod identity;
-mod routes;
 pub mod control;
+mod editor;
 pub mod find;
+mod history;
 pub mod host_card;
+mod identity;
+mod list;
 pub mod message;
 pub mod network;
 pub mod notice;
 pub mod operations;
+mod osc52;
 pub mod paste;
 pub mod protocol;
+mod reader;
+mod record;
 pub mod remote;
+mod restore;
+mod routes;
+mod search;
+mod selection;
 pub mod session;
+mod status;
+mod storage;
 pub mod transfer;
 pub mod update;
+mod updates;
 pub mod window;
 pub use moke_domain::{
     colors, form_host, form_port, form_username, local_shell, switched_host_port,
@@ -44,15 +57,6 @@ pub mod unix;
 pub mod windows;
 #[cfg(windows)]
 pub use windows::shell::{self, ShellOptions};
-
-fn new_id() -> Result<String, getrandom::Error> {
-    let mut bytes = [0; 16];
-    getrandom::getrandom(&mut bytes)?;
-    // Preserve the compact version 4 UUID format used in saved records.
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
-}
 
 #[cfg(target_os = "macos")]
 mod macos;

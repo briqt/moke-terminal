@@ -549,7 +549,7 @@ pub(super) mod tests {
                 .save_network(&d.network, &proxy, Default::default(), &cancel)
                 .await
                 .unwrap();
-            let mut fields = json!({"user":"guest","address":"peer.invalid","tmux":false});
+            let mut fields = json!({"user":"guest","address":"peer.invalid","tmux":false,"loginCommand":"login"});
             let mut args = json!({"view":1});
             if matches!(entry, Entry::Form) {
                 // Change a saved route before signing in to choose a session.
@@ -598,7 +598,33 @@ pub(super) mod tests {
             let Found::Host(host) = found.as_ref().unwrap() else {
                 panic!("expected a remote host")
             };
-            assert_eq!(host.restoring, op == Op::Restart);
+            // Only a restored tab suppresses the saved login command.
+            use moke_kernel::{
+                control::{OperationId, ReplyKind, RequestId},
+                platform::{HostAnswer, HostRequest},
+            };
+            let login = Login::new(
+                d.port.clone(),
+                (**host).clone(),
+                9,
+                d.catalog.clone(),
+                Default::default(),
+                |_, _| {},
+            );
+            let request = RequestId {
+                owner: OperationId {
+                    instance: d.port.instance(),
+                    serial: 9,
+                },
+                generation: 1,
+                expected: ReplyKind::Handle,
+            };
+            let HostAnswer::Commands { login, .. } =
+                login.reply(request, HostRequest::Prepare, u64::MAX).await
+            else {
+                panic!("expected a prepared login")
+            };
+            assert_eq!(login, if op == Op::Restart { "" } else { "login" });
             assert_eq!(host.card["id"], card["id"]);
             assert_eq!(host.card["networkId"], saved["id"]);
             assert_eq!(host.card["tmux"], matches!(entry, Entry::Form));
@@ -764,7 +790,108 @@ pub(super) mod tests {
 
     #[test]
     fn a_row_shows_what_its_own_pane_does() {
-        use crate::remote::sessions::tests::{attached, object};
+        use moke_domain::{
+            SessionTmuxPresence, TmuxBinding, TmuxSessionRef, TmuxSnapshot, TmuxWireClientId,
+            TmuxWireKind, TmuxWireObservation, TmuxWireOwner, TmuxWirePane, TmuxWireServer,
+            TmuxWireSession,
+            tmux_machine::{TmuxPaneSample, TmuxPhase},
+        };
+        fn object() -> TmuxSessionRef {
+            TmuxSessionRef {
+                server: TmuxWireServer {
+                    pid: 40,
+                    started: 10,
+                    socket_path: "/tmp/server".into(),
+                    boot_id: "00000000-0000-0000-0000-000000000001".into(),
+                    started_ticks: 17,
+                    socket_device: 3,
+                    socket_inode: 4,
+                },
+                id: "$2".into(),
+                name: "same".into(),
+                created: 28,
+            }
+        }
+        fn binding(link: &Link, session: TmuxSessionRef) -> TmuxBinding {
+            TmuxBinding {
+                scope: link.scope.clone(),
+                owner: TmuxWireOwner {
+                    nonce: "0".repeat(32),
+                    pid: 8,
+                    uid: 1,
+                    started_ticks: 2,
+                    tty: "/dev/pts/0".into(),
+                },
+                client: TmuxWireClientId {
+                    pid: 9,
+                    created: 7,
+                    tty: "/dev/pts/0".into(),
+                },
+                session,
+            }
+        }
+
+        /// The link shows `target`, whose pane has a title and a directory. That was read with another
+        /// list if it is `late`.
+        fn attached(
+            sessions: &Arc<crate::remote::sessions::Sessions>,
+            link: &Link,
+            target: TmuxSessionRef,
+            late: bool,
+        ) {
+            let mut v = (*link.state().unwrap()).clone();
+            v.phase = TmuxPhase::Ready;
+            v.presence = SessionTmuxPresence::Shell;
+            v.snapshot = Some(TmuxSnapshot {
+                scope: link.scope.clone(),
+                generation: 4,
+                verified: true,
+                observation: TmuxWireObservation {
+                    kind: TmuxWireKind::Ready,
+                    server: Some(target.server.clone()),
+                    sessions: vec![TmuxWireSession {
+                        id: target.id.clone(),
+                        created: target.created,
+                        name: target.name.clone(),
+                        clients: 1,
+                        windows: 1,
+                        doing: None,
+                    }],
+                    clients: vec![],
+                    owner: None,
+                    peer_boot_id: Some(target.server.boot_id.clone()),
+                    default_socket_path: None,
+                    error: None,
+                    term: None,
+                },
+            });
+
+            let binding = binding(link, target);
+            v.pane = Some(TmuxPaneSample {
+                binding: binding.clone(),
+                generation: 4 - i64::from(late),
+                pane: TmuxWirePane {
+                    id: "%1".into(),
+                    title: "Index tests".into(),
+                    path: Some("/srv/api".into()),
+                    command: None,
+                    in_mode: false,
+                    window_panes: 1,
+                    wants_mouse: None,
+                    full_screen: None,
+                },
+            });
+            let session = binding.session.clone();
+            v.presence = SessionTmuxPresence::Attached { binding };
+            sessions.deliver(moke_kernel::tmux::TmuxDelivery {
+                sequence: 4,
+                views: vec![v],
+                samples: vec![4],
+                tasks: vec![],
+                resources: vec![],
+            });
+            link.reuse(&session).unwrap();
+        }
         alone(async |w| {
             open(w, 1).await;
             let link = remote(w, 1).await;
@@ -776,7 +903,7 @@ pub(super) mod tests {
                 let shown = async {
                     loop {
                         if link.state().is_some() {
-                            attached(&link, object(), late);
+                            attached(&w.desktop.sessions, &link, object(), late);
                             w.sync_remote().await;
                             w.labels();
                             let text = &w.panes[&1].row.text;

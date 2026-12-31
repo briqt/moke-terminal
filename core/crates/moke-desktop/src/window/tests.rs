@@ -1,6 +1,8 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
+use moke_domain::{TmuxSessionRef, TmuxWireServer};
+use moke_ssh::HostKeys;
 
 #[test]
 fn window_round_trip_keeps_order_and_drops_non_layout_fields() {
@@ -52,8 +54,11 @@ fn a_restored_tab_is_titled_by_its_session_and_never_by_the_number() {
         assert!(window == Window::decode(&window.encode().unwrap()).unwrap());
         window.tabs.into_iter().next().unwrap()
     };
-    let mut raw = a.value();
-    raw["route"] = "a".repeat(64).into();
+    let mut raw = json!({"mode":"attached","targetKey":a.keys.target,
+        "id":t.id,"name":t.name,"created":t.created,"server":{"pid":t.server.pid,
+        "started":t.server.started,"path":t.server.socket_path,"boot":t.server.boot_id,
+        "ticks":t.server.started_ticks,"device":t.server.socket_device,"inode":t.server.socket_inode},
+        "route":"a".repeat(64)});
     let card = json!({"name":"Cedar","address":"192.0.2.1"});
     for (name, own, title) in [
         (json!("build box"), "", "build box"),
@@ -155,12 +160,10 @@ fn a_tab_opened_from_an_entry_finds_it_after_an_import() {
             let entries = list["config"].as_array().unwrap();
             let card = entries.iter().find(|c| c["name"] == "far").unwrap();
             let host = catalog.resolve(card).await.unwrap();
-            let remote = Remote {
-                source: "config".into(),
-                id: host.target.host.id.clone(),
-                route: route(&host),
-                destination: Destination::Shell,
-            };
+            d.port.tmux_start().await.unwrap();
+            let link = d.sessions.first(host.clone()).await.unwrap();
+            let remote = Remote::capture(&link);
+            d.sessions.close(&link).await;
             for imported in [false, true] {
                 if imported {
                     let preview = catalog.preview_import(&json!({})).await.unwrap();

@@ -260,16 +260,7 @@ impl Login {
                 remember: hop.remember,
                 // Other orders and filters are left to the local client.
                 auth: ConfiguredAuth {
-                    text: if self.catalog.chinese.load(Ordering::Relaxed) {
-                        moke_ssh::local::LoginText {
-                            password: "密码：",
-                            passphrase: "私钥口令",
-                            wrong_passphrase: "私钥口令错误。",
-                            denied: "认证失败，请重试。",
-                        }
-                    } else {
-                        Default::default()
-                    },
+                    text: config.login_text(self.catalog.chinese.load(Ordering::Relaxed)),
                     public_key: true,
                     keyboard_interactive: true,
                     password: true,
@@ -582,8 +573,7 @@ impl Login {
     }
 
     /// The row can have been absent when the need for a login was first reported.
-    #[cfg(unix)]
-    pub(crate) fn repeat_control_notice(&self) {
+    pub fn repeat_control_notice(&self) {
         let state = self.state.lock().unwrap();
         if state.control_needed || state.control_challenge {
             (self.notify)(

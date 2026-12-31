@@ -63,30 +63,6 @@ pub struct Batch {
     pub keep: Option<Arc<dyn Any + Send + Sync>>,
 }
 
-impl Batch {
-    /// What `paths` are now. Reads the disk, so it belongs on a worker. A
-    /// folder refuses the whole selection: nothing is left out silently.
-    pub fn of(paths: &[String]) -> Result<Self, &'static str> {
-        let mut items = Vec::new();
-        for path in paths {
-            let info = std::fs::metadata(path).map_err(|_| "source")?;
-            if info.is_dir() {
-                return Err("folder");
-            }
-            if !info.is_file() {
-                return Err("source");
-            }
-            let name = std::path::Path::new(path).file_name();
-            items.push(Item {
-                path: path.clone(),
-                name: name.ok_or("source")?.to_string_lossy().into_owned(),
-                size: info.len(),
-            });
-        }
-        Ok(Self { items, keep: None })
-    }
-}
-
 /// The terminal a batch goes to, as it was when the user decided.
 pub struct Goal {
     pub session: Session,
@@ -165,7 +141,7 @@ impl ByNetwork {
         for view in &views {
             pause.interrupted |= view.stop_current(None);
         }
-        if !Uploads::cleaned(&views).await {
+        if !Uploads::cleaned(views.iter()).await {
             return Err("uploadPending");
         }
         Ok(pause)
@@ -188,6 +164,7 @@ struct Shared {
     tell: Tell,
     pools: Pools,
     lane: Lane,
+    local: fn(Lane) -> LocalPaths,
     runtime: tokio::runtime::Handle,
     state: Mutex<(u64, Option<Current>)>,
     /// What a lost connection left on the server.
@@ -202,28 +179,27 @@ struct Shared {
 pub struct Uploads(Arc<Shared>);
 
 impl Uploads {
-    pub fn new(kernel: &Kernel, tell: Tell) -> Self {
-        Self::create(kernel, tell, None)
+    pub fn new(kernel: &Kernel, tell: Tell, local: fn(Lane) -> LocalPaths) -> Self {
+        Self::create(kernel, tell, None, local)
     }
-
     pub fn for_target(
-        desktop: &crate::control::Desktop,
+        kernel: &Kernel,
+        catalog: &super::Catalog,
         target: &moke_domain::EffectiveTarget,
         tell: Tell,
+        local: fn(Lane) -> LocalPaths,
     ) -> Self {
-        let group = target
-            .network
-            .as_ref()
-            .map(|route| desktop.catalog.uploads.group(&route.id));
-        Self::create(desktop, tell, group)
+        let group = target.network.as_ref().map(|route| catalog.uploads.group(&route.id));
+        Self::create(kernel, tell, group, local)
     }
 
-    fn create(kernel: &Kernel, tell: Tell, network: Option<Arc<OnNetwork>>) -> Self {
+    fn create(kernel: &Kernel, tell: Tell, network: Option<Arc<OnNetwork>>, local: fn(Lane) -> LocalPaths) -> Self {
         let shared = Arc::new(Shared {
             network,
             tell,
             pools: kernel.pools.clone(),
             lane: kernel.lane.clone(),
+            local,
             runtime: kernel.handle().clone(),
             state: Mutex::default(),
             left: Left::default(),
@@ -394,8 +370,8 @@ impl Uploads {
 
     /// [`Self::stop`] before the connections of these terminals close for
     /// good.
-    pub async fn finish(all: &[Self]) {
-        all.iter().for_each(Self::stop);
+    pub async fn finish<'a>(all: impl Iterator<Item=&'a Self> + Clone) {
+        all.clone().for_each(Self::stop);
         Self::cleaned(all).await;
     }
 
@@ -409,12 +385,12 @@ impl Uploads {
         {
             owner.revoke();
         }
-        Self::cleaned(std::slice::from_ref(self)).await;
+        Self::cleaned(std::iter::once(self)).await;
     }
 
     /// A batch needs the connection to remove what it wrote. Waits as long as
     /// somebody closing a window would, however many there are.
-    async fn cleaned(all: &[Self]) -> bool {
+    async fn cleaned<'a>(all: impl Iterator<Item=&'a Self>) -> bool {
         let cleaned = async {
             for uploads in all {
                 let mut running = uploads.0.running.subscribe();
@@ -484,9 +460,7 @@ impl Shared {
             connector: Beside {
                 session: goal.session.clone(),
             },
-            local: LocalPaths {
-                lane: self.lane.clone(),
-            },
+            local: (self.local)(self.lane.clone()),
             lane: self.lane.clone(),
             pools: &self.pools,
             progress: watch::Sender::new(0),

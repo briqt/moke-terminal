@@ -1202,3 +1202,14 @@ fn every_network_error_has_its_own_text_in_both_languages() {
         assert!(!zh.ends_with('。') && !en.ends_with('.'), "{codes:?}");
     }
 }
+
+#[test]
+fn each_login_failure_has_a_message() {
+    for code in [
+        "jumpRefused", "jumpUnreachable", "unknownHost", "beyondJump", "incompatible",
+        "protocol", "reset", "connectTimeout", "timeout", "hostUnreachable", "networkUnreachable",
+        "connect", "authInput", "disconnected", "auth",
+    ] {
+        assert!(text(code, true).is_some(), "{code}");
+    }
+}

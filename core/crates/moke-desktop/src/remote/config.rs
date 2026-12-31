@@ -40,6 +40,19 @@ impl Access {
 }
 
 impl Authorization for Permission {
+    fn login_text(&self, chinese: bool) -> moke_ssh::local::LoginText {
+        if chinese {
+            moke_ssh::local::LoginText {
+                password: "密码：",
+                passphrase: "私钥口令",
+                wrong_passphrase: "私钥口令错误。",
+                denied: "认证失败，请重试。",
+            }
+        } else {
+            Default::default()
+        }
+    }
+
     /// No callbacks at the commit point, and no file is read. On macOS and Linux a few names are
     /// looked up again after something happened in a folder on the way to one.
     fn valid(&self) -> bool {

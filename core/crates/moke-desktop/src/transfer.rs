@@ -1,7 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::remote::Result;
+use crate::catalog::Result;
 use moke_kernel::{
     rules::InputResult,
     session::{Paste, Session},

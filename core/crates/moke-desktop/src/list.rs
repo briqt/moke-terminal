@@ -4,7 +4,7 @@
 //! The sessions of a window in sections by host, as every desktop app lists them. A section keeps
 //! its place from the first session of its host to the last.
 
-use crate::remote::sessions::projection::{Projection, state_name, token};
+use crate::catalog::sessions::projection::{Projection, state_name, token};
 use moke_domain::{
     Destination, Landing, ListedSession, ListingState, SessionGrouping, SessionListRow,
     SessionSort, landing, remote_places, session_list, tmux_catalog,

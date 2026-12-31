@@ -8,7 +8,6 @@ use moke_kernel::{
     control::{OperationId, ReplyKind, RequestId},
     platform::{HostAnswer, HostRequest},
     session::Membership,
-    store::{Block, StoreCall, StoreReply},
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::AtomicUsize;
@@ -81,35 +80,7 @@ fn a_password_leaves_no_copy_behind_when_it_is_saved_or_given_up() {
     // The watch itself works.
     drop(PASSWORD.to_owned());
     assert_eq!(left(), 1);
-    let desktop = Desktop::new(Catalog::open, || {
-        let mut hosts = json!([{"id":"h","host":"node","username":"u"}])
-            .to_string()
-            .into_bytes();
-        let mut version = 1;
-        Some(Box::new(move |call, _| match call {
-            StoreCall::Read {
-                name: Block::Hosts, ..
-            } => StoreReply::Present {
-                version,
-                bytes: hosts.clone().into(),
-            },
-            StoreCall::Read { .. } => StoreReply::Missing { version: 0 },
-            StoreCall::Write {
-                name: Block::Hosts,
-                bytes: Some(bytes),
-                expected,
-                ..
-            } => {
-                assert_eq!(version, expected);
-                hosts.zeroize();
-                hosts = bytes.as_ref().to_vec();
-                version += 1;
-                StoreReply::Durable { version }
-            }
-            StoreCall::Seal { .. } => StoreReply::Sealed,
-            _ => StoreReply::Refused,
-        }))
-    });
+    let desktop = super::test_store(json!([{"id":"h","host":"node","username":"u"}]));
     let d = &desktop;
     d.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(20), async {

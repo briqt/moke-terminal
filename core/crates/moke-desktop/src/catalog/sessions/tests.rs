@@ -96,32 +96,6 @@ fn binding(link: &Link, session: TmuxSessionRef) -> TmuxBinding {
     }
 }
 
-/// The link shows `target`, whose pane has a title and a directory. That was read with another
-/// list if it is `late`.
-#[cfg(unix)]
-pub(crate) fn attached(link: &Link, target: TmuxSessionRef, late: bool) {
-    observe(link, &target, 4);
-    let mut v = (*link.state().unwrap()).clone();
-    let binding = binding(link, target);
-    v.pane = Some(TmuxPaneSample {
-        binding: binding.clone(),
-        generation: 4 - i64::from(late),
-        pane: TmuxWirePane {
-            id: "%1".into(),
-            title: "Index tests".into(),
-            path: Some("/srv/api".into()),
-            command: None,
-            in_mode: false,
-            window_panes: 1,
-            wants_mouse: None,
-            full_screen: None,
-        },
-    });
-    v.presence = SessionTmuxPresence::Attached { binding };
-    *link.observed.lock().unwrap() = Some(Arc::new(v));
-    link.confirmed.store(true, Ordering::Release);
-}
-
 fn with_sessions<F: AsyncFnOnce(&Arc<Sessions>)>(run: F) {
     let kernel = Kernel::new();
     let port = &kernel.port;
@@ -212,6 +186,8 @@ fn admission_and_late_selection_do_not_change_the_target() {
             )
             .await
             .unwrap();
+        assert!(Arc::ptr_eq(&link, frozen.source()));
+        assert!(Arc::ptr_eq(&link, &sessions.get(&link.scope).unwrap()));
         assert!(matches!(
             sessions
                 .issue(
@@ -243,7 +219,7 @@ fn admission_and_late_selection_do_not_change_the_target() {
 
 #[test]
 fn an_unsupported_observer_offers_only_a_plain_shell() {
-    use crate::session::list::{Member, Sections};
+    use crate::list::{Member, Sections};
     with_sessions(async |sessions| {
         let link = sessions.first(host(true)).await.unwrap();
         let mut state = sessions

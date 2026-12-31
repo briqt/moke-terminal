@@ -3,43 +3,6 @@
 
 use super::*;
 
-pub(super) fn package(q: &Value, target: PackageTarget) -> Option<Value> {
-    let tag = q["tag"].as_str()?;
-    let requests = manifest_requests(tag)?;
-    let answers = replies(q)?;
-    if answers.iter().any(|reply| body(reply).is_none()) {
-        return Some(json!({}));
-    }
-    if let Some(request) = requests.get(answers.len()) {
-        return Some(json!({"request":wire(request.clone())}));
-    }
-    let Some(package) = verified(q, target) else {
-        return Some(json!({}));
-    };
-    Some(json!({"file":package.file.package, "transfer":wire(package.request())}))
-}
-
-fn verified(q: &Value, target: PackageTarget) -> Option<SignedPackage> {
-    let answers = replies(q)?;
-    let [manifest, signature] = answers.as_slice() else {
-        return None;
-    };
-    signed_package(
-        body(manifest)?.as_bytes(),
-        body(signature)?,
-        q["tag"].as_str()?,
-        q["current"].as_str()?,
-        target,
-        moke_ssh::keys::verify_ed25519,
-    )
-}
-
-/// Begin a transfer or a fresh verification of a cached file. Keep the signed evidence in
-/// memory and never take a byte count or digest from mutable settings or cache metadata.
-pub fn download(q: &Value, target: PackageTarget) -> Option<Download> {
-    Some(Download::new(&verified(q, target)?))
-}
-
 /// The network cost is the host's observation. Manual consent never overrides a missing
 /// signature, an unavailable installation method or an elevated process.
 pub(super) fn install(q: &Value) -> Option<Value> {

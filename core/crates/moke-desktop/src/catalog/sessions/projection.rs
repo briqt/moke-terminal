@@ -223,7 +223,7 @@ impl Link {
             String::new()
         } else {
             // One of a restored window can be known by its number alone until it was read.
-            target.map_or("", crate::window::session_name).to_owned()
+            target.map_or("", crate::restore::session_name).to_owned()
         };
         let connection = RemoteConnection {
             scope: self.scope.clone(),

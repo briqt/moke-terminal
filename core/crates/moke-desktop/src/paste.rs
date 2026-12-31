@@ -1,7 +1,9 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-pub mod osc52;
+pub mod osc52 {
+    pub use crate::osc52::*;
+}
 
 /// Bound peak memory for decoding and converting one picture.
 pub const MAX_PIXELS: usize = 75_000_000;

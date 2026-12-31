@@ -3,36 +3,33 @@
 
 //! Hosts share navigation and capture. Each platform still decides when
 //! the candidate becomes the visible frame.
-use super::{Change, Context, Highlights, Report, Search, Status, Update, capture};
+use super::{Change, Context, Search, Status, Update, capture};
 use crate::{
     pointer,
     protocol::{Events, Op, Wake},
 };
-use moke_kernel::session::{Display, Find, Session, VtError};
+use moke_kernel::session::{Display, Session, VtError};
 use moke_vt::{Frame, Size, engine::FrozenFrame};
 use serde_json::{Value, json};
 
 #[derive(Default)]
-pub struct Finder {
-    query: Option<Search>,
-    published: Option<Report>,
-    staged: Option<Report>,
-    pub marks: Highlights,
-    pub paging: bool,
-    pub tmux: bool,
-}
+pub struct Finder(crate::search::Finder);
 
-impl Finder {
-    pub fn request(&self, covered: i32) -> Option<(Search, i32)> {
-        if matches!(
-            self.published.map(|r| r.status),
-            Some(Status::Limit | Status::Failed)
-        ) {
-            return None;
-        }
-        Some((self.query.clone()?, covered.max(0)))
+impl std::ops::Deref for Finder {
+    type Target = crate::search::Finder;
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
-
+}
+impl std::ops::DerefMut for Finder {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+impl Finder {
+    pub fn stage(&mut self, update: Update) {
+        self.0.stage(update)
+    }
     pub fn command(
         &mut self,
         context: Context,
@@ -52,135 +49,46 @@ impl Finder {
                     .ok()
                     .filter(|id| *id > 0)
                     .ok_or("invalid")?;
-                self.query = Some(Search::new(
+                self.0.start(Search::new(
                     id,
                     args["text"].as_str().ok_or("invalid")?,
                     context,
                 ));
-                self.reset();
             }
             Op::FindStep | Op::FindClose => {
-                let q = self
-                    .query
-                    .as_mut()
-                    .filter(|q| args["query"] == q.id)
-                    .ok_or("stale")?;
-                if op == Op::FindClose {
-                    return Ok(Change::Close);
-                }
-                q.step(args["newer"].as_bool().ok_or("invalid")?);
-                self.staged = None;
+                return self.0.navigate(
+                    args["query"].as_i64(),
+                    op == Op::FindClose,
+                    args["newer"].as_bool(),
+                );
             }
             _ => return Err("invalid"),
         }
         Ok(Change::Restart)
     }
 
-    fn reset(&mut self) {
-        self.paging = false;
-        self.marks = Default::default();
-        self.published = None;
-        self.staged = None;
-    }
-
-    pub fn sync(&mut self, next: Context) -> Change {
-        let Some(q) = &mut self.query else {
-            return Change::Keep;
-        };
-        let change = q.context.transition(next);
-        if change == Change::Restart {
-            q.restart(next);
-            self.reset();
-        }
-        change
-    }
-
     pub fn close<W: Wake>(&mut self, events: &Events<W>, view: u64) -> Option<i64> {
-        let query = self.query.take()?;
-        self.reset();
-        events.notify(view, "find", json!({"query":query.id,"closed":true}));
-        Some(query.id)
+        let id = self.0.close()?;
+        events.notify(view, "find", json!({"query":id,"closed":true}));
+        Some(id)
     }
-
     pub async fn clear(session: &Session, binding: i64, id: i64) {
-        let _ = session
-            .turn(move |d| d.terminal().find_bound(binding, id, Find::Clear))
-            .await;
+        crate::search::Finder::clear(session, binding, id).await
     }
-
-    /// One page per host turn. Return to the event loop before continuing
-    /// so that typing, navigation and closing are not blocked by history.
-    pub async fn page(&mut self, session: &Session, binding: i64) -> Change {
-        let Some(q) = self.query.clone().filter(|_| self.paging) else {
-            return Change::Keep;
-        };
-        let id = q.id;
-        let result = session
-            .turn(move |d| {
-                d.terminal()
-                    .find_live(binding, id, &q.text, q.context.tmux, 0)
-            })
-            .await;
-        match result {
-            Ok(Ok(result)) if !result.complete => Change::Keep,
-            Ok(Ok(_)) | Ok(Err(VtError::Stale)) => {
-                self.paging = false;
-                Change::Restart
-            }
-            Ok(Err(error)) => {
-                Self::clear(session, binding, id).await;
-                self.staged = Some(Report {
-                    window: self.published.is_some_and(|r| r.window),
-                    status: error.into(),
-                });
-                self.paging = false;
-                self.marks = Default::default();
-                Change::Keep
-            }
-            Err(_) => Change::Close,
-        }
-    }
-
-    /// A completed step is already effective in the terminal. Save the
-    /// progress immediately, but withhold its count until confirmation.
-    pub fn stage(&mut self, update: Update) {
-        self.query = Some(update.query);
-        self.marks = update.marks;
-        self.staged = Some(update.report);
-    }
-
-    pub fn unconfirmed(&mut self, error: VtError) {
-        if let Some(r) = &mut self.staged {
-            r.unconfirmed(error);
-        }
-        self.marks = Default::default();
-    }
-
-    /// Returns whether another capture is needed after the first base or
-    /// temporary frame pressure. Scanning pages itself needs no repaint.
     pub fn publish<W: Wake>(&mut self, events: &Events<W>, view: u64) -> bool {
-        let Some(report) = self.staged.take() else {
-            return false;
-        };
-        self.paging = report.status == Status::Searching;
-        let retry = report.status == Status::AwaitingFrame;
-        if self.published == Some(report) {
-            return retry;
-        }
-        let Some(q) = &self.query else { return false };
-        self.published = Some(report);
-        let mut value = json!({"query":q.id,"screenOnly":report.window});
-        match report.status {
-            Status::AwaitingFrame | Status::Searching => value["pending"] = true.into(),
-            Status::Found(current, total) => {
-                value["current"] = current.into();
-                value["total"] = total.into();
+        self.0.publish(|id, report| {
+            let mut value = json!({"query":id,"screenOnly":report.window});
+            match report.status {
+                Status::AwaitingFrame | Status::Searching => value["pending"] = true.into(),
+                Status::Found(current, total) => {
+                    value["current"] = current.into();
+                    value["total"] = total.into();
+                }
+                Status::Limit => value["error"] = "limit".into(),
+                Status::Failed => value["error"] = "failed".into(),
             }
-            Status::Limit => value["error"] = "limit".into(),
-            Status::Failed => value["error"] = "failed".into(),
-        }
-        events.notify(view, "find", value);
-        retry
+            events.notify(view, "find", value);
+        })
     }
 }
 
@@ -229,6 +137,7 @@ pub fn read_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::find::Report;
     use crate::protocol::{EMPTY, OK};
 
     struct Bell;

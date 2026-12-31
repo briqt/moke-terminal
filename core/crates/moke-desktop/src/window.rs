@@ -5,15 +5,10 @@
 //! command, a trust decision or a live connection handle.
 mod record;
 mod start;
-use crate::remote::{Host, sessions::Link};
-use moke_domain::{
-    SessionRowInput, TmuxIntent, TmuxSessionRef, TmuxWireServer, session_row, session_row_field,
-    tmux_target_stamp, tmux_valid_ref,
-};
-use moke_ssh::HostKeys;
+use crate::remote::sessions::Link;
+use moke_domain::{SessionRowInput, session_row};
 pub use record::{Fence, Recorder};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 pub use start::{Action, Initial};
 
 /// Only platforms that can place a window supply an origin.
@@ -50,50 +45,9 @@ pub enum Open {
     Host(Remote),
 }
 
-#[derive(Clone, PartialEq)]
-pub struct Remote {
-    pub source: String,
-    pub id: String,
-    route: String,
-    pub destination: Destination,
-}
-
-#[derive(Clone, PartialEq)]
-pub enum Destination {
-    Shell,
-    Pending,
-    Attached(Box<Attachment>),
-}
-
-#[derive(Clone, PartialEq)]
-pub struct Attachment {
-    pub session: TmuxSessionRef,
-    pub keys: HostKeys,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Invalid {
-    Corrupt,
-    Unsupported,
-}
-
+pub use crate::restore::{Attachment, Destination, Invalid, Remote, session_name};
+use crate::restore::{number, required, text};
 type Read<T> = Result<T, Invalid>;
-fn text(value: &Value) -> Read<&str> {
-    value
-        .as_str()
-        .filter(|s| !s.chars().any(char::is_control))
-        .ok_or(Invalid::Corrupt)
-}
-fn required(value: &Value) -> Read<String> {
-    let value = text(value)?;
-    if value.is_empty() {
-        return Err(Invalid::Corrupt);
-    }
-    Ok(value.into())
-}
-fn number(value: &Value) -> Read<i64> {
-    value.as_i64().ok_or(Invalid::Corrupt)
-}
 
 impl Window {
     pub fn decode(bytes: &[u8]) -> Read<Self> {
@@ -122,32 +76,10 @@ impl Window {
             let title = moke_kernel::session::display_label(text(&pane["title"])?);
             let (open, dir) = match (open.get("shell"), open.get("host")) {
                 (Some(id), None) => (Open::Shell(required(id)?), text(&pane["dir"])?.to_owned()),
-                (None, Some(host)) => {
-                    let source = required(&host["source"])?;
-                    if !matches!(source.as_str(), "saved" | "config") {
-                        return Err(Invalid::Unsupported);
-                    }
-                    let remote = &open["remote"];
-                    let destination = match text(&remote["mode"])? {
-                        "shell" => Destination::Shell,
-                        "pending" => Destination::Pending,
-                        "attached" => Destination::Attached(Box::new(Attachment::decode(remote)?)),
-                        _ => return Err(Invalid::Unsupported),
-                    };
-                    let route = required(&remote["route"])?;
-                    if route.len() != 64 || !route.bytes().all(|b| b.is_ascii_hexdigit()) {
-                        return Err(Invalid::Corrupt);
-                    }
-                    (
-                        Open::Host(Remote {
-                            source,
-                            id: required(&host["id"])?,
-                            route,
-                            destination,
-                        }),
-                        String::new(),
-                    )
-                }
+                (None, Some(host)) => (
+                    Open::Host(Remote::decode(host, &open["remote"])?),
+                    String::new(),
+                ),
                 _ => return Err(Invalid::Corrupt),
             };
             tabs.push(Pane { open, title, dir });
@@ -178,22 +110,6 @@ impl Window {
     }
 }
 
-fn route(host: &Host) -> String {
-    let h = &host.card;
-    let target = &host.target;
-    let stamp = tmux_target_stamp(&target.host, target.jump.as_ref(), target.network.as_ref());
-    let proof = json!([
-        stamp,
-        h["auth"],
-        h["keyId"],
-        h["tmux"],
-        h["jump"]["auth"],
-        h["jump"]["keyId"],
-        h["route"]
-    ]);
-    format!("{:x}", Sha256::digest(proof.to_string()))
-}
-
 impl Pane {
     /// The name of the remote session it was in, empty if there was none or it isn't known.
     pub fn session_name(&self) -> &str {
@@ -217,116 +133,6 @@ impl Pane {
             ..Default::default()
         };
         session_row(named).title
-    }
-}
-
-impl Remote {
-    pub fn capture(link: &Link) -> Self {
-        let host = &link.host;
-        let destination = if !link.enabled || link.plain_shell() {
-            Destination::Shell
-        } else if link.pending() {
-            Destination::Pending
-        } else {
-            let view = link.state();
-            let bound = view
-                .as_ref()
-                .and_then(|v| v.current().or(v.last_binding.as_ref()))
-                .map(|b| &b.session);
-            let intended = match &link.intent {
-                TmuxIntent::Open { target, .. } => Some(target),
-                _ => None,
-            };
-            match (bound.or(intended), link.verified_keys()) {
-                (Some(session), Some(keys)) if tmux_valid_ref(session) => {
-                    Destination::Attached(Box::new(Attachment {
-                        session: session.clone(),
-                        keys: keys.clone(),
-                    }))
-                }
-                _ => Destination::Pending,
-            }
-        };
-        Self {
-            source: host.card["source"].as_str().unwrap_or_default().into(),
-            id: host.target.host.id.clone(),
-            route: route(host),
-            destination,
-        }
-    }
-
-    pub fn matches(&self, host: &Host) -> bool {
-        host.card["source"] == self.source
-            && host.target.host.id == self.id
-            && self.route == route(host)
-            && (host.card["tmux"] == true || self.destination == Destination::Shell)
-    }
-    fn value(&self) -> Value {
-        let mut remote = match &self.destination {
-            Destination::Shell => json!({"mode":"shell"}),
-            Destination::Pending => json!({"mode":"pending"}),
-            Destination::Attached(a) => a.value(),
-        };
-        remote["route"] = self.route.clone().into();
-        remote
-    }
-}
-
-/// The name of a remote session, empty if only its number is known. A record from before names were
-/// kept has none.
-pub fn session_name(session: &TmuxSessionRef) -> &str {
-    if session.name == session.id {
-        ""
-    } else {
-        &session.name
-    }
-}
-
-impl Attachment {
-    fn value(&self) -> Value {
-        let t = &self.session;
-        let s = &t.server;
-        // The name is for the user alone. It may change while the window is closed, so the session
-        // is found again by its number and its age.
-        json!({"mode":"attached","targetKey":self.keys.target,"jumpKey":self.keys.jump,
-        "id":t.id,"name":session_name(t),"created":t.created,"server":{"pid":s.pid,"started":s.started,
-        "path":s.socket_path,"boot":s.boot_id,"ticks":s.started_ticks,"device":s.socket_device,"inode":s.socket_inode}})
-    }
-    fn decode(remote: &Value) -> Read<Self> {
-        let s = &remote["server"];
-        let id = required(&remote["id"])?;
-        let mut session = TmuxSessionRef {
-            server: TmuxWireServer {
-                pid: number(&s["pid"])?,
-                started: number(&s["started"])?,
-                socket_path: required(&s["path"])?,
-                boot_id: required(&s["boot"])?,
-                started_ticks: number(&s["ticks"])?,
-                socket_device: number(&s["device"])?,
-                socket_inode: number(&s["inode"])?,
-            },
-            // It is shown as it is, so it has to be fit for a row.
-            name: session_row_field(remote["name"].as_str().unwrap_or_default()).to_owned(),
-            id,
-            created: number(&remote["created"])?,
-        };
-        if !tmux_valid_ref(&session) {
-            session.name.clone_from(&session.id);
-        }
-        if !tmux_valid_ref(&session) {
-            return Err(Invalid::Corrupt);
-        }
-        let jump = match &remote["jumpKey"] {
-            Value::Null => None,
-            value => Some(required(value)?),
-        };
-        Ok(Self {
-            session,
-            keys: HostKeys {
-                target: required(&remote["targetKey"])?,
-                jump,
-            },
-        })
     }
 }
 

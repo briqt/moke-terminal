@@ -22,6 +22,7 @@ use std::sync::{
 use tokio::sync::{Mutex, MutexGuard, Semaphore, watch};
 
 mod commands;
+pub mod defaults;
 pub mod config;
 mod import;
 mod keys;

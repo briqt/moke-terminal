@@ -4,7 +4,9 @@
 //! What every terminal session of a desktop app has in common.
 
 pub mod closing;
-pub mod list;
+pub mod list {
+    pub use crate::list::*;
+}
 pub mod status;
 
 use moke_domain::{EffectiveTarget, RouteAuth, RouteEndpoint, RouteHost};

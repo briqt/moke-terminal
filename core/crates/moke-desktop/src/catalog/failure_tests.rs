@@ -207,7 +207,6 @@ fn each_failure_of_a_hop_has_a_sentence_of_its_own() {
                     login.heard(!from, Report::Closed(Some("bye")));
                 }
                 assert_eq!(login.failure(Some(&error)), code, "{n}");
-                assert!(crate::message::text(code, true).is_some(), "{code}");
                 login.closed(Some(&error));
                 assert_eq!(login.failure(Some(&error)), code, "{n} once closed");
                 assert_eq!(login.detail().as_deref(), detail, "{n} {code}");

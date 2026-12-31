@@ -52,6 +52,7 @@ pub struct ConfigHop {
 }
 
 pub trait Authorization: Send + Sync {
+    fn login_text(&self, chinese: bool) -> moke_ssh::local::LoginText;
     fn valid(&self) -> bool;
     fn finish(&self);
     fn open_file(&self, jump: bool, path: &Path) -> io::Result<File>;
@@ -84,6 +85,9 @@ impl ConfigLogin {
         }
     }
 
+    pub(super) fn login_text(&self, chinese: bool) -> moke_ssh::local::LoginText {
+        self.access.login_text(chinese)
+    }
     pub fn valid(&self) -> bool {
         self.access.valid()
     }
