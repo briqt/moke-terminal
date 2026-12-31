@@ -199,7 +199,7 @@ function Wait-ShellPrompt($Process, $Timer, [int]$Deadline) {
 }
 
 function Test-OpenDirectory {
-    # Run after the update checks. Existing restored tabs remain in place.
+    # The update checks left one local tab to restore.
     # TEMP can contain a short name whereas the terminal reports the long path.
     $folder = Join-Path $env:USERPROFILE ("-moke ' folder " + [char]0x4E2D + [guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($folder)
@@ -207,7 +207,9 @@ function Test-OpenDirectory {
     try {
         $timer = [Diagnostics.Stopwatch]::StartNew()
         $filter = "ParentProcessId=$($process.Id) AND Name='pwsh.exe'"
+        $expectedCount = 1
         foreach ($expected in @($folder, ($env:SystemDrive + '\'))) {
+            $expectedCount++
             if ($expected -ne $folder) {
                 $again = Start-Process $app -ArgumentList ('"' + $expected + '\."') -PassThru
                 try {
@@ -218,15 +220,16 @@ function Test-OpenDirectory {
                     if ($again.ExitCode) { throw 'Directory handoff failed' }
                 } finally { $again.Dispose() }
             }
+            # The selected path can appear before the new process is visible to CIM.
             do {
                 if ($process.WaitForExit(120)) { throw 'Exited during directory activation' }
-                if ($timer.Elapsed.TotalSeconds -gt 65) { throw "No prompt for $expected" }
                 $window = Find-TerminalWindow $process
                 $location = if ($window) { Find-Control $window 'Location' }
-            } until ($location -and $location.Current.Name.TrimEnd('\') -eq $expected.TrimEnd('\'))
-            $count = @(Get-CimInstance Win32_Process -Filter $filter).Count
-            if ($expected -eq $folder) { $initial = $count }
-            elseif ($count -ne $initial + 1) { throw 'Expected exactly one new shell' }
+                $count = @(Get-CimInstance Win32_Process -Filter $filter).Count
+                if ($count -gt $expectedCount -or $timer.Elapsed.TotalSeconds -gt 65) {
+                    throw "Expected $expected with $expectedCount shells, found $count"
+                }
+            } until ($count -eq $expectedCount -and $location -and $location.Current.Name.TrimEnd('\') -eq $expected.TrimEnd('\'))
             Write-Host "Verified working directory $expected with $count shells"
         }
         Request-WindowClose $process $window
