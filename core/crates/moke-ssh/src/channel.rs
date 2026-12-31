@@ -711,16 +711,22 @@ pub struct ShellChannel {
 
 // Kept by the caller so that cancellation while waiting for the server's
 // answer cannot be mistaken for failure to submit the command.
-pub(crate) struct Submission<F> {
+pub(crate) struct Submission<'a, F> {
     pub check: F,
-    pub queued: bool,
+    pub queued: Option<&'a AtomicBool>,
 }
 
-impl<F> Submission<F> {
+impl<F> Submission<'_, F> {
     pub fn new(check: F) -> Self {
         Self {
             check,
-            queued: false,
+            queued: None,
+        }
+    }
+
+    fn mark_queued(&self) {
+        if let Some(queued) = self.queued {
+            queued.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -733,7 +739,7 @@ impl ShellChannel {
         pty: Pty,
         command: Option<&str>,
         scripted: bool,
-        submission: &mut Submission<impl FnMut() -> F>,
+        submission: &mut Submission<'_, impl FnMut() -> F>,
     ) -> Result<Option<Self>, SshError> {
         let (stream, mut pump) = Stream::pair(executor, channel, connection, Flow::Terminal);
         if !(submission.check)().await {
@@ -778,7 +784,7 @@ impl ShellChannel {
                 .send(async {
                     let mut writer = stream.writer.make_writer();
                     let n = writer.write(&script.input).await?;
-                    submission.queued = true;
+                    submission.mark_queued();
                     writer.write_all(&script.input[n..]).await?;
                     Ok(())
                 })
@@ -792,7 +798,7 @@ impl ShellChannel {
                 Some(command) => stream.writer.exec(true, command).await?,
                 None => stream.writer.request_shell(true).await?,
             }
-            submission.queued = true;
+            submission.mark_queued();
             pump.expect_success(None).await?;
             stream.start(pump, true);
         }

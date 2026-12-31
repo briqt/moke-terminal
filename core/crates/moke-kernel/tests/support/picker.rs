@@ -7,7 +7,7 @@ use moke_kernel::store::{Block, StoreCall, StoreEdit, StoreReply};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Case {
     UnrelatedWrite,
-    ClearedPin,
+    ClearedPin { after_open: bool },
     ChangedRoute,
     DifferentServer,
     Disconnected,
@@ -25,7 +25,7 @@ pub(super) async fn pick(kernel: &Kernel, case: Case) {
     let mut host = target();
     if case == Case::Disconnected {
         let (_, leads) = tokio::sync::watch::channel(env::var("MOKE_SSH_IT").unwrap());
-        host = route_by(front_with_cut(leads, Some(stop)).await, false);
+        host.host.endpoint.port = front_with_cut(leads, Some(stop)).await.into();
     }
     let stamp = tmux_target_stamp(&host.host, None, None);
     let scope = |id: &str| TmuxScope {
@@ -99,6 +99,7 @@ pub(super) async fn pick(kernel: &Kernel, case: Case) {
     let name = format!("pick-{}", port.instance());
     let mut creating = false;
     let mut pin = String::new();
+    let mut removed = case == Case::ClearedPin { after_open: false };
     let mut logins = 0;
     let mut checks = 0;
     let mut attached = false;
@@ -156,7 +157,7 @@ pub(super) async fn pick(kernel: &Kernel, case: Case) {
                             reply: match call {
                                 StoreCall::Read {
                                     name: Block::Trust, ..
-                                } if case != Case::ClearedPin => {
+                                } if !removed => {
                                     let key = moke_kernel::port::route_fingerprint_key(
                                         &host, false, None,
                                     )
@@ -168,6 +169,12 @@ pub(super) async fn pick(kernel: &Kernel, case: Case) {
                                     }
                                 }
                                 StoreCall::Read { .. } => StoreReply::Missing { version: 0 },
+                                StoreCall::Write {
+                                    name: Block::Trust, ..
+                                } => {
+                                    removed = true;
+                                    StoreReply::Durable { version: 2 }
+                                }
                                 StoreCall::Write { .. } => StoreReply::Durable { version: 1 },
                                 _ => panic!("unexpected storage call"),
                             },
@@ -261,7 +268,7 @@ pub(super) async fn pick(kernel: &Kernel, case: Case) {
     }
     let redial = matches!(
         case,
-        Case::ClearedPin | Case::ChangedRoute | Case::Disconnected
+        Case::ClearedPin { .. } | Case::ChangedRoute | Case::Disconnected
     );
     assert_eq!(logins, if redial { 3 } else { 2 }, "{case:?}");
     port.cancel(op(2)).await.unwrap();

@@ -30,6 +30,7 @@ use crate::dial::{self, CONNECT_TIMEOUT};
 use crate::{ExecChannel, Hop, HostKeyInfo, HostKeyVerdict, HostKeys, IoKind, SshError, auth};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+const SUBMISSION_TIMEOUT: Duration = Duration::from_secs(5);
 const TRUST_TIMEOUT: Duration = Duration::from_secs(150);
 const KEEPALIVE: Duration = Duration::from_secs(30);
 
@@ -914,8 +915,13 @@ impl SshSession {
         command: &str,
         check: impl FnMut() -> F,
     ) -> Result<Option<crate::ShellChannel>, SshError> {
-        let end = Instant::now() + HANDSHAKE_TIMEOUT;
-        let mut submission = Submission::new(check);
+        let start = Instant::now();
+        let end = start + HANDSHAKE_TIMEOUT;
+        let queued = AtomicBool::new(false);
+        let mut submission = Submission {
+            check,
+            queued: Some(&queued),
+        };
         let attempt = async {
             let channel = self.terminal_channel(end).await?;
             self.start_shell(
@@ -927,9 +933,22 @@ impl SshSession {
                 &mut submission,
             )
             .await
+        };
+        // A silent connection must not delay a fresh login for a full handshake.
+        // Once queued, keep polling the same operation under its original deadline.
+        tokio::pin!(attempt);
+        let result = tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(start + SUBMISSION_TIMEOUT) => None,
+            result = &mut attempt => Some(result),
+        };
+        if !queued.load(Ordering::Relaxed) {
+            return Ok(None);
         }
-        .await;
-        if submission.queued { attempt } else { Ok(None) }
+        match result {
+            Some(result) => result,
+            None => attempt.await,
+        }
     }
 
     /// Probe before deciding which generated program should start the terminal.
@@ -1076,7 +1095,7 @@ impl SshSession {
         pty: crate::Pty,
         command: Option<&str>,
         scripted: bool,
-        submission: &mut Submission<impl FnMut() -> F>,
+        submission: &mut Submission<'_, impl FnMut() -> F>,
     ) -> Result<Option<crate::ShellChannel>, SshError> {
         let stop = self.route.target.clone();
         let start = crate::ShellChannel::start(

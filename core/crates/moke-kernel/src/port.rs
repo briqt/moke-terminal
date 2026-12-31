@@ -143,6 +143,8 @@ pub struct Port {
     pub(crate) storage: crate::store::Storage,
     /// A live handoff also depends on the trust block, outside route lineage.
     pub(crate) handoff_changes: watch::Sender<()>,
+    #[cfg(all(test, feature = "vt"))]
+    pub(crate) before_handoff_check: Option<Arc<dyn Fn() -> crate::session::Io<()> + Send + Sync>>,
     pub(crate) gates: crate::store::TrustGates,
     pub(crate) lineage: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) clock: Arc<dyn Clock>,
@@ -208,6 +210,8 @@ impl Port {
             store_hub: Default::default(),
             storage: Default::default(),
             handoff_changes: watch::channel(()).0,
+            #[cfg(all(test, feature = "vt"))]
+            before_handoff_check: None,
             gates,
             lineage: Default::default(),
             clock,

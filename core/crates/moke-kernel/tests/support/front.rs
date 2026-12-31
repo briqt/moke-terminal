@@ -13,7 +13,7 @@ async fn front(leads: tokio::sync::watch::Receiver<String>) -> u16 {
     front_with_cut(leads, None).await
 }
 
-async fn front_with_cut(
+pub(crate) async fn front_with_cut(
     leads: tokio::sync::watch::Receiver<String>,
     mut cut: Option<tokio::sync::watch::Receiver<()>>,
 ) -> u16 {

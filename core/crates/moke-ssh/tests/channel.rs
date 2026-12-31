@@ -83,6 +83,10 @@ impl AsyncHooks for Peer {
 
 #[derive(Default)]
 struct Server {
+    ack: Option<(
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
     commands: Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
     // Signal the loopback socket owner only after a probe reached the server.
     cut: Option<tokio::sync::oneshot::Sender<bool>>,
@@ -220,6 +224,12 @@ impl server::Handler for Server {
                     session.exit_status_request(id, 23)?;
                     session.eof(id)
                 }
+            }
+            b"defer-ack" => {
+                let (seen, release) = self.ack.take().unwrap();
+                seen.send(()).unwrap();
+                let _ = release.await;
+                session.channel_success(id)
             }
             b"pending" => {
                 if let Some(controls) = &self.controls {
@@ -1766,6 +1776,36 @@ fn withdrawn_authority_after_pty_allocation_keeps_the_command_local() {
                 .await;
             assert!(matches!(result, Ok(None)));
             assert!(rx.try_recv().is_err());
+        },
+    );
+}
+
+#[test]
+fn only_the_unsubmitted_terminal_expires_while_the_peer_is_silent() {
+    let (seen, received) = tokio::sync::oneshot::channel();
+    let (release, held) = tokio::sync::oneshot::channel();
+    with_server(
+        Server {
+            ack: Some((seen, held)),
+            ..Default::default()
+        },
+        async |session| {
+            let first = session.open_scripted_shell(PTY, "defer-ack", || async { true });
+            let second = async {
+                // The peer has the first command. Hold its reply until a later
+                // attempt on this connection runs out of time opening a channel.
+                received.await.unwrap();
+                let start = tokio::time::Instant::now();
+                let result = session
+                    .open_scripted_shell(PTY, "exit", || async { true })
+                    .await;
+                assert!(matches!(result, Ok(None)));
+                assert!(start.elapsed() >= Duration::from_secs(5));
+                release.send(()).unwrap();
+            };
+            let (shell, ()) = tokio::join!(first, second);
+            shell.unwrap().unwrap().close();
+            session.close();
         },
     );
 }

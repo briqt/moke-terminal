@@ -152,6 +152,13 @@ pub(super) async fn receive(
         let mut latest = changes.clone();
         validate(platform, session, &owner.route, expected, &mut latest).await
     };
+    #[cfg(test)]
+    let check = || async {
+        if let Some(before) = &port.before_handoff_check {
+            before().await;
+        }
+        check().await
+    };
     let Some(channel) = owner.route.open_scripted_shell(pty, &script, check).await? else {
         return Ok(None);
     };
@@ -223,3 +230,6 @@ mod tests {
         assert!(sender.is_closed());
     }
 }
+
+#[cfg(test)]
+mod late_pin;

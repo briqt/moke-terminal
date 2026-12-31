@@ -394,7 +394,7 @@ fn borrowed_observation_and_independent_mutations() {
     use picker::Case::*;
     for case in [
         UnrelatedWrite,
-        ClearedPin,
+        ClearedPin { after_open: false },
         ChangedRoute,
         DifferentServer,
         Disconnected,
