@@ -6,7 +6,7 @@ use moke_desktop::{
     remote::{Host, Login, Retry, sessions::Link, upload::Report},
     session::list::Member,
 };
-use moke_domain::{Destination as Choice, SessionRowText};
+use moke_domain::Destination as Choice;
 
 pub(super) struct Start {
     view: u64,
@@ -328,28 +328,6 @@ impl Hub {
         }
     }
 
-    fn number(&mut self, rows: &mut [(u64, SessionRowText)]) {
-        let held = self.views.iter().filter(|v| !v.removed);
-        let mut titles: Vec<_> = held
-            .filter_map(|v| {
-                let Some((group, title)) = v.numbered.clone() else {
-                    return self.marks.previous(v.id);
-                };
-                let text = SessionRowText {
-                    title,
-                    ..Default::default()
-                };
-                Some((v.id, group, text))
-            })
-            .collect();
-        self.marks.apply(&mut titles);
-        for (id, _, numbered) in titles {
-            if let Some((_, text)) = rows.iter_mut().find(|(row, _)| *row == id) {
-                text.title = numbered.title;
-            }
-        }
-    }
-
     fn member(&self, v: &View) -> Member {
         let alone = Member {
             view: v.id,
@@ -400,18 +378,23 @@ impl Hub {
     }
 
     pub(super) fn publish_groups(&mut self) {
-        let listed =
-            |v: &&View| v.id != PREVIEW && v.phase != "new" && v.expires.is_none() && !v.removed;
-        let views = self.views.iter().filter(listed);
-        let members: Vec<_> = views.map(|v| self.member(v)).collect();
+        let mut members = Vec::new();
+        let mut hidden = Vec::new();
+        for v in self.views.iter().filter(|v| v.id != PREVIEW && v.phase != "new" && !v.removed) {
+            if v.expires.is_some() {
+                hidden.push(self.member(v));
+            } else {
+                members.push(self.member(v));
+            }
+        }
         let (lists, sections) =
             self.sections
                 .arrange(&members, self.active, self.remote_management);
         let mut rows = Vec::new();
-        for (member, list) in members.iter().zip(lists) {
+        let visible = members.iter().zip(lists);
+        for (member, list) in visible.chain(hidden.iter().map(|m| (m, Value::Null))) {
             let i = self.index(member.view).unwrap();
             let v = &mut self.views[i];
-            let mut undecided = false;
             let mut pane = None;
             v.remote_name.clear();
             if let Some(p) = &member.projection {
@@ -423,7 +406,6 @@ impl Hub {
                     Choice::Remote { .. } => "remote",
                 };
                 v.remote_list = list;
-                undecided = p.destination == Choice::Undecided;
                 pane = p.pane.as_ref();
             } else if let Some(tab) = &v.restore {
                 v.remote_name.push_str(tab.session_name());
@@ -434,15 +416,20 @@ impl Hub {
                 v.item["name"] = member.name.clone().into();
             }
             let text = v.row_text(pane);
-            // Rows are numbered within their section, connected or not. One that still asks for the
-            // remote session has no title of its own yet.
-            v.numbered = (!undecided).then(|| (member.host.clone(), text.title.clone()));
-            rows.push((v.id, text));
+            if v.stage == "selecting" {
+                if v.expires.is_none() {
+                    v.publish(text);
+                }
+            } else {
+                rows.push((v.id, member.host.clone(), text));
+            }
         }
-        self.number(&mut rows);
-        for (id, text) in rows {
+        self.marks.apply(&mut rows);
+        for (id, _, text) in rows {
             let i = self.index(id).unwrap();
-            self.views[i].publish(text);
+            if self.views[i].expires.is_none() {
+                self.views[i].publish(text);
+            }
         }
         if let Some(sections) = sections {
             self.shared.events.notify(0, "sections", sections);

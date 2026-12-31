@@ -157,8 +157,6 @@ struct View {
     item: Value,
     home: String,
     custom: String,
-    // The group and title that this row is numbered by.
-    numbered: Option<(String, String)>,
     look: status::Look,
     status: Status,
     detail_code: Option<i32>,
@@ -249,7 +247,6 @@ impl View {
             destination: "",
             home: String::new(),
             custom: String::new(),
-            numbered: None,
             look: Default::default(),
             status: Default::default(),
             detail_code: None,

@@ -790,6 +790,57 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_pending_tab_uses_its_current_name_and_group_until_the_picker_opens() {
+        alone(async |w| {
+            for id in 1..=3 {
+                open(w, id).await;
+            }
+            let link = remote(w, 1).await;
+            let login = w.panes[&1].remote.as_ref().unwrap().0.clone();
+            for p in w.panes.values_mut() {
+                p.remote = Some((login.clone(), link.clone()));
+                p.stage = Stage::Connecting;
+                p.destination = "remote";
+                p.rename(&json!({"title":"work"})).unwrap();
+            }
+            w.labels();
+            assert_eq!(w.panes[&2].row.text.title, "work (2)");
+            w.panes.get_mut(&2).unwrap().destination = "pending";
+            let rename = |w: &mut Window<'_, Bell>, id, name: &str| {
+                w.panes.get_mut(&id).unwrap().rename(&json!({"title":name})).unwrap();
+                w.labels();
+            };
+            rename(w, 2, "deploy");
+            assert_eq!(w.panes[&2].row.text.title, "deploy");
+            rename(w, 2, "");
+            let mut edit = json!({"user":"u","address":"127.0.0.1","port":9,"tmux":true,"name":"Oak"});
+            for k in ["id", "source", "revision"] {
+                edit[k] = login.host.card[k].clone();
+            }
+            w.desktop.catalog.save(&edit, &AtomicBool::new(false)).await.unwrap();
+            w.panes.get_mut(&2).unwrap().status.changed = true;
+            w.labels();
+            assert_eq!(w.panes[&2].row.text.title, "Oak");
+            rename(w, 2, "work");
+            let p = w.panes.get_mut(&2).unwrap();
+            p.stage = Stage::Ready;
+            p.status.changed = true;
+            w.labels();
+            assert_eq!(w.panes[&2].last["stage"], "selecting");
+            assert_eq!(w.panes[&2].row.text.title, "work");
+            open(w, 4).await;
+            let p = w.panes.get_mut(&4).unwrap();
+            p.remote = Some((login, link));
+            p.stage = Stage::Failed;
+            rename(w, 4, "work");
+            assert_eq!(w.panes[&4].row.text.title, "work (2)");
+            remote(w, 4).await;
+            rename(w, 4, "work");
+            assert_eq!(w.panes[&4].row.text.title, "work");
+        });
+    }
+
+    #[test]
     fn a_row_shows_what_its_own_pane_does() {
         use moke_domain::{
             SessionTmuxPresence, TmuxBinding, TmuxSessionRef, TmuxSnapshot, TmuxWireClientId,

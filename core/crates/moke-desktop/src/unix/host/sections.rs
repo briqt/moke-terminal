@@ -86,19 +86,22 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         last.sort_unstable();
         self.order.views.extend(last);
         // One that was closed keeps its place as long as it can come back.
-        let (mut views, mut members) = (vec![], vec![]);
+        let (mut views, mut members, mut hidden) = (vec![], vec![], vec![]);
         for view in std::mem::take(&mut self.order.views) {
-            if self.hidden.contains_key(&view) {
+            if let Some(member) = self.member(view, &directory) {
                 views.push(view);
-            } else if let Some(member) = self.member(view, &directory) {
-                views.push(view);
-                members.push(member);
+                if self.hidden.contains_key(&view) {
+                    hidden.push(member);
+                } else {
+                    members.push(member);
+                }
             }
         }
         self.order.views = views;
         let sections = &mut self.order.sections;
         let (lists, sections) = sections.arrange(&members, self.active.view, true);
-        for (member, list) in members.into_iter().zip(lists) {
+        let visible = members.into_iter().zip(lists);
+        for (member, list) in visible.chain(hidden.into_iter().map(|m| (m, Value::Null))) {
             let Some(pane) = self.panes.get_mut(&member.view) else {
                 continue;
             };

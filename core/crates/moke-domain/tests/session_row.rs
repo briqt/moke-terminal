@@ -117,7 +117,7 @@ fn session_row_numbers_follow_creation_not_position() {
     assert_eq!(titles(&[(4, "a", "ui")]), ["ui (3)"]);
     assert_eq!(
         titles(&[(5, "a", "ui"), (4, "a", "ui")]),
-        ["ui (2)", "ui (3)"]
+        ["ui", "ui (3)"]
     );
     assert_eq!(
         titles(&[(5, "a", "other"), (4, "c", "ui")]),
@@ -126,37 +126,20 @@ fn session_row_numbers_follow_creation_not_position() {
 }
 
 #[test]
-fn temporarily_hidden_or_connecting_rows_keep_their_numbers() {
+fn an_earlier_tab_cannot_take_the_original_title_from_an_existing_row() {
     let mut marks = SessionRowMarks::default();
-    let mut titles = |ids: &[u64], held: &[u64]| {
-        let mut rows = ids
-            .iter()
-            .map(|&id| {
-                (
-                    id,
-                    "host".into(),
-                    SessionRowText {
-                        title: "dev".into(),
-                        ..Default::default()
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        rows.extend(held.iter().filter_map(|&id| marks.previous(id)));
+    let mut titles = |a: &str, group: &str| {
+        let mut rows = [(1, group, a), (2, "host", "work"), (3, "host", "work")]
+            .map(|(id, host, title)| (id, host.to_owned(), SessionRowText {
+                title: title.to_owned(), ..Default::default()
+            }));
         marks.apply(&mut rows);
-        rows.into_iter()
-            .take(ids.len())
-            .map(|(_, _, text)| text.title)
-            .collect::<Vec<_>>()
+        rows.map(|(_, _, row)| row.title)
     };
-    assert_eq!(titles(&[1], &[]), ["dev"]);
-    assert_eq!(titles(&[2], &[1]), ["dev (2)"]);
-    assert_eq!(titles(&[1, 2, 3], &[]), ["dev", "dev (2)", "dev (3)"]);
-    assert_eq!(titles(&[3], &[2]), ["dev (3)"]);
-    assert_eq!(titles(&[2, 3], &[]), ["dev (2)", "dev (3)"]);
-    assert_eq!(titles(&[3, 4], &[2]), ["dev (3)", "dev (4)"]);
-    assert_eq!(titles(&[2, 3, 4], &[]), ["dev (2)", "dev (3)", "dev (4)"]);
-    assert_eq!(titles(&[3, 4, 5], &[]), ["dev (3)", "dev (4)", "dev (2)"]);
+    assert_eq!(titles("alpha", "host"), ["alpha", "work", "work (2)"]);
+    assert_eq!(titles("work", "host"), ["work (3)", "work", "work (2)"]);
+    assert_eq!(titles("work", "other"), ["work", "work", "work (2)"]);
+    assert_eq!(titles("work", "host"), ["work (3)", "work", "work (2)"]);
 }
 
 #[test]

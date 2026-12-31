@@ -68,15 +68,15 @@ impl Pane {
 
     /// The words of a row, and the section it is numbered in. One that still asks for the remote
     /// session has no title of its own yet.
-    fn label(&self, home: &str) -> (SessionRowText, Option<String>) {
+    fn label(&self, home: &str, directory: &crate::remote::Directory) -> (SessionRowText, Option<String>) {
         let host = self.remote.as_ref().map(|(login, _)| &login.host);
         let field = |key: &str| host.and_then(|h| h.card[key].as_str()).unwrap_or("");
         let text = self.status.text(&Names {
             custom: &self.row.custom,
-            label: match field("name") {
+            label: directory.label(field("id")).unwrap_or_else(|| match field("name") {
                 "" => &self.name,
                 name => name,
-            },
+            }),
             host: host.map(|h| &h.target.host),
             mosh: host.is_some_and(|h| h.uses_mosh()),
             remote_session: &self.remote_name,
@@ -84,7 +84,7 @@ impl Pane {
             home,
             computer: None,
         });
-        let asks = self.link().is_some_and(|l| l.enabled) && self.destination == "pending";
+        let asks = self.phase_stage().1 == "selecting";
         (text, (!asks).then(|| field("id").to_owned()))
     }
 }
@@ -129,36 +129,32 @@ impl<W: Wake> Window<'_, W> {
                 }
             }
         }
-        if !self.visible_panes().any(|p| p.status.changed) {
+        if !self.panes.values().any(|p| p.status.changed) {
             return;
         }
-        let mut rows = Vec::new();
-        let visible: Vec<_> = self.visible_panes().map(|p| p.view).collect();
-        for id in &visible {
-            let p = self.panes.get_mut(id).unwrap();
-            let (text, section) = p.label(&self.home);
-            p.status.changed = false;
-            p.row.text = text;
-            if let Some(section) = section {
-                let title = p.row.text.title.clone();
-                let numbered = SessionRowText {
-                    title,
-                    ..Default::default()
-                };
-                rows.push((p.view, section, numbered));
-            } else if let Some(previous) = self.marks.previous(p.view) {
-                rows.push(previous);
+        let mut rows = self.deferred_titles();
+        {
+            let directory = self.desktop.catalog.directory();
+            let directory = directory.borrow();
+            // A tab waiting for undo still has a current title and group.
+            for p in self.panes.values_mut() {
+                let (text, section) = p.label(&self.home, &directory);
+                p.status.changed = false;
+                if let Some(section) = section {
+                    rows.push((p.view, section, text));
+                } else {
+                    p.row.text = text;
+                }
             }
         }
-        let live = rows.len();
-        rows.extend(self.deferred_titles());
-        rows.extend(self.hidden.keys().filter_map(|&id| self.marks.previous(id)));
         self.marks.apply(&mut rows);
-        for (id, _, numbered) in rows.into_iter().take(live) {
-            self.panes.get_mut(&id).unwrap().row.text.title = numbered.title;
+        for (id, _, text) in rows {
+            if let Some(p) = self.panes.get_mut(&id) {
+                p.row.text = text;
+            }
         }
-        for id in &visible {
-            self.panes.get_mut(id).unwrap().publish(&self.shared.events);
+        for p in self.panes.values_mut().filter(|p| !self.hidden.contains_key(&p.view)) {
+            p.publish(&self.shared.events);
         }
     }
 }

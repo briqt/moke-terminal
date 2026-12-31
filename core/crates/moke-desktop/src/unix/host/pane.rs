@@ -252,8 +252,8 @@ impl Pane {
             .is_some_and(|(_, flag)| flag.load(Ordering::Acquire))
     }
 
-    pub fn publish<W: Wake>(&mut self, events: &Events<W>) {
-        let (phase, stage) = match self.stage {
+    pub(super) fn phase_stage(&self) -> (&'static str, &'static str) {
+        match self.stage {
             Stage::Ready => ("ready", self.link().map_or("ready", |l| l.ready_stage())),
             Stage::Asking => ("starting", "asking"),
             s if s.terminal() => {
@@ -265,7 +265,11 @@ impl Pane {
                 (if ended { "ended" } else { "failed" }, "disconnected")
             }
             _ => ("starting", "connecting"),
-        };
+        }
+    }
+
+    pub fn publish<W: Wake>(&mut self, events: &Events<W>) {
+        let (phase, stage) = self.phase_stage();
         let end = match &self.remote {
             _ if !self.stage.terminal() => None,
             Some(_) => Some(End::Disconnected),
@@ -323,7 +327,9 @@ impl Pane {
             return;
         }
         self.collect_process();
-        self.stage = snap.map_or(Stage::Failed, |s| s.stage);
+        let stage = snap.map_or(Stage::Failed, |s| s.stage);
+        self.status.changed |= self.stage != stage;
+        self.stage = stage;
         self.question = snap.map_or(0, |s| s.question);
         self.dirty |= snap.is_some();
         if self.stage == Stage::Ready
@@ -505,6 +511,7 @@ impl Pane {
         reason: Option<&'static str>,
     ) -> Option<(Arc<Login>, Arc<Link>)> {
         self.attempt = attempt;
+        self.status.changed = true;
         self.stage = Stage::Failed;
         self.reason = reason;
         self.proof = None;
@@ -526,6 +533,7 @@ impl Pane {
     pub fn abandon(&mut self, code: &'static str) {
         self.monitor.abort();
         self.session.stop();
+        self.status.changed = true;
         self.stage = Stage::Failed;
         self.question = 0;
         self.reason = Some(code);

@@ -173,6 +173,8 @@ fn choosing_a_remote_session_takes_no_number_from_the_other_rows() {
         plain.card["tmux"] = false.into();
         connected(&mut hub, 2, desktop, &plain).await;
         connected(&mut hub, 3, desktop, &plain).await;
+        hub.views[0].stage = "selecting";
+        hub.views[0].phase = "ready";
         assert_eq!(titles(&mut hub)[1..], ["Cedar", "Cedar (2)"]);
         assert_eq!(hub.views[0].destination, "pending");
     });
@@ -196,6 +198,30 @@ fn a_connecting_tab_keeps_its_previous_number() {
         assert_eq!(titles(&mut hub)[3], "Cedar (4)");
         connected(&mut hub, 2, desktop, &shell).await;
         assert_eq!(titles(&mut hub)[1], "Cedar (2)");
+    });
+}
+
+#[test]
+fn a_pending_row_tracks_edits_and_releases_its_number_on_selection() {
+    let card = json!({"name":"Cedar","address":"192.0.2.1","user":"dev","tmux":true});
+    with_host(card, async |desktop, host| {
+        let mut hub = hub();
+        let mut plain = host.clone();
+        plain.card["tmux"] = false.into();
+        for id in 1..=3 {
+            connected(&mut hub, id, desktop, &plain).await;
+        }
+        assert_eq!(titles(&mut hub), ["Cedar", "Cedar (2)", "Cedar (3)"]);
+        connected(&mut hub, 2, desktop, &host).await;
+        hub.views[1].custom = "deploy".into();
+        assert_eq!(titles(&mut hub)[1], "deploy");
+        hub.views[1].custom.clear();
+        assert_eq!(titles(&mut hub)[1], "Cedar (2)");
+        hub.views[1].stage = "selecting";
+        hub.views[1].phase = "ready";
+        connected(&mut hub, 4, desktop, &plain).await;
+        assert_eq!(titles(&mut hub)[3], "Cedar (2)");
+        assert_eq!(hub.views[1].last["title"], "Cedar");
     });
 }
 

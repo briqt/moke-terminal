@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(numbers.titles(vec![row(3, "api")]), ["api (3)"]);
         assert_eq!(
             numbers.preview(vec![row(3, "api"), row(4, "api")]),
-            ["api (3)", "api (2)"]
+            ["api (3)", "api"]
         );
         assert_eq!(numbers.preview(vec![row(3, "db")]), ["db"]);
         assert_eq!(numbers.titles(vec![row(3, "api")]), ["api (3)"]);
