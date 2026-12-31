@@ -11,6 +11,7 @@ use crate::{local_shell::Start, preferences::default_id, remote};
 
 /// A request that still looks up what it opens.
 pub(super) struct Starting {
+    pub size: Size,
     pub id: u64,
     pub op: Op,
     pub cancel: Flag,
@@ -137,6 +138,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             });
         }
         let starting = Starting {
+            size: self.initial_size(view),
             id,
             op: c.op,
             cancel: c.cancel,
@@ -209,7 +211,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             id.clone_from(&shell.shell);
         }
         let again = (s.op == Op::Restart).then_some(s.retry);
-        match Pane::open(self, view, (id, s.cancel), found, again).await {
+        let size = self.surface(view).map_or(s.size, |s| s.size);
+        match Pane::open(self, view, size, (id, s.cancel), found, again).await {
             Ok(pane) => self.install(pane).await,
             Err(refused) => self.refused(view, id, s.op, s.reference, refused).await,
         }
@@ -269,18 +272,19 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
         self.finish_input(view, paste::End::Stop).await;
         let previous = self.panes.remove(&view);
-        if self.active.view == view {
-            self.clear_screen();
-            pane.show(true, self.active.binding, self.size).await;
+        if let Some(s) = self.surfaces.iter_mut().find(|s| s.focus.view == view) {
+            s.discard(self.shared);
+            pane.show(true, s.focus.binding, s.size).await;
         }
         pane.status.changed = true;
         if let Some(mut previous) = previous {
             pane.row.custom.clone_from(&previous.row.custom);
             pane.last_directory.clone_from(&previous.last_directory);
-            if self.active.view == view {
-                let events = &self.shared.events;
-                previous.close_find(self.active.binding, events).await;
-                previous.show(false, self.active.binding, self.size).await;
+            if let Some(s) = self.surface(view) {
+                previous
+                    .close_find(s.focus.binding, &self.shared.events)
+                    .await;
+                previous.show(false, s.focus.binding, s.size).await;
             }
             if previous.stage.terminal() {
                 pane.previous = Some(Box::new(previous));
@@ -364,9 +368,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         previous.row.custom.clone_from(&pane.row.custom);
         previous.status.changed = true;
         previous.foreground_window(self.shared).await;
-        if self.active.view == view {
-            self.clear_screen();
-            previous.show(true, self.active.binding, self.size).await;
+        if let Some(s) = self.surfaces.iter_mut().find(|s| s.focus.view == view) {
+            s.discard(self.shared);
+            previous.show(true, s.focus.binding, s.size).await;
         }
         previous.publish(&self.shared.events);
         self.panes.insert(view, previous);

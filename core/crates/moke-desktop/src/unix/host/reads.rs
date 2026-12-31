@@ -54,7 +54,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         rx: oneshot::Receiver<Result<ClipboardData>>,
         due: Instant,
     ) -> Result<()> {
-        self.target(f)?;
+        self.input_target(f)?;
         let p = self.panes.get_mut(&f.view).ok_or("stale")?;
         p.transfer = Some(paste::Transfer::new(f, cancel.clone()));
         if cancel.load(Ordering::Acquire) {
@@ -78,7 +78,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         cancel: Flag,
         result: Result<ClipboardData>,
     ) -> Result<Delivery> {
-        self.target(f)?;
+        self.input_target(f)?;
         match result {
             Err(e) => Err(e),
             Ok(ClipboardData::Text(text)) if text.is_empty() => Err("no_text"),
@@ -125,11 +125,16 @@ mod tests {
                             attempt: pane.attempt,
                             question: 0,
                         };
-                        w.active = f;
+                        w.current = f;
+                        w.surfaces.push(Surface {
+                            focus: f,
+                            size: INITIAL_SIZE,
+                            pending: None,
+                        });
                         client.activity(1, 1, false);
                         assert!(matches!(rx.try_recv(), Ok(Work::Check)));
                         pane.foreground_window(w.shared).await;
-                        pane.show(true, f.binding, w.size).await;
+                        pane.show(true, f.binding, INITIAL_SIZE).await;
                         let session = pane.session.clone();
                         let before = session.place().await.unwrap();
                         let flag = Flag::default();
@@ -194,7 +199,7 @@ mod tests {
                     instance: port.instance(),
                     serial: 2,
                 };
-                let seed = crate::session::seed("login".into(), w.size, w.colors().0.table());
+                let seed = crate::session::seed("login".into(), INITIAL_SIZE, w.colors().0.table());
                 let (ready, shown) = oneshot::channel();
                 let (send, heard) = oneshot::channel();
                 let connector: moke_kernel::session::Connector = Box::new(move |opening| {
@@ -218,7 +223,7 @@ mod tests {
                     &mut pane.session,
                     port.session(owner).await.unwrap().unwrap(),
                 );
-                pane.show(true, 1, w.size).await;
+                pane.show(true, 1, INITIAL_SIZE).await;
                 ready.send(()).unwrap();
                 let mut through = 0;
                 loop {
@@ -236,7 +241,12 @@ mod tests {
                     attempt: pane.attempt,
                     question: pane.question,
                 };
-                w.active = f;
+                w.current = f;
+                w.surfaces.push(Surface {
+                    focus: f,
+                    size: INITIAL_SIZE,
+                    pending: None,
+                });
                 let flag = Flag::default();
                 pane.transfer = Some(paste::Transfer::new(f, flag.clone()));
                 pane.early.push(Work::Key(
@@ -307,8 +317,13 @@ mod tests {
                 |_, _| {},
             );
             pane.remote = Some((login, link));
-            w.active = f;
-            pane.show(true, f.binding, w.size).await;
+            w.current = f;
+            w.surfaces.push(Surface {
+                focus: f,
+                size: INITIAL_SIZE,
+                pending: None,
+            });
+            pane.show(true, f.binding, INITIAL_SIZE).await;
             pane.publish(&w.shared.events);
             while w.shared.events.poll(&mut [0; 4096], &mut 0) == OK {}
             let session = w.target(f).unwrap().session.clone();

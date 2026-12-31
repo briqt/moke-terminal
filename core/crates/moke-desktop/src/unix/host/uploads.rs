@@ -58,9 +58,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     pub(super) async fn offer_upload(&mut self, f: Focus, item: Attachment) -> Result<()> {
-        let pane = self.target(f)?;
+        let pane = self.input_target(f)?;
         let goal = pane.goal().await?;
-        self.target(f)?;
+        self.input_target(f)?;
         let view = f.view;
         let (login, _) = pane.remote.as_ref().ok_or("stale")?;
         let target = login.host.target.clone();

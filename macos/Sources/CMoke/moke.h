@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define MOKE_ABI 11u
+#define MOKE_ABI 12u
 enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_BUSY = -4 };
 
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
@@ -88,13 +88,17 @@ int32_t moke_begin_read(Moke *, MokeFocus, uint64_t id);
 int32_t moke_finish_read(Moke *, uint64_t id, uint8_t kind, const uint8_t *, size_t);
 int32_t moke_activity(Moke *, uint64_t window, uint64_t sequence, uint8_t covered, uint64_t (*version)(void));
 int32_t moke_appearance(Moke *, uint8_t dark, uint8_t system_high);
+// A fresh binding shows one view. Resize with the same binding. Only
+// withdraw removes it. The current view owns the keyboard.
 int32_t moke_surface(Moke *, MokeFocus, MokeSize);
+int32_t moke_withdraw(Moke *, MokeFocus);
+int32_t moke_current(Moke *, MokeFocus);
 int32_t moke_text(Moke *, MokeFocus, const uint8_t *, size_t, uint8_t paste);
 // Takes ownership even on failure. Encode is called at most once on a worker.
 int32_t moke_picture(Moke *, MokeFocus, uint64_t read, uintptr_t, intptr_t (*encode)(uintptr_t, const uint8_t **), void (*release)(uintptr_t));
 int32_t moke_pointer(Moke *, MokeFocus, uint64_t serial, MokePointer);
 int32_t moke_key(Moke *, MokeFocus, uint16_t code, uint32_t scalar, uint8_t modifiers);
-// One retained image until release. Confirm only after drawing this binding.
+// Drain until empty. Release every image. Confirm only the binding drawn.
 MokeImage *moke_frame(Moke *, MokeFrame *out);
 void moke_presented(Moke *, uint64_t binding, uint64_t serial);
 void moke_release(MokeImage *);

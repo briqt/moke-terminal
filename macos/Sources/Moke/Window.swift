@@ -214,8 +214,19 @@ import CMoke
     func installTabs(_ entries: [Payload], active: Int) {
         rows = entries.map { restoredRow($0) }
         nextView = rows.map(\.id).max() ?? 0
-        for (entry,row) in zip(entries,rows) where entry["start"] as? Bool == true { resume(row) }
-        select(rows[rows.indices.contains(active) ? active : 0])
+        let selected = rows[rows.indices.contains(active) ? active : 0]
+        for (entry,row) in zip(entries,rows) where entry["start"] as? Bool == true {
+            if row === selected { row.deferred = true; continue }
+            // A restored shell starts even if its tab is not selected.
+            binding += 1
+            let target = MokeFocus(view: row.id, binding: binding, attempt: 0, question: 0)
+            let scale = window.backingScaleFactor
+            let size = GridMetrics(halfPoints: halfPoints, scale: scale).size(content.view.bounds, scale: scale)
+            _ = host.surface(target, size)
+            resume(row)
+            host.withdraw(target)
+        }
+        select(selected)
     }
 
     private func resume(_ row: SessionRow) {
@@ -329,8 +340,11 @@ import CMoke
         dismiss()
         row.control?.dismissed = false
         current = row
-        if row.deferred { resume(row) }
         bind()
+        if row.deferred {
+            resume(row)
+            showStatus()
+        }
         updateSidebar()
         showState(row)
         showFallback(row)
@@ -342,10 +356,16 @@ import CMoke
         feedback.show(text, action: StripButton(label("changeDefault")) { [weak self] in self?.launcher.changeDefault?() })
     }
 
+    private func withdraw() {
+        guard !terminal.retired else { return }
+        terminal.retire()
+        if let target = terminal.readTarget { host.withdraw(target) }
+    }
+
     private func bind() {
         hideFind()
         copyTicket = nil
-        terminal.retire()
+        withdraw()
         terminal.removeFromSuperview()
         binding += 1
         let next = TerminalView()
@@ -399,8 +419,16 @@ import CMoke
         } else {
             next.presented = { [weak host] in host?.presented(target.binding, $0) }
         }
-        next.resized = { [weak host, weak feedback] size in
-            host?.surface(target, size)
+        var selected = false
+        next.resized = { [weak host, weak feedback, weak next] size in
+            guard let result = host?.surface(target, size, select: !selected) else { return }
+            if result == MOKE_OK {
+                selected = true
+            } else if result == MOKE_BUSY {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak next] in
+                    if next?.retired == false { next?.updateSize() }
+                }
+            }
             feedback?.position()
         }
         next.hiddenInput = target.question != 0
@@ -937,9 +965,8 @@ import CMoke
         hideFind()
         clearPanel()
         feedback.leave()
-        terminal.retire()
+        withdraw()
         terminal.isHidden = true
-        host.surface(MokeFocus(view: 0, binding: binding, attempt: 0, question: 0), MokeSize())
         let page = HostsView(host: host)
         page.launcher = launcher
         page.frame = content.view.bounds

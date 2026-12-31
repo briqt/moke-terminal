@@ -40,6 +40,7 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
         question: 0,
     };
     assert_eq!(host.surface(f, size), OK);
+    assert_eq!(host.current(f), OK);
     let empty = Size {
         cols: 0,
         rows: 0,
@@ -47,7 +48,8 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
         cell_height: 0,
     };
     assert_eq!(host.surface(f, empty), INVALID);
-    assert_eq!(host.surface(Focus { view: 0, ..f }, empty), OK);
+    assert_eq!(host.surface(Focus { view: 0, ..f }, empty), INVALID);
+    assert_eq!(host.withdraw(f), OK);
     let f = Focus { binding: 2, ..f };
     assert_eq!(host.command(1, br#"{"op":"open","view":1}"#), OK);
     let deadline = Instant::now() + Duration::from_secs(12);
@@ -68,6 +70,7 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
                 assert_eq!(value["status"], "ok");
                 assert!(host.take_frame().is_none());
                 assert_eq!(host.surface(f, size), OK);
+                assert_eq!(host.current(f), OK);
                 ready = true;
             }
             assert_ne!(value["event"], "pasteConfirm", "cancelled while queued");
@@ -89,9 +92,10 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
                 .collect::<String>();
             host.presented(image.binding, image.serial);
             if ready && !sent && !text.trim().is_empty() {
-                assert_eq!(host.surface(Focus { view: 0, ..f }, size), OK);
+                assert_eq!(host.withdraw(f), OK);
                 let next = Focus { binding: 3, ..f };
                 assert_eq!(host.surface(next, size), OK);
+                assert_eq!(host.current(next), OK);
                 assert_eq!(host.text(f, "lost", false), OK);
                 assert_eq!(
                     host.text(next, "printf '\\033[?2004l中文%s\\n' ok; exec cat", false),
@@ -114,7 +118,7 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
                 output = true;
                 let next = Focus { binding: 3, ..f };
                 // Hold the presentation fence until both calls are queued.
-                let fence = host.shared.presented.lock().unwrap();
+                let fence = host.shared.frames.lock().unwrap();
                 host.presented(next.binding, image.serial);
                 assert_eq!(host.text(next, "one\ntwo\n", true), OK);
                 assert_eq!(
@@ -227,6 +231,7 @@ fn only_a_copy_receipt_for_the_drawn_revision_releases_a_selection() {
         cell_height: 18,
     };
     assert_eq!(host.surface(focus, size), OK);
+    assert_eq!(host.current(focus), OK);
     assert_eq!(host.command(1, br#"{"op":"open","view":1}"#), OK);
     assert_eq!(receive("", 1, |_| false)["status"], "ok");
     receive("", 0, |i| {
@@ -374,6 +379,7 @@ fn a_queued_find_step_uses_the_confirmed_page_and_preserves_the_grid() {
     };
     let send = |id, body| assert_eq!(host.command(id, &serde_json::to_vec(&body).unwrap()), OK);
     assert_eq!(host.surface(f, size), OK);
+    assert_eq!(host.current(f), OK);
     send(1, json!({"op":"open","view":1}));
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut ready = false;
@@ -637,9 +643,12 @@ fn appearance_changes_repaint_live_and_hidden_unix_sessions() {
     };
     assert_eq!(host.appearance(false, true), OK);
     assert_eq!(host.surface(focus(1, 1), size), OK);
+    assert_eq!(host.current(focus(1, 1)), OK);
     send(1, json!({"op":"open","view":1}));
     expect(1, 1, "default_light", true);
+    assert_eq!(host.withdraw(focus(1, 1)), OK);
     assert_eq!(host.surface(focus(2, 2), size), OK);
+    assert_eq!(host.current(focus(2, 2)), OK);
     send(2, json!({"op":"open","view":2}));
     expect(2, 2, "default_light", true);
     send(
@@ -653,7 +662,9 @@ fn appearance_changes_repaint_live_and_hidden_unix_sessions() {
     assert_eq!(host.appearance(true, true), OK);
     expect(2, 2, "dracula", true);
     assert_eq!(host.appearance(true, false), OK);
+    assert_eq!(host.withdraw(focus(2, 2)), OK);
     assert_eq!(host.surface(focus(1, 3), size), OK);
+    assert_eq!(host.current(focus(1, 3)), OK);
     expect(1, 3, "dracula", false);
     send(
         4,
@@ -703,6 +714,7 @@ struct Probe {
     gone: Vec<u64>,
     /// What the last picture says, and of which view.
     shown: (u64, String),
+    bound: Option<Focus>,
     /// The serial of that picture, and whether a program has the mouse.
     drawn: (u64, bool),
     /// The questions about a paste, and the notices that they are over.
@@ -749,6 +761,7 @@ impl Probe {
             sections: vec![],
             gone: vec![],
             shown: Default::default(),
+            bound: None,
             drawn: (0, false),
             asked: vec![],
             copies: vec![],
@@ -802,12 +815,15 @@ impl Probe {
                     self.rows.remove(&view);
                 }
             }
-            if let Some(image) = self.host.take_frame() {
+            while let Some(image) = self.host.take_frame() {
                 self.host.presented(image.binding, image.serial);
                 let cells = image.frame.rows.iter().flat_map(|row| &row.cells);
                 self.shown = (image.view, cells.map(|c| c.text.as_str()).collect());
                 let frame = &image.frame;
                 self.drawn = (image.serial, frame.modes.mouse);
+                if done(self) {
+                    return;
+                }
             }
         }
     }
@@ -815,6 +831,19 @@ impl Probe {
     fn shell(&mut self, view: u64) -> Focus {
         assert_eq!(self.call(json!({"op":"open","view":view}))["status"], "ok");
         self.show(view)
+    }
+    fn second_surface(&mut self) -> Focus {
+        assert_eq!(self.call(json!({"op":"open","view":2}))["status"], "ok");
+        self.id += 1;
+        let other = Focus {
+            view: 2,
+            binding: self.id,
+            attempt: self.rows[&2]["attempt"].as_u64().unwrap(),
+            question: 0,
+        };
+        assert_eq!(self.host.surface(other, INITIAL_SIZE), OK);
+        self.until("second surface", |p| p.shown.0 == 2);
+        other
     }
     fn show(&mut self, view: u64) -> Focus {
         self.id += 1;
@@ -830,7 +859,11 @@ impl Probe {
             cell_width: 8,
             cell_height: 18,
         };
+        if let Some(old) = self.bound.replace(focus) {
+            assert_eq!(self.host.withdraw(old), OK);
+        }
         assert_eq!(self.host.surface(focus, size), OK);
+        assert_eq!(self.host.current(focus), OK);
         focus
     }
     fn enter(&self, focus: Focus, line: &str) {
@@ -897,6 +930,7 @@ fn rows_take_their_words_from_the_shared_rule() {
             cell_height: 18,
         };
         assert_eq!(p.host.surface(focus, size), OK);
+        assert_eq!(p.host.current(focus), OK);
         // At home its name tells a shell apart, not the last part of the path.
         p.until("at home", |p| {
             p.rows.get(&view).is_some_and(|row| row["idle"] == home)
@@ -1600,6 +1634,7 @@ fn a_session_starts_once_the_look_of_the_window_is_known_and_hears_of_changes() 
         sections: vec![],
         gone: vec![],
         shown: Default::default(),
+        bound: None,
         drawn: (0, false),
         asked: vec![],
         copies: vec![],
@@ -1635,7 +1670,7 @@ fn what_is_typed_behind_a_paste_that_failed_is_not_run() {
     p.answers(focus, "before");
     let shared = p.host.shared.clone();
     // Hold the window until everything is in its queue, as it is when someone types fast.
-    let fence = shared.presented.lock().unwrap();
+    let fence = shared.frames.lock().unwrap();
     p.host.presented(focus.binding, p.drawn.0);
     // Nothing is left of it to send.
     assert_eq!(p.host.text(focus, "\u{1}\u{2}", true), OK);
@@ -2393,83 +2428,298 @@ fn a_restored_shell_keeps_its_changed_directory_after_exit_and_restart() {
 
 #[test]
 fn a_switch_queued_behind_a_clipboard_read_cannot_submit_the_line() {
-    let mut p = Probe::new("return");
-    let f = p.shell(1);
-    p.answers(f, "ready");
-    p.enter(
-        f,
-        "stty raw -echo; printf rea''ding; head -c 1 > key; printf fi''nished; exec cat",
-    );
-    p.until("reader", |p| p.shown.1.contains("reading"));
-    let shared = p.host.shared.clone();
-    // The next refresh must take this lock before reading another message.
-    let fence = shared.activity.lock().unwrap();
-    assert_eq!(p.host.post(Work::Check), OK);
-    assert_eq!(p.host.begin_read(f, 7), OK);
-    p.enter(f, "");
-    let size = Size {
-        cols: 80,
-        rows: 24,
-        cell_width: 8,
-        cell_height: 18,
-    };
-    assert_eq!(p.host.surface(Focus::default(), size), OK);
-    let back = p.show(1);
-    assert_eq!(p.host.text(back, "!", false), OK);
-    drop(fence);
-    p.until("first byte", |p| p.shown.1.contains("finished"));
-    assert_eq!(std::fs::read(p.home.join("key")).unwrap(), b"!");
+    for split in [false, true] {
+        let mut p = Probe::new("return");
+        let f = p.shell(1);
+        let peer = split.then(|| p.second_surface());
+        p.answers(f, "ready");
+        p.enter(
+            f,
+            "stty raw -echo; printf rea''ding; head -c 1 > key; printf fi''nished; exec cat",
+        );
+        p.until("reader", |p| p.shown.1.contains("reading"));
+        let shared = p.host.shared.clone();
+        // The next refresh must take this lock before reading another message.
+        let fence = shared.activity.lock().unwrap();
+        assert_eq!(p.host.post(Work::Check), OK);
+        assert_eq!(p.host.begin_read(f, 7), OK);
+        p.enter(f, "");
+        let back = if let Some(other) = peer {
+            assert_eq!(p.host.current(other), OK);
+            assert_eq!(p.host.current(f), OK);
+            f
+        } else {
+            p.show(1)
+        };
+        assert_eq!(p.host.text(back, "!", false), OK);
+        drop(fence);
+        p.until("first byte", |p| p.shown.1.contains("finished"));
+        assert_eq!(std::fs::read(p.home.join("key")).unwrap(), b"!");
+    }
 }
 
 #[test]
 fn overlapping_clipboard_replies_keep_the_line_on_a_running_host() {
-    let mut p = Probe::new("ordered");
-    let f = p.shell(1);
-    p.enter(
-        f,
-        r#"stty raw -echo; printf '\033[?2004lrea%s\n' dy; exec cat > wire"#,
-    );
-    p.until("reader", |p| p.shown.1.contains("ready"));
-    let mut expected = String::new();
-    for (i, r) in model::rounds(303).enumerate() {
-        let base = 1 + i as u64 * 3;
-        for j in 0..3 {
-            assert_eq!(p.host.begin_read(f, base + j), OK);
-            if j == 1 {
-                p.enter(f, "x");
+    for split in [false, true] {
+        let mut p = Probe::new("ordered");
+        let f = p.shell(1);
+        if split {
+            p.second_surface();
+        }
+        p.enter(
+            f,
+            r#"stty raw -echo; printf '\033[?2004lrea%s\n' dy; exec cat > wire"#,
+        );
+        p.until("reader", |p| p.shown.1.contains("ready"));
+        let mut expected = String::new();
+        for (i, r) in model::rounds(303).enumerate() {
+            let base = 1 + i as u64 * 3;
+            for j in 0..3 {
+                assert_eq!(p.host.begin_read(f, base + j), OK);
+                if j == 1 {
+                    p.enter(f, "x");
+                }
             }
+            // The worker is live throughout. No caller schedules its turns.
+            for j in r.replies {
+                let text = match j {
+                    0 => "a",
+                    1 if r.accept => "b",
+                    1 => "",
+                    _ => "c",
+                };
+                p.host.finish_read(
+                    base + j as u64,
+                    Ok(ClipboardData::Text(text.to_owned().into())),
+                );
+            }
+            p.enter(f, &r.after);
+            expected.push_str(if r.accept { "abx\rc" } else { "ac" });
+            expected.push_str(&r.after);
+            expected.push('\r');
         }
-        // The worker is live throughout. No caller schedules its turns.
-        for j in r.replies {
-            let text = match j {
-                0 => "a",
-                1 if r.accept => "b",
-                1 => "",
-                _ => "c",
+        assert_eq!(p.host.text(f, "~", false), OK);
+        expected.push('~');
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let path = p.home.join("wire");
+        loop {
+            if let Ok(actual) = std::fs::read_to_string(&path)
+                && actual.ends_with('~')
+            {
+                assert_eq!(actual, expected);
+                break;
+            }
+            assert!(Instant::now() < deadline, "waiting for the last input");
+            std::thread::yield_now();
+        }
+        p.quit();
+    }
+}
+
+#[test]
+fn two_surfaces_keep_their_own_frames_sizes_and_presentation_order() {
+    use choices::tests::{alone, open};
+    alone(async |w| {
+        tokio::time::timeout(Duration::from_secs(12), async {
+            // The worker is driven here so neither callback order nor queue
+            // pressure depends on how quickly the shells write their prompts.
+            let (tx, mut rx) = mpsc::channel(1);
+            let ui = Host {
+                tx,
+                shared: w.shared.clone(),
+                worker: None,
             };
-            p.host.finish_read(
-                base + j as u64,
-                Ok(ClipboardData::Text(text.to_owned().into())),
-            );
-        }
-        p.enter(f, &r.after);
-        expected.push_str(if r.accept { "abx\rc" } else { "ac" });
-        expected.push_str(&r.after);
-        expected.push('\r');
+            let left = Focus {
+                view: 1,
+                binding: 10,
+                attempt: 1,
+                question: 0,
+            };
+            let right = Focus {
+                view: 2,
+                binding: 11,
+                attempt: 2,
+                question: 0,
+            };
+            let narrow = Size {
+                cols: 42,
+                rows: 17,
+                ..INITIAL_SIZE
+            };
+            let wide = Size {
+                cols: 86,
+                rows: 23,
+                ..INITIAL_SIZE
+            };
+            for (focus, size) in [(left, narrow), (right, wide)] {
+                assert_eq!(ui.surface(focus, size), OK);
+                w.handle(rx.try_recv().unwrap()).await;
+                open(w, focus.view).await;
+                let pane = w.panes.remove(&focus.view).unwrap();
+                assert_eq!(pane.size, size);
+                w.install(pane).await;
+            }
+            w.tx = ui.tx.clone();
+            assert_eq!(ui.current(right), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            ui.activity(1, 1, false);
+            w.handle(rx.try_recv().unwrap()).await;
+            w.refresh().await;
+            assert!(w.panes.values().all(|p| p.seen() && p.counts.resized == 0));
+            let b = ui.take_frame().unwrap();
+            let a = ui.take_frame().unwrap();
+            assert_eq!((b.binding, b.frame.size), (right.binding, wide));
+            assert_eq!((a.binding, a.frame.size), (left.binding, narrow));
+            assert!(ui.take_frame().is_none());
+
+            ui.presented(a.binding, b.serial);
+            w.handle(rx.try_recv().unwrap()).await;
+            assert!(w.surfaces.iter().all(|s| s.pending.is_some()));
+            // Fill the queue and deliver both confirmations in reverse order.
+            ui.activity(0, 2, false);
+            ui.presented(a.binding, a.serial);
+            ui.presented(b.binding, b.serial);
+            for _ in 0..3 {
+                w.handle(rx.try_recv().unwrap()).await;
+                w.refresh().await;
+            }
+            for image in [a, b] {
+                let p = &w.panes[&image.view];
+                assert_eq!(p.mouse.shown.as_ref().unwrap().serial, image.serial);
+                assert_eq!(p.counts.presented, 1);
+                assert!(!p.seen());
+            }
+            // A non-current view still handles the pointer on its own image.
+            let hover = Pointer {
+                action: PointerAction::Hover,
+                col: 0,
+                row: 0,
+                button: 0,
+                clicks: 0,
+                modifiers: 4,
+                lines: 0,
+            };
+            let serial = w.panes[&1].mouse.shown.as_ref().unwrap().serial;
+            w.point(left, serial, hover).await.unwrap();
+            assert!(w.point(right, serial, hover).await.is_err());
+            let resized = Size { cols: 54, ..narrow };
+            for _ in 0..2 {
+                assert_eq!(ui.surface(left, resized), OK);
+                w.handle(rx.try_recv().unwrap()).await;
+                w.refresh().await;
+            }
+            assert_eq!(w.panes[&1].counts.resized, 1);
+            assert_eq!(w.panes[&2].counts.resized, 0);
+            assert_eq!(w.panes[&2].size, wide);
+            let changed = ui.take_frame().unwrap();
+            assert_eq!((changed.view, changed.frame.size), (1, resized));
+            assert_eq!(ui.withdraw(left), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            w.panes.get_mut(&1).unwrap().counts = Default::default();
+            ui.presented(left.binding, changed.serial);
+            w.handle(rx.try_recv().unwrap()).await;
+            ui.activity(2, 3, false);
+            w.handle(rx.try_recv().unwrap()).await;
+            for p in w.panes.values_mut() {
+                p.dirty = true;
+            }
+            w.refresh().await;
+            assert_eq!(w.panes[&1].counts, pane::Counts::default());
+            assert!(!w.panes[&1].seen());
+            assert!(w.panes[&2].seen());
+            assert_eq!(ui.take_frame().unwrap().view, 2);
+            assert!(ui.take_frame().is_none());
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn only_the_current_surface_takes_keys_and_a_late_read_cannot_follow_it() {
+    let mut p = Probe::new("switch");
+    let left = p.shell(1);
+    p.answers(left, "start");
+    let mut right = Focus {
+        view: 2,
+        binding: 20,
+        ..Focus::default()
+    };
+    assert_eq!(p.host.surface(right, INITIAL_SIZE), OK);
+    assert_eq!(p.call(json!({"op":"open","view":2}))["status"], "ok");
+    right.attempt = p.rows[&2]["attempt"].as_u64().unwrap();
+    p.answers(left, "still");
+    assert_eq!(p.host.begin_read(left, 7), OK);
+    p.enter(left, "echo orphan''ed");
+    assert_eq!(p.host.current(right), OK);
+    p.enter(left, "echo misdirect''ed");
+    p.answers(right, "right");
+    assert!(!p.shown.1.contains("misdirected"));
+    assert_eq!(p.host.current(left), OK);
+    p.host.finish_read(
+        7,
+        Ok(ClipboardData::Text(InputText::new("too late".into()))),
+    );
+    p.answers(left, "return");
+    for text in ["misdirected", "orphaned", "too late", "righted"] {
+        assert!(!p.shown.1.contains(text), "{}", p.shown.1);
     }
-    assert_eq!(p.host.text(f, "~", false), OK);
-    expected.push('~');
-    let deadline = Instant::now() + Duration::from_secs(12);
-    let path = p.home.join("wire");
-    loop {
-        if let Ok(actual) = std::fs::read_to_string(&path)
-            && actual.ends_with('~')
-        {
-            assert_eq!(actual, expected);
-            break;
-        }
-        assert!(Instant::now() < deadline, "waiting for the last input");
-        std::thread::yield_now();
-    }
-    p.quit();
+    assert_eq!(p.failed, [json!("stale"), json!("stale")]);
+}
+
+#[test]
+fn switching_visible_surfaces_stops_composition_and_an_in_progress_paste() {
+    use choices::tests::{alone, open};
+    alone(async |w| {
+        tokio::time::timeout(Duration::from_secs(12), async {
+            let (tx, mut rx) = mpsc::channel(8);
+            let ui = Host {
+                tx,
+                shared: w.shared.clone(),
+                worker: None,
+            };
+            let focus = |view| Focus {
+                view,
+                binding: view,
+                attempt: view,
+                question: 0,
+            };
+            let (a, b) = (focus(1), focus(2));
+            for f in [a, b] {
+                open(w, f.view).await;
+                assert_eq!(ui.surface(f, INITIAL_SIZE), OK);
+                w.handle(rx.try_recv().unwrap()).await;
+            }
+            assert_eq!(ui.current(a), OK);
+            assert_eq!(ui.composing(a, true), OK);
+            assert_eq!(ui.composing(b, true), OK);
+            // Preparation runs on the worker's separate channel. Hold its
+            // answer there until after the switch, as with a slow provider.
+            assert_eq!(ui.text(a, "unfinished", true), OK);
+            assert_eq!(ui.text(a, "queued", false), OK);
+            while let Ok(work) = rx.try_recv() {
+                w.handle(work).await;
+            }
+            let first = &w.panes[&1];
+            assert!(first.composing && !w.panes[&2].composing);
+            assert!(first.transfer.is_some());
+            assert_eq!(first.early.len(), 1);
+            let target = first.session.place().await.unwrap();
+
+            assert_eq!(ui.surface(b, INITIAL_SIZE), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            assert!(w.panes[&1].composing);
+            assert!(w.panes[&1].transfer.is_some());
+            assert_eq!(ui.current(b), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            let first = &w.panes[&1];
+            assert!(!first.composing && first.transfer.is_none() && first.early.is_empty());
+            assert_ne!(first.session.place().await.unwrap(), target);
+            assert!(w.target(a).is_ok() && w.input_target(a).is_err());
+            assert!(w.input_target(b).is_ok());
+            assert_eq!(w.layout.selected, 2);
+        })
+        .await
+        .unwrap();
+    });
 }

@@ -22,7 +22,17 @@ use moke_kernel::{
 };
 use moke_vt::engine::Mutation;
 
+#[cfg(test)]
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(super) struct Counts {
+    pub captured: usize,
+    pub presented: usize,
+    pub resized: usize,
+}
+
 pub(super) struct Pane {
+    #[cfg(test)]
+    pub counts: Counts,
     pub view: u64,
     pub attempt: u64,
     pub name: String,
@@ -54,7 +64,7 @@ pub(super) struct Pane {
     pub find_retry: Option<tokio::time::Instant>,
     pub find_covered: i32,
     pub find_epoch: u64,
-    size: Size,
+    pub size: Size,
     pub last: Value,
     pub list: Value,
     pub remote_name: String,
@@ -82,6 +92,7 @@ impl Pane {
     pub async fn open<W: Wake + Send + Sync + 'static>(
         w: &mut Window<'_, W>,
         view: u64,
+        size: Size,
         (command, cancel): (u64, Flag),
         found: Found,
         retry: Option<crate::remote::Retry>,
@@ -95,7 +106,7 @@ impl Pane {
             serial: attempt,
         };
         let inbox = d.listen(owner).ok_or("rejected")?;
-        let seed = seed(format!("local-{attempt}"), w.size, w.colors().0.table());
+        let seed = seed(format!("local-{attempt}"), size, w.colors().0.table());
         let mut remote = None;
         let mut started = None;
         let mut paste_shell = None;
@@ -226,7 +237,9 @@ impl Pane {
             stage: Stage::Connecting,
             context: Context::default(),
             window_epoch: None,
-            size: w.size,
+            size,
+            #[cfg(test)]
+            counts: Counts::default(),
             dirty: false,
             mouse: Default::default(),
             find: Default::default(),
@@ -384,6 +397,10 @@ impl Pane {
             return;
         }
         self.mouse.reset();
+        #[cfg(test)]
+        if resize {
+            self.counts.resized += 1;
+        }
         let ok = self
             .session
             .turn(move |d| {
@@ -406,6 +423,10 @@ impl Pane {
         }
     }
     pub async fn capture(&mut self, binding: u64, serial: u64) -> Result<(Image, Option<Drawn>)> {
+        #[cfg(test)]
+        {
+            self.counts.captured += 1;
+        }
         let id = self.id.clone();
         let size = self.size;
         let mut crop = crate::pointer::crop_pixels(self.mouse.cropped, size.cell_height);

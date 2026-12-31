@@ -89,6 +89,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 (t.focus, Ok(Delivery::Inline), false)
             }
             End::Stop | End::Replace => {
+                // Returning to a visible pane can reuse its binding, even
+                // after a read was refused before a transfer could start.
+                let replaced = matches!(end, End::Replace);
+                if replaced {
+                    p.discarded = None;
+                }
                 let Some(t) = p.transfer.take() else { return };
                 early = std::mem::take(&mut p.early);
                 p.overflowed = false;
@@ -99,9 +105,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 }
                 let _ =
                     crate::transfer::finish(&p.session, t.cancel, t.opened, Err("cancelled")).await;
-                if matches!(end, End::Replace) {
-                    // This decision, interrupt or paste separates old and new input.
-                    p.discarded = None;
+                if replaced {
                     return;
                 }
                 (t.focus, Err("cancelled"), false)
@@ -133,7 +137,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 {
                     overflowed = std::mem::take(&mut p.overflowed);
                 }
-                (f, outcome, self.target(f).is_ok())
+                (f, outcome, self.input_target(f).is_ok())
             }
         };
         let mut pending = early.into_iter();
@@ -152,7 +156,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 begins_paste,
             );
             if next.discard_queued(pending.len(), initial && overflowed)
-                && self.active.binding == focus.binding
+                && self.current.matches(focus)
                 && let Some(p) = self
                     .panes
                     .get_mut(&view)
@@ -271,13 +275,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         key: Option<VtInput>,
         text: Option<InputText>,
     ) -> Result<Delivery> {
-        let delivery = self.target(f)?.write(f.question, key, text).await?;
+        let delivery = self.input_target(f)?.write(f.question, key, text).await?;
         self.deselect(f).await;
         Ok(delivery)
     }
 
     pub(super) fn paste(&mut self, f: Focus, content: Content, cancel: Flag) -> Result<()> {
-        let p = self.target(f)?;
+        let p = self.input_target(f)?;
         let (session, context) = (p.session.clone(), p.context);
         self.panes.get_mut(&f.view).ok_or("stale")?.transfer =
             Some(Transfer::new(f, cancel.clone()));
@@ -360,7 +364,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     fn send_paste(&mut self, f: Focus, paste: Paste) -> Result<()> {
-        self.target(f)?;
+        self.input_target(f)?;
         let t = self
             .panes
             .get_mut(&f.view)
@@ -398,7 +402,7 @@ mod tests {
                 attempt: pane.attempt,
                 question: 0,
             };
-            pane.show(true, 1, w.size).await;
+            pane.show(true, 1, INITIAL_SIZE).await;
             let (session, context) = (pane.session.clone(), pane.context);
             // The shell still sets up its terminal, which makes one that is prepared too early stale.
             let prepared = async {
@@ -420,7 +424,12 @@ mod tests {
                 asked: Some((7, paste)),
                 image: None,
             });
-            w.active = focus;
+            w.current = focus;
+            w.surfaces.push(Surface {
+                focus,
+                size: INITIAL_SIZE,
+                pending: None,
+            });
             w.refresh().await;
             assert!(w.panes[&1].asks());
             w.panes.get_mut(&1).unwrap().stage = Stage::Ended;

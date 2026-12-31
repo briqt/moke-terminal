@@ -715,6 +715,11 @@ impl Window {
         if !self.turn_to(view) {
             return false;
         }
+        self.cancel_form();
+        if self.split.is_collapsed() {
+            self.split.set_show_sidebar(false);
+        }
+        self.refresh();
         if self
             .panes
             .borrow()
@@ -722,12 +727,8 @@ impl Window {
             .any(|p| p.view == view && p.deferred)
         {
             self.resume_tab(view);
+            self.refresh();
         }
-        self.cancel_form();
-        if self.split.is_collapsed() {
-            self.split.set_show_sidebar(false);
-        }
-        self.refresh();
         self.focus_input();
         true
     }
@@ -903,7 +904,7 @@ impl Window {
     fn drain(self: &Rc<Self>) -> ControlFlow {
         // The worker publishes session identity before its image. Take the image
         // first, then drain notifications before deciding whether to display it.
-        let image = self.host.take_frame();
+        let images = std::iter::from_fn(|| self.host.take_frame()).collect::<Vec<_>>();
         let mut bytes = vec![0u8; 4096];
         let mut n = 0;
         loop {
@@ -932,11 +933,11 @@ impl Window {
             }
         }
         let f = self.focus.get();
-        if let Some(image) = image
-            && (image.view, image.binding, image.attempt) == (f.view, f.binding, f.attempt)
-        {
-            self.screen.set_image(image);
-            self.place_hint();
+        for image in images {
+            if (image.view, image.binding, image.attempt) == (f.view, f.binding, f.attempt) {
+                self.screen.set_image(image);
+                self.place_hint();
+            }
         }
         self.ask_frames(1);
         ControlFlow::Continue

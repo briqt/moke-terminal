@@ -87,7 +87,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     .ok_or("invalid")
             })
             .collect::<Result<Vec<_>>>()?;
-        self.target(focus)?;
+        self.input_target(focus)?;
         let _ = self
             .typed(Work::Drop(focus, Attachment::Files(paths)))
             .await;
@@ -95,7 +95,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     pub(super) async fn attachment(&mut self, f: Focus, item: Attachment) -> Result<Delivery> {
-        let pane = self.target(f)?;
+        let pane = self.input_target(f)?;
         if pane.transfer.is_some() {
             return Err("busy");
         }

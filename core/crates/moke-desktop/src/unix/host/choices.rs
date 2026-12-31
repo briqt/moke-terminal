@@ -20,6 +20,7 @@ fn management_event(event: &'static str) -> &'static str {
 }
 
 pub(super) struct Choice {
+    size: Size,
     request: Arc<Request>,
     command: Command,
     source: u64,
@@ -185,6 +186,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         self.choices.insert(
             id,
             Choice {
+                size: self.initial_size(view),
                 request: request.clone(),
                 command: c,
                 source,
@@ -268,7 +270,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 {
                     let command = (id, c.command.cancel.clone());
                     let found = Found::Staged(link.clone());
-                    match Pane::open(self, view, command, found, None).await {
+                    let size = self.surface(view).map_or(c.size, |s| s.size);
+                    match Pane::open(self, view, size, command, found, None).await {
                         Ok(mut pane) => {
                             if c.source != view
                                 && c.target.is_some()
@@ -362,8 +365,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     .is_ok_and(|r| r.is_ok())
                 {
                     p.context = context;
+                    p.mouse.reset();
+                    p.dirty = true;
+                    if let Some(s) = self.surfaces.iter_mut().find(|s| s.focus.view == id) {
+                        s.discard(self.shared);
+                    }
+                    self.finish_input(id, paste::End::Stop).await;
                 }
             }
+            let p = self.panes.get_mut(&id).unwrap();
             let attaching = p.stage == Stage::Ready && link.ready_stage() == "opening";
             link.visibility(
                 &self.desktop.port,
@@ -645,7 +655,15 @@ pub(super) mod tests {
     /// A shell in `view`, as it stands before anything was typed.
     pub async fn open(w: &mut Window<'_, Bell>, view: u64) {
         let launch = w.launch(&json!({})).await.unwrap();
-        let opened = Pane::open(w, view, (0, Flag::default()), Found::Shell(launch), None).await;
+        let opened = Pane::open(
+            w,
+            view,
+            w.initial_size(view),
+            (0, Flag::default()),
+            Found::Shell(launch),
+            None,
+        )
+        .await;
         let Ok(mut pane) = opened else {
             panic!("no shell")
         };
@@ -727,6 +745,7 @@ pub(super) mod tests {
             let manager = &desktop.sessions;
             let request = manager.issue(91, link, create, true, Flag::default()).await;
             let choice = Choice {
+                size: INITIAL_SIZE,
                 request: request.unwrap(),
                 command: command(&shared, 3, Op::RemoteCreate, 2, Value::Null),
                 source: 1,
@@ -754,6 +773,7 @@ pub(super) mod tests {
             ] {
                 let c = restart(id);
                 let starting = open::Starting {
+                    size: INITIAL_SIZE,
                     id,
                     op: c.op,
                     cancel: c.cancel,

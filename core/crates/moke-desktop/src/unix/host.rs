@@ -1,7 +1,8 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Single-window host. Kernel turns and process inspection run off the UI thread.
+//! Each visible view has a surface. Only the current one receives keyboard input.
+//! Kernel turns and process inspection run off the UI thread.
 //! A binding is fresh even when switching back to the same connection. What a disk, a keyring or
 //! a server can hold up runs beside the loop of the window, never in it.
 mod choices;
@@ -21,6 +22,7 @@ mod reads;
 mod restore;
 mod rows;
 mod sections;
+mod surface;
 mod transport;
 pub use reads::ClipboardData;
 mod uploads;
@@ -39,10 +41,7 @@ use moke_kernel::{
     rules::{InputResult, Stage},
     session::{Input, Paste, Snapshot},
 };
-use moke_vt::{
-    Frame, Size,
-    engine::VtInput,
-};
+use moke_vt::{Frame, Size, engine::VtInput};
 use mouse::Drawn;
 pub use mouse::Highlight;
 use pane::Pane;
@@ -58,6 +57,7 @@ use std::{
     thread,
     time::Duration,
 };
+use surface::Surface;
 use tokio::{
     sync::{mpsc, oneshot, watch},
     time::Instant,
@@ -90,6 +90,14 @@ pub struct Image {
     pub find_query: Option<u64>,
 }
 
+// A headless session must not borrow the grid of an unrelated view.
+const INITIAL_SIZE: Size = Size {
+    cols: 120,
+    rows: 30,
+    cell_width: 8,
+    cell_height: 18,
+};
+
 /// How long everything together may take to end.
 const LIMIT: Duration = Duration::from_secs(5);
 
@@ -98,8 +106,7 @@ struct Shared<W> {
     events: Events<W>,
     /// When whatever is left is given up, once the end has begun.
     until: watch::Sender<Option<Instant>>,
-    image: Mutex<Option<Image>>,
-    presented: Mutex<Option<(u64, u64)>>,
+    frames: Mutex<surface::Frames>,
     activity: Mutex<clipboard::Activity>,
     board_version: std::sync::OnceLock<extern "C" fn() -> u64>,
     reads: Mutex<HashMap<u64, oneshot::Sender<Result<ClipboardData>>>>,
@@ -112,8 +119,7 @@ impl<W: Wake> Shared<W> {
         Self {
             fence: Default::default(),
             events: Events::new(wake),
-            image: Mutex::default(),
-            presented: Mutex::default(),
+            frames: Mutex::default(),
             input_epoch: Default::default(),
             sending: Mutex::default(),
             reads: Mutex::default(),
@@ -187,8 +193,10 @@ enum Work {
     Sampled(u64, u64, crate::session::status::Foreground),
     Surface(Focus, Size),
     Pointer(Focus, u64, Pointer),
-    DragTick,
-    FindPage,
+    Withdraw(Focus),
+    Current(Focus),
+    DragTick(u64),
+    FindPage(u64),
     Presented(u64, u64),
     Key(Focus, VtInput, u64),
     Text(Focus, InputText, Option<Flag>, u64),
@@ -377,27 +385,6 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
     pub fn appearance(&self, dark: bool, system_high: bool) -> i32 {
         self.post(Work::Appearance(dark, system_high))
     }
-    pub fn surface(&self, focus: Focus, size: Size) -> i32 {
-        if focus.view != 0
-            && (focus.view >= PREVIEW
-                || focus.binding == 0
-                || focus.binding >= PREVIEW
-                || size.cols < 2
-                || size.rows < 2
-                || size.cell_width == 0
-                || size.cell_height == 0
-                || usize::from(size.cols) * usize::from(size.rows) > 1_048_576)
-        {
-            return INVALID;
-        }
-        // Only an admitted switch can release a cancelled paste in order.
-        let status = self.post(Work::Surface(focus, size));
-        if status == OK {
-            self.shared
-                .interrupt(|owner| focus.view == 0 || owner.binding < focus.binding);
-        }
-        status
-    }
     pub fn text(&self, focus: Focus, text: &str, paste: bool) -> i32 {
         if text.is_empty() || text.len() > 1024 * 1024 {
             return INVALID;
@@ -429,26 +416,6 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
     }
     pub fn poll(&self, buf: &mut [u8], bytes: &mut usize) -> i32 {
         self.shared.events.poll(buf, bytes)
-    }
-    pub fn take_frame(&self) -> Option<Image> {
-        self.shared.image.lock().unwrap().take()
-    }
-    pub fn presented(&self, binding: u64, serial: u64) {
-        // A draw can complete after a button-up for the previous frame was
-        // queued. Confirm in order so that the older event still resolves.
-        if !matches!(
-            self.tx.try_send(Work::Presented(binding, serial)),
-            Err(mpsc::error::TrySendError::Full(_))
-        ) {
-            return;
-        }
-        // Even a full input queue must eventually release the only candidate.
-        let mut ack = self.shared.presented.lock().unwrap();
-        if ack.is_none_or(|a| a < (binding, serial)) {
-            *ack = Some((binding, serial));
-        }
-        drop(ack);
-        let _ = self.tx.try_send(Work::Check);
     }
     pub fn session_ending(&self, ending: bool) {
         self.shared.fence.ending(ending);
@@ -505,13 +472,11 @@ struct Window<'a, W> {
     attempt: u64,
     failed: HashMap<u64, Value>,
     choices: HashMap<u64, choices::Choice>,
-    active: Focus,
-    size: Size,
+    current: Focus,
+    surfaces: Vec<Surface>,
     panes: HashMap<u64, Pane>,
     uploads: HashMap<u64, uploads::Slot>,
     issued: u64,
-    /// The serial of the picture on its way, and what can be done with it once it is shown.
-    pending: Option<(u64, Option<Drawn>)>,
     token: u64,
 }
 
@@ -547,17 +512,11 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             attempt: 0,
             failed: HashMap::new(),
             choices: HashMap::new(),
-            active: Focus::default(),
-            size: Size {
-                cols: 120,
-                rows: 30,
-                cell_width: 8,
-                cell_height: 18,
-            },
+            current: Focus::default(),
+            surfaces: Vec::new(),
             panes: HashMap::new(),
             uploads: HashMap::new(),
             issued: 0,
-            pending: None,
             token: 0,
         }
     }
@@ -624,8 +583,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 | Work::Key(..)
                 | Work::Presented(..)
                 | Work::Pointer(..)
-                | Work::DragTick
-                | Work::FindPage => false,
+                | Work::DragTick(_)
+                | Work::FindPage(_) => false,
                 Work::Update(view, attempt, snap, _) => self.panes.get(view).is_some_and(|p| {
                     let chosen = p.attempt == *attempt
                         && !p.cancelled()
@@ -685,49 +644,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 self.finish_input(focus.view, paste::End::Sent(focus, cancel, sent))
                     .await
             }
-            Work::Presented(binding, serial) => {
-                let mut ack = self.shared.presented.lock().unwrap();
-                if ack.is_none_or(|a| a < (binding, serial)) {
-                    *ack = Some((binding, serial));
-                }
-            }
-            Work::Surface(focus, size) => {
-                if self.hidden.contains_key(&focus.view) {
-                    return;
-                }
-                if focus.view != self.active.view || focus.binding != self.active.binding {
-                    if focus.view != 0 && focus.binding <= self.active.binding {
-                        return;
-                    }
-                    self.finish_input(self.active.view, paste::End::Stop).await;
-                    if let Some(p) = self.panes.get_mut(&self.active.view) {
-                        if focus.view != self.active.view && (focus.view != 0 || p.context.visible)
-                        {
-                            p.session.moved_on();
-                        }
-                        p.composing = false;
-                        p.close_find(self.active.binding, events).await;
-                        p.show(false, self.active.binding, self.size).await;
-                    }
-                    self.clear_screen();
-                }
-                self.active = focus;
-                // Detaching hides the surface. The next shell still needs the
-                // last measured grid, even if it opens before another layout.
-                if focus.view == 0 {
-                    return;
-                }
-                if self.size != size {
-                    self.clear_screen();
-                }
-                self.layout.selected = focus.view;
-                self.layout.pending = false;
-                self.size = size;
-                self.activate(focus.view).await;
-                if let Some(p) = self.panes.get_mut(&focus.view) {
-                    p.show(true, focus.binding, size).await;
-                }
-            }
+            Work::Presented(binding, serial) => self.presented(binding, serial).await,
+            Work::Surface(focus, size) => self.show(focus, size).await,
+            Work::Withdraw(focus) => self.withdraw(focus).await,
+            Work::Current(focus) => self.select(focus).await,
             Work::Pointer(f, serial, event) => {
                 if let Err(code) = self.point(f, serial, event).await
                     && code != "stale"
@@ -736,10 +656,12 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     events.notify(f.view, "error", json!(code));
                 }
             }
-            Work::DragTick => self.drag_tick().await,
-            Work::FindPage => {
-                if let Some(p) = self.panes.get_mut(&self.active.view) {
-                    p.find_page(self.active.binding, events).await;
+            Work::DragTick(view) => self.drag_tick(view).await,
+            Work::FindPage(view) => {
+                if let Some(binding) = self.surface(view).map(|s| s.focus.binding)
+                    && let Some(p) = self.panes.get_mut(&view)
+                {
+                    p.find_page(binding, events).await;
                 }
             }
             Work::Command(c) => {
@@ -808,7 +730,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                         });
                     }
                     if let Some(s) = snap.as_ref() {
-                        p.program_copy(self.shared, self.active, s).await;
+                        p.program_copy(self.shared, self.current, s).await;
                         let (remote, seen) = (p.remote.is_some(), p.seen());
                         if p.status.observe(s, remote, seen) || opened {
                             p.inspect(&self.tx);
@@ -818,7 +740,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 let _ = ack.send(());
             }
             Work::Composing(f, on) => {
-                if self.target(f).is_ok()
+                if self.input_target(f).is_ok()
                     && let Some(p) = self.panes.get_mut(&f.view)
                 {
                     p.composing = on;
@@ -835,12 +757,6 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 let _ = self.typed(work).await;
             }
         }
-    }
-
-    /// The picture on its way belongs to a pane, a size or a place that is no more.
-    fn clear_screen(&mut self) {
-        self.pending = None;
-        self.shared.image.lock().unwrap().take();
     }
 
     async fn execute(&mut self, c: Command) -> Result<Reply> {
@@ -956,20 +872,17 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 Ok(Reply::Now(None))
             }
             Op::Find | Op::FindStep | Op::FindClose => {
-                if view != self.active.view {
-                    return Err("stale");
-                }
+                let binding = self.surface(view).ok_or("stale")?.focus.binding;
                 if c.op == Op::Find {
                     self.target(Focus {
                         view,
-                        binding: self.active.binding,
+                        binding,
                         attempt: c.args["attempt"].as_u64().ok_or("invalid")?,
                         question: 0,
                     })?;
                 }
                 let p = self.panes.get_mut(&view).ok_or("stale")?;
-                p.find_command(self.active.binding, &self.shared.events, &c)
-                    .await?;
+                p.find_command(binding, &self.shared.events, &c).await?;
                 Ok(Reply::Now(None))
             }
             Op::DropFiles => self.drop_files(c).await,
@@ -984,9 +897,16 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         }
     }
 
+    fn input_target(&self, f: Focus) -> Result<&Pane> {
+        if !self.current.matches(f) {
+            return Err("stale");
+        }
+        self.target(f)
+    }
+
     fn target(&self, f: Focus) -> Result<&Pane> {
         let p = self.panes.get(&f.view).ok_or("stale")?;
-        if (self.active.view, self.active.binding) != (f.view, f.binding)
+        if self.surface(f.view).is_none_or(|s| !s.focus.matches(f))
             || p.remote
                 .as_ref()
                 .is_some_and(|(login, _)| login.controlling())
@@ -1018,9 +938,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         while self.ending.try_join_next().is_some() {}
         self.expire_tabs().await;
         self.give_up().await;
-        let active = self.active;
-        self.activate(active.view).await;
-        let sample = self.panes.get(&active.view).map(|p| p.context.sample);
+        self.shared.frames.lock().unwrap().retry(&self.tx);
+        for index in 0..self.surfaces.len() {
+            self.activate(self.surfaces[index].focus.view).await;
+        }
         if !self.choices.is_empty()
             || self
                 .panes
@@ -1033,46 +954,66 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         }
         self.settle().await;
         self.labels();
-        if self.panes.get(&active.view).is_some_and(|p| {
-            (p.asks() && p.stage != Stage::Ready) || sample != Some(p.context.sample)
-        }) {
-            self.finish_input(active.view, paste::End::Stop).await;
+        // Visit every surface once. The current one goes first, and a
+        // slow display never holds up the next one.
+        for index in 0..self.surfaces.len() {
+            self.draw(index).await;
         }
-        let Some(p) = self.panes.get_mut(&active.view) else {
+    }
+
+    async fn presented(&mut self, binding: u64, serial: u64) {
+        let Some(surface) = self
+            .surfaces
+            .iter_mut()
+            .find(|s| s.focus.binding == binding)
+        else {
             return;
         };
-        if sample != Some(p.context.sample) {
-            p.mouse.reset();
-            p.dirty = true;
-            self.pending = None;
-            self.shared.image.lock().unwrap().take();
-        }
-        p.sync_find(active.binding, &self.shared.events).await;
-        let ack = self.shared.presented.lock().unwrap().take();
-        if let Some((_, screen)) = self
-            .pending
-            .take_if(|(serial, _)| ack == Some((active.binding, *serial)))
+        let Some((_, screen)) = surface.pending.take_if(|(n, _)| *n == serial) else {
+            return;
+        };
+        let Some(p) = self.panes.get_mut(&surface.focus.view) else {
+            return;
+        };
+        #[cfg(test)]
         {
-            if let Some(screen) = screen {
-                let stamp = screen.proof.stamp.clone();
-                if matches!(p.session.turn(move |d| d.confirm(stamp)).await, Ok(Ok(()))) {
-                    p.present(screen, &self.shared.events).await;
-                } else {
-                    p.find.unconfirmed(moke_vt::Error::Stale);
-                    p.find.publish(&self.shared.events, p.view);
-                    p.mouse.reset();
-                    p.dirty = true;
-                }
+            p.counts.presented += 1;
+        }
+        if let Some(screen) = screen {
+            let stamp = screen.proof.stamp.clone();
+            if matches!(p.session.turn(move |d| d.confirm(stamp)).await, Ok(Ok(()))) {
+                p.present(screen, &self.shared.events).await;
             } else {
+                p.find.unconfirmed(moke_vt::Error::Stale);
+                p.find.publish(&self.shared.events, p.view);
                 p.mouse.reset();
-                if p.find.publish(&self.shared.events, p.view) {
-                    p.find_retry = Some(Instant::now() + Duration::from_millis(16));
-                }
+                p.dirty = true;
+            }
+        } else {
+            p.mouse.reset();
+            if p.find.publish(&self.shared.events, p.view) {
+                p.find_retry = Some(Instant::now() + Duration::from_millis(16));
             }
         }
+    }
+
+    async fn draw(&mut self, index: usize) {
+        let focus = self.surfaces[index].focus;
+        if self
+            .panes
+            .get(&focus.view)
+            .is_some_and(|p| p.asks() && p.stage != Stage::Ready)
+        {
+            self.finish_input(focus.view, paste::End::Stop).await;
+        }
+        let surface = &mut self.surfaces[index];
+        let Some(p) = self.panes.get_mut(&focus.view) else {
+            return;
+        };
+        p.sync_find(focus.binding, &self.shared.events).await;
         if self.shared.covered()
             || !p.dirty
-            || self.pending.is_some()
+            || surface.pending.is_some()
             || p.stage == Stage::Ready
                 && p.link().is_some_and(|l| {
                     l.ready_stage() != "ready" || l.pane_sample() != p.context.sample
@@ -1082,15 +1023,15 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             return;
         }
         p.dirty = false;
-        // Frame ids are local to each terminal. The UI must never acknowledge
-        // an image from a retired connection as the first one on a retry.
+        // Serial numbers survive retries, even though terminal frame ids do not.
         self.issued += 1;
-        match p.capture(active.binding, self.issued).await {
+        match p.capture(focus.binding, self.issued).await {
             Ok((mut image, screen)) => {
                 image.high_contrast = self.colors().1;
-                self.pending = Some((self.issued, screen));
-                *self.shared.image.lock().unwrap() = Some(image);
-                self.shared.events.wake.signal();
+                if self.shared.frames.lock().unwrap().offer(focus, image) {
+                    self.surfaces[index].pending = Some((self.issued, screen));
+                    self.shared.events.wake.signal();
+                }
             }
             Err(code) => {
                 if p.find.publish(&self.shared.events, p.view) {
@@ -1112,23 +1053,17 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         }
         let starting = self.starting.remove(&view);
         let failed = self.failed.remove(&view).is_some();
-        self.finish_input(view, paste::End::Stop).await;
-        let mut pane = self.panes.remove(&view);
+        self.hide(view).await;
+        let pane = self.panes.remove(&view);
         if starting.is_none() && !failed && pane.is_none() {
             return false;
         }
         let events = &self.shared.events;
-        if let Some(pane) = &mut pane {
-            pane.close_find(self.active.binding, events).await;
-        }
         events.forget(view);
         events.notify(view, "exit", Value::Null);
         if let Some(s) = starting {
             s.cancel.store(true, Ordering::Release);
             events.finish(s.id, Err(why));
-        }
-        if self.active.view == view {
-            self.clear_screen();
         }
         let Some(pane) = pane else {
             if let Some(id) = command {

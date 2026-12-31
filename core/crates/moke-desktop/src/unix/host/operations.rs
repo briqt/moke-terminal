@@ -75,15 +75,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     login.cancel_control();
                     events.finish(id, Err("cancelled"));
                 }
-                self.finish_input(view, paste::End::Stop).await;
-                let p = self.panes.get_mut(&view).ok_or("missing")?;
-                p.close_find(self.active.binding, events).await;
-                if self.active.view == view {
-                    p.session.moved_on();
-                    p.show(false, self.active.binding, self.size).await;
-                    self.active.view = 0;
-                    self.clear_screen();
-                }
+                self.hide(view).await;
                 self.hidden.insert(view, operations::deadline());
                 self.cancel_choices(false).await;
                 for other in self.panes.values_mut() {

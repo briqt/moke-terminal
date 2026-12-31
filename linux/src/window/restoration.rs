@@ -75,6 +75,8 @@ impl Window {
             self.finish_launch();
             return true;
         };
+        let index = data["active"].as_u64().unwrap_or_default() as usize;
+        let selected = tabs.get(index).and_then(|t| t["view"].as_u64());
         let mut start = Vec::new();
         for entry in tabs {
             let view = entry["view"].as_u64().unwrap();
@@ -93,21 +95,28 @@ impl Window {
             let open = entry["start"] == true;
             let mut panes = self.panes.borrow_mut();
             let p = panes.iter_mut().find(|p| p.view == view).unwrap();
-            p.deferred = card.is_some() && !open;
+            p.deferred = (card.is_some() && !open) || (open && selected == Some(view));
             p.session = json!({"title":name,"userTitle":entry["title"],"stage":"disconnected","phase":"failed","attempt":0,"host":card});
             if entry["manual"] == true {
                 p.failure = Some(message("manual"));
             }
             p.display();
-            if open {
+            if open && selected != Some(view) {
                 start.push(view);
             }
         }
         for view in start {
+            // Restored background shells start at their own initial size.
+            let focus = Focus {
+                view,
+                binding: self.next(),
+                ..Focus::default()
+            };
+            self.submitted(self.host.surface(focus, self.last_size()));
             self.resume_tab(view);
+            self.withdraw(focus);
         }
-        let index = data["active"].as_u64().unwrap_or_default() as usize;
-        if let Some(id) = tabs.get(index).and_then(|t| t["view"].as_u64()) {
+        if let Some(id) = selected {
             self.select(id);
         }
         self.finish_launch();

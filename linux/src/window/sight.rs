@@ -139,12 +139,27 @@ impl Window {
         );
     }
 
-    /// Turns to another session. It gets a binding once its terminal is selected.
-    pub(super) fn bind(&self, view: u64) {
+    pub(super) fn withdraw(self: &Rc<Self>, focus: Focus) {
+        let status = self.host.withdraw(focus);
+        if status == protocol::BUSY {
+            let ui = Rc::downgrade(self);
+            glib::timeout_add_local_once(Duration::from_millis(16), move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.withdraw(focus);
+                }
+            });
+        } else {
+            self.submitted(status);
+        }
+    }
+
+    pub(super) fn bind(self: &Rc<Self>, view: u64) {
         self.close_find(false);
         self.reset_pointer();
         self.screen.clear();
-        self.sight.released.set(true);
+        if !self.sight.released.replace(true) {
+            self.withdraw(self.focus.get());
+        }
         self.focus.set(Focus {
             view,
             binding: self.next(),
@@ -152,7 +167,7 @@ impl Window {
         });
     }
 
-    fn last_size(&self) -> Size {
+    pub(super) fn last_size(&self) -> Size {
         let grid = self.screen.grid();
         self.size.get().unwrap_or_else(|| {
             grid.size(
@@ -186,17 +201,20 @@ impl Window {
         if self.closing.get() || focus.view == 0 || self.sight.released.get() == hidden {
             return false;
         }
-        let status = if hidden {
+        if hidden {
             self.close_find(false);
-            let nothing = Focus {
-                binding: focus.binding,
-                ..Focus::default()
-            };
-            self.host.surface(nothing, self.last_size())
-        } else {
-            focus.binding = self.next();
-            self.host.surface(focus, self.last_size())
-        };
+            self.withdraw(focus);
+            self.sight.released.set(true);
+            return false;
+        }
+        focus.binding = self.next();
+        let mut status = self.host.surface(focus, self.last_size());
+        if status == protocol::OK {
+            status = self.host.current(focus);
+            if status != protocol::OK {
+                self.withdraw(focus);
+            }
+        }
         if status == protocol::BUSY {
             glib::timeout_add_local_once(
                 Duration::from_millis(16),
@@ -207,9 +225,9 @@ impl Window {
                 ),
             );
         } else if self.submitted(status) {
-            self.sight.released.set(hidden);
+            self.sight.released.set(false);
             self.focus.set(focus);
-            return !hidden;
+            return true;
         }
         false
     }

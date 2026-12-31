@@ -247,7 +247,7 @@ import Network
         }
         guard let host = Host(isolatedHome:home.path, testKey:key) else { throw Failure.failed("reopen after logout") }
         let check = WindowCheck()
-        host.stopped = { [check] in check.stopped = true }
+        let restored = Workspace(host: host) { [check] in check.stopped = true }
         host.send(["op":"settings"]) { [check] reply in
             guard let frame = reply.data["window"] as? Payload else { return }
             check.applied = frame.number("width") == 860 && frame.number("height") == 520
@@ -258,8 +258,15 @@ import Network
             check.applied = (reply.data["hosts"] as? [Payload])?.first?.string("address") == "logout.invalid"
         }
         try wait("host saved on logout") { check.applied }
+        // The notice must be present before any restart reply can arrive.
+        let remote: Payload = ["source":"saved", "id":"gone", "name":"Remote"]
+        restored.installTabs([["view":1, "host":remote]], active:0)
+        try require(restored.current?.openID != nil && restored.feedback.superview != nil &&
+                    restored.feedback.text == label("connecting"), "restored tab shows connection progress immediately")
         host.shutdown()
-        try wait("reopened host stopped") { check.stopped }
+        try withExtendedLifetime(restored) {
+            try wait("reopened host stopped") { check.stopped }
+        }
         log("Window size and pending host save survived logout")
     }
 

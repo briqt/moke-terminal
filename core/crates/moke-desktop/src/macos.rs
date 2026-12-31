@@ -28,7 +28,7 @@ impl Wake for Signal {
     }
 }
 type App = Host<Signal>;
-const MAC_ABI: u32 = 11;
+const MAC_ABI: u32 = 12;
 #[repr(C)]
 #[derive(Default)]
 struct BuildInfo {
@@ -330,6 +330,14 @@ extern "C" fn moke_surface(app: *const App, focus: Focus, g: Grid) -> i32 {
     })
 }
 #[unsafe(no_mangle)]
+extern "C" fn moke_withdraw(app: *const App, focus: Focus) -> i32 {
+    enter(app, |h| h.withdraw(focus))
+}
+#[unsafe(no_mangle)]
+extern "C" fn moke_current(app: *const App, focus: Focus) -> i32 {
+    enter(app, |h| h.current(focus))
+}
+#[unsafe(no_mangle)]
 unsafe extern "C" fn moke_text(
     app: *const App,
     focus: Focus,
@@ -614,6 +622,8 @@ fn nullable_c_inputs_and_abandonment_do_not_strand_the_host() {
             ),
             INVALID
         );
+        assert_eq!(moke_withdraw(null, f), INVALID);
+        assert_eq!(moke_current(null, f), INVALID);
         assert_eq!(moke_poll(null, ptr::null_mut(), 0, &mut 0), INVALID);
         moke_shutdown(null);
         moke_presented(null, 0, 0);

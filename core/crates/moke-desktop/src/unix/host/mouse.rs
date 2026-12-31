@@ -346,37 +346,56 @@ impl Pane {
 
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     pub(super) async fn next_work(&self, rx: &mut mpsc::Receiver<Work>) -> Option<Work> {
-        let Some(p) = self
-            .panes
-            .get(&self.active.view)
-            .filter(|_| self.pending.is_none())
-        else {
-            return rx.recv().await;
-        };
-        let edge = p.mouse.edge;
-        let retry = p.find_retry;
-        let wait = async |at: Option<Instant>| match at {
-            Some(due) => tokio::time::sleep_until(due).await,
+        let mut edge = None;
+        let mut retry = None;
+        let mut page = None;
+        for surface in &self.surfaces {
+            let view = surface.focus.view;
+            let Some(p) = self.panes.get(&view).filter(|_| surface.pending.is_none()) else {
+                continue;
+            };
+            if let Some(e) = p.mouse.edge
+                && edge.is_none_or(|(t, _)| e.due < t)
+            {
+                edge = Some((e.due, view));
+            }
+            if let Some(t) = p.find_retry
+                && retry.is_none_or(|(at, _)| t < at)
+            {
+                retry = Some((t, view));
+            }
+            if p.find.paging {
+                page.get_or_insert(view);
+            }
+        }
+        let wait = async |when: Option<(Instant, u64)>| match when {
+            Some((due, view)) => {
+                tokio::time::sleep_until(due).await;
+                view
+            }
             None => std::future::pending().await,
         };
         tokio::select! {
             biased;
             work=rx.recv()=>work,
-            _=wait(edge.map(|edge|edge.due))=>Some(Work::DragTick),
-            _=wait(retry)=>Some(Work::FindPage),
-            _=tokio::task::yield_now(), if p.find.paging=>Some(Work::FindPage),
+            view=wait(edge)=>Some(Work::DragTick(view)),
+            view=wait(retry)=>Some(Work::FindPage(view)),
+            _=tokio::task::yield_now(), if page.is_some()=>page.map(Work::FindPage),
         }
     }
 
-    pub(super) async fn drag_tick(&mut self) {
-        let Some(p) = self.panes.get_mut(&self.active.view) else {
+    pub(super) async fn drag_tick(&mut self, view: u64) {
+        let Some(binding) = self.surface(view).map(|s| s.focus.binding) else {
+            return;
+        };
+        let Some(p) = self.panes.get_mut(&view) else {
             return;
         };
         let Some(mut edge) = p.mouse.edge.take() else {
             return;
         };
         let Some(shown) = &p.mouse.shown else { return };
-        if shown.focus.binding != self.active.binding
+        if shown.focus.binding != binding
             || !p.matches_screen(shown, shown.focus)
             || p.stage != Stage::Ready
             || !p.mouse.motion.dragging()
@@ -484,8 +503,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 p.mouse.finished = p.mouse.identity();
                 if p.mouse.finished.is_some()
                     && self
-                        .pending
-                        .as_ref()
+                        .surfaces
+                        .iter()
+                        .find(|s| s.focus.matches(f))
+                        .and_then(|s| s.pending.as_ref())
                         .and_then(|(_, screen)| screen.as_ref())
                         .is_none_or(|screen| screen.selection != p.mouse.finished)
                 {

@@ -10,33 +10,73 @@ use moke_kernel::session::Session;
 const LIMIT: Duration = Duration::from_secs(12);
 
 fn with_shell(
-    test: impl AsyncFnOnce(&mut Window<'_, Bell>, &Host<Bell>, &mut mpsc::Receiver<Work>, Focus),
+    test: impl AsyncFn(&mut Window<'_, Bell>, &Host<Bell>, &mut mpsc::Receiver<Work>, Focus),
 ) {
-    alone(async |w| {
-        tokio::time::timeout(LIMIT, async {
-            open(w, 1).await;
-            let focus = Focus {
-                view: 1,
-                binding: 1,
-                attempt: w.panes[&1].attempt,
-                question: 0,
-            };
-            // The session monitor has its own queue. Only the UI and
-            // completions of these paste requests use this channel.
-            let (tx, mut rx) = mpsc::channel(8);
-            w.tx = tx.clone();
-            let ui = Host {
-                tx,
-                shared: w.shared.clone(),
-                worker: None,
-            };
-            assert_eq!(ui.surface(focus, w.size), OK);
-            w.handle(rx.try_recv().unwrap()).await;
-            test(w, &ui, &mut rx, focus).await;
-        })
-        .await
-        .unwrap();
-    });
+    for split in [false, true] {
+        alone(async |w| {
+            tokio::time::timeout(LIMIT, async {
+                open(w, 1).await;
+                if split {
+                    open(w, 2).await;
+                }
+                let focus = Focus {
+                    view: 1,
+                    binding: 1,
+                    attempt: w.panes[&1].attempt,
+                    question: 0,
+                };
+                // The session monitor has its own queue. Only the UI and
+                // completions of these paste requests use this channel.
+                let (tx, mut rx) = mpsc::channel(8);
+                w.tx = tx.clone();
+                let ui = Host {
+                    tx,
+                    shared: w.shared.clone(),
+                    worker: None,
+                };
+                assert_eq!(ui.surface(focus, INITIAL_SIZE), OK);
+                assert_eq!(ui.current(focus), OK);
+                if split {
+                    let other = Focus {
+                        view: 2,
+                        binding: 2,
+                        attempt: w.panes[&2].attempt,
+                        question: 0,
+                    };
+                    assert_eq!(ui.surface(other, INITIAL_SIZE), OK);
+                }
+                while let Ok(work) = rx.try_recv() {
+                    w.handle(work).await;
+                }
+                assert!(w.input_target(focus).is_ok());
+                test(w, &ui, &mut rx, focus).await;
+                if split {
+                    assert!(w.panes[&2].context.visible);
+                    assert!(w.panes[&2].transfer.is_none() && w.panes[&2].early.is_empty());
+                }
+            })
+            .await
+            .unwrap();
+        });
+    }
+}
+
+// Exercise both a disappearing terminal and a switch between visible ones.
+fn leave(w: &Window<'_, Bell>, ui: &Host<Bell>, f: Focus) -> i32 {
+    if let Some(other) = w.surface(2) {
+        ui.current(other.focus)
+    } else {
+        ui.withdraw(f)
+    }
+}
+
+fn return_to(w: &Window<'_, Bell>, ui: &Host<Bell>, mut f: Focus) -> Focus {
+    if w.surface(2).is_none() {
+        f.binding += 1;
+        assert_eq!(ui.surface(f, INITIAL_SIZE), OK);
+    }
+    assert_eq!(ui.current(f), OK);
+    f
 }
 
 fn enter() -> VtInput {
@@ -123,7 +163,7 @@ fn interrupted(at: Stop) {
         if matches!(at, Stop::Interrupt) {
             assert_eq!(ui.key(f, interrupt()), OK);
         } else {
-            assert_eq!(ui.surface(Focus::default(), w.size), OK);
+            assert_eq!(leave(w, ui, f), OK);
         }
         if let Some(done) = completion {
             w.handle(done).await;
@@ -137,11 +177,10 @@ fn interrupted(at: Stop) {
         w.handle(rx.try_recv().unwrap()).await;
         drop(release);
         assert!(w.panes[&1].transfer.is_none() && w.panes[&1].early.is_empty());
-        let back = Focus { binding: 2, ..f };
-        assert_eq!(ui.surface(back, w.size), OK);
+        let back = return_to(w, ui, f);
         loop {
             let work = rx.try_recv().unwrap();
-            let showing = matches!(work, Work::Surface(..));
+            let showing = matches!(work, Work::Current(..));
             w.handle(work).await;
             if showing {
                 break;
@@ -187,7 +226,7 @@ fn full_queue_does_not_cancel_a_paste_without_its_stop() {
             assert_eq!(ui.post(Work::Check), OK);
         }
         assert_eq!(ui.key(f, interrupt()), BUSY);
-        assert_eq!(ui.surface(Focus::default(), w.size), BUSY);
+        assert_eq!(leave(w, ui, f), BUSY);
         assert!(
             !w.panes[&1]
                 .transfer
@@ -256,12 +295,11 @@ fn partial_paste(bracketed: bool) {
         output(&session, "part").await;
         assert_eq!(opened.load(Ordering::Acquire), bracketed);
         assert_eq!(ui.key(f, enter()), OK);
-        assert_eq!(ui.surface(Focus::default(), w.size), OK);
-        let back = Focus { binding: 2, ..f };
-        assert_eq!(ui.surface(back, w.size), OK);
+        assert_eq!(leave(w, ui, f), OK);
+        let back = return_to(w, ui, f);
         assert_eq!(ui.text(back, "!", false), OK);
-        for _ in 0..4 {
-            w.handle(rx.try_recv().unwrap()).await;
+        while let Ok(work) = rx.try_recv() {
+            w.handle(work).await;
         }
         assert!(send.await.is_err());
         output(&session, "finished").await;
@@ -368,8 +406,14 @@ fn exercise_order(seed: u64) {
                     expected.push('\x03');
                 }
                 Rebind => {
-                    f.binding += 1;
-                    assert_eq!(ui.surface(f, w.size), OK);
+                    if w.surface(2).is_some() && line.refresh {
+                        assert_eq!(leave(w, ui, f), OK);
+                        f = return_to(w, ui, f);
+                    } else {
+                        f.binding += 2;
+                        assert_eq!(ui.surface(f, INITIAL_SIZE), OK);
+                        assert_eq!(ui.current(f), OK);
+                    }
                 }
                 Complete => {
                     expected.push('b');
@@ -505,5 +549,27 @@ fn a_full_queue_keeps_its_prefix_and_discards_return_up_to_completion() {
         let actual = wire(w, f).await;
         assert_eq!(actual.len(), expected.len());
         assert_eq!(actual, expected);
+    });
+}
+
+#[test]
+fn switching_back_separates_new_input_even_when_no_transfer_started() {
+    with_shell(async |w, ui, rx, f| {
+        record(w, f).await;
+        assert_eq!(ui.begin_read(f, 1), OK);
+        assert_eq!(ui.key(f, enter()), OK);
+        assert_eq!(leave(w, ui, f), OK);
+        let back = return_to(w, ui, f);
+        assert_eq!(ui.text(back, "z", false), OK);
+
+        // A temporarily unavailable destination refuses the read before
+        // it can reserve a transfer. Returning can reuse the same binding.
+        w.panes.get_mut(&f.view).unwrap().stage = Stage::Connecting;
+        w.handle(rx.try_recv().unwrap()).await;
+        w.panes.get_mut(&f.view).unwrap().stage = Stage::Ready;
+        while let Ok(work) = rx.try_recv() {
+            w.handle(work).await;
+        }
+        assert_eq!(wire(w, back).await, "z");
     });
 }

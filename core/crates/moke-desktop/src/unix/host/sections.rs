@@ -99,7 +99,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
         self.order.views = views;
         let sections = &mut self.order.sections;
-        let (lists, sections) = sections.arrange(&members, self.active.view, true);
+        let (lists, sections) = sections.arrange(&members, self.current.view, true);
         let visible = members.into_iter().zip(lists);
         for (member, list) in visible.chain(hidden.into_iter().map(|m| (m, Value::Null))) {
             let Some(pane) = self.panes.get_mut(&member.view) else {

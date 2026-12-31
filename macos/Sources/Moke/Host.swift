@@ -146,8 +146,19 @@ private final class Endpoint {
     func activity(_ window: UInt64, _ sequence: UInt64, covered: Bool = false) {
         if let handle { check(moke_activity(handle, window, sequence, covered ? 1 : 0, pasteboardVersion)) }
     }
-    func surface(_ focus: MokeFocus, _ size: MokeSize) {
-        if let handle { check(moke_surface(handle, focus, size)) }
+    func surface(_ focus: MokeFocus, _ size: MokeSize, select: Bool = false) -> Int32? {
+        guard let handle else { return nil }
+        var result = moke_surface(handle, focus, size)
+        if result == MOKE_OK && select { result = moke_current(handle, focus) }
+        check(result)
+        return result
+    }
+    func withdraw(_ focus: MokeFocus) {
+        guard let handle else { return }
+        let result = moke_withdraw(handle, focus)
+        if result == MOKE_BUSY {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak self] in self?.withdraw(focus) }
+        } else { check(result) }
     }
     func pointer(_ focus: MokeFocus, _ serial: UInt64, _ event: MokePointer) {
         if let handle { check(moke_pointer(handle, focus, serial, event)) }
@@ -180,6 +191,10 @@ private final class Endpoint {
 
     private func drain() {
         guard let handle else { return }
+        // Each picture follows its session event. Collect first, then
+        // apply all pending identity changes before displaying any of them.
+        var screens = [Screen]()
+        while let screen = Screen(handle) { screens.append(screen) }
         while true {
             var length = 0
             let result = buffer.withUnsafeMutableBufferPointer { moke_poll(handle, $0.baseAddress, $0.count, &length) }
@@ -197,7 +212,7 @@ private final class Endpoint {
             }
             deliver(value)
         }
-        if let screen = Screen(handle) { receive?(screen) }
+        for screen in screens { receive?(screen) }
     }
 
     func deliver(_ value: Payload) {
