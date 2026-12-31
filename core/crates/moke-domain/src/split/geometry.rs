@@ -297,8 +297,13 @@ impl View<'_> {
             Some(px) => i64::from(group.spans[i]).saturating_add(px),
         };
         let first = desired.clamp(low as i64, i64::from(total) - high as i64) as u32;
-        if first == group.spans[i] && delta.is_some() {
-            return self.layout.clone();
+        // A very small share can round to zero when the minimum is zero.
+        // Clamping must not move the divider against the gesture.
+        if let Some(delta) = delta {
+            let moved = i64::from(first) - i64::from(group.spans[i]);
+            if moved == 0 || moved.signum() != delta.signum() {
+                return self.layout.clone();
+            }
         }
         let mut next = self.layout.clone();
         let mut node = &mut next.root;

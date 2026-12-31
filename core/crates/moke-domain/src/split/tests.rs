@@ -410,7 +410,7 @@ fn malformed_trees_and_non_finite_or_non_positive_shares_are_rejected() {
         ("/tabs", json!([])),
         ("/tabs/0/root", json!({})),
         ("/tabs/0/root/split/parts", json!([])),
-        ("/tabs/0/root/split/parts/1/node/pane", json!(0)),
+        ("/tabs/0/root/split/parts/2/node/pane", json!(0)),
         ("/tabs/0/root/split/parts/1/from", json!(1)),
         ("/tabs/0/zoom", json!(8)),
         ("/tabs/0/root/split/parts/0/weight", json!(0)),
@@ -604,5 +604,48 @@ fn title_actions_collapse_at_logical_widths() {
         (361, Corner::All),
     ] {
         assert_eq!(Corner::for_width(width), corner);
+    }
+}
+
+#[test]
+fn a_clamped_or_unmoved_divider_keeps_subpixel_shares() {
+    let mut t = Layout::single(1).split(1, Right, 2);
+    for id in 3..=6 {
+        t = t.split(1, Left, id);
+    }
+    let m = Metrics {
+        minimum: Size::default(),
+        ..metrics()
+    };
+    let v = t.view(bounds(15, 200), m);
+    assert_eq!(v.rect(1).unwrap().width(), 0);
+    assert_eq!(v.resize(4, 0), t);
+    assert_eq!(v.resize(4, -1), t);
+    assert_eq!(
+        v.resize(4, 1)
+            .view(bounds(15, 200), m)
+            .rect(1)
+            .unwrap()
+            .width(),
+        1
+    );
+}
+
+#[test]
+fn pane_edges_use_a_quarter_of_each_dimension() {
+    let t = Layout::single(1).split(1, Right, 2);
+    let v = t.view(bounds(1201, 400), metrics());
+    for (x, y, zone) in [
+        (149, 200, Zone::Edge(Left)),
+        (150, 200, Zone::Center),
+        (200, 99, Zone::Edge(Top)),
+        (200, 100, Zone::Center),
+        (200, 299, Zone::Center),
+        (200, 300, Zone::Edge(Bottom)),
+    ] {
+        let Drop::Change { action, .. } = v.hit(Drag::Pane(2), Point { x, y }, None) else {
+            panic!()
+        };
+        assert_eq!(action.zone, zone);
     }
 }
