@@ -4,6 +4,7 @@
 //! A transient UTF-16 text store. The system owns edits while a document
 //! lock is granted. Only a completed edit leaves the UI apartment.
 use super::{Message, Sender, Size};
+use moke_desktop::transfer::InputEpoch;
 use moke_desktop::windows::Composition;
 use std::{
     cell::{Cell, RefCell},
@@ -21,6 +22,7 @@ use windows::{
 };
 
 struct State {
+    input_epoch: InputEpoch,
     window: HWND,
     tx: Sender,
     destination: Option<super::Destination>,
@@ -39,8 +41,14 @@ struct State {
 }
 
 impl State {
-    fn new(window: *mut c_void, tx: Sender, destination: Option<super::Destination>) -> Rc<Self> {
+    fn new(
+        window: *mut c_void,
+        tx: Sender,
+        destination: Option<super::Destination>,
+        input_epoch: InputEpoch,
+    ) -> Rc<Self> {
         Rc::new(State {
+            input_epoch,
             window: HWND(window),
             tx,
             destination,
@@ -137,7 +145,7 @@ impl State {
         let value = crate::input_text_lossy(&text);
         let units = text.len();
         drop(text);
-        self.send(Message::Text(value));
+        self.send(Message::Text(value, self.input_epoch.stamp()));
         if let Some(sink) = self.sink() {
             let change = TS_TEXTCHANGE {
                 acpStart: 0,
@@ -222,8 +230,9 @@ impl Context {
         window: *mut c_void,
         tx: Sender,
         destination: Option<super::Destination>,
+        input_epoch: InputEpoch,
     ) -> Result<Self> {
-        let state = State::new(window, tx, destination);
+        let state = State::new(window, tx, destination, input_epoch);
         unsafe {
             let manager: ITfThreadMgr =
                 CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)?;
@@ -752,7 +761,7 @@ mod tests {
     #[test]
     fn text_store_checks_outputs_before_writing() -> Result<()> {
         let (tx, _) = tokio::sync::mpsc::unbounded_channel();
-        let state = State::new(std::ptr::null_mut(), tx, None);
+        let state = State::new(std::ptr::null_mut(), tx, None, Default::default());
         state.text.replace(vec![65, 66].into());
         let store: ITextStoreACP = Store(state.clone()).into();
         unsafe {
@@ -784,6 +793,7 @@ mod tests {
                 sample: 0,
                 allowed: true,
             }),
+            Default::default(),
         );
         let mut context = Context {
             state: state.clone(),
@@ -817,7 +827,7 @@ mod tests {
         };
         for dest in [None, Some(ready), Some(question)] {
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-            let state = State::new(std::ptr::null_mut(), tx, dest);
+            let state = State::new(std::ptr::null_mut(), tx, dest, Default::default());
             state.depth.set(1);
             let sample = String::from("文字");
             state
@@ -842,7 +852,7 @@ mod tests {
                 m if dest.is_none() => m,
                 _ => panic!("wrong commit route"),
             };
-            assert!(matches!(msg,Message::Text(text) if *text==sample));
+            assert!(matches!(msg,Message::Text(text, _) if *text==sample));
             assert!(state.text.borrow().is_empty() && rx.try_recv().is_err());
         }
     }
@@ -891,7 +901,13 @@ mod tests {
             host.view = 2;
             host.window = window.0 as usize;
             // A zero-sized surface only needs an IUnknown to accept focus.
-            let panel: ITextStoreACP = Store(State::new(input.0, host.tx.clone(), None)).into();
+            let panel: ITextStoreACP = Store(State::new(
+                input.0,
+                host.tx.clone(),
+                None,
+                Default::default(),
+            ))
+            .into();
             host.panel = Some(panel.cast()?);
             assert_eq!(moke_focus(&mut host, 2, input.0), OK);
             for (stage, question, sample) in [
@@ -959,13 +975,13 @@ mod tests {
                 let b = c.binding.as_ref().unwrap();
                 b.thread.0.AssociateFocus(window, &b.document).ok() == Some(b.document.clone())
             };
-            let mut first = Context::new(window.0, tx.clone(), None)?;
+            let mut first = Context::new(window.0, tx.clone(), None, Default::default())?;
             assert!(had(&first));
             let before = first.binding.as_ref().unwrap().previous.clone();
             // An edit is still under way as the focus goes and comes back.
             first.state.draining.set(true);
             first.blur();
-            let mut second = Context::new(window.0, tx, None)?;
+            let mut second = Context::new(window.0, tx, None, Default::default())?;
             first.state.draining.set(false);
             first.state.flush();
             assert!(first.state.retiring.borrow().is_none());
@@ -981,7 +997,7 @@ mod tests {
     #[test]
     fn nested_requests_wait_for_the_whole_notification() -> Result<()> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = State::new(std::ptr::null_mut(), tx, None);
+        let state = State::new(std::ptr::null_mut(), tx, None, Default::default());
         let store: ITextStoreACP = Store(state.clone()).into();
         let trace = Rc::new(RefCell::new(String::new()));
         state
@@ -1006,7 +1022,7 @@ mod tests {
         }
         state.sink.take();
         assert_eq!(trace.borrow().as_str(), "LLTSL");
-        assert!(matches!(rx.try_recv(),Ok(Message::Text(s)) if *s=="中文"));
+        assert!(matches!(rx.try_recv(),Ok(Message::Text(s, _)) if *s=="中文"));
         assert!(rx.try_recv().is_err());
         Ok(())
     }

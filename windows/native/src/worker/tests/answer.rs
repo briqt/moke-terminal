@@ -48,7 +48,7 @@ fn rejected_answer_is_erased_before_free() {
             view.shell.as_mut().unwrap().question = 1;
             let mut text = moke_desktop::remote::InputText::new(SAMPLE.to_owned());
             WATCH.store(text.as_mut_ptr(), Ordering::Release);
-            let result = view.action(&kernel, Message::Text(text)).await;
+            let result = view.action(&kernel, Message::Text(text, 0)).await;
             assert_eq!(result, Err("input"));
             assert!(WIPED.load(Ordering::Acquire));
             // A clipboard answer can also be cancelled before the turn

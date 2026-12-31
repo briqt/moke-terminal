@@ -72,20 +72,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         Ok(())
     }
 
-    pub(super) async fn loaded(&mut self, f: Focus, cancel: Flag, result: Result<ClipboardData>) {
-        let Some(p) = self.panes.get_mut(&f.view) else {
-            return;
-        };
-        if !p.completing(&cancel) {
-            return;
-        }
-        p.transfer = None;
-        let epoch = p.window_epoch;
-        let early = std::mem::take(&mut p.early);
-        if self.target(f).is_err() {
-            return;
-        }
-        let sent = match result {
+    pub(super) async fn deliver_read(
+        &mut self,
+        f: Focus,
+        cancel: Flag,
+        result: Result<ClipboardData>,
+    ) -> Result<Delivery> {
+        self.target(f)?;
+        match result {
             Err(e) => Err(e),
             Ok(ClipboardData::Text(text)) if text.is_empty() => Err("no_text"),
             Ok(ClipboardData::Text(text)) if text.len() > 1024 * 1024 => Err("paste.too_large"),
@@ -100,16 +94,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             Ok(ClipboardData::Picture(encode)) => {
                 self.attachment(f, Attachment::Picture(encode)).await
             }
-        };
-        if !matches!(sent, Ok(Delivery::Inline)) {
-            self.discard_queued(f);
         }
-        if let Err(e) = sent
-            && !matches!(e, "cancelled" | "no_text" | "stale")
-        {
-            self.shared.events.notify(f.view, "error", json!(e));
-        }
-        self.replay(epoch, sent, early).await;
     }
 }
 
@@ -273,7 +258,7 @@ mod tests {
                 let (send, read) = oneshot::channel();
                 pane.early
                     .push(Work::Read(f, Flag::default(), read, Instant::now() + WAIT));
-                w.loaded(f, flag, Ok(first)).await;
+                w.handle(Work::Loaded(f, flag, Ok(first))).await;
                 assert!(send.is_closed(), "requested another clipboard answer");
                 let (mut bytes, mut n) = (vec![0; 1 << 16], 0);
                 while w.shared.events.poll(&mut bytes, &mut n) == OK {

@@ -9,6 +9,8 @@ use crate::paste::osc52::Write;
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Activity {
     pub window: u64,
+    /// Keys posted after a quick return belong to the next activation.
+    pub lost_through: u64,
     sequence: u64,
     enabled: bool,
     covered: bool,
@@ -42,8 +44,14 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         let changed = {
             let mut state = self.shared.activity.lock().unwrap();
             let changed = state.window != window || state.covered != covered || !state.enabled;
+            let lost_through = if state.window != 0 && state.window != window {
+                self.shared.input_epoch.cut()
+            } else {
+                state.lost_through
+            };
             *state = Activity {
                 window,
+                lost_through,
                 sequence,
                 enabled: true,
                 covered,
@@ -56,15 +64,23 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
     }
 }
 
+impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
+    pub(super) async fn activate(&mut self, view: u64) {
+        if let Some(p) = self.panes.get_mut(&view)
+            && let Some(last) = p.foreground_window(self.shared).await
+        {
+            self.finish_input(view, paste::End::Blur(last)).await;
+        }
+    }
+}
+
 impl Pane {
-    pub(super) async fn foreground_window<W: Wake>(&mut self, shared: &Shared<W>) {
+    pub(super) async fn foreground_window<W: Wake>(&mut self, shared: &Shared<W>) -> Option<u64> {
         let activity = *shared.activity.lock().unwrap();
         if !activity.enabled || self.window_epoch == Some(activity.window) {
-            return;
+            return None;
         }
-        if activity.supersedes(self.window_epoch) {
-            self.early.clear();
-        }
+        let lost = activity.supersedes(self.window_epoch);
         if self
             .session
             .turn(move |d| d.window_activation(activity.window != 0))
@@ -73,6 +89,7 @@ impl Pane {
         {
             self.window_epoch = Some(activity.window);
         }
+        lost.then_some(activity.lost_through)
     }
 
     pub(super) async fn program_copy<W: Wake>(

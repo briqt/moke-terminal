@@ -39,7 +39,10 @@ use moke_kernel::{
     rules::{InputResult, Stage},
     session::{Input, Paste, Snapshot},
 };
-use moke_vt::{Frame, Size, engine::VtInput};
+use moke_vt::{
+    Frame, Size,
+    engine::VtInput,
+};
 use mouse::Drawn;
 pub use mouse::Highlight;
 use pane::Pane;
@@ -50,7 +53,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
     time::Duration,
@@ -100,7 +103,7 @@ struct Shared<W> {
     activity: Mutex<clipboard::Activity>,
     board_version: std::sync::OnceLock<extern "C" fn() -> u64>,
     reads: Mutex<HashMap<u64, oneshot::Sender<Result<ClipboardData>>>>,
-    input_epoch: AtomicU64,
+    input_epoch: crate::transfer::InputEpoch,
     sending: Mutex<Vec<(Focus, Weak<AtomicBool>)>>,
 }
 
@@ -111,7 +114,7 @@ impl<W: Wake> Shared<W> {
             events: Events::new(wake),
             image: Mutex::default(),
             presented: Mutex::default(),
-            input_epoch: AtomicU64::new(0),
+            input_epoch: Default::default(),
             sending: Mutex::default(),
             reads: Mutex::default(),
             activity: Mutex::default(),
@@ -403,16 +406,12 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             focus,
             InputText::new(text.to_owned()),
             (paste || text.contains(['\r', '\n'])).then(|| self.shared.paste(focus)),
-            self.shared.input_epoch.load(Ordering::Acquire),
+            self.shared.input_epoch.stamp(),
         ))
     }
     pub fn key(&self, focus: Focus, key: VtInput) -> i32 {
         let interrupt = paste::interrupts(&key);
-        let status = self.post(Work::Key(
-            focus,
-            key,
-            self.shared.input_epoch.load(Ordering::Acquire),
-        ));
+        let status = self.post(Work::Key(focus, key, self.shared.input_epoch.stamp()));
         if status == OK && interrupt {
             self.shared.interrupt(|owner| owner == focus);
         }
@@ -682,7 +681,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 events.complete(id, Ok(Some(data)));
             }
             Work::Prepared(focus, cancel, paste) => self.prepared(focus, cancel, paste).await,
-            Work::Pasted(focus, cancel, sent) => self.pasted(focus, cancel, sent).await,
+            Work::Pasted(focus, cancel, sent) => {
+                self.finish_input(focus.view, paste::End::Sent(focus, cancel, sent))
+                    .await
+            }
             Work::Presented(binding, serial) => {
                 let mut ack = self.shared.presented.lock().unwrap();
                 if ack.is_none_or(|a| a < (binding, serial)) {
@@ -697,13 +699,13 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     if focus.view != 0 && focus.binding <= self.active.binding {
                         return;
                     }
+                    self.finish_input(self.active.view, paste::End::Stop).await;
                     if let Some(p) = self.panes.get_mut(&self.active.view) {
                         if focus.view != self.active.view && (focus.view != 0 || p.context.visible)
                         {
                             p.session.moved_on();
                         }
                         p.composing = false;
-                        p.stop_paste(events).await;
                         p.close_find(self.active.binding, events).await;
                         p.show(false, self.active.binding, self.size).await;
                     }
@@ -721,8 +723,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 self.layout.selected = focus.view;
                 self.layout.pending = false;
                 self.size = size;
+                self.activate(focus.view).await;
                 if let Some(p) = self.panes.get_mut(&focus.view) {
-                    p.foreground_window(self.shared).await;
                     p.show(true, focus.binding, size).await;
                 }
             }
@@ -825,7 +827,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     }
                 }
             }
-            Work::Loaded(f, cancel, result) => self.loaded(f, cancel, result).await,
+            Work::Loaded(f, cancel, result) => {
+                self.finish_input(f.view, paste::End::Read(f, cancel, result))
+                    .await
+            }
             Work::Read(..) | Work::Drop(..) | Work::Key(..) | Work::Text(..) => {
                 let _ = self.typed(work).await;
             }
@@ -1014,9 +1019,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         self.expire_tabs().await;
         self.give_up().await;
         let active = self.active;
-        if let Some(p) = self.panes.get_mut(&active.view) {
-            p.foreground_window(self.shared).await;
-        }
+        self.activate(active.view).await;
         let sample = self.panes.get(&active.view).map(|p| p.context.sample);
         if !self.choices.is_empty()
             || self
@@ -1030,14 +1033,15 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         }
         self.settle().await;
         self.labels();
+        if self.panes.get(&active.view).is_some_and(|p| {
+            (p.asks() && p.stage != Stage::Ready) || sample != Some(p.context.sample)
+        }) {
+            self.finish_input(active.view, paste::End::Stop).await;
+        }
         let Some(p) = self.panes.get_mut(&active.view) else {
             return;
         };
-        if p.asks() && p.stage != Stage::Ready {
-            p.stop_paste(&self.shared.events).await;
-        }
         if sample != Some(p.context.sample) {
-            p.stop_paste(&self.shared.events).await;
             p.mouse.reset();
             p.dirty = true;
             self.pending = None;
@@ -1108,6 +1112,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         }
         let starting = self.starting.remove(&view);
         let failed = self.failed.remove(&view).is_some();
+        self.finish_input(view, paste::End::Stop).await;
         let mut pane = self.panes.remove(&view);
         if starting.is_none() && !failed && pane.is_none() {
             return false;
@@ -1115,7 +1120,6 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         let events = &self.shared.events;
         if let Some(pane) = &mut pane {
             pane.close_find(self.active.binding, events).await;
-            pane.stop_paste(events).await;
         }
         events.forget(view);
         events.notify(view, "exit", Value::Null);
@@ -1153,10 +1157,11 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         }
         let uploads: Vec<_> = self.uploads.drain().map(|(_, slot)| slot.uploads).collect();
         crate::remote::upload::Uploads::finish(&uploads).await;
-        let panes: Vec<_> = self.panes.drain().map(|(_, pane)| pane).collect();
-        for mut pane in panes {
-            pane.stop_paste(&self.shared.events).await;
-            self.retire(pane, None);
+        for view in self.panes.keys().copied().collect::<Vec<_>>() {
+            self.finish_input(view, paste::End::Stop).await;
+            if let Some(pane) = self.panes.remove(&view) {
+                self.retire(pane, None);
+            }
         }
         let runtime = self.desktop.handle();
         let settings = std::mem::replace(&mut self.settings, work::Line::new(runtime));

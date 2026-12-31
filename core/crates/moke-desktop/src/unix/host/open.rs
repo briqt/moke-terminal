@@ -267,6 +267,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         if let Some(saved) = self.layout.kept.get(&view) {
             pane.row.custom.clone_from(&saved.title);
         }
+        self.finish_input(view, paste::End::Stop).await;
         let previous = self.panes.remove(&view);
         if self.active.view == view {
             self.clear_screen();

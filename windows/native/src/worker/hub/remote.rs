@@ -16,7 +16,7 @@ pub(super) struct Start {
 }
 
 impl Hub {
-    pub(super) fn request(&mut self, kernel: &Kernel, mut job: Job) -> Result<Option<Value>> {
+    pub(super) async fn request(&mut self, kernel: &Kernel, mut job: Job) -> Result<Option<Value>> {
         let catalog = kernel.catalog.clone();
         match job.op {
             Op::ClearFingerprint => {
@@ -99,7 +99,7 @@ impl Hub {
                 let v = &mut self.views[i];
                 v.item = reference.clone();
                 v.opening = Some((id, job.cancel));
-                v.early.clear();
+                v.finish_input(End::Stop("cancelled")).await;
                 let tx = self.starts.clone();
                 let restored = v.deferred_host().cloned();
                 let previous = v
@@ -293,7 +293,7 @@ impl Hub {
         v.last = Value::Null;
         v.select(false);
         v.preedit.clear();
-        v.early.clear();
+        v.finish_input(End::Stop("cancelled")).await;
         v.mouse = 0;
         v.motion.cancel_buttons();
         v.typed = false;

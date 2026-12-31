@@ -117,7 +117,7 @@ impl Hub {
                 .await?;
             let v = &mut self.views[i];
             v.stage = "ready";
-            v.early.clear();
+            v.finish_input(End::Stop("cancelled")).await;
             v.preedit.clear();
             v.consumed.clear();
             v.status.changed = true;

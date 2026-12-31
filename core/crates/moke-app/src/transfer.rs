@@ -6,7 +6,10 @@ use moke_kernel::{
     rules::InputResult,
     session::{Paste, Session},
 };
-use std::sync::{Arc, atomic::AtomicBool};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
@@ -16,20 +19,44 @@ pub enum Delivery {
     Submitted,
 }
 
-/// Keys following a failed paste or an upload could submit a partial
-/// command. The next independent paste starts a new sequence of input.
-/// Call only while the original input target is still valid.
-pub fn queued_start<T>(
+/// Stamped when the UI posts a key. A failure invalidates only inputs
+/// already posted, even if the worker has not received them yet.
+#[derive(Clone, Default)]
+pub struct InputEpoch(Arc<AtomicU64>);
+impl InputEpoch {
+    pub fn stamp(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub fn cut(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::AcqRel)
+    }
+}
+
+pub struct Release {
+    pub skip: usize,
+    pub incomplete: bool,
+}
+
+/// A successful write is insufficient if the target of the remaining
+/// input was lost. A new paste may start an independent sequence.
+pub fn release<T>(
     outcome: Result<Delivery>,
+    current: bool,
     queued: &[T],
     starts_paste: impl Fn(&T) -> bool,
-) -> usize {
-    match outcome {
+) -> Release {
+    let skip = match outcome {
+        _ if !current => queued.len(),
         Ok(Delivery::Inline) => 0,
         Ok(Delivery::Submitted) | Err("closed" | "stale") => queued.len(),
         Ok(Delivery::Upload) | Err(_) => {
             queued.iter().position(starts_paste).unwrap_or(queued.len())
         }
+    };
+    Release {
+        skip,
+        incomplete: !matches!(outcome, Ok(Delivery::Inline)) || skip != 0,
     }
 }
 

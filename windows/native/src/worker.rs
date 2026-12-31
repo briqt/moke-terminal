@@ -35,7 +35,7 @@ use crate::clipboard::exchange;
 use serde_json::Value;
 #[cfg(test)]
 use tests::exchange;
-use transfer::Action;
+use transfer::{Action, End};
 
 /// For a clipboard access that is about text alone.
 const TEXT: moke_desktop::paste::Target = moke_desktop::paste::Target::Text("no_text");
@@ -171,9 +171,8 @@ struct View {
     uploads: Option<moke_desktop::remote::upload::Uploads>,
     revoked: Arc<AtomicBool>,
     detached: Arc<AtomicBool>,
-    // A paste was revoked before the worker reached the focus or surface
-    // message. Presses ahead of that message belong to the lost paste.
-    orphaned: bool,
+    /// Last input generation invalidated by a missing part of a paste.
+    discarded: Option<u64>,
     early: Vec<Message>,
     shift_enter: Option<input::Stroke>,
     frame: Option<Arc<Frame>>,
@@ -200,25 +199,12 @@ struct View {
     consumed: std::collections::HashSet<u32>,
 }
 
-fn press(message: &Message) -> bool {
-    matches!(message, Message::Key(k) if !k.up()) || matches!(message, Message::Text(_))
-}
-
 fn begins_paste(message: &Message) -> bool {
-    matches!(message, Message::Key(k) if !k.up() && k.paste.is_some())
-        || matches!(message, Message::Text(s) if s.chars().any(char::is_control))
+    matches!(message, Message::Key(k, _) if !k.up() && k.paste.is_some())
+        || matches!(message, Message::Text(s, _) if s.chars().any(char::is_control))
 }
 
 impl View {
-    // A foreground probe can hold keyboard input behind Shift+Enter. A
-    // deferred paste and any following Enter belong to the old binding.
-    fn discard_deferred_paste(&mut self) {
-        if self.shift_enter.is_some()
-            && let Some(i) = self.early.iter().position(begins_paste)
-        {
-            self.early.truncate(i);
-        }
-    }
     fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>, colors: Arc<Colors>) -> Self {
         Self {
             taken: colors.clone(),
@@ -267,7 +253,7 @@ impl View {
             uploads: None,
             revoked: Default::default(),
             detached: Default::default(),
-            orphaned: false,
+            discarded: None,
             early: Vec::new(),
             shift_enter: None,
             frame: None,
@@ -359,10 +345,7 @@ impl View {
         if self.shell.is_none() || self.pane_sample() == sample {
             return;
         }
-        if self.pasting() {
-            self.finish_transfer(Err("cancelled")).await;
-        }
-        self.early.clear();
+        self.finish_input(End::Stop("cancelled")).await;
         self.preedit.clear();
         self.consumed.clear();
         self.motion.cancel_buttons();
@@ -435,13 +418,11 @@ impl View {
         } else {
             "cancelled"
         };
-        self.finish_transfer(Err(reason)).await;
+        self.finish_input(End::Stop(reason)).await;
         self.updates = None;
         self.look.invalidate();
         self.look.reported = None;
         self.shift_enter = None;
-        self.orphaned = false;
-        self.early.clear();
         self.finish_open(Err(reason));
         if let Some(shell) = self.shell.take() {
             shell.close(kernel).await;
@@ -456,13 +437,6 @@ impl View {
         let _ = self.sync_visibility().await;
         self.program_copy(clipboard).await;
         self.observe(&snapshot);
-        if self
-            .shell
-            .as_ref()
-            .is_some_and(|s| s.encoding_revision != snapshot.update.encoding_revision)
-        {
-            self.discard_deferred_paste();
-        }
         if self.pasting()
             && (!matches!(
                 snapshot.stage,
@@ -472,8 +446,14 @@ impl View {
                 .as_ref()
                 .is_some_and(|t| t.revision != snapshot.update.encoding_revision))
         {
-            self.early.clear();
-            self.finish_transfer(Err("cancelled")).await;
+            self.finish_input(End::Stop("cancelled")).await;
+        } else if self.shift_enter.is_some()
+            && self
+                .shell
+                .as_ref()
+                .is_some_and(|s| s.encoding_revision != snapshot.update.encoding_revision)
+        {
+            self.finish_input(End::Blur).await;
         }
         if self.login.is_some() {
             use moke_kernel::rules::Stage::*;
@@ -487,10 +467,9 @@ impl View {
                 _ => "disconnected",
             };
             if stage != self.stage || self.shell.as_ref().unwrap().question != snapshot.question {
-                self.early.clear();
+                self.finish_input(End::Stop("cancelled")).await;
                 self.preedit.clear();
                 self.consumed.clear();
-                self.finish_transfer(Err("cancelled")).await;
                 self.stage = stage;
                 self.status.changed = true;
             }
@@ -533,8 +512,8 @@ impl View {
             {
                 link.remember_server(&self.shell.as_ref().unwrap().session)
                     .await;
-                self.early.clear();
                 self.stage = link.ready_stage();
+                self.finish_input(End::Stop("cancelled")).await;
                 if self.stage == "opening" {
                     self.phase = "attaching";
                     self.attachment = Some(hub::Attachment::new(tokio::time::Instant::now()));
@@ -556,11 +535,7 @@ impl View {
             if self.phase == "ready" {
                 self.finish_open(Ok(()));
             }
-            for msg in std::mem::take(&mut self.early) {
-                if let Err(code) = self.action(kernel, msg).await {
-                    self.error(code);
-                }
-            }
+            self.resume_input(kernel, End::Resume).await;
         }
         if snapshot.stage.terminal() || self.window != 0 && self.size.visible() {
             let now = tokio::time::Instant::now();
@@ -634,43 +609,56 @@ impl View {
             self.updates = Some(Box::pin(session::next(self.shell.as_ref())));
         }
     }
-    async fn action(&mut self, _kernel: &Kernel, msg: Message) -> Result<()> {
-        // Keep Enter and typed text behind the paste. Interrupt and shutdown
-        // must remain responsive even while waiting for clipboard data.
-        let interrupt = matches!(&msg, Message::Key(k) if !k.up() && k.interrupt());
-        let paste = begins_paste(&msg);
-        if self.orphaned && press(&msg) {
-            return Ok(());
+    async fn action(&mut self, kernel: &Kernel, msg: Message) -> Result<()> {
+        if let Some(last) = self.discarded {
+            let number = match &msg {
+                Message::Key(k, n) if !k.up() => Some(*n),
+                Message::Text(_, n) => Some(*n),
+                _ => None,
+            };
+            if let Some(n) = number {
+                let interrupt = matches!(&msg, Message::Key(k, _) if k.interrupt());
+                if !interrupt && !begins_paste(&msg) && n <= last {
+                    return Ok(());
+                }
+                self.discarded = None;
+            }
         }
+        self.dispatch_input(kernel, msg).await
+    }
+
+    async fn dispatch_input(&mut self, _kernel: &Kernel, msg: Message) -> Result<()> {
+        let interrupt = matches!(&msg, Message::Key(k, _) if !k.up() && k.interrupt());
+        let paste = begins_paste(&msg);
         if self.waiting_for_paste() {
-            if let Message::Key(k) = &msg
+            if let Message::Key(k, _) = &msg
                 && k.up()
             {
                 self.consumed.remove(&k.vk);
             }
             if interrupt {
-                self.early.clear();
-                self.finish_transfer(Err("cancelled")).await;
+                self.finish_input(End::Boundary).await;
                 return Ok(());
             }
             if matches!(
                 msg,
-                Message::Key(_) | Message::Text(_) | Message::Compose(_) | Message::Pointer(..)
+                Message::Key(..) | Message::Text(..) | Message::Compose(_) | Message::Pointer(..)
             ) {
                 return Ok(());
             }
         }
         // Never capture a clipboard item on behalf of a future connection.
         if paste && !self.can_paste() {
-            self.skip_revoked_paste();
+            self.finish_input(End::Missed).await;
             return Ok(());
         }
         if (self.opening.is_some() && self.login.is_none()
             || self.shift_enter.is_some()
             || self.pasting() && !interrupt)
-            && matches!(msg, Message::Key(_) | Message::Text(_))
+            && matches!(msg, Message::Key(..) | Message::Text(..))
         {
             if self.early.len() >= 256 {
+                self.finish_input(End::Blur).await;
                 return Err("busy");
             }
             self.early.push(msg);
@@ -767,14 +755,9 @@ impl View {
                 window,
                 view,
             } => {
-                self.orphaned = false;
-                self.discard_deferred_paste();
+                self.finish_input(End::Boundary).await;
                 self.detached = detached;
                 self.generation = generation;
-                if self.pasting() {
-                    self.early.clear();
-                }
-                self.finish_transfer(Err("cancelled")).await;
                 self.consumed.clear();
                 // Wait for this binding's first size. Replaying the previous
                 // window's extent would publish an unattachable swap chain.
@@ -803,8 +786,8 @@ impl View {
                     other => other?,
                 }
             }
-            Message::Key(k) => self.key(k).await?,
-            Message::Text(text) if !text.is_empty() => {
+            Message::Key(k, _) => self.key(k).await?,
+            Message::Text(text, _) if !text.is_empty() => {
                 if paste {
                     self.start_transfer(Action::Text(text), 0, Default::default())
                         .await?;
@@ -833,14 +816,14 @@ impl View {
             Message::Focus(binding) => {
                 // An active transfer stays with the surface while a menu
                 // has the focus. A paste that has not started cannot follow.
-                if binding.is_none() && self.pasting() {
-                    self.early.clear();
+                if self.window == 0 {
+                    self.finish_input(End::Boundary).await;
+                } else if binding.is_none() || self.shift_enter.is_some() {
+                    self.finish_input(End::Blur).await;
                 }
-                if self.window == 0 && self.pasting() {
-                    self.finish_transfer(Err("cancelled")).await;
+                if binding.is_some() {
+                    self.discarded = None;
                 }
-                self.discard_deferred_paste();
-                self.orphaned = false;
                 self.focus = binding.is_some();
                 if !self.focus {
                     self.hover = Default::default();
@@ -862,7 +845,7 @@ impl View {
             | Message::Bound(..)
             | Message::Shutdown
             | Message::Cancel
-            | Message::Text(_) => {}
+            | Message::Text(..) => {}
         }
         Ok(())
     }
@@ -1059,8 +1042,7 @@ impl View {
             return Ok(());
         }
         if !k.up() && k.interrupt() && self.pasting() {
-            self.finish_transfer(Err("cancelled")).await;
-            self.early.clear();
+            self.finish_input(End::Boundary).await;
             self.consumed.clear();
             self.select(false);
         }

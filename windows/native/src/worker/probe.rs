@@ -190,11 +190,7 @@ impl View {
             if let Err(e) = self.write(input).await {
                 self.error(e)
             }
-            for message in std::mem::take(&mut self.early) {
-                if let Err(e) = self.action(kernel, message).await {
-                    self.error(e)
-                }
-            }
+            self.resume_input(kernel, End::Resume).await;
         }
     }
 }

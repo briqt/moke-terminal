@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use moke_desktop::transfer::{Delivery, queued_start};
+use moke_desktop::transfer::Delivery;
 use moke_desktop::{paste::Target, remote::upload::Goal};
 use moke_kernel::session::InputPlace;
 use std::sync::atomic::AtomicU64;
@@ -37,11 +37,6 @@ pub(super) struct Transfer {
 }
 
 impl View {
-    pub(super) fn skip_revoked_paste(&mut self) {
-        self.orphaned |=
-            self.revoked.load(Ordering::Acquire) || self.detached.load(Ordering::Acquire);
-    }
-
     pub(super) fn can_paste(&self) -> bool {
         self.focus
             && self.shell.is_some()
@@ -79,9 +74,8 @@ impl View {
         if !self.waiting_for_paste() {
             return Err("stale");
         }
-        self.early.clear();
         if !accept {
-            self.finish_transfer(Err("cancelled")).await;
+            self.finish_input(End::Stop("cancelled")).await;
             return Ok(());
         }
         if !self.can_paste()
@@ -92,10 +86,11 @@ impl View {
                 .as_ref()
                 .is_none_or(|s| s.encoding_revision != t.revision)
         {
-            self.finish_transfer(Err("cancelled")).await;
+            self.finish_input(End::Stop("cancelled")).await;
             return Err("stale");
         }
         let reply = t.reply.take().ok_or("stale")?;
+        self.finish_input(End::Blur).await;
         self.shared.events.notify(
             self.id,
             "pasteConfirm",
@@ -113,11 +108,17 @@ impl View {
         // An unbound direct click or keystroke has no caller to notify.
         // The menu command still needs one final result.
         if !matches!(action, Action::Copy { .. }) && !self.can_paste() {
-            self.skip_revoked_paste();
+            self.finish_input(End::Missed).await;
             return if id == 0 { Ok(()) } else { Err("stale") };
         }
         if self.transfer.is_some() || self.shift_enter.is_some() {
+            if !matches!(action, Action::Copy { .. }) {
+                self.finish_input(End::Missed).await;
+            }
             return Err("busy");
+        }
+        if !matches!(action, Action::Copy { .. }) {
+            self.discarded = None;
         }
         let keep_selection = matches!(action, Action::Copy { automatic: true });
         let selection = if matches!(action, Action::Copy { .. }) {
@@ -300,83 +301,140 @@ impl View {
             },
         )
     }
+}
 
-    /// Only a completed operation can release deferred input. Explicit stops
-    /// and binding changes go straight to finish_transfer and discard it.
-    pub(super) async fn resume_transfer(&mut self, kernel: &Kernel, delivery: Result<Delivery>) {
+/// The end of a transfer or a sequence of input waiting behind one.
+pub(super) enum End {
+    Complete(Result<Delivery>),
+    Stop(&'static str),
+    /// A new binding or interrupt already separates old and new input.
+    Boundary,
+    /// Keep an active transfer. Nothing queued behind it may follow.
+    Blur,
+    /// The paste was rejected or replay stopped before its last key.
+    Missed,
+    /// The shell or a foreground lookup that held the keyboard is ready.
+    Resume,
+}
+
+impl View {
+    pub(super) async fn resume_input(&mut self, kernel: &Kernel, end: End) {
         let paste = self.pasting();
-        self.finish_transfer(delivery).await;
-        if paste && !matches!(delivery, Ok(Delivery::Inline)) {
-            self.skip_revoked_paste();
-        }
-        let pending = std::mem::take(&mut self.early);
-        if !paste && matches!(delivery, Err("closed" | "cancelled")) {
-            return;
-        }
+        let pending = self.finish_input(end).await;
         for msg in pending {
-            // The UI can revoke focus while the previous key is being sent.
-            // Ordinary keys do not go through start_transfer's focus check.
             if paste && !self.can_paste() {
+                self.finish_input(End::Missed).await;
                 break;
             }
-            if let Err(code) = self.action(kernel, msg).await {
+            if let Err(code) = self.dispatch_input(kernel, msg).await {
+                self.finish_input(End::Missed).await;
                 self.error(code);
+                break;
             }
         }
     }
 
-    pub(super) async fn finish_transfer(&mut self, delivery: Result<Delivery>) {
-        let Some(t) = self.transfer.take() else {
-            return;
+    /// Settle the transfer and its deferred suffix together. Even a
+    /// successful transfer is incomplete if any later input was lost.
+    pub(super) async fn finish_input(&mut self, end: End) -> Vec<Message> {
+        let active = self.pasting();
+        let mut pending = match end {
+            // A foreground lookup can hold ordinary typing ahead of
+            // a paste. Keep only that prefix on a change of focus.
+            End::Blur | End::Boundary if self.shift_enter.is_some() => {
+                let split = self
+                    .early
+                    .iter()
+                    .position(begins_paste)
+                    .unwrap_or(self.early.len());
+                self.early.split_off(split)
+            }
+            End::Missed => Vec::new(),
+            End::Resume | End::Stop(_) => std::mem::take(&mut self.early),
+            _ if active => std::mem::take(&mut self.early),
+            _ => Vec::new(),
         };
-        t.cancel.store(true, Ordering::Release);
-        drop(t.task);
-        if t.reply.take().is_some() {
-            self.shared.events.notify(
-                self.id,
-                "pasteConfirm",
-                json!({"token":t.token,"closed":true}),
-            );
-        }
-        let mut result = delivery.map(|_| ());
-        if t.selection.is_none() {
-            result = moke_desktop::transfer::finish(&t.original, t.cancel, t.bracket, result).await;
-            if !self.can_paste()
-                || self.input() != t.destination
-                || self
-                    .shell
-                    .as_ref()
-                    .is_none_or(|s| s.answer_submitted() || s.encoding_revision != t.revision)
-            {
-                self.early.clear();
-            } else {
-                let skip = queued_start(result.and(delivery), &self.early, begins_paste);
-                self.early.drain(..skip);
+        let (outcome, current) = match end {
+            End::Resume => (Ok(Delivery::Inline), true),
+            End::Missed => (Err("cancelled"), false),
+            End::Blur => (Ok(Delivery::Inline), false),
+            End::Stop(_) | End::Boundary | End::Complete(_) => {
+                let completed = matches!(end, End::Complete(_));
+                let delivery = match end {
+                    End::Complete(outcome) => outcome,
+                    End::Stop(code) => Err(code),
+                    _ => Err("cancelled"),
+                };
+                let mut result = delivery.map(|_| ());
+                let mut current = completed;
+                if let Some(t) = self.transfer.take() {
+                    t.cancel.store(true, Ordering::Release);
+                    drop(t.task);
+                    if t.reply.take().is_some() {
+                        self.shared.events.notify(
+                            self.id,
+                            "pasteConfirm",
+                            json!({"token":t.token,"closed":true}),
+                        );
+                    }
+                    if t.selection.is_none() {
+                        result = moke_desktop::transfer::finish(
+                            &t.original,
+                            t.cancel,
+                            t.bracket,
+                            result,
+                        )
+                        .await;
+                        current = current
+                            && self.can_paste()
+                            && self.input() == t.destination
+                            && self.shell.as_ref().is_some_and(|s| {
+                                !s.answer_submitted() && s.encoding_revision == t.revision
+                            });
+                    }
+                    if result.is_ok()
+                        && !t.keep_selection
+                        && (t.selection.is_none() || t.selection == self.anchor.zip(self.end))
+                    {
+                        if t.selection.is_none() {
+                            self.typed = true;
+                        }
+                        self.select(false);
+                        self.paint();
+                    }
+                    if t.id != 0 {
+                        self.shared.events.finish(t.id, result);
+                    } else if let Err(code) = result
+                        && !matches!(code, "closed" | "cancelled")
+                        && (t.selection.is_some()
+                            || self.can_paste() && self.input() == t.destination)
+                    {
+                        let place = if t.selection.is_some() {
+                            "copy"
+                        } else {
+                            "paste"
+                        };
+                        self.error(&format!("{place}.{code}"));
+                    }
+                }
+                (
+                    if active {
+                        result.and(delivery)
+                    } else {
+                        Ok(Delivery::Inline)
+                    },
+                    current,
+                )
             }
+        };
+        let next = moke_desktop::transfer::release(outcome, current, &pending, begins_paste);
+        if matches!(end, End::Boundary) {
+            self.discarded = None;
+        } else if next.incomplete {
+            self.discarded = Some(self.shared.input_epoch.cut());
         }
-        if result.is_ok()
-            && !t.keep_selection
-            && (t.selection.is_none() || t.selection == self.anchor.zip(self.end))
-        {
-            if t.selection.is_none() {
-                self.typed = true;
-            }
-            self.select(false);
-            self.paint();
-        }
-        if t.id != 0 {
-            self.shared.events.finish(t.id, result)
-        } else if let Err(code) = result
-            && !matches!(code, "closed" | "cancelled")
-            && (t.selection.is_some() || self.can_paste() && self.input() == t.destination)
-        {
-            let place = if t.selection.is_some() {
-                "copy"
-            } else {
-                "paste"
-            };
-            self.error(&format!("{place}.{code}"))
-        }
+        pending.drain(..next.skip);
+        pending
     }
     pub(super) fn pasting(&self) -> bool {
         self.transfer

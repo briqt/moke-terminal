@@ -302,3 +302,127 @@ fn clipboard_failure_cannot_release_an_enter_still_in_the_worker_queue() {
         assert_ne!(session.place().await, before);
     });
 }
+
+#[path = "../../../../../moke-app/tests/support/paste_order.rs"]
+mod model;
+
+#[test]
+fn a_return_only_follows_a_complete_line() {
+    for seed in [7, 149, 303] {
+        exercise_order(seed);
+    }
+}
+
+fn exercise_order(seed: u64) {
+    use model::Event::*;
+    with_shell(async |w, ui, rx, mut f| {
+        let session = w.panes[&f.view].session.clone();
+        let reader = r#"stty raw -echo; printf '\033[?2004lrea%s\n' dy; exec cat > wire"#;
+        w.write(f, None, Some(reader.to_owned().into()))
+            .await
+            .unwrap();
+        w.write(f, Some(enter()), None).await.unwrap();
+        output(&session, "ready").await;
+        ui.activity(1, 1, false);
+        w.handle(rx.try_recv().unwrap()).await;
+        w.refresh().await;
+
+        let mut expected = String::new();
+        let mut history = vec![];
+        for (i, line) in model::lines(seed).enumerate() {
+            let n = i as u64 * 2 + 2;
+            history.push(line);
+            assert_eq!(ui.text(f, "a", false), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            expected.push('a');
+            assert_eq!(ui.begin_read(f, n), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            let reply = match line.event {
+                Failed => Err("paste.clipboard"),
+                Empty => Ok(""),
+                Prompt => Ok("b\nc"),
+                _ => Ok("b"),
+            };
+            ui.finish_read(n, reply.map(|s| ClipboardData::Text(s.to_owned().into())));
+            let mut ready = rx.recv().await.unwrap();
+            assert!(matches!(ready, Work::Loaded(..)));
+            if line.event == Prompt {
+                w.handle(ready).await;
+                ready = rx.recv().await.unwrap();
+                assert!(matches!(ready, Work::Prepared(..)));
+            }
+            if line.second {
+                assert_eq!(ui.begin_read(f, n + 1), OK);
+                ui.finish_read(n + 1, Ok(ClipboardData::Text("c".to_owned().into())));
+            }
+            for _ in 0..line.letters {
+                assert_eq!(ui.text(f, "x", false), OK);
+            }
+            assert_eq!(ui.key(f, enter()), OK);
+            for _ in 0..line.taken {
+                w.handle(rx.try_recv().unwrap()).await;
+            }
+            match line.event {
+                Blur => {
+                    ui.activity(0, n, false);
+                    ui.activity(n + 1, n + 1, false);
+                    assert_eq!(ui.text(f, "z", false), OK);
+                    if line.refresh {
+                        w.refresh().await;
+                    }
+                    expected.push_str("bz");
+                }
+                Interrupt => {
+                    assert_eq!(ui.key(f, interrupt()), OK);
+                    expected.push('\x03');
+                }
+                Rebind => {
+                    f.binding += 1;
+                    assert_eq!(ui.surface(f, w.size), OK);
+                }
+                Complete => {
+                    expected.push('b');
+                    if line.second {
+                        expected.push('c');
+                    }
+                    expected.push_str(&"x".repeat(line.letters));
+                    expected.push('\r');
+                }
+                Empty | Failed | Prompt => {}
+            }
+            w.handle(ready).await;
+            if line.event == Blur {
+                w.refresh().await;
+            }
+            while w.panes[&1].transfer.is_some() || !rx.is_empty() {
+                let work = rx.recv().await.unwrap();
+                w.handle(work).await;
+            }
+            // Fresh input is a delimiter, including after cancellation.
+            assert_eq!(ui.text(f, "|", false), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            expected.push('|');
+        }
+        assert_eq!(ui.text(f, "~", false), OK);
+        w.handle(rx.try_recv().unwrap()).await;
+        expected.push('~');
+        let path = w.isolated_home.as_ref().unwrap().join("wire");
+        loop {
+            if let Ok(wire) = std::fs::read_to_string(&path)
+                && wire.ends_with('~')
+            {
+                for (index, (got, want)) in wire.split('|').zip(expected.split('|')).enumerate() {
+                    assert_eq!(
+                        got,
+                        want,
+                        "seed {seed}, line {index}: {:?}",
+                        history.get(index)
+                    );
+                }
+                assert_eq!(wire, expected, "seed {seed}");
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    });
+}

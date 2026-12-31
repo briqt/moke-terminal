@@ -96,32 +96,6 @@ impl View {
     }
 }
 
-// Only messages already queued at the failed delivery belong to it.
-// Later input and a new paste have independent destinations.
-fn skip_queued(message: &Message, remaining: &mut usize) -> bool {
-    if *remaining == 0 {
-        return false;
-    }
-    *remaining -= 1;
-    let message = match message {
-        Message::Bound(_, input) => input.as_ref(),
-        other => other,
-    };
-    if begins_paste(message)
-        || matches!(
-            message,
-            Message::Surface { .. }
-                | Message::Focus(_)
-                | Message::Command(_, _, Op::DropFiles | Op::Paste, ..)
-        )
-        || matches!(message, Message::Key(k) if !k.up() && k.interrupt())
-    {
-        *remaining = 0;
-        return false;
-    }
-    press(message)
-}
-
 impl Hub {
     pub fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
         let (jobs, answers) = preferences::start();
@@ -236,7 +210,6 @@ impl Hub {
         let mut comparisons = kernel.catalog.comparison_changes();
         let mut directory = kernel.catalog.directory();
         self.directory = directory.borrow_and_update().clone();
-        let mut pending_keys = 0;
         while !self.shared.events.closing.load(Ordering::Acquire) {
             let wake = self
                 .views
@@ -287,7 +260,6 @@ impl Hub {
                 message=rx.recv()=>{
                     let Some(message)=message else{break};
                     if matches!(message,Message::Shutdown){break}
-                    if skip_queued(&message, &mut pending_keys) { continue; }
                     changed=matches!(message,Message::Command(..)|Message::Surface{..}|Message::Focus(_)|Message::Activation);
                     self.message(kernel,message).await;
                 }
@@ -304,17 +276,7 @@ impl Hub {
                                 Err(code)=>{changed=true;v.phase="failed";v.reason="start";v.error(code);v.close(kernel).await;}
                             }
                         }
-                        Ready::Transfer(i,result)=>{
-                            let v = &mut self.views[i];
-                            // A provider can complete before keys already in
-                            // the UI queue reach the view's deferred input.
-                            let interrupted = v.id == self.active && v.pasting()
-                                && !matches!(result, Ok(moke_desktop::transfer::Delivery::Inline));
-                            v.resume_transfer(kernel,result).await;
-                            if interrupted && !v.pasting() {
-                                pending_keys = rx.len();
-                            }
-                        }
+                        Ready::Transfer(i,result)=>self.views[i].resume_input(kernel,End::Complete(result)).await,
                     }
                 }
                 _=tokio::time::sleep_until(wake.unwrap_or_else(Instant::now)),if wake.is_some()=>{changed=false;}
@@ -520,16 +482,11 @@ impl Hub {
                     {
                         shell.session.moved_on();
                     }
-                    v.discard_deferred_paste();
-                    v.orphaned = false;
+                    v.finish_input(End::Boundary).await;
                     v.window = 0;
                     v.close_find().await;
                     v.focus = false;
                     let _ = v.sync_visibility().await;
-                    if v.pasting() {
-                        v.early.clear();
-                    }
-                    v.finish_transfer(Err("cancelled")).await;
                     v.motion.cancel_buttons();
                     v.hover = Default::default();
                 }
@@ -690,9 +647,9 @@ impl Hub {
                     let other = match other {
                         Message::Bound(d, m) if d.allowed && Some(d) == v.input() => *m,
                         Message::Bound(..) => return,
-                        Message::Text(_)
+                        Message::Text(..)
                         | Message::Compose(_)
-                        | Message::Key(_)
+                        | Message::Key(..)
                         | Message::Pointer(..)
                             if v.login.is_some() || v.item.get("source").is_some() =>
                         {
@@ -769,16 +726,16 @@ impl Hub {
             | Op::ImportPreview
             | Op::Import
             | Op::UseKey => {
-                return self.request(kernel, job);
+                return self.request(kernel, job).await;
             }
-            Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),
+            Op::Open if job.args.get("host").is_some() => return self.request(kernel, job).await,
             Op::Restart
                 if self.index(view).is_some_and(|i| {
                     self.views[i].login.is_some() || self.views[i].deferred_host().is_some()
                         || self.views[i].item.get("default").is_some()
                 }) =>
             {
-                return self.request(kernel, job);
+                return self.request(kernel, job).await;
             }
             Op::Copy | Op::SelectAll
                 if self
@@ -877,7 +834,7 @@ impl Hub {
                 }
                 if op == Op::Restart {
                     v.select(false);
-                    v.early.clear();
+                    v.finish_input(End::Stop("cancelled")).await;
                     v.cropped = 0;
                     v.mouse = 0;
                 }
@@ -1256,6 +1213,10 @@ impl Hub {
 }
 
 #[cfg(test)]
+#[path = "../../../../core/crates/moke-app/tests/support/paste_order.rs"]
+mod model;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1266,7 +1227,7 @@ mod tests {
             scan_flags: scan << 16 | 1,
             modifiers,
         };
-        Message::Key(input::Keys::default().claim(key, false).unwrap())
+        Message::Key(input::Keys::default().claim(key, false).unwrap(), 0)
     }
 
     #[test]
@@ -1291,7 +1252,8 @@ mod tests {
                         v.action(&kernel, stroke(86, 47, 9)).await.unwrap();
                         assert!(v.pasting());
                         v.detached.store(true, Ordering::Release);
-                        v.resume_transfer(&kernel, Err("cancelled")).await;
+                        v.resume_input(&kernel, End::Complete(Err("cancelled")))
+                            .await;
                     } else {
                         v.revoked.store(true, Ordering::Release);
                         v.action(&kernel, stroke(86, 47, 9)).await.unwrap();
@@ -1308,15 +1270,6 @@ mod tests {
                     v.action(&kernel, stroke(13, 28, 0)).await.unwrap();
                     assert_ne!(session.place().await.unwrap(), before);
                 }
-                // An ordinary failure may also overtake an Enter in the
-                // input queue. Its effect ends with that queue or a new paste.
-                let mut queued = 1;
-                assert!(skip_queued(&stroke(13, 28, 0), &mut queued));
-                assert!(!skip_queued(&stroke(13, 28, 0), &mut queued));
-                let mut queued = 2;
-                assert!(!skip_queued(&stroke(86, 47, 9), &mut queued));
-                assert!(!skip_queued(&stroke(13, 28, 0), &mut queued));
-
                 // The worker normally applies snapshots between keystrokes.
                 // Catch up with the console modes after the queued presses.
                 v.write(Input::Bytes(b"echo ^READY\r".to_vec()))
@@ -1339,7 +1292,7 @@ mod tests {
                 v.action(&kernel, Message::Focus(None)).await.unwrap();
                 let delivered = transfer::next(&mut v.transfer).await;
                 assert_eq!(delivered, Ok(moke_desktop::transfer::Delivery::Inline));
-                v.resume_transfer(&kernel, delivered).await;
+                v.resume_input(&kernel, End::Complete(delivered)).await;
                 v.action(&kernel, Message::Focus(Some(Default::default())))
                     .await
                     .unwrap();
@@ -1445,7 +1398,7 @@ mod tests {
                     let result = transfer::next(&mut v.transfer).await;
                     assert_eq!(result, Ok(moke_desktop::transfer::Delivery::Inline));
                     v.revoked.store(true, Ordering::Release);
-                    v.resume_transfer(&kernel, result).await;
+                    v.resume_input(&kernel, End::Complete(result)).await;
                 }
                 assert!(!v.pasting() && v.early.is_empty());
                 let before = session.place().await.unwrap();
@@ -1460,6 +1413,121 @@ mod tests {
             })
             .await
             .unwrap();
+        });
+    }
+
+    // The Unix host checks the bytes on a PTY. The same schedules run
+    // through the hub here, observing the actual console Return events.
+    #[test]
+    fn a_return_only_follows_a_complete_line() {
+        use super::super::tests::{COPIED, RETURNS, prompt, shown};
+        use model::Event::*;
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let view =
+                    shown(async |size| Shell::sample(&kernel, 1, size, b"ready".to_vec()).await)
+                        .await;
+                let size = view.size;
+                let (draw, _frames) = watch::channel(None);
+                let mut hub = Hub::new(view.shared.clone(), draw);
+                let clock = view.shared.input_epoch.clone();
+                hub.views.push(view);
+                hub.active = 1;
+                let key = |vk, scan, mods| {
+                    let Message::Key(k, _) = stroke(vk, scan, mods) else {
+                        unreachable!()
+                    };
+                    Message::Key(k, clock.stamp())
+                };
+                let text = |s: &str| Message::Text(s.to_owned().into(), clock.stamp());
+                let mut generation = 1;
+                let saved = COPIED.take();
+                for seed in [7, 149, 303] {
+                    for line in model::lines(seed) {
+                        RETURNS.set(0);
+                        hub.message(&kernel, text("a")).await;
+                        COPIED.with(|slot| {
+                            slot.replace(if line.event == Prompt { "b\nc" } else { "b" }.into())
+                        });
+                        hub.message(&kernel, key(86, 47, 9)).await;
+                        assert!(hub.views[0].pasting(), "{seed}: {line:?}");
+                        let mut queue = std::collections::VecDeque::new();
+                        if line.second {
+                            queue.push_back(key(86, 47, 9));
+                        }
+                        for _ in 0..line.letters {
+                            queue.push_back(text("x"));
+                        }
+                        queue.push_back(key(13, 28, 0));
+                        for _ in 0..line.taken {
+                            hub.message(&kernel, queue.pop_front().unwrap()).await;
+                        }
+                        let v = &mut hub.views[0];
+                        match line.event {
+                            Interrupt => queue.push_back(key(67, 46, 8)),
+                            Prompt => {
+                                let token = prompt(v).await["token"].as_u64().unwrap();
+                                v.decide_paste(token, false).await.unwrap();
+                            }
+                            Rebind => {
+                                v.detached.store(true, Ordering::Release);
+                                generation += 1;
+                                queue.push_back(Message::Surface {
+                                    detached: Default::default(),
+                                    generation,
+                                    window: 1,
+                                    view: 1,
+                                });
+                                queue.push_back(Message::Size(size, generation));
+                                queue.push_back(Message::Focus(Some(Default::default())));
+                            }
+                            _ => {
+                                let outcome = match line.event {
+                                    Failed => Err("clipboard"),
+                                    Empty => Err("no_text"),
+                                    _ => transfer::next(&mut v.transfer).await,
+                                };
+                                if line.event == Blur {
+                                    v.revoked.store(true, Ordering::Release);
+                                    if line.refresh {
+                                        v.action(&kernel, Message::Activation).await.unwrap();
+                                    }
+                                    queue.push_back(Message::Focus(None));
+                                    queue.push_back(Message::Focus(Some(Default::default())));
+                                }
+                                v.resume_input(&kernel, End::Complete(outcome)).await;
+                            }
+                        }
+                        COPIED.with(|slot| slot.replace("c".into()));
+                        for message in queue {
+                            hub.message(&kernel, message).await;
+                        }
+                        let v = &mut hub.views[0];
+                        if v.pasting() {
+                            assert!(line.second && line.event == Complete);
+                            let sent = transfer::next(&mut v.transfer).await;
+                            v.resume_input(&kernel, End::Complete(sent)).await;
+                        }
+                        assert_eq!(
+                            RETURNS.get(),
+                            usize::from(line.event == Complete),
+                            "{seed}: {line:?}"
+                        );
+                        hub.message(&kernel, key(13, 28, 0)).await;
+                        assert_eq!(
+                            RETURNS.get(),
+                            1 + usize::from(line.event == Complete),
+                            "fresh input after {line:?}"
+                        );
+                        let _ = crate::tests::drain(&hub.shared.events);
+                    }
+                }
+                COPIED.set(saved);
+                hub.close(&kernel).await;
+            })
+            .await
+            .unwrap()
         });
     }
 

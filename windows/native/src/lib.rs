@@ -140,8 +140,8 @@ enum Message {
     },
     Size(Size, u64),
     Focus(Option<Arc<AtomicBool>>),
-    Key(input::Stroke),
-    Text(moke_desktop::remote::InputText),
+    Key(input::Stroke, u64),
+    Text(moke_desktop::remote::InputText, u64),
     Compose(String),
     Pointer(Pointer, u32, graphics::Presented),
     Command(u64, u64, Op, Arc<AtomicBool>, serde_json::Value),
@@ -187,6 +187,7 @@ const SHUTDOWN_MS: u32 = 5_000;
 const DRAIN_MARGIN_MS: u32 = 250;
 
 struct Shared {
+    input_epoch: moke_desktop::transfer::InputEpoch,
     shutdown: tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
     events: Events,
     chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
@@ -290,6 +291,7 @@ impl Shared {
     }
     fn new(wake: Wake) -> Arc<Self> {
         Arc::new(Shared {
+            input_epoch: Default::default(),
             shutdown: tokio::sync::watch::channel(None).0,
             events: Events::new(wake),
             chain: Mutex::new(None),
@@ -370,7 +372,7 @@ impl Host {
     }
     fn post(&self, m: Message) -> i32 {
         let m = match (&m, self.shared.events.destination(self.view)) {
-            (Message::Key(_) | Message::Text(_) | Message::Pointer(..), Some(target)) => {
+            (Message::Key(..) | Message::Text(..) | Message::Pointer(..), Some(target)) => {
                 Message::Bound(target, Box::new(m))
             }
             _ => m,
@@ -395,7 +397,13 @@ impl Host {
         self.input_window = input;
         if let Some(window) = input {
             let target = self.shared.events.destination(self.view);
-            self.ime = ime::Context::new(window.as_ptr(), self.tx.clone(), target).ok();
+            self.ime = ime::Context::new(
+                window.as_ptr(),
+                self.tx.clone(),
+                target,
+                self.shared.input_epoch.clone(),
+            )
+            .ok();
             if self.ime.is_none() {
                 self.shared
                     .events
@@ -1127,7 +1135,7 @@ pub unsafe extern "C" fn moke_key(h: *mut Host, view: u64, key: *const Key) -> i
             let Some(key) = h.keys.claim(key, composing) else {
                 return PASS;
             };
-            h.post(Message::Key(key))
+            h.post(Message::Key(key, h.shared.input_epoch.stamp()))
         })
     }
 }
@@ -1157,7 +1165,7 @@ pub unsafe extern "C" fn moke_text(h: *mut Host, view: u64, data: *const u16, un
                 let Ok(c) = scalar else { return INVALID };
                 text.push(c);
             }
-            h.post(Message::Text(text))
+            h.post(Message::Text(text, h.shared.input_epoch.stamp()))
         })
     }
 }

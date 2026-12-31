@@ -7,6 +7,7 @@ use std::{cell::RefCell, time::Duration};
 
 // Do not read or replace the interactive user's clipboard.
 thread_local! {
+    pub(super) static RETURNS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
     pub(super) static COPIED: RefCell<String> = const {RefCell::new(String::new())};
     pub(super) static FILES: RefCell<Option<crate::attachment::Attachment>> = const {RefCell::new(None)};
 }
@@ -36,6 +37,15 @@ type Sent = (u8, i32, i32, bool, usize);
 thread_local! {static SENT: RefCell<Vec<Sent>> = const {RefCell::new(vec![])};}
 pub(crate) fn record(inputs: &[Input]) {
     for input in inputs {
+        if let Input::Keys(keys, _) = input {
+            RETURNS.set(
+                RETURNS.get()
+                    + keys
+                        .iter()
+                        .filter(|k| k.down && k.virtual_key == 13)
+                        .count(),
+            );
+        }
         if let Input::Encode(
             VtInput::Mouse {
                 button,
@@ -204,7 +214,7 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             .unwrap();
             view.pointer(pointer(2, 7), 0).await.unwrap();
             let copied = transfer::next(&mut view.transfer).await;
-            view.finish_transfer(copied).await;
+            view.finish_input(End::Complete(copied)).await;
             assert_eq!(text(&view).await, "echo MOKE-OK");
             assert_eq!(
                 exchange(0, None, Default::default(), 1, TEXT)
@@ -275,7 +285,7 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                 }
                 let result = transfer::next(&mut view.transfer).await;
                 assert_eq!(result, Ok(Delivery::Inline));
-                view.finish_transfer(result).await;
+                view.finish_input(End::Complete(result)).await;
                 assert!(!view.shared.selected.load(Ordering::Acquire));
                 assert_eq!(
                     exchange(0, None, Default::default(), 1, TEXT)
@@ -292,7 +302,7 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             view.start_transfer(Action::Paste(1), 0, Default::default())
                 .await
                 .unwrap();
-            view.action(&kernel, Message::Text("queued".to_owned().into()))
+            view.action(&kernel, Message::Text("queued".to_owned().into(), 0))
                 .await
                 .unwrap();
             assert_eq!(view.early.len(), 1);
@@ -307,7 +317,9 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                     false,
                 )
                 .unwrap();
-            view.action(&kernel, Message::Key(interrupt)).await.unwrap();
+            view.action(&kernel, Message::Key(interrupt, 0))
+                .await
+                .unwrap();
             assert!(view.transfer.is_none());
             assert!(view.early.is_empty());
             view.close(&kernel).await;
@@ -421,7 +433,7 @@ fn the_multiplexer_gets_clicks_and_the_wheel_but_no_selection() {
 
 // Drive the same task as the hub until it publishes its prompt. No timer
 // stands in for the clipboard, the session turn, or the user's decision.
-async fn prompt(view: &mut View) -> Value {
+pub(super) async fn prompt(view: &mut View) -> Value {
     use std::task::Poll;
     std::future::poll_fn(|cx| {
         let t = view.transfer.as_mut().unwrap();
@@ -450,9 +462,12 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
                 .await
                 .unwrap();
             wait_for_line(&mut view, "READY").await;
-            view.action(&kernel, Message::Text("echo ^SKIPPED\n".to_owned().into()))
-                .await
-                .unwrap();
+            view.action(
+                &kernel,
+                Message::Text("echo ^SKIPPED\n".to_owned().into(), 0),
+            )
+            .await
+            .unwrap();
             let previous = prompt(&mut view).await;
             let old = previous["token"].as_u64().unwrap();
             assert_eq!(previous["lines"], 1);
@@ -467,7 +482,7 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
             )
             .await
             .unwrap();
-            view.action(&kernel, Message::Text("queued".to_owned().into()))
+            view.action(&kernel, Message::Text("queued".to_owned().into(), 0))
                 .await
                 .unwrap();
             let value = prompt(&mut view).await;
@@ -499,7 +514,7 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
             assert_eq!(view.decide_paste(token, true).await, Err("stale"));
             let result = transfer::next(&mut view.transfer).await;
             assert_eq!(result, Ok(Delivery::Inline));
-            view.finish_transfer(result).await;
+            view.finish_input(End::Complete(result)).await;
             wait_for_line(&mut view, "LAST").await;
             let rows: Vec<_> = view
                 .frame
@@ -570,7 +585,7 @@ fn clipboard_failure_preserves_the_next_paste_but_not_an_orphaned_enter() {
                     scan_flags: scan << 16 | 1,
                     modifiers,
                 };
-                Message::Key(input::Keys::default().claim(key, false).unwrap())
+                Message::Key(input::Keys::default().claim(key, false).unwrap(), 0)
             };
             for error in ["no_text", "clipboard", "cancelled"] {
                 view.start_transfer(Action::Paste(1), 0, Default::default())
@@ -578,13 +593,13 @@ fn clipboard_failure_preserves_the_next_paste_but_not_an_orphaned_enter() {
                     .unwrap();
                 view.action(&kernel, stroke(13, 28, 0)).await.unwrap();
                 view.action(&kernel, stroke(86, 47, 9)).await.unwrap();
-                view.action(&kernel, Message::Text("tail".to_owned().into()))
+                view.action(&kernel, Message::Text("tail".to_owned().into(), 0))
                     .await
                     .unwrap();
-                view.resume_transfer(&kernel, Err(error)).await;
+                view.resume_input(&kernel, End::Complete(Err(error))).await;
                 assert!(view.pasting(), "{error}");
-                assert!(matches!(&view.early[..], [Message::Text(s)] if s.as_str() == "tail"));
-                view.finish_transfer(Err("closed")).await;
+                assert!(matches!(&view.early[..], [Message::Text(s, _)] if s.as_str() == "tail"));
+                view.finish_input(End::Complete(Err("closed"))).await;
             }
             view.start_transfer(Action::Paste(1), 0, Default::default())
                 .await
@@ -594,7 +609,8 @@ fn clipboard_failure_preserves_the_next_paste_but_not_an_orphaned_enter() {
             view.action(&kernel, Message::Focus(Some(Default::default())))
                 .await
                 .unwrap();
-            view.resume_transfer(&kernel, Err("cancelled")).await;
+            view.resume_input(&kernel, End::Complete(Err("cancelled")))
+                .await;
             assert!(!view.pasting() && view.early.is_empty());
             view.close(&kernel).await;
         })
@@ -629,12 +645,15 @@ fn inactive_direct_pastes_and_cancelled_cleanup_do_not_raise_errors() {
                 assert!(!view.pasting());
             }
             view.focus = true;
-            view.action(&kernel, Message::Text("echo ^UNSENT\n".to_owned().into()))
-                .await
-                .unwrap();
+            view.action(
+                &kernel,
+                Message::Text("echo ^UNSENT\n".to_owned().into(), 0),
+            )
+            .await
+            .unwrap();
             prompt(&mut view).await;
             view.shell.as_ref().unwrap().session.stop();
-            view.finish_transfer(Err("cancelled")).await;
+            view.finish_input(End::Complete(Err("cancelled"))).await;
             assert!(
                 !crate::tests::drain(&view.shared.events)
                     .iter()
@@ -818,7 +837,7 @@ fn dropped_files_and_clipboard_files_share_the_local_paste_path() {
                     .unwrap();
                 let result = transfer::next(&mut v.transfer).await;
                 assert_eq!(result, Ok(Delivery::Inline));
-                v.finish_transfer(result).await;
+                v.finish_input(End::Complete(result)).await;
             }
             // Only this explicit return should submit the whole line.
             v.write(Input::Bytes(b"done\r".to_vec())).await.unwrap();
