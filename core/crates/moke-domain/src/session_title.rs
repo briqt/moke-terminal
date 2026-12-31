@@ -446,6 +446,7 @@ pub struct SessionRowText {
     pub before: String,
     pub idle: String,
     pub after: String,
+    pub idle_is_path: bool,
 }
 
 fn prompt_directory<'a>(title: &'a str, user: &str) -> Option<&'a str> {
@@ -587,6 +588,7 @@ pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) 
         before,
         idle,
         after,
+        idle_is_path: show_path,
     }
 }
 

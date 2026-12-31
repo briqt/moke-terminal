@@ -6,7 +6,7 @@
 
 use moke_domain::{
     RouteHost, SessionRowInput, SessionRowText, TmuxWirePane,
-    desktop_session::{Activity, Signal, decorate},
+    desktop_session::{Activity, Detail, Signal, decorate},
     session_row, session_row_directory,
 };
 use moke_kernel::session::{ProgramStatus, Snapshot, display_label};
@@ -341,13 +341,25 @@ impl Status {
             Some(p) => &p.message,
             None => self.alert.as_deref().unwrap_or(""),
         };
+        let program = named.unwrap_or(&self.foreground.program);
+        let idle = message.is_empty()
+            && match row.detail {
+                Detail::Directory | Detail::Output => true,
+                Detail::Working => self.percent.is_none() && program.is_empty(),
+                _ => false,
+            };
+        let path = idle
+            && (text.idle_is_path
+                || text.idle.is_empty()
+                    && !moke_domain::session_row_field(self.place()).is_empty());
         let mut value = json!({
+            "detailPath": path,
             "title": text.title, "idle": text.idle,
             "detailBefore": text.before, "detailAfter": text.after,
             "userTitle": custom, "automaticTitle": text.automatic_title,
             "mark": row.mark, "bold": row.bold, "detail": row.detail,
             "directory": self.place(),
-            "program": named.unwrap_or(&self.foreground.program),
+            "program": program,
             "message": message, "percent": self.percent,
         });
         if let Some((code, seconds)) = self.waiting.filter(|_| end.is_none()) {
@@ -380,6 +392,25 @@ mod tests {
             directory: Some(directory.into()),
             unknown: false,
         }
+    }
+
+    #[test]
+    fn a_program_message_is_not_a_path_even_when_it_names_the_same_directory() {
+        let mut status = Status {
+            directory: "/work/src".into(),
+            ..Default::default()
+        };
+        let text = status.text(&Names {
+            label: "Shell",
+            ..Names::default()
+        });
+        assert_eq!(status.row(&text, "", None, true)["detailPath"], true);
+        status.alert = Some("/work/src".into());
+        assert_eq!(status.row(&text, "", None, false)["detailPath"], false);
+        assert_eq!(
+            status.row(&text, "", Some(End::Disconnected), true)["detailPath"],
+            false
+        );
     }
 
     #[test]

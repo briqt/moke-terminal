@@ -152,6 +152,7 @@ pub struct SessionRowText {
     pub before: String,
     pub idle: String,
     pub after: String,
+    pub idle_is_path: bool,
 }
 
 #[uniffi::export]
