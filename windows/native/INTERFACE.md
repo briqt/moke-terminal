@@ -662,7 +662,10 @@ Send `{"op":"clearFingerprint","view":4,"attempt":5,"jump":true,"saved":"…"}`.
 A second connection for a live terminal can report the same mismatch
 in a `fingerprintChanged` event. Its value contains `attempt`, `jump`,
 `oldFingerprint` and `newFingerprint`. Offer the same comparison on the
-matching attempt. The original terminal stays open.
+matching attempt. An accepted session snapshot supersedes the notice,
+including on a ready terminal. A retired comparison can carry an opaque
+`retiredFingerprint` revision so its withdrawal reaches the window even
+when the preceding snapshot had no comparison. The terminal stays open.
 The rejected handshake supplies the exact storage key. Only a matching
 attempt, hop and saved fingerprint can clear it. A conflicting record is
 left untouched. Clearing never opens a connection or trusts a new key.

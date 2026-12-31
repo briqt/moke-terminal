@@ -596,9 +596,10 @@ internal sealed class Connection(RemoteHost target)
             Catalog = RemoteCatalog.Checking;
             lastCatalog = default;
         }
+        // A notice bridges the time until the next accepted session snapshot.
+        FingerprintNotice = default;
         if (stage == "disconnected")
         {
-            FingerprintNotice = default;
             if (value.Str("reason") is "missing" or "conflict") ClearedFingerprint = 0;
             ControlRequired = ControlChallenge = false;
             if (value.Str("reason") is { Length: > 0 } reason) Error = reason;

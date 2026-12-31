@@ -70,6 +70,7 @@ import CMoke
 
     let feedback = Notice()
     private(set) var card: NSView?
+    private weak var fingerprintPanel: NSView?
     private weak var passwordField: NSSecureTextField?
     private var inactive = false
     private weak var paste: PasteAnswer?
@@ -496,9 +497,7 @@ import CMoke
             return
         case "fingerprintChanged":
             guard row.attempt == value.number("attempt") else { return }
-            row.jump = value["jump"] as? Bool == true
-            row.oldFingerprint = value.string("oldFingerprint")
-            row.newFingerprint = value.string("newFingerprint")
+            updateFingerprint(row, value)
             if current === row { showStatus() }
             return
         case "session":
@@ -546,12 +545,7 @@ import CMoke
                     else { remotePopup?.close() }
                 }
             }
-            if let jump = value["jump"] as? Bool { row.jump = jump }
-            if !row.oldFingerprint.isEmpty && value.string("oldFingerprint").isEmpty {
-                row.clearing = false
-            }
-            row.oldFingerprint = value.string("oldFingerprint")
-            row.newFingerprint = value.string("newFingerprint")
+            let pinChanged = updateFingerprint(row, value)
             if row.phase == "ended" || !value.string("reason").isEmpty {
                 row.reason = value.string("reason")
                 if ["missing","conflict","clearedPin"].contains(row.reason) { row.remoteError = "" }
@@ -578,6 +572,8 @@ import CMoke
                 if !checking && (row.stage == "disconnected" || (changed && row.prompt != nil) ||
                     (row.selecting && row.prompt == nil && (card == nil || card is RemotePicker))) {
                     showState(row)
+                } else if pinChanged {
+                    showStatus()
                 }
             }
         case "controlRequired":
@@ -879,6 +875,22 @@ import CMoke
          label("presentedFingerprint") + " " + row.newFingerprint].joined(separator: "\n")
     }
 
+    @discardableResult
+    private func updateFingerprint(_ row: SessionRow, _ value: Payload) -> Bool {
+        let jump = value["jump"] as? Bool ?? row.jump
+        let saved = value.string("oldFingerprint"), presented = value.string("newFingerprint")
+        let changed = saved != row.oldFingerprint || presented != row.newFingerprint ||
+            (!saved.isEmpty && jump != row.jump)
+        row.jump = jump
+        row.oldFingerprint = saved
+        row.newFingerprint = presented
+        if changed {
+            row.clearing = false
+            if current === row, let fingerprintPanel, card === fingerprintPanel { dismiss() }
+        }
+        return changed
+    }
+
     private func finishFingerprintPanel(_ row: SessionRow) {
         guard current === row else { return }
         dismiss()
@@ -928,6 +940,7 @@ import CMoke
         }, reject: { [weak self, weak row] in
             if let row { self?.finishFingerprintPanel(row) }
         })
+        fingerprintPanel = card
     }
 
     @objc func connect() {

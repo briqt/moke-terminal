@@ -740,6 +740,16 @@ internal static unsafe class Program
         if (login.AwaitNetwork(needed)) throw new Exception("A listed host waited for its network");
     }
 
+    private static void CheckLiveFingerprint()
+    {
+        var login = new Connection(new RemoteHost("web", "", "web", "", "", 0, "", 0));
+        var ready = Parse("""{"source":"saved","host":"web","attempt":4,"phase":"ready","stage":"ready"}""");
+        if (!login.Snapshot(ready)) throw new Exception("Ready session was refused");
+        login.FingerprintNotice = Parse("""{"attempt":4,"oldFingerprint":"old","newFingerprint":"new"}""");
+        if (!login.Snapshot(ready) || login.FingerprintNotice.ValueKind != JsonValueKind.Undefined)
+            throw new Exception("The ready session kept a retired fingerprint");
+    }
+
     private static void CheckUntried()
     {
         var login = new Connection(new RemoteHost("web", "", "web", "", "", 0, "", 0));
@@ -974,6 +984,7 @@ internal static unsafe class Program
         CheckTitleEdits();
         CheckNetworkWait();
         CheckUntried();
+        CheckLiveFingerprint();
         CheckImportChoices();
         Expect(sizeof(Native.Size), 24);
         Expect(sizeof(Native.Pointer), 28);

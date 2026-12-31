@@ -128,6 +128,12 @@ struct ChangedKey {
     jump: bool,
 }
 
+impl ChangedKey {
+    fn current(&self, directory: &Directory) -> bool {
+        directory.pin_revision(&self.key) == self.revision
+    }
+}
+
 #[derive(Default)]
 struct State {
     pending: Option<Question>,
@@ -428,7 +434,13 @@ impl Login {
                 expected,
                 presented,
             } => {
-                if self.cleanup || self.cancelled() || state.change.is_some() {
+                if self.cleanup
+                    || self.cancelled()
+                    || state
+                        .change
+                        .as_ref()
+                        .is_some_and(|c| c.current(&self.catalog.directory.borrow()))
+                {
                     return;
                 }
                 let alias = self
@@ -440,6 +452,7 @@ impl Login {
                 let Some(key) = route_fingerprint_key(&self.host.target, jump, alias) else {
                     return;
                 };
+                state.cleared = false;
                 state.change = Some(ChangedKey {
                     revision: self.catalog.directory.borrow().pin_revision(&key),
                     key,
@@ -720,16 +733,33 @@ impl Login {
             Ok(&self.host.target.host)
         }
     }
-    // An error code alone is not proof of a saved fingerprint. A system
-    // trust policy can also reject a key without offering a record to clear.
-    pub(super) fn retired_key(&self) -> Option<&'static str> {
+    pub(super) fn describe_key(&self, row: &mut Value, ended: bool) {
         let s = self.state.lock().unwrap();
-        if s.cleared {
-            return Some("clearedPin");
+        if let Some(c) = &s.change {
+            let revision = self.catalog.directory.borrow().pin_revision(&c.key);
+            if revision == c.revision {
+                row["oldFingerprint"] = c.saved.clone().into();
+                row["newFingerprint"] = c.presented.clone().into();
+                row["jump"] = c.jump.into();
+                return;
+            }
+            // A live notice can arrive and expire between two otherwise
+            // identical snapshots. Make the withdrawal observable as well.
+            if !ended {
+                row["retiredFingerprint"] = revision.into();
+            }
         }
-        let c = s.change.as_ref()?;
-        (self.catalog.directory.borrow().pin_revision(&c.key) != c.revision)
-            .then_some("disconnected")
+        // A system policy can reject a key without a record to clear.
+        if ended && row["reason"] == "changed" && (s.cleared || s.change.is_some()) {
+            row["reason"] = if s.cleared {
+                "clearedPin"
+            } else {
+                "disconnected"
+            }
+            .into();
+            row["failureDetail"] = Value::Null;
+            row["jump"] = false.into();
+        }
     }
 
     pub fn change(&self) -> Option<(String, String)> {
@@ -738,7 +768,7 @@ impl Login {
             .unwrap()
             .change
             .as_ref()
-            .filter(|c| self.catalog.directory.borrow().pin_revision(&c.key) == c.revision)
+            .filter(|c| c.current(&self.catalog.directory.borrow()))
             .map(|c| (c.saved.clone(), c.presented.clone()))
     }
 
@@ -764,7 +794,7 @@ impl Login {
         if let Some(code) = self.catalog.directory.borrow().problem(&self.host) {
             return Err(code);
         }
-        let (key, presented, revision) = {
+        let (key, revision) = {
             let s = self.state.lock().unwrap();
             let change = s.change.as_ref().ok_or("stale")?;
             if self.attempt != attempt
@@ -774,29 +804,23 @@ impl Login {
             {
                 return Err("stale");
             }
-            (
-                change.key.clone(),
-                change.presented.clone(),
-                change.revision,
-            )
+            (change.key.clone(), change.revision)
         };
         let (bytes, _) = self.catalog.read(Block::Trust).await?;
         let pins = parse(bytes.as_ref()).map_err(|_| "read")?;
         // Comparing the bytes alone cannot distinguish a key trusted again
         // since the comparison was shown. Keep an absent record idempotent.
-        if !pins[&key].is_null() && self.catalog.directory.borrow().pin_revision(&key) != revision {
+        if !pins[&key].is_null()
+            && (self.catalog.directory.borrow().pin_revision(&key) != revision
+                || pins[&key].as_str() != Some(saved))
+        {
             return Err("stale");
-        }
-        if pins[&key].as_str() == Some(&presented) {
-            // Another tab has already checked and trusted this exact key.
-            self.state.lock().unwrap().change = None;
-            return Ok(());
         }
         self.catalog
             .submit(
                 &mut guard,
                 StoreEdit::TrustSet {
-                    key,
+                    key: key.clone(),
                     expected: Some(saved.to_owned()),
                     waiter: None,
                 },
@@ -804,8 +828,15 @@ impl Login {
             )
             .await?;
         let mut state = self.state.lock().unwrap();
-        state.change = None;
-        state.cleared = true;
+        // Publishing the write can already have allowed a new comparison.
+        if state
+            .change
+            .as_ref()
+            .is_some_and(|c| c.key == key && c.revision == revision)
+        {
+            state.change = None;
+            state.cleared = true;
+        }
         Ok(())
     }
     fn dismiss(&self, id: RequestId) {
@@ -981,6 +1012,15 @@ impl Login {
         let unsaved = loop {
             let revision = self.catalog.directory.borrow().pin_revision(&key);
             let (raw, _) = self.catalog.read(Block::Trust).await?;
+            // A durable edit may already be readable before its notification.
+            // Let the writer finish publishing, then retry only this key.
+            {
+                let _guard = self.catalog.writes.lock().await;
+                self.check_verify(id, &self.state.lock().unwrap(), deadline)?;
+                if revision != self.catalog.directory.borrow().pin_revision(&key) {
+                    continue;
+                }
+            }
             let trust = parse(raw.as_ref()).map_err(|_| "read")?;
             let stored = trust[&key].as_str();
             let decision = host_key_decision(stored, fingerprint, legacy);

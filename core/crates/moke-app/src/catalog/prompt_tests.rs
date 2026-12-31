@@ -31,6 +31,7 @@ enum Write {
     Persist { networks: Value },
     Reply(StoreReply),
     Winner(Value),
+    DuringRead(Arc<std::sync::OnceLock<watch::Sender<Directory>>>),
     Refreshed(Value),
     Cancel(Arc<AtomicBool>),
 }
@@ -62,6 +63,25 @@ fn store_desktop(trust: Value, hosts: Value, outcome: Write) -> Desktop {
                     && let Write::Refreshed(winner) = &outcome
                 {
                     disk.insert(name, (2, winner.to_string().into_bytes().into()));
+                }
+                if name == Block::Trust
+                    && let Write::DuringRead(sender) = &outcome
+                    && let Some(sender) = sender.get()
+                {
+                    sender.send_if_modified(|d| {
+                        if d.pin_revision("node:22") != 0 {
+                            return false;
+                        }
+                        disk.insert(
+                            name,
+                            (
+                                2,
+                                json!({"node:22":"latest"}).to_string().into_bytes().into(),
+                            ),
+                        );
+                        d.pin_edits.insert("node:22".into(), 1);
+                        true
+                    });
                 }
                 reply
             }
@@ -303,6 +323,59 @@ fn restoring_an_attachment_requires_the_current_pin() {
 }
 
 #[test]
+fn a_pin_published_during_the_read_still_warns_about_the_peer() {
+    let sender = Arc::new(std::sync::OnceLock::new());
+    let d = with_trust_write(
+        json!({"node:22":"saved"}),
+        Write::DuringRead(sender.clone()),
+    );
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let cat = &d.catalog;
+            let card = cat
+                .save(
+                    &json!({"address":"node","user":"user"}),
+                    &AtomicBool::new(false),
+                )
+                .await
+                .unwrap();
+            let login = Login::new(
+                d.port.clone(),
+                cat.resolve(&card).await.unwrap(),
+                1,
+                cat.clone(),
+                Default::default(),
+                |_, _| panic!("unexpected prompt"),
+            );
+            // The competing write becomes visible before the pending read
+            // returns. Sampling the revision afterwards alone would be wrong.
+            assert!(sender.set(cat.directory.clone()).is_ok());
+            login
+                .reply(
+                    request(&d),
+                    HostRequest::Verify {
+                        jump: false,
+                        algorithm: "ssh-ed25519".into(),
+                        fingerprint: "peer".into(),
+                        legacy: None,
+                    },
+                    u64::MAX,
+                )
+                .await;
+            let mut row = json!({"reason":"changed"});
+            login.describe_connection(&mut row, None, true);
+            assert_eq!(cat.directory.borrow().pin_revision("node:22"), 1);
+            assert_eq!(row["reason"], "changed");
+            assert_eq!(row["oldFingerprint"], "latest");
+            assert_eq!(row["newFingerprint"], "peer");
+            cat.finish().await;
+        })
+        .await
+        .unwrap()
+    });
+}
+
+#[test]
 fn clear_only_the_record_shown_for_the_rejected_hop() {
     let d = desktop(json!({"outer:22":"a","inner:22":"b"}));
     d.handle().block_on(async {
@@ -326,14 +399,29 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                 jump: Some("a".into()),
             };
             assert!(cat.still_trusted(&host, &keys).await.unwrap());
+            let (tx, mut notices) = tokio::sync::mpsc::unbounded_channel();
             let pinned = Login::new(
                 d.port.clone(),
                 host.clone(),
                 3,
                 cat.clone(),
                 Default::default(),
-                |_, _| panic!("unexpected prompt"),
+                move |event, data| {
+                    assert_eq!(event, "fingerprintChanged");
+                    tx.send(data).unwrap();
+                },
             );
+            let mut id = request(&d);
+            id.owner.serial = 3;
+            assert!(matches!(
+                pinned
+                    .reply(id, HostRequest::Authenticated { approval: None }, u64::MAX)
+                    .await,
+                HostAnswer::Done
+            ));
+            pinned.dialing(true, true);
+            let mut before = json!({"jump":pinned.on_jump()});
+            pinned.describe_connection(&mut before, None, false);
             pinned.heard(
                 true,
                 moke_ssh::hooks::Report::DifferentServer {
@@ -382,7 +470,12 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                     Err("stale")
                 );
             }
+            let duplicate = changed(true).await;
             outer.clear_fingerprint(1, true, "a", &flag).await.unwrap();
+            duplicate
+                .clear_fingerprint(1, true, "a", &flag)
+                .await
+                .unwrap();
             assert!(
                 pinned.change().is_none(),
                 "a sibling still offers the old pin"
@@ -399,11 +492,30 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                 assert_eq!(state["oldFingerprint"].is_string(), reason == "changed");
             }
             assert!(!cat.still_trusted(&host, &keys).await.unwrap());
-            // Forgetting an already absent key is idempotent.
-            pinned.clear_fingerprint(3, true, "a", &flag).await.unwrap();
+            let mut after = json!({"jump":pinned.on_jump()});
+            pinned.describe_connection(&mut after, None, false);
+            assert_ne!(
+                before, after,
+                "send retirement even if only the separate notice was delivered"
+            );
+            assert!(after["oldFingerprint"].is_null());
+            assert_eq!(notices.try_recv().unwrap()["jump"], true);
+            pinned.heard(
+                false,
+                moke_ssh::hooks::Report::DifferentServer {
+                    expected: "b",
+                    presented: "another",
+                },
+            );
+            assert_eq!(pinned.change(), Some(("b".into(), "another".into())));
+            assert_eq!(notices.try_recv().unwrap()["jump"], false);
+            assert_eq!(
+                pinned.clear_fingerprint(3, true, "a", &flag).await,
+                Err("stale")
+            );
             assert!(outer.change().is_none());
             // Once a later attempt was refused, neither the hop nor the record is told.
-            assert!(pinned.on_jump());
+            assert!(!pinned.on_jump());
             pinned.forget();
             assert!(!pinned.on_jump());
             let forgotten = changed(false).await;

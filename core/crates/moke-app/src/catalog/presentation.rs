@@ -161,20 +161,12 @@ impl Login {
                 return;
             }
         }
-        if let Some((old, new)) = self.change() {
-            row["oldFingerprint"] = old.into();
-            row["newFingerprint"] = new.into();
-        } else if ended {
-            if row["reason"] == "changed"
-                && let Some(reason) = self.retired_key()
-            {
-                row["reason"] = reason.into();
-                row["failureDetail"] = Value::Null;
-                row["jump"] = false.into();
-            } else if let Some(other) = self.alternative(row["reason"].as_str().unwrap_or(""), link)
-            {
-                row["alternative"] = other.into();
-            }
+        self.describe_key(row, ended);
+        if ended
+            && row["oldFingerprint"].is_null()
+            && let Some(other) = self.alternative(row["reason"].as_str().unwrap_or(""), link)
+        {
+            row["alternative"] = other.into();
         }
     }
 }
