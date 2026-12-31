@@ -33,7 +33,9 @@ import com.termux.view.TerminalView
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.After
@@ -82,6 +84,7 @@ class ImeLongInputTest {
         private val op = OperationId(ULong.MAX_VALUE, ULong.MAX_VALUE)
         private val stopped = CompletableDeferred<Unit>()
         val events = CopyOnWriteArrayList<Recorded>()
+        var onPaste: suspend () -> InputResult = { InputResult.ACCEPTED }
         val contextChanges = CopyOnWriteArrayList<TerminalContext>()
 
         private val served = object : TerminalHandle(NoHandle) {
@@ -109,7 +112,7 @@ class ImeLongInputTest {
                 question: ULong,
             ): InputResult {
                 events += Recorded.Input(intent, count, question)
-                return InputResult.ACCEPTED
+                return if (intent is VtInput.Paste) onPaste() else InputResult.ACCEPTED
             }
 
             override suspend fun literal(bytes: ByteArray, enter: Boolean, question: ULong): InputResult {
@@ -375,5 +378,209 @@ class ImeLongInputTest {
         assertTrue(controls[0] is VtMutation.Palette)
         assertEquals(VtMutation.Resize(VtSize(92, 24, 8, 16)), controls[1])
         assertTrue(terminal.events.none { it is Recorded.Input || it is Recorded.Literal })
+    }
+
+    private val enter = VtInput.Physical("ENTER", 0u)
+
+    private fun follow(terminal: FakeKernelTerminal) {
+        terminal.send(enter)
+        terminal.write("tail")
+    }
+
+    private fun FakeKernelTerminal.input() = events.filterNot { it is Recorded.Control }
+
+    private val following = listOf(
+        Recorded.Input(enter, 1u, 0uL),
+        Recorded.Literal("tail", false, 0uL),
+    )
+
+    @Test(timeout = 60_000)
+    fun pasteResultOnlyAffectsInputAlreadyWaitingBehindIt() = withEditor { terminal, session, _, _, connection ->
+        val screen = session.emulator as KernelScreen
+        for (result in InputResult.entries) {
+            drain(terminal)
+            terminal.events.clear()
+            val entered = CompletableDeferred<Unit>()
+            val answer = CompletableDeferred<InputResult>()
+            val decided = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            var refused = 0
+            terminal.onPaste = { entered.complete(Unit); answer.await() }
+            try {
+                screen.paste("item")
+                until("paste in kernel") { entered.isCompleted }
+                // Keep the older keys queued even after the result is known.
+                assertTrue(terminal.dispatch { decided.complete(Unit); resume.await() })
+                assertTrue(connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+                assertTrue(connection.commitText("x", 1))
+                session.write("first")
+                terminal.submit("command", true) { refused++ }
+                answer.complete(result)
+                until("paste decided") { decided.isCompleted }
+                follow(terminal)
+            } finally {
+                answer.complete(InputResult.CLOSED)
+                resume.complete(Unit)
+            }
+            drain(terminal)
+            val sent = buildList {
+                add(Recorded.Input(VtInput.Paste("item"), 1u, 0uL))
+                if (result == InputResult.ACCEPTED) {
+                    add(Recorded.Input(enter, 1u, 0uL))
+                    add(Recorded.Input(VtInput.Character('x'.code.toUInt(), false, 0u), 1u, 0uL))
+                    add(Recorded.Literal("first", false, 0uL))
+                    add(Recorded.Literal("command", true, 0uL))
+                }
+                addAll(following)
+            }
+            assertEquals(result.name, sent, terminal.input())
+            assertEquals(if (result == InputResult.ACCEPTED) 0 else 1, refused)
+        }
+        assertEquals(app.localized(R.string.terminal_input_rejected), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test(timeout = 60_000)
+    fun leavingTheTerminalDuringARejectedPasteDoesNotAffectAnotherSession() = withEditor { terminal, session, controller, view, _ ->
+        val other = FakeKernelTerminal()
+        val another = TerminalController(app)
+        val second = HostTerminalSession(other, another)
+        val resumeOther = CompletableDeferred<Unit>()
+        val entered = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<InputResult>()
+        terminal.onPaste = { entered.complete(Unit); answer.await() }
+        try {
+            (session.emulator as KernelScreen).paste("item")
+            until("first paste in kernel") { entered.isCompleted }
+            follow(terminal)
+            controller.view = null
+            another.view = view
+            view.setTerminalViewClient(another)
+            view.attachSession(second)
+            other.enter(Stage.READY)
+            assertTrue(other.dispatch { resumeOther.await() })
+            follow(other)
+            answer.complete(InputResult.BUSY)
+            drain(terminal)
+            resumeOther.complete(Unit)
+            drain(other)
+            assertEquals(following, other.input())
+            assertEquals(listOf(Recorded.Input(VtInput.Paste("item"), 1u, 0uL)), terminal.input())
+            another.view = null
+            controller.view = view
+            view.setTerminalViewClient(controller)
+            view.attachSession(session)
+            terminal.events.clear()
+            follow(terminal)
+            drain(terminal)
+            assertEquals(following, terminal.input())
+        } finally {
+            answer.complete(InputResult.CLOSED)
+            resumeOther.complete(Unit)
+            another.view = null
+            other.end()
+            second.dispose()
+        }
+    }
+
+    @Test(timeout = 60_000)
+    fun aSecondPasteKeepsItsOwnInputAfterTheFirstFails() = withEditor { terminal, session, _, _, _ ->
+        val screen = session.emulator as KernelScreen
+        val mouse = VtInput.Mouse(1u, 2, 3, true)
+        val first = CompletableDeferred<InputResult>()
+        var count = 0
+        terminal.onPaste = { if (++count == 1) first.await() else InputResult.ACCEPTED }
+        try {
+            screen.paste("one")
+            follow(terminal)
+            terminal.send(mouse)
+            screen.paste("two")
+            follow(terminal)
+        } finally {
+            first.complete(InputResult.TOO_LARGE)
+        }
+        drain(terminal)
+        assertEquals(
+            listOf(
+                Recorded.Input(VtInput.Paste("one"), 1u, 0uL),
+                Recorded.Input(mouse, 1u, 0uL),
+                Recorded.Input(VtInput.Paste("two"), 1u, 0uL),
+            ) + following,
+            terminal.input(),
+        )
+    }
+
+    @Test(timeout = 60_000)
+    fun rejectedAttachmentInsertionDoesNotOwnTheNextEnter() = withEditor { terminal, _, _, _, _ ->
+        val entered = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<InputResult>()
+        terminal.onPaste = { entered.complete(Unit); answer.await() }
+        coroutineScope {
+            val inserted = async { terminal.insert("path", null) }
+            try {
+                until("inserting attachment path") { entered.isCompleted }
+                follow(terminal)
+            } finally {
+                answer.complete(InputResult.BUSY)
+            }
+            until("insertion refused") { inserted.isCompleted }
+            assertFalse(inserted.await())
+        }
+        drain(terminal)
+        assertEquals(listOf(Recorded.Input(VtInput.Paste("path"), 1u, 0uL)) + following, terminal.input())
+    }
+
+    // These refusals happen at admission, before the pump sees a paste.
+    // Earlier input and new keys after the refusal must both survive.
+    @Test(timeout = 60_000)
+    fun localPasteLimitsLeaveEarlierAndLaterInputAlone() = withEditor { terminal, session, _, _, _ ->
+        val limit = 1 shl 20
+        val screen = session.emulator as KernelScreen
+        for (pending in listOf(false, true)) {
+            drain(terminal)
+            terminal.events.clear()
+            val entered = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            val earlier = if (pending) "a".repeat(limit - 32) else "earlier"
+            assertTrue(terminal.dispatch { entered.complete(Unit); resume.await() })
+            try {
+                until("pump held") { entered.isCompleted }
+                session.write(earlier)
+                screen.paste("x".repeat(if (pending) 33 else limit + 1))
+                follow(terminal)
+            } finally {
+                resume.complete(Unit)
+            }
+            drain(terminal)
+            assertTrue(terminal.input() == listOf(Recorded.Literal(earlier, false, 0uL)) + following)
+        }
+        assertEquals(app.localized(R.string.terminal_input_rejected), ShadowToast.getTextOfLatestToast())
+    }
+
+    @Test(timeout = 60_000)
+    fun fullChannelRejectsOnlyThePasteOnceRoomReturns() = withEditor { terminal, session, _, _, _ ->
+        drain(terminal)
+        terminal.events.clear()
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val space = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        assertTrue(terminal.dispatch { entered.complete(Unit); resume.await() })
+        try {
+            until("pump held") { entered.isCompleted }
+            repeat(2) { assertTrue(terminal.dispatch {}) }
+            assertTrue(terminal.dispatch { space.complete(Unit); finish.await() })
+            repeat(KernelTerminal.COMMAND_CAPACITY - 3) { assertTrue(terminal.dispatch {}) }
+            assertFalse(terminal.dispatch {})
+            (session.emulator as KernelScreen).paste("item")
+            resume.complete(Unit)
+            until("space available") { space.isCompleted }
+            follow(terminal)
+        } finally {
+            resume.complete(Unit)
+            finish.complete(Unit)
+        }
+        drain(terminal)
+        assertEquals(following, terminal.input())
+        assertEquals(app.localized(R.string.terminal_input_rejected), ShadowToast.getTextOfLatestToast())
     }
 }

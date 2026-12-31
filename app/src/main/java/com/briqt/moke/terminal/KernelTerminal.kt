@@ -85,6 +85,9 @@ internal abstract class KernelTerminal(context: Context) {
     // overtake a pending change, even if the consumer just freed a slot.
     private val pendingControl = linkedMapOf<ScreenCommand, TerminalCommand>()
     private val pendingBytes = AtomicInteger()
+    private val inputNumber = AtomicLong()
+    // Only the pump reads or changes this boundary.
+    private var discardThrough = 0L
     private val done = CompletableDeferred<Unit>()
     private val nextWarning = AtomicLong()
     private val barriers = java.util.concurrent.ConcurrentHashMap.newKeySet<CompletableDeferred<Boolean>>()
@@ -322,30 +325,52 @@ internal abstract class KernelTerminal(context: Context) {
         }
     }
 
+    private enum class InputKind { TYPING, PASTE, POINTER }
+
     /** [refused] is called if it does not get to the program. [action] also gets the question that is on show now. The kernel drops input for one that is over by then. */
-    private fun enqueue(cost: Int, refused: () -> Unit = {}, action: suspend (TerminalHandle, ULong) -> InputResult) {
+    private fun enqueue(
+        cost: Int,
+        refused: () -> Unit = {},
+        kind: InputKind = InputKind.TYPING,
+        action: suspend (TerminalHandle, ULong) -> InputResult,
+    ) {
+        // A refusal at admission has no input behind it. Only a paste that
+        // reached the pump can leave an Enter waiting to submit a partial line.
+        fun finish(result: InputResult?, reserved: Int = 0, queued: Boolean = false) {
+            if (queued && kind == InputKind.PASTE) {
+                // A second paste starts its own sequence, even if already queued.
+                discardThrough = if (result == InputResult.ACCEPTED) 0L else inputNumber.get()
+            }
+            if (reserved != 0) pendingBytes.addAndGet(-reserved)
+            if (result == InputResult.BUSY || result == InputResult.TOO_LARGE) rejected()
+            if (result != InputResult.ACCEPTED) refused()
+        }
+
         val asked = question
-        if (!usable) return refused()
-        if (cost > LIMIT) { rejected(); return refused() }
+        if (!usable) return finish(null)
+        if (cost > LIMIT) return finish(InputResult.TOO_LARGE)
+        val number = if (kind == InputKind.TYPING) inputNumber.incrementAndGet() else 0L
         if (pendingBytes.addAndGet(cost) > LIMIT || !dispatch {
                 var result: InputResult? = null
                 try {
+                    if (kind == InputKind.TYPING && number <= discardThrough) return@dispatch
                     result = action(it, asked)
-                    if (result == InputResult.BUSY || result == InputResult.TOO_LARGE) rejected()
                 } finally {
-                    pendingBytes.addAndGet(-cost)
-                    if (result != InputResult.ACCEPTED) refused()
+                    finish(result, cost, queued = true)
                 }
-            }) {
-            pendingBytes.addAndGet(-cost)
-            rejected()
-            refused()
-        }
+            }) finish(InputResult.BUSY, cost)
     }
 
     internal open fun send(input: VtInput, count: Int = 1, token: ULong? = null, mode: Long = 0) {
         val cost = if (input is VtInput.Paste) input.text.toByteArray().size else 1
-        enqueue(cost) { terminal, asked -> terminal.send(input, count.toUInt(), token, mode, null, asked) }
+        val kind = when {
+            input is VtInput.Paste -> InputKind.PASTE
+            token != null || input is VtInput.Mouse -> InputKind.POINTER
+            else -> InputKind.TYPING
+        }
+        enqueue(cost, kind = kind) { terminal, asked ->
+            terminal.send(input, count.toUInt(), token, mode, null, asked)
+        }
     }
     /** Sends [text] as it is, without waiting. */
     internal open fun write(text: String) {
