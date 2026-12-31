@@ -764,7 +764,7 @@ impl Login {
         if let Some(code) = self.catalog.directory.borrow().problem(&self.host) {
             return Err(code);
         }
-        let (key, presented) = {
+        let (key, presented, revision) = {
             let s = self.state.lock().unwrap();
             let change = s.change.as_ref().ok_or("stale")?;
             if self.attempt != attempt
@@ -774,10 +774,17 @@ impl Login {
             {
                 return Err("stale");
             }
-            (change.key.clone(), change.presented.clone())
+            (change.key.clone(), change.presented.clone(), change.revision)
         };
         let (bytes, _) = self.catalog.read(Block::Trust).await?;
         let pins = parse(bytes.as_ref()).map_err(|_| "read")?;
+        // Comparing the bytes alone cannot distinguish a key trusted again
+        // since the comparison was shown. Keep an absent record idempotent.
+        if pins[&key].as_str() == Some(saved)
+            && self.catalog.directory.borrow().pin_revision(&key) != revision
+        {
+            return Err("stale");
+        }
         if pins[&key].as_str() == Some(&presented) {
             // Another tab has already checked and trusted this exact key.
             self.state.lock().unwrap().change = None;

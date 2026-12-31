@@ -241,6 +241,25 @@ fn matching_global_pin_cannot_authorize_a_conflicting_network() {
             // The saved password was there to be sent, once the key is trusted.
             let (_, asked, count) = connect(&d, 3, "one", &[(false, "global")]).await;
             assert_eq!((asked, count), (vec![false], 1));
+            let mut row = json!({"reason":"changed"});
+            direct.describe_connection(&mut row, None, true);
+            assert_eq!(row["reason"], "disconnected");
+            assert!(row["oldFingerprint"].is_null());
+
+            // Even if the original key later returns, an old comparison must
+            // not clear a new trust decision about that key.
+            let (back, _, _) = connect(&d, 4, "one", &[(false, "private")]).await;
+            let flag = AtomicBool::new(false);
+            back.clear_fingerprint(4, false, "global", &flag)
+                .await
+                .unwrap();
+            let (_, asked, count) = connect(&d, 5, "one", &[(false, "private")]).await;
+            assert_eq!((asked, count), (vec![false], 1));
+            assert_eq!(
+                direct.clear_fingerprint(1, false, "private", &flag).await,
+                Err("stale")
+            );
+            assert_eq!(pins(&d).await["first/node:2200"], "private");
             d.catalog.finish().await;
         })
         .await
