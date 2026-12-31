@@ -11,11 +11,37 @@ use moke_vt::{Frame, Size, Width};
 
 pub const PAD: i32 = 12;
 
+pub(super) const MONOSPACE: &str = "monospace-font-name";
+
+pub(super) fn desktop_fonts() -> Option<gtk::gio::Settings> {
+    let schema =
+        gtk::gio::SettingsSchemaSource::default()?.lookup("org.gnome.desktop.interface", true)?;
+    schema
+        .has_key(MONOSPACE)
+        .then(|| gtk::gio::Settings::new_full(&schema, None::<&gtk::gio::SettingsBackend>, None))
+}
+
 // The generic family can put a CJK face first, even for ASCII. Resolve a
 // fixed-pitch face once and let the original context handle missing glyphs.
 pub(super) fn text_font(context: &pango::Context, size: i32) -> pango::FontDescription {
     let mut desc = pango::FontDescription::from_string("Monospace");
+    // Only the family follows the desktop. Size and emphasis belong to the terminal.
     desc.set_size(size * pango::SCALE / 2);
+    if let Some(settings) = desktop_fonts() {
+        let configured = pango::FontDescription::from_string(&settings.string(MONOSPACE));
+        if let Some(name) = configured.family() {
+            let mut choice = desc.clone();
+            choice.set_family(&name);
+            if let Some(font) = context.load_font(&choice)
+                && font.has_char('M')
+                && let Some(face) = font.face()
+                && face.family().is_monospace()
+                && face.family().name().eq_ignore_ascii_case(&name)
+            {
+                return choice;
+            }
+        }
+    }
     let language = context.language().unwrap_or_else(pango::Language::default);
     if let Some(set) = context.load_fontset(&desc, &language) {
         set.foreach(|_, font| {

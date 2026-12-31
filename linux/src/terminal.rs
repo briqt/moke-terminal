@@ -15,6 +15,7 @@ mod imp {
     #[derive(Default)]
     pub struct Terminal {
         pub(super) grid: RefCell<Option<Rc<Grid>>>,
+        pub(super) fonts: OnceCell<gio::Settings>,
         pub(super) owner: OnceCell<Weak<Window>>,
         pub(super) image: RefCell<Option<Image>>,
         pub(super) accepted: Cell<Option<Focus>>,
@@ -91,7 +92,18 @@ impl Terminal {
     }
     pub fn install(&self, owner: &Rc<Window>) {
         self.imp().owner.set(Rc::downgrade(owner)).unwrap();
-        self.connect_scale_factor_notify(Self::resize);
+        self.connect_scale_factor_notify(|view| view.rebuild_grid(view.grid().font_size));
+        if let Some(settings) = crate::paint::desktop_fonts() {
+            settings.connect_changed(
+                Some(crate::paint::MONOSPACE),
+                glib::clone!(
+                    #[weak(rename_to = view)]
+                    self,
+                    move |_, _| view.rebuild_grid(view.grid().font_size)
+                ),
+            );
+            let _ = self.imp().fonts.set(settings);
+        }
         self.connect_has_focus_notify(|view| view.sync_im());
         input::install(self);
     }
@@ -100,13 +112,16 @@ impl Terminal {
     }
     pub fn set_font(&self, size: i32) {
         if self.grid().font_size != size {
-            self.imp()
-                .grid
-                .replace(Some(Rc::new(Grid::new(self, size))));
-            self.resize();
-            self.cursor();
-            self.queue_draw();
+            self.rebuild_grid(size);
         }
+    }
+    fn rebuild_grid(&self, size: i32) {
+        self.imp()
+            .grid
+            .replace(Some(Rc::new(Grid::new(self, size))));
+        self.resize();
+        self.cursor();
+        self.queue_draw();
     }
     pub fn owner(&self) -> Option<Rc<Window>> {
         self.imp().owner.get()?.upgrade()
