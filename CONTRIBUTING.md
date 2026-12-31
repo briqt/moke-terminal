@@ -161,6 +161,8 @@ The Security Audit workflow checks Rust, Go and web viewer dependencies weekly a
 
 Run `python3 scripts/audit-vt.py` online to check upstream advisories for the native lock, including Zig packages and vendored C/C++. The security workflow runs the same check. Review new or changed advisories against the locked revisions and targets before updating `scripts/vt-advisories.json`. The feeds can be incomplete.
 
+`python3 -I scripts/bench-parser.py` measures how fast the core parses terminal output on a single thread, without drawing it. It generates 1 MiB each of plain text, colored text, Chinese text and full-screen redraws, and prints the median of three rounds.
+
 The release workflow publishes a tag only if the CI run for that commit on `main` has succeeded and `versionCode` is above that of the last release. It reruns the Rust tests and checks the package name, release signing certificate, native libraries and fonts. It also downloads and verifies the v0.3.0 APK needed for migration. The desktop jobs build and check their installers from the same tag, without access to any secret. The macOS app has an ad hoc signature, and the other desktop installers are unsigned. All files are first uploaded to a draft. It is published only if it has every one of them and the tag still names the commit that was built. A version that is already published is never changed:
 
 | Platform | Files, each beginning with `moke-terminal-<tag>` |
