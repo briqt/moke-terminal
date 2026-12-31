@@ -1416,118 +1416,186 @@ mod tests {
         });
     }
 
-    // The Unix host checks the bytes on a PTY. The same schedules run
-    // through the hub here, observing the actual console Return events.
-    #[test]
-    fn a_return_only_follows_a_complete_line() {
-        use super::super::tests::{COPIED, RETURNS, prompt, shown};
-        use model::Event::*;
+    fn with_sample_hub(check: impl AsyncFnOnce(&Kernel, &mut Hub)) {
+        use super::super::tests::shown;
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
             tokio::time::timeout(Duration::from_secs(15), async {
                 let view =
                     shown(async |size| Shell::sample(&kernel, 1, size, b"ready".to_vec()).await)
                         .await;
-                let size = view.size;
                 let (draw, _frames) = watch::channel(None);
                 let mut hub = Hub::new(view.shared.clone(), draw);
-                let clock = view.shared.input_epoch.clone();
                 hub.views.push(view);
                 hub.active = 1;
-                let key = |vk, scan, mods| {
-                    let Message::Key(k, _) = stroke(vk, scan, mods) else {
-                        unreachable!()
-                    };
-                    Message::Key(k, clock.stamp())
-                };
-                let text = |s: &str| Message::Text(s.to_owned().into(), clock.stamp());
-                let mut generation = 1;
-                let saved = COPIED.take();
-                for seed in [7, 149, 303] {
-                    for line in model::lines(seed) {
-                        RETURNS.set(0);
-                        hub.message(&kernel, text("a")).await;
-                        COPIED.with(|slot| {
-                            slot.replace(if line.event == Prompt { "b\nc" } else { "b" }.into())
-                        });
-                        hub.message(&kernel, key(86, 47, 9)).await;
-                        assert!(hub.views[0].pasting(), "{seed}: {line:?}");
-                        let mut queue = std::collections::VecDeque::new();
-                        if line.second {
-                            queue.push_back(key(86, 47, 9));
-                        }
-                        for _ in 0..line.letters {
-                            queue.push_back(text("x"));
-                        }
-                        queue.push_back(key(13, 28, 0));
-                        for _ in 0..line.taken {
-                            hub.message(&kernel, queue.pop_front().unwrap()).await;
-                        }
-                        let v = &mut hub.views[0];
-                        match line.event {
-                            Interrupt => queue.push_back(key(67, 46, 8)),
-                            Prompt => {
-                                let token = prompt(v).await["token"].as_u64().unwrap();
-                                v.decide_paste(token, false).await.unwrap();
-                            }
-                            Rebind => {
-                                v.detached.store(true, Ordering::Release);
-                                generation += 1;
-                                queue.push_back(Message::Surface {
-                                    detached: Default::default(),
-                                    generation,
-                                    window: 1,
-                                    view: 1,
-                                });
-                                queue.push_back(Message::Size(size, generation));
-                                queue.push_back(Message::Focus(Some(Default::default())));
-                            }
-                            _ => {
-                                let outcome = match line.event {
-                                    Failed => Err("clipboard"),
-                                    Empty => Err("no_text"),
-                                    _ => transfer::next(&mut v.transfer).await,
-                                };
-                                if line.event == Blur {
-                                    v.revoked.store(true, Ordering::Release);
-                                    if line.refresh {
-                                        v.action(&kernel, Message::Activation).await.unwrap();
-                                    }
-                                    queue.push_back(Message::Focus(None));
-                                    queue.push_back(Message::Focus(Some(Default::default())));
-                                }
-                                v.resume_input(&kernel, End::Complete(outcome)).await;
-                            }
-                        }
-                        COPIED.with(|slot| slot.replace("c".into()));
-                        for message in queue {
-                            hub.message(&kernel, message).await;
-                        }
-                        let v = &mut hub.views[0];
-                        if v.pasting() {
-                            assert!(line.second && line.event == Complete);
-                            let sent = transfer::next(&mut v.transfer).await;
-                            v.resume_input(&kernel, End::Complete(sent)).await;
-                        }
-                        assert_eq!(
-                            RETURNS.get(),
-                            usize::from(line.event == Complete),
-                            "{seed}: {line:?}"
-                        );
-                        hub.message(&kernel, key(13, 28, 0)).await;
-                        assert_eq!(
-                            RETURNS.get(),
-                            1 + usize::from(line.event == Complete),
-                            "fresh input after {line:?}"
-                        );
-                        let _ = crate::tests::drain(&hub.shared.events);
-                    }
-                }
-                COPIED.set(saved);
+                check(&kernel, &mut hub).await;
                 hub.close(&kernel).await;
             })
             .await
-            .unwrap()
+            .unwrap();
+        });
+    }
+
+    #[test]
+    fn a_foreground_result_cannot_release_enter_past_a_lost_paste() {
+        use super::super::tests::RETURNS;
+        with_sample_hub(async |kernel, hub| {
+            let mut counts = vec![];
+            for full in [false, true] {
+                RETURNS.set(0);
+                hub.message(kernel, stroke(13, 28, input::SHIFT)).await;
+                if full {
+                    for _ in 0..256 {
+                        hub.message(kernel, Message::Text("x".to_owned().into(), 0))
+                            .await;
+                    }
+                }
+                hub.message(kernel, stroke(86, 47, 9)).await;
+                let enter = stroke(13, 28, 0);
+                if !full {
+                    hub.message(kernel, stroke(13, 28, 0)).await;
+                }
+                let v = &mut hub.views[0];
+                assert_eq!(v.early.len(), if full { 256 } else { 2 });
+                // Let the foreground result win over either the focus
+                // message or the key still waiting in the channel.
+                if !full {
+                    v.revoked.store(true, Ordering::Release);
+                }
+                v.sampled(kernel, v.look.epoch, Default::default()).await;
+                if full {
+                    hub.message(kernel, enter).await;
+                }
+                counts.push(RETURNS.get());
+                hub.message(kernel, Message::Focus(None)).await;
+                hub.message(kernel, Message::Focus(Some(Default::default())))
+                    .await;
+            }
+            // Only the original Shift+Enter is delivered each time.
+            assert_eq!(counts, [1, 1]);
+        });
+    }
+
+    #[test]
+    fn an_admitted_paste_cancelled_before_dispatch_keeps_enter_out() {
+        use super::super::tests::RETURNS;
+        with_sample_hub(async |kernel, hub| {
+            let cancel = hub.shared.events.accept(1).unwrap();
+            let paste = Message::Command(1, 1, Op::Paste, cancel, json!({}));
+            let enter = stroke(13, 28, 0);
+            assert_eq!(hub.shared.events.cancel(1), OK);
+            RETURNS.set(0);
+            hub.message(kernel, paste).await;
+            hub.message(kernel, enter).await;
+            assert_eq!(RETURNS.get(), 0);
+            let Message::Key(key, _) = stroke(13, 28, 0) else {
+                unreachable!()
+            };
+            let fresh = Message::Key(key, hub.shared.input_epoch.stamp());
+            hub.message(kernel, fresh).await;
+            assert_eq!(RETURNS.get(), 1);
+        });
+    }
+
+    // The Unix host checks the bytes on a PTY. The same schedules run
+    // through the hub here, observing the actual console Return events.
+    #[test]
+    fn a_return_only_follows_a_complete_line() {
+        use super::super::tests::{COPIED, RETURNS, prompt};
+        use model::Event::*;
+        with_sample_hub(async |kernel, hub| {
+            let size = hub.views[0].size;
+            let clock = hub.shared.input_epoch.clone();
+            let key = |vk, scan, mods| {
+                let Message::Key(k, _) = stroke(vk, scan, mods) else {
+                    unreachable!()
+                };
+                Message::Key(k, clock.stamp())
+            };
+            let text = |s: &str| Message::Text(s.to_owned().into(), clock.stamp());
+            let mut generation = 1;
+            let saved = COPIED.take();
+            for seed in [7, 149, 303] {
+                for line in model::lines(seed) {
+                    RETURNS.set(0);
+                    hub.message(kernel, text("a")).await;
+                    COPIED.with(|slot| {
+                        slot.replace(if line.event == Prompt { "b\nc" } else { "b" }.into())
+                    });
+                    hub.message(kernel, key(86, 47, 9)).await;
+                    assert!(hub.views[0].pasting(), "{seed}: {line:?}");
+                    let mut queue = std::collections::VecDeque::new();
+                    if line.second {
+                        queue.push_back(key(86, 47, 9));
+                    }
+                    for _ in 0..line.letters {
+                        queue.push_back(text("x"));
+                    }
+                    queue.push_back(key(13, 28, 0));
+                    for _ in 0..line.taken {
+                        hub.message(kernel, queue.pop_front().unwrap()).await;
+                    }
+                    let v = &mut hub.views[0];
+                    match line.event {
+                        Interrupt => queue.push_back(key(67, 46, 8)),
+                        Prompt => {
+                            let token = prompt(v).await["token"].as_u64().unwrap();
+                            v.decide_paste(token, false).await.unwrap();
+                        }
+                        Rebind => {
+                            v.detached.store(true, Ordering::Release);
+                            generation += 1;
+                            queue.push_back(Message::Surface {
+                                detached: Default::default(),
+                                generation,
+                                window: 1,
+                                view: 1,
+                            });
+                            queue.push_back(Message::Size(size, generation));
+                            queue.push_back(Message::Focus(Some(Default::default())));
+                        }
+                        _ => {
+                            let outcome = match line.event {
+                                Failed => Err("clipboard"),
+                                Empty => Err("no_text"),
+                                _ => transfer::next(&mut v.transfer).await,
+                            };
+                            if line.event == Blur {
+                                v.revoked.store(true, Ordering::Release);
+                                if line.refresh {
+                                    v.action(kernel, Message::Activation).await.unwrap();
+                                }
+                                queue.push_back(Message::Focus(None));
+                                queue.push_back(Message::Focus(Some(Default::default())));
+                            }
+                            v.resume_input(kernel, End::Complete(outcome)).await;
+                        }
+                    }
+                    COPIED.with(|slot| slot.replace("c".into()));
+                    for message in queue {
+                        hub.message(kernel, message).await;
+                    }
+                    let v = &mut hub.views[0];
+                    if v.pasting() {
+                        assert!(line.second && line.event == Complete);
+                        let sent = transfer::next(&mut v.transfer).await;
+                        v.resume_input(kernel, End::Complete(sent)).await;
+                    }
+                    assert_eq!(
+                        RETURNS.get(),
+                        usize::from(line.event == Complete),
+                        "{seed}: {line:?}"
+                    );
+                    hub.message(kernel, key(13, 28, 0)).await;
+                    assert_eq!(
+                        RETURNS.get(),
+                        1 + usize::from(line.event == Complete),
+                        "fresh input after {line:?}"
+                    );
+                    let _ = crate::tests::drain(&hub.shared.events);
+                }
+            }
+            COPIED.set(saved);
         });
     }
 
