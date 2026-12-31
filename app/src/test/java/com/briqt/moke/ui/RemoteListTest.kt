@@ -100,6 +100,7 @@ internal class ServerWithSessions {
         val lost: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val windows = ConcurrentHashMap<String, Int>()
         /** Holds back the answer that a session was opened, which is there by then. */
+        @Volatile var reject = false
         @Volatile var gate: CompletableDeferred<Unit>? = null
         /** The names that new ones were asked for with. */
         val asked = mutableListOf<String>()
@@ -133,7 +134,7 @@ internal class ServerWithSessions {
         val destination = sessions.open(from.host, networkEpoch = 0, tmuxIntent = intent, inPlaceOf = plan?.old, staged = plan != null)
         plan?.staged = destination
         val opened = TmuxOutcome.Session(destination.connectionId)
-        val telling: suspend () -> TmuxOutcome = { gate?.await(); opened }
+        val telling: suspend () -> TmuxOutcome = { gate?.await(); if (reject) TmuxOutcome.Rejected else opened }
         return telling.startCoroutineUninterceptedOrReturn(next)
     }
 
@@ -161,6 +162,7 @@ class RemoteListTest {
         ServerWithSessions.inside.clear()
         ServerWithSessions.lost.clear()
         ServerWithSessions.windows.clear()
+        ServerWithSessions.reject = false
         ServerWithSessions.gate = null
         ServerWithSessions.looking = null
         ServerWithSessions.failReads = false
@@ -883,6 +885,42 @@ class RemoteListTest {
         assertEquals(known, after(view))
         // A target that is another one by now has no name from here.
         assertEquals("", after(old.copy(targetChanged = true)).automaticPrefix)
+    }
+
+    @Test(timeout = 90_000)
+    fun aFailureBehindACollapsedHostIsStillReported() = onPage {
+        val source = open(host, "api")
+        open(plain, null)
+        toSessions()
+        tap(heading)
+        val gate = CompletableDeferred<Unit>().also { ServerWithSessions.gate = it }
+        try {
+            tap("build")
+            until { app.sessions.openings[source.scopeKey]?.staged != null }
+            tap(host.label)
+            until { !shows(heading) && !shows("build") }
+            ServerWithSessions.reject = true
+        } finally { gate.complete(Unit) }
+        until { ShadowToast.getTextOfLatestToast() == text(R.string.tmux_action_failed) }
+    }
+
+    @Test(timeout = 90_000)
+    fun closingTheSourceDismissesAnOpeningWithoutAnError() = onPage {
+        val source = open(host, "api")
+        open(plain, null)
+        toSessions()
+        tap(heading)
+        val gate = CompletableDeferred<Unit>().also { ServerWithSessions.gate = it }
+        val before = ShadowToast.shownToastCount()
+        try {
+            tap("build")
+            until { app.sessions.openings[source.scopeKey]?.staged != null }
+            app.sessions.close(source.id)
+            until { !shows(heading) }
+        } finally { gate.complete(Unit) }
+        until { source.scopeKey !in app.sessions.openings }
+        settle()
+        assertEquals(before, ShadowToast.shownToastCount())
     }
 
     @Test(timeout = 90_000)

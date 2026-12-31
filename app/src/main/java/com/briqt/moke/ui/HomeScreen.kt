@@ -874,7 +874,10 @@ private fun SessionsContent(
     }
     if (switcher == null) SideEffect { folds.forget(remotes) }
     val failed = remote.opener.failed
-    val rowGone = failed != null && remotes.none { line -> folds.below(line)?.targets.orEmpty().any { it.sameInstance(failed.target) } }
+    val hidden = if (projection.grouped) collapsed else emptySet()
+    val rowGone = failed != null && remotes.none { line ->
+        line.section !in hidden && folds.below(line)?.targets.orEmpty().any { it.sameInstance(failed.target) }
+    }
     val generic = stringResource(R.string.tmux_action_failed)
     // Its row tells why it could not be opened. The list may have dropped that row by then.
     LaunchedEffect(failed) { if (failed != null && rowGone) Toast.makeText(context, failed.message ?: generic, Toast.LENGTH_LONG).show() }
@@ -897,7 +900,7 @@ private fun SessionsContent(
     ReorderableGroups(
         groups = groups,
         itemKey = { it.id },
-        collapsed = if (projection.grouped) collapsed else emptySet(),
+        collapsed = hidden,
         onReorderGroups = onReorderGroups,
         onReorderItems = { groupKey, newItems ->
             val ids = sessions.map { it.id }

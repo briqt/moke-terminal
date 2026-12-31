@@ -404,7 +404,7 @@ class ListRowSubtitleTest {
             HostLine(host, host, host, ListingState.KNOWN, source, List(i) { TmuxSession("1", "work", 1, 0, 1) }, emptyList())
         }
         render(content = {
-            val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> SessionResult.Failure() }
+            val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }, { true }) { _, _ -> SessionResult.Failure() }
             val folds = remember { RemoteFolds(still = true).apply { toggle(lines.first()) } }
             Column(Modifier.wrapContentSize(Alignment.TopStart).width(320.dp).sessionListViewport(4.dp, 12.dp)) {
                 RemoteLines(lines, false, folds, RemoteActions({}, {}, opener, {}))
@@ -423,7 +423,7 @@ class ListRowSubtitleTest {
         val source = RemoteViewer("a", "a", TmuxScope("target", "a"), true, TmuxUiState(), 1, TmuxIntent.None, false, true, Destination.Shell)
         val line = HostLine("a", "a", "a", ListingState.UNREADABLE, source, emptyList(), emptyList())
         for (scale in listOf(1f, 1.8f)) render(fontScale = scale, content = {
-            val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> SessionResult.Failure() }
+            val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }, { true }) { _, _ -> SessionResult.Failure() }
             Column(Modifier.wrapContentSize(Alignment.TopStart).width(280.dp).sessionListViewport(4.dp, 12.dp)) {
                 RemoteLines(listOf(line), false, remember { RemoteFolds(still = true) }, RemoteActions({}, {}, opener, {}))
             }
@@ -447,7 +447,7 @@ class ListRowSubtitleTest {
                 var label = ""
                 render(fontScale = scale, content = {
                     label = stringResource(R.string.remote_others)
-                    val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> SessionResult.Failure() }
+                    val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }, { true }) { _, _ -> SessionResult.Failure() }
                     Column(Modifier.wrapContentSize(Alignment.TopStart).width(280.dp).sessionListViewport(4.dp, 12.dp)) {
                         RemoteLines(listOf(line), true, remember { RemoteFolds(still = true) }, RemoteActions({}, {}, opener, {}))
                     }
@@ -476,7 +476,7 @@ class ListRowSubtitleTest {
         for (host in listOf("web-01", "production-database-replica-eu-west-1")) for (state in listOf(ListingState.KNOWN, ListingState.UNREADABLE)) {
             val line = HostLine("a", host, null, state, source, if (state == ListingState.KNOWN) sessions else emptyList(), emptyList())
             for (scale in listOf(1f, 2f)) render(fontScale = scale, content = {
-                val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> SessionResult.Failure() }
+                val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }, { true }) { _, _ -> SessionResult.Failure() }
                 Column(Modifier.wrapContentSize(Alignment.TopStart).width(280.dp).sessionListViewport(4.dp, 12.dp)) {
                     RemoteLines(listOf(line), true, remember { RemoteFolds(still = true) }, RemoteActions({}, {}, opener, {}))
                 }

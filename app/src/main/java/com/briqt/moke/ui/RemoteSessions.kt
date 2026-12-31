@@ -215,7 +215,7 @@ internal fun rememberRemoteActions(
     // On a wide screen the list stays while another session comes in front.
     val shown by rememberUpdatedState(page)
     val ended by rememberUpdatedState(stringResource(R.string.tmux_remote_ended))
-    val opener = remember(held) { RemoteOpener(scope, held) { id, session ->
+    val opener = remember(held) { RemoteOpener(scope, held, { vm.sessions.get(it.id)?.scopeKey == it.scope }) { id, session ->
         val result = app.openRemote(id, session, shown)
         if (result is SessionResult.Failure && vm.sessions.get(id)?.tmuxState?.value?.knowsEnded(session) == true) SessionResult.Failure(ended)
         else result
@@ -248,22 +248,30 @@ internal fun rememberRemoteActions(
  * that one is shown.
  */
 @Stable
-internal class RemoteOpener(private val scope: CoroutineScope, private val held: MutableState<Boolean>, private val request: suspend (id: String, session: TmuxSessionRef) -> SessionResult<Unit>) {
+internal class RemoteOpener(
+    private val scope: CoroutineScope,
+    private val held: MutableState<Boolean>,
+    private val current: (RemoteViewer) -> Boolean,
+    private val request: suspend (id: String, session: TmuxSessionRef) -> SessionResult<Unit>,
+) {
     var opening by mutableStateOf<TmuxSessionRef?>(null)
         private set
     data class Failure(val target: TmuxSessionRef, val message: String?)
     var failed by mutableStateOf<Failure?>(null)
         private set
 
-    /** Opens [session] through the connection of [id], unless something is being opened already. */
-    fun open(id: String, session: TmuxSessionRef) {
+    /** A connection can be closed or replaced while its choice is being checked. */
+    fun open(source: RemoteViewer, session: TmuxSessionRef) {
         if (opening != null) return
         opening = session
         failed = null
         held.value = true
         scope.launch {
             try {
-                completeTmuxUiAction({ request(id, session) }, {}, { failed = Failure(session, it) })
+                if (!current(source)) return@launch
+                completeTmuxUiAction({ request(source.id, session) }, {}) {
+                    if (current(source)) failed = Failure(session, it)
+                }
             } finally {
                 opening = null
                 held.value = false
@@ -401,7 +409,7 @@ private fun RemoteOne(source: RemoteViewer?, session: TmuxSession, target: TmuxS
         enabled = source != null && (source.state.canManage || opening),
         faded = source == null,
         modifier = Modifier.semantics { if (opening) stateDescription = working },
-        onClick = { source?.let { opener.open(it.id, target) } },
+        onClick = { source?.let { opener.open(it, target) } },
     ) {
         Spacer(Modifier.size(8.dp))
     }
