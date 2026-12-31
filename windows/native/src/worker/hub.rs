@@ -207,6 +207,7 @@ impl Hub {
         let mut cuts = kernel.networks.cuts();
         let mut remote = kernel.sessions.changes();
         let mut changes = kernel.catalog.config_changes();
+        let mut comparisons = kernel.catalog.comparison_changes();
         let mut directory = kernel.catalog.directory();
         self.directory = directory.borrow_and_update().clone();
         while !self.shared.events.closing.load(Ordering::Acquire) {
@@ -248,6 +249,7 @@ impl Hub {
                     self.evict_networks(kernel,&snapshot).await;
                 }
                 Ok(())=remote.changed()=>{},
+                Ok(())=comparisons.changed()=>{},
                 Ok(())=directory.changed()=>{
                     self.directory=directory.borrow_and_update().clone();
                     kernel.sessions.directory_changed(&self.directory).await;

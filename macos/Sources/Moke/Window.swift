@@ -495,11 +495,6 @@ import CMoke
                 copySelection(to:.general, clear:false)
             }
             return
-        case "fingerprintChanged":
-            guard row.attempt == value.number("attempt") else { return }
-            updateFingerprint(row, value)
-            if current === row { showStatus() }
-            return
         case "session":
             let attempt = value.number("attempt")
             let rollback = value.number("rollbackFrom") == row.attempt && row.attempt > 0 &&
@@ -518,15 +513,16 @@ import CMoke
                 row.warnings.removeAll()
                 row.restarting = false
                 row.reason = ""
-                row.clearing = false
-                row.jump = false
                 if row.prompt?.number("attempt") != attempt { row.prompt = nil }
             }
             if !value.string("title").isEmpty { row.title = value.string("title") }
             if row.hostID == nil && !value.string("shell").isEmpty { row.shellID = value.string("shell") }
             row.userTitle = value.string("userTitle")
             row.automaticTitle = value.string("automaticTitle")
+            let comparison = row.comparison
             row.state = value
+            let pinChanged = comparison != row.comparison
+            if changed || pinChanged { row.clearing = false }
             var rebind = changed || row.question != value.number("question") ||
                 row.paneSample != value.number("paneSample")
             row.failureDetail = value.string("failureDetail")
@@ -545,7 +541,6 @@ import CMoke
                     else { remotePopup?.close() }
                 }
             }
-            let pinChanged = updateFingerprint(row, value)
             if row.phase == "ended" || !value.string("reason").isEmpty {
                 row.reason = value.string("reason")
                 if ["missing","conflict","clearedPin"].contains(row.reason) { row.remoteError = "" }
@@ -565,11 +560,14 @@ import CMoke
             }
             if current === row && hostsPage == nil {
                 if row.stage != "ready" { hideFind() }
+                let comparing = fingerprintPanel.map { card === $0 } ?? false
+                if comparing && pinChanged { dismiss() }
                 if (changed || (selecting && !row.selecting && card is RemotePicker)) && !checking { dismiss() }
                 if rebind { bind() }
                 showFallback(row)
                 enableInput()
-                if !checking && (row.stage == "disconnected" || (changed && row.prompt != nil) ||
+                if !checking && (!comparing || pinChanged || changed) &&
+                    (row.stage == "disconnected" || (changed && row.prompt != nil) ||
                     (row.selecting && row.prompt == nil && (card == nil || card is RemotePicker))) {
                     showState(row)
                 } else if pinChanged {
@@ -875,22 +873,6 @@ import CMoke
          label("presentedFingerprint") + " " + row.newFingerprint].joined(separator: "\n")
     }
 
-    @discardableResult
-    private func updateFingerprint(_ row: SessionRow, _ value: Payload) -> Bool {
-        let jump = value["jump"] as? Bool ?? row.jump
-        let saved = value.string("oldFingerprint"), presented = value.string("newFingerprint")
-        let changed = saved != row.oldFingerprint || presented != row.newFingerprint ||
-            (!saved.isEmpty && jump != row.jump)
-        row.jump = jump
-        row.oldFingerprint = saved
-        row.newFingerprint = presented
-        if changed {
-            row.clearing = false
-            if current === row, let fingerprintPanel, card === fingerprintPanel { dismiss() }
-        }
-        return changed
-    }
-
     private func finishFingerprintPanel(_ row: SessionRow) {
         guard current === row else { return }
         dismiss()
@@ -902,13 +884,10 @@ import CMoke
               !row.oldFingerprint.isEmpty, !row.newFingerprint.isEmpty, hostsPage == nil,
               !checking, !closing else { return }
         let attempt = row.attempt
-        let saved = row.oldFingerprint
-        let presented = row.newFingerprint
-        let jump = row.jump
+        let comparison = row.comparison
         let currentPin = { [weak row] in
             guard let row else { return false }
-            return row.attempt == attempt && row.jump == jump &&
-                row.oldFingerprint == saved && row.newFingerprint == presented
+            return row.attempt == attempt && row.comparison == comparison
         }
         panel(label("confirmClearPin"), detail: fingerprintDetails(row) + "\n\n" + label("clearNote"),
               confirm: label("clear"), destructive: true, accept: { [weak self, weak row] in
@@ -917,25 +896,15 @@ import CMoke
             if row.stage == "disconnected" { self.showDisconnect(row) }
             else { self.dismiss(); self.showStatus() }
             let result: (Payload) -> Void = { [weak self, weak row] reply in
-                guard let self, let row, currentPin(), self.rows.contains(row) else { return }
+                guard !reply.ok, let self, let row, currentPin(), self.rows.contains(row) else { return }
                 row.clearing = false
-                if reply.ok {
-                    if row.stage == "disconnected" { row.reason = "clearedPin" }
-                    row.oldFingerprint = ""
-                    row.newFingerprint = ""
-                }
-                self.updateSidebar()
                 guard self.current === row, self.hostsPage == nil, !self.checking, !self.closing else { return }
-                if reply.ok {
-                    self.finishFingerprintPanel(row)
-                } else {
-                    self.panel(hostError("clearFailed"), detail: hostError(reply.string("code"), defaultKey: "conflict"),
-                               confirm: label("ok"), accept: { [weak self, weak row] in
-                        if let row { self?.finishFingerprintPanel(row) }
-                    })
-                }
+                self.panel(hostError("clearFailed"), detail: hostError(reply.string("code"), defaultKey: "conflict"),
+                           confirm: label("ok"), accept: { [weak self, weak row] in
+                    if let row { self?.finishFingerprintPanel(row) }
+                })
             }
-            let command: Payload = ["op":"clearFingerprint","view":row.id,"attempt":attempt,"jump":jump,"saved":saved]
+            let command: Payload = ["op":"clearFingerprint","view":row.id,"attempt":attempt,"jump":row.jump,"saved":row.oldFingerprint]
             if self.host.send(command, completion: result) == nil { result(["code":"busy"]) }
         }, reject: { [weak self, weak row] in
             if let row { self?.finishFingerprintPanel(row) }

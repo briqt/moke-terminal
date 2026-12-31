@@ -186,8 +186,7 @@ public sealed partial class MainWindow
         var row = browsing ? null : current;
         var login = row?.Remote;
         var stage = login?.ControlPending == true ? "controlLogin" : login?.Management != null ? "managing" : login?.Stage;
-        var proof = login != null && login.FingerprintNotice.Number("attempt") == login.Attempt && login.Attempt != 0
-            ? login.FingerprintNotice : row?.State ?? default;
+        var proof = row?.State ?? default;
         var nextPane = login == null ? default :
             (row, login.Attempt, login.ServerQuestion, stage!, login.ActiveQuestion, login.Command != 0,
                 login.Cancelling, login.Error, row!.State.Str("failureDetail"), proof.Str("oldFingerprint"),
@@ -234,7 +233,7 @@ public sealed partial class MainWindow
             NotifySession(row, Strings.LoginStage("connecting"),
                 (Strings.Cancel, () => { if (login.Command == command) CancelConnection(row); }));
         }
-        else if (login.Command == 0 && login.ClearedFingerprint != login.Attempt &&
+        else if (login.Command == 0 &&
                  pane.OldKey.Length != 0 && pane.NewKey.Length != 0 && login.Stage != "disconnected")
             OfferFingerprintClear(row, login, Strings.HostError("changed"), null);
         else if (login.Choosing)
@@ -250,7 +249,7 @@ public sealed partial class MainWindow
             bool stale = login.Target.Lookup == null && login.Error is "conflict" or "missing";
             string message = !stale ? LoginError(login, pane.Jump) :
                 Strings.HostError((login.Target.Config ? "session.config." : "session.") + login.Error);
-            bool cleared = !stale && (login.Error == "clearedPin" || login.Attempt != 0 && login.ClearedFingerprint == login.Attempt);
+            bool cleared = !stale && proof.Str("reason") == "clearedPin";
             if (cleared) message = Strings.KeyCleared;
             void Restart()
             {

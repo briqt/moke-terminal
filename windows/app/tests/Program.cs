@@ -740,16 +740,6 @@ internal static unsafe class Program
         if (login.AwaitNetwork(needed)) throw new Exception("A listed host waited for its network");
     }
 
-    private static void CheckLiveFingerprint()
-    {
-        var login = new Connection(new RemoteHost("web", "", "web", "", "", 0, "", 0));
-        var ready = Parse("""{"source":"saved","host":"web","attempt":4,"phase":"ready","stage":"ready"}""");
-        if (!login.Snapshot(ready)) throw new Exception("Ready session was refused");
-        login.FingerprintNotice = Parse("""{"attempt":4,"oldFingerprint":"old","newFingerprint":"new"}""");
-        if (!login.Snapshot(ready) || login.FingerprintNotice.ValueKind != JsonValueKind.Undefined)
-            throw new Exception("The ready session kept a retired fingerprint");
-    }
-
     private static void CheckUntried()
     {
         var login = new Connection(new RemoteHost("web", "", "web", "", "", 0, "", 0));
@@ -761,11 +751,12 @@ internal static unsafe class Program
         bool told = login.Snapshot(Told(4, "changed"));
         login.Complete(Failed("changed"));
         if (!told || login is not { Attempt: 4, Stage: "disconnected", Error: "changed" }) throw new Exception("A failed attempt was not told");
-        login.ClearedFingerprint = 4;
+        if (!login.Snapshot(Told(4, "clearedPin")) || login.Error != "clearedPin")
+            throw new Exception("The snapshot did not report the cleared comparison");
         login.Begin(2);
         if (login.Snapshot(Told(4, "changed"))) throw new Exception("The attempt before was told as the next one");
         login.Complete(Failed("missing"));
-        if (login.ClearedFingerprint != 0 || !login.Snapshot(Told(4, "missing")) || login is not { Attempt: 4, Stage: "disconnected", Error: "missing" })
+        if (!login.Snapshot(Told(4, "missing")) || login is not { Attempt: 4, Stage: "disconnected", Error: "missing" })
             throw new Exception("A connection that was not tried again kept what was found out before");
         // The answer can overtake what is told of the attempt.
         login.Begin(3);
@@ -984,7 +975,6 @@ internal static unsafe class Program
         CheckTitleEdits();
         CheckNetworkWait();
         CheckUntried();
-        CheckLiveFingerprint();
         CheckImportChoices();
         Expect(sizeof(Native.Size), 24);
         Expect(sizeof(Native.Pointer), 28);

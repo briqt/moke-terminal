@@ -530,7 +530,7 @@ import Network
         try checkHostsAndEditor(workspace, directory)
         try checkControlOffer(workspace, original)
         workspace.select(original)
-        try checkFingerprintNotice(workspace, original, directory)
+        try checkKeyComparison(workspace, original, directory)
         log("Isolated SSH cards, unavailable routes and replacement notification passed")
         var fixturePassword = ""
         if args.count > 3 {
@@ -1228,8 +1228,8 @@ import Network
             gone["op"] = "deleteHost"
             _ = try saved(gone)
         }
-        row.oldFingerprint = "old"
-        row.newFingerprint = "new"
+        row.state["oldFingerprint"] = "old"
+        row.state["newFingerprint"] = "new"
         workspace.reconnect()
         try wait("only why") {
             workspace.feedback.text == sharedText("session.missing") && ways() == [label("close"), label("hosts")]
@@ -1722,18 +1722,21 @@ import Network
         return (high + 0.05) / (low + 0.05)
     }
 
-    private static func checkFingerprintNotice(_ workspace: Workspace, _ row: SessionRow, _ directory: URL) throws {
+    private static func checkKeyComparison(_ workspace: Workspace, _ row: SessionRow, _ directory: URL) throws {
         // A local shell has no record to clear. Hold its own snapshots until
         // the simulated notice has been dismissed, then deliver them in order.
         let host = workspace.host, deliver = host.event
         var held = [Payload]()
         host.event = { if $0.string("event") == "session" { held.append($0) } else { deliver?($0) } }
-        host.event?(["event":"fingerprintChanged", "view":row.id,
-                     "value":["attempt":row.attempt, "oldFingerprint":"old", "newFingerprint":"new"] as Payload])
+        let original = row.state
+        func show(_ state: Payload) { deliver?(["event":"session", "view":row.id, "value":state]) }
+        var changed = original
+        changed["oldFingerprint"] = "old"
+        changed["newFingerprint"] = "new"
+        show(changed)
         defer {
             host.event = deliver
-            row.oldFingerprint = ""
-            row.newFingerprint = ""
+            show(original)
             held.forEach { deliver?($0) }
             workspace.select(row)
         }
@@ -1766,7 +1769,11 @@ import Network
         }
         try button("clearPin", in: workspace.feedback).performClick(nil)
         try capture(workspace, directory.appendingPathComponent("key-live.png"))
-        deliver?(["event":"session", "view":row.id, "value":row.state])
+        changed["newFingerprint"] = "replacement"
+        show(changed)
+        try require(workspace.card == nil && row.newFingerprint == "replacement", "comparison replaced")
+        try button("clearPin", in: workspace.feedback).performClick(nil)
+        show(original)
         try capture(workspace, directory.appendingPathComponent("key-retired.png"))
         try require(row.oldFingerprint.isEmpty && workspace.card == nil && workspace.terminal.acceptsInput &&
                     workspace.feedback.superview == nil, "retired comparison on a live terminal")

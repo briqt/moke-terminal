@@ -563,6 +563,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         let mut cuts = desktop.networks.cuts();
         let mut config = desktop.catalog.config_changes();
         let mut remote = desktop.sessions.changes();
+        let mut comparisons = desktop.catalog.comparison_changes();
         let mut directory = desktop.catalog.directory();
         while !self.shared.events.closing.load(Ordering::Acquire) {
             let waits = self.panes.values().filter_map(|p| p.wait.as_ref());
@@ -575,6 +576,12 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 Ok(()) = cuts.changed() => {
                     self.evict_networks().await;
                     Work::Check
+                }
+                Ok(()) = comparisons.changed() => {
+                    for p in self.panes.values_mut().filter(|p| p.remote.is_some() && !self.hidden.contains_key(&p.view)) {
+                        p.publish(&self.shared.events);
+                    }
+                    continue;
                 }
                 Ok(()) = directory.changed() => {
                     let new = directory.borrow_and_update().clone();

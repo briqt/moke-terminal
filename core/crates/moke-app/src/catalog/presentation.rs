@@ -84,7 +84,7 @@ impl Directory {
 
     // A saved representative supplies the sidebar label, but cannot redirect
     // a connection made through a configuration entry.
-    fn show_endpoint(&self, host: &Host) -> bool {
+    pub(super) fn show_endpoint(&self, host: &Host) -> bool {
         let original = &host.target.host;
         let current = if host.config.is_some() {
             let Some(routes) = &self.config_routes else {
@@ -110,7 +110,7 @@ impl Directory {
 }
 
 impl Host {
-    fn endpoint_label(&self) -> String {
+    pub(super) fn endpoint_label(&self) -> String {
         let hop = &self.target.host;
         let e = &hop.endpoint;
         let mut label = if hop.telnet {
@@ -131,7 +131,11 @@ impl Host {
 }
 
 impl Login {
-    fn alternative(&self, reason: &str, link: Option<&sessions::Link>) -> Option<&'static str> {
+    pub(super) fn alternative(
+        &self,
+        reason: &str,
+        link: Option<&sessions::Link>,
+    ) -> Option<&'static str> {
         match reason {
             "remoteUnsupported"
                 if link.is_some_and(|l| {
@@ -145,28 +149,6 @@ impl Login {
             }
             "moshMissing" | "moshNoReply" if self.host.uses_mosh() => Some("ssh"),
             _ => None,
-        }
-    }
-
-    pub fn describe_connection(&self, row: &mut Value, link: Option<&sessions::Link>, ended: bool) {
-        {
-            let directory = self.catalog.directory.borrow();
-            if directory.show_endpoint(&self.host) {
-                row["endpoint"] = self.host.endpoint_label().into();
-            }
-            if ended && let Some(reason) = directory.problem(&self.host) {
-                row["reason"] = reason.into();
-                row["jump"] = false.into();
-                row["failureDetail"] = Value::Null;
-                return;
-            }
-        }
-        self.describe_key(row, ended);
-        if ended
-            && row["oldFingerprint"].is_null()
-            && let Some(other) = self.alternative(row["reason"].as_str().unwrap_or(""), link)
-        {
-            row["alternative"] = other.into();
         }
     }
 }

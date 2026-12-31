@@ -356,8 +356,6 @@ internal sealed class Connection(RemoteHost target)
     /// <summary>The built-in network that a default host turned out to need is starting.</summary>
     internal bool AwaitingNetwork { get; private set; }
     internal ulong Command { get; private set; }
-    internal JsonElement FingerprintNotice { get; set; }
-    internal ulong ClearedFingerprint { get; set; }
     internal ulong Attempt { get; private set; }
     internal LoginQuestion? Question { get; private set; }
     internal bool Cancelling { get; private set; }
@@ -503,12 +501,6 @@ internal sealed class Connection(RemoteHost target)
         }
         Stage = "disconnected";
         if (result.Str("status") == "cancelled") { Error = "cancelled"; return; }
-        if (Attempt == previous)
-        {
-            // Nothing has been told of another attempt. What was found out before says nothing about this.
-            ClearedFingerprint = 0;
-            FingerprintNotice = default;
-        }
         if (result.Str("code") is { Length: > 0 } code) Error = code;
         else if (Error.Length == 0) Error = "connect";
     }
@@ -596,11 +588,8 @@ internal sealed class Connection(RemoteHost target)
             Catalog = RemoteCatalog.Checking;
             lastCatalog = default;
         }
-        // A notice bridges the time until the next accepted session snapshot.
-        FingerprintNotice = default;
         if (stage == "disconnected")
         {
-            if (value.Str("reason") is "missing" or "conflict") ClearedFingerprint = 0;
             ControlRequired = ControlChallenge = false;
             if (value.Str("reason") is { Length: > 0 } reason) Error = reason;
             Question = null;

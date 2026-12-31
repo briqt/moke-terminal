@@ -14,6 +14,12 @@ use std::{collections::HashMap, time::Duration};
 
 pub(crate) mod trust;
 
+impl Login {
+    fn describe_connection(&self, row: &mut Value, link: Option<&sessions::Link>, ended: bool) {
+        self.publish_connection(std::mem::take(row), link, ended, |snapshot| *row = snapshot);
+    }
+}
+
 fn desktop(trust: Value) -> Desktop {
     desktop_with_hosts(trust, Value::Null)
 }
@@ -399,17 +405,13 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                 jump: Some("a".into()),
             };
             assert!(cat.still_trusted(&host, &keys).await.unwrap());
-            let (tx, mut notices) = tokio::sync::mpsc::unbounded_channel();
             let pinned = Login::new(
                 d.port.clone(),
                 host.clone(),
                 3,
                 cat.clone(),
                 Default::default(),
-                move |event, data| {
-                    assert_eq!(event, "fingerprintChanged");
-                    tx.send(data).unwrap();
-                },
+                |_, _| panic!("a separate notice can be overwritten by an older session"),
             );
             let mut id = request(&d);
             id.owner.serial = 3;
@@ -419,9 +421,12 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                     .await,
                 HostAnswer::Done
             ));
+            let mut wake = cat.comparison_changes();
             pinned.dialing(true, true);
             let mut before = json!({"jump":pinned.on_jump()});
             pinned.describe_connection(&mut before, None, false);
+            // An unrelated update was started before the warning arrived.
+            let mut delayed = json!({"title":"renamed"});
             pinned.heard(
                 true,
                 moke_ssh::hooks::Report::DifferentServer {
@@ -429,6 +434,11 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                     presented: "new",
                 },
             );
+            assert!(wake.has_changed().unwrap());
+            wake.borrow_and_update();
+            pinned.describe_connection(&mut delayed, None, false);
+            assert_eq!(delayed["oldFingerprint"], "a");
+            assert_eq!(delayed["newFingerprint"], "new");
             assert_eq!(pinned.change(), Some(("a".into(), "new".into())));
             assert!(pinned.on_jump());
             assert_eq!(
@@ -471,7 +481,12 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                 );
             }
             let duplicate = changed(true).await;
+            wake.borrow_and_update();
             outer.clear_fingerprint(1, true, "a", &flag).await.unwrap();
+            assert!(
+                wake.has_changed().unwrap(),
+                "publish the clearing attempt's own state"
+            );
             duplicate
                 .clear_fingerprint(1, true, "a", &flag)
                 .await
@@ -494,12 +509,9 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
             assert!(!cat.still_trusted(&host, &keys).await.unwrap());
             let mut after = json!({"jump":pinned.on_jump()});
             pinned.describe_connection(&mut after, None, false);
-            assert_ne!(
-                before, after,
-                "send retirement even if only the separate notice was delivered"
-            );
+            assert_eq!(before, after);
             assert!(after["oldFingerprint"].is_null());
-            assert_eq!(notices.try_recv().unwrap()["jump"], true);
+            wake.borrow_and_update();
             pinned.heard(
                 false,
                 moke_ssh::hooks::Report::DifferentServer {
@@ -507,8 +519,11 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                     presented: "another",
                 },
             );
+            assert!(wake.has_changed().unwrap());
             assert_eq!(pinned.change(), Some(("b".into(), "another".into())));
-            assert_eq!(notices.try_recv().unwrap()["jump"], false);
+            pinned.describe_connection(&mut after, None, false);
+            assert_eq!(after["jump"], false);
+            assert_eq!(after["newFingerprint"], "another");
             assert_eq!(
                 pinned.clear_fingerprint(3, true, "a", &flag).await,
                 Err("stale")

@@ -244,6 +244,59 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     drop(panes);
     assert_eq!(jump, true, "the dialog names the hop");
     capture(ui, dir, "failed-changed.png");
+    // With a live terminal, replies to an earlier clear may overtake
+    // snapshots from either hop. Check every ordering and every prefix.
+    let mut live = state.clone();
+    live["phase"] = "ready".into();
+    live["stage"] = "ready".into();
+    live["reason"] = "".into();
+    let mut target = live.clone();
+    target["jump"] = false.into();
+    target["oldFingerprint"] = "server".into();
+    target["newFingerprint"] = "replacement".into();
+    let mut retired = target.clone();
+    retired.as_object_mut().unwrap().remove("oldFingerprint");
+    retired.as_object_mut().unwrap().remove("newFingerprint");
+    let snapshot = |value: &Value| ui.receive(json!({"event":"session","view":view,"value":value}));
+    for warning in 0..4 {
+        for withdrawal in 0..4 {
+            for reply in 0..4 {
+                if warning == withdrawal || warning == reply || withdrawal == reply {
+                    continue;
+                }
+                snapshot(&live);
+                let request = ui.next();
+                ui.clearing.set(Some((request, ui.focus.get())));
+                let mut last = live.clone();
+                for step in 0..4 {
+                    if step == reply {
+                        ui.receive(json!({"id":request,"status":"ok"}));
+                    } else {
+                        if step == warning {
+                            last = target.clone();
+                        } else if step == withdrawal {
+                            last = retired.clone();
+                        } else {
+                            last["title"] = "renamed".into();
+                        }
+                        snapshot(&last);
+                    }
+                    assert_eq!(
+                        hint.bar.is_visible(),
+                        last["oldFingerprint"].is_string(),
+                        "warning {warning}, withdrawal {withdrawal}, reply {reply}, step {step}"
+                    );
+                }
+            }
+        }
+    }
+    snapshot(&live);
+    ui.verify_change();
+    assert!(ui.fingerprint_dialog.upgrade().is_some());
+    snapshot(&target);
+    assert!(ui.fingerprint_dialog.upgrade().is_none());
+    assert!(hint.action.is_visible());
+    snapshot(&state);
     ui.close(view);
     until("closed", || {
         ui.panes.borrow().iter().all(|p| p.view != view)

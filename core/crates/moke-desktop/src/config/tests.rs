@@ -563,7 +563,7 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             let check = async |refused: bool, original: bool| {
                 catalog.list().await.unwrap();
                 let mut ended = json!({"reason":"disconnected"});
-                login.describe_connection(&mut ended, None, true);
+                login.publish_connection(std::mem::take(&mut ended), None, true, |s| ended = s);
                 let withdrawn = matches!(ended["reason"].as_str(), Some("conflict" | "missing"));
                 let rejected = catalog.reconnect(&direct).await.is_err();
                 assert_eq!(rejected, refused, "{ended}");
@@ -617,7 +617,7 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             assert_eq!(known.group(&direct.target.host), (Some("web"), false));
             check(false, false).await;
             let mut row = json!({});
-            login.describe_connection(&mut row, None, false);
+            login.publish_connection(json!({}), None, false, |s| row = s);
             assert!(row["endpoint"].is_null(), "import preserved the endpoint");
             let again = catalog.reconnect(&direct).await.unwrap();
             assert_eq!(again.target, direct.target);
@@ -633,7 +633,7 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             catalog.save(&edit, run).await.unwrap();
             assert_eq!(catalog.list().await.unwrap()["represented"], 2);
 
-            login.describe_connection(&mut row, None, false);
+            login.publish_connection(json!({}), None, false, |s| row = s);
             assert_eq!(row["endpoint"], format!("{}@{}:{}", place.username, place.address, place.port));
 
             check(false, true).await;

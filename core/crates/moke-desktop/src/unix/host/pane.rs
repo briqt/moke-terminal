@@ -307,19 +307,24 @@ impl Pane {
                 body["remoteName"] = self.remote_name.clone().into();
                 body["destination"] = self.destination.into();
             }
-            body["jump"] = login.on_jump().into();
             body["host"] = login.host.card.clone();
-            login.describe_connection(&mut body, Some(link), self.stage.terminal());
         } else if let Some(shell) = &self.shell {
             body["shell"] = shell.clone().into();
         }
         if self.rolled_back != 0 {
             body["rollbackFrom"] = self.rolled_back.into();
         }
-        if body != self.last {
-            self.last.clone_from(&body);
-            body["seconds"] = self.status.seconds().into();
-            events.notify(self.view, "session", body);
+        let mut publish = |mut body: Value| {
+            if body != self.last {
+                self.last.clone_from(&body);
+                body["seconds"] = self.status.seconds().into();
+                events.notify(self.view, "session", body);
+            }
+        };
+        if let Some((login, link)) = &self.remote {
+            login.publish_connection(body, Some(link), self.stage.terminal(), publish);
+        } else {
+            publish(body);
         }
     }
     pub fn update<W: Wake>(&mut self, events: &Events<W>, snap: Option<&Snapshot>) {

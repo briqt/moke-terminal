@@ -13,15 +13,12 @@ namespace MokeTerminal;
 public sealed partial class MainWindow
 {
     private Action? closeComparison;
-    // Why clearing failed, when another page had taken the place of the form.
-    private (SessionRow Row, ulong Attempt, string Text)? clearIssue;
 
     // The strip only says that the key differs. Comparing and clearing takes
     // the pane, like the question about a new key.
     private void OfferFingerprintClear(SessionRow row, Connection login, string message, Action? restart)
     {
         var shown = pane;
-        if (clearIssue is { } issue && issue.Row == row && issue.Attempt == shown.Attempt) message = issue.Text;
         string endpoint = KeyOwner(login.Target, shown.Jump);
         string hop = shown.Jump ? Strings.JumpHost : Strings.TargetHost;
         string target = $"{hop} {endpoint}";
@@ -99,21 +96,8 @@ public sealed partial class MainWindow
             foreach (var button in ((StackPanel)LoginFields.Children[^1]).Children.OfType<Button>()) button.IsEnabled = false;
             void Complete(JsonElement result)
             {
-                if (login.Attempt != shown.Attempt) return;
-                if (result.Ok())
-                {
-                    login.ClearedFingerprint = shown.Attempt;
-                    login.FingerprintNotice = default;
-                }
-                string problem = result.Ok() ? "" : result.Str("code") == "conflict" ? Strings.KeyRecordChanged : Strings.ClearKeyFailed;
-                clearIssue = null;
-                if (pane == shown && current == row)
-                {
-                    if (problem.Length != 0) { Compare(problem); return; }
-                    pane = default;
-                    UpdateConnection();
-                }
-                else if (problem.Length != 0) clearIssue = (row, shown.Attempt, problem);
+                if (!result.Ok() && Current())
+                    Compare(result.Str("code") == "conflict" ? Strings.KeyRecordChanged : Strings.ClearKeyFailed);
             }
             if (!host.Send("clearFingerprint", row.Id, new()
                 { ["attempt"] = shown.Attempt, ["jump"] = shown.Jump, ["saved"] = shown.OldKey }, Complete))

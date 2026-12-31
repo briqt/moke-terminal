@@ -161,19 +161,23 @@ impl View {
             } else if login.host.uses_mosh() {
                 value["protocol"] = "mosh".into();
             }
-            value["jump"] = login.on_jump().into();
             value["question"] = self.shell.as_ref().map_or(0, |s| s.question).into();
             if ended && let Some(detail) = login.detail() {
                 value["failureDetail"] = detail.into();
             }
-            login.describe_connection(&mut value, self.link.as_deref(), ended);
         }
-        if value != self.last {
-            // The UI advances elapsed time locally. A clock tick alone
-            // must not rebuild the header or invalidate sidebar layout.
-            self.last = value.clone();
-            value["seconds"] = self.status.seconds().into();
-            self.shared.events.notify(self.id, "session", value);
+        let mut publish = |mut value: Value| {
+            if value != self.last {
+                // A clock tick alone must not rebuild the header or sidebar.
+                self.last = value.clone();
+                value["seconds"] = self.status.seconds().into();
+                self.shared.events.notify(self.id, "session", value);
+            }
+        };
+        if let Some(login) = &self.login {
+            login.publish_connection(value, self.link.as_deref(), ended, publish);
+        } else {
+            publish(value);
         }
     }
 }

@@ -135,6 +135,23 @@ impl ChangedKey {
 }
 
 #[derive(Default)]
+enum Comparison {
+    #[default]
+    None,
+    Changed(ChangedKey),
+    Cleared,
+}
+
+impl Comparison {
+    fn pair(&self) -> Option<&ChangedKey> {
+        match self {
+            Self::Changed(c) => Some(c),
+            Self::None | Self::Cleared => None,
+        }
+    }
+}
+
+#[derive(Default)]
 struct State {
     pending: Option<Question>,
     latest_interrupt: u64,
@@ -168,8 +185,7 @@ struct State {
     detail: Option<String>,
     /// A question was withdrawn before anybody answered it.
     unanswered: bool,
-    change: Option<ChangedKey>,
-    cleared: bool,
+    comparison: Comparison,
 }
 
 pub struct Login {
@@ -437,8 +453,8 @@ impl Login {
                 if self.cleanup
                     || self.cancelled()
                     || state
-                        .change
-                        .as_ref()
+                        .comparison
+                        .pair()
                         .is_some_and(|c| c.current(&self.catalog.directory.borrow()))
                 {
                     return;
@@ -452,29 +468,19 @@ impl Login {
                 let Some(key) = route_fingerprint_key(&self.host.target, jump, alias) else {
                     return;
                 };
-                state.cleared = false;
-                state.change = Some(ChangedKey {
+                state.comparison = Comparison::Changed(ChangedKey {
                     revision: self.catalog.directory.borrow().pin_revision(&key),
                     key,
                     saved: expected.into(),
                     presented: presented.into(),
                     jump,
                 });
-                if state.authenticated {
-                    // A second connection can fail while the original
-                    // terminal is still usable. Do not tear it down.
-                    drop(state);
-                    (self.notify)(
-                        "fingerprintChanged",
-                        json!({
-                            "attempt":self.attempt, "jump":jump,
-                            "oldFingerprint":expected, "newFingerprint":presented
-                        }),
-                    );
-                } else {
+                if !state.authenticated {
                     state.jump = jump;
                     state.failure = Some("changed");
                 }
+                drop(state);
+                self.catalog.comparisons.send_replace(());
                 return;
             }
             Report::PasswordAccepted => {
@@ -724,7 +730,7 @@ impl Login {
 
     pub fn on_jump(&self) -> bool {
         let state = self.state.lock().unwrap();
-        state.change.as_ref().map_or(state.jump, |c| c.jump)
+        state.comparison.pair().map_or(state.jump, |c| c.jump)
     }
     fn hop(&self, jump: bool) -> Result<&moke_domain::RouteHost> {
         if jump {
@@ -733,25 +739,41 @@ impl Login {
             Ok(&self.host.target.host)
         }
     }
-    pub(super) fn describe_key(&self, row: &mut Value, ended: bool) {
-        let s = self.state.lock().unwrap();
-        if let Some(c) = &s.change {
-            let revision = self.catalog.directory.borrow().pin_revision(&c.key);
-            if revision == c.revision {
-                row["oldFingerprint"] = c.saved.clone().into();
-                row["newFingerprint"] = c.presented.clone().into();
-                row["jump"] = c.jump.into();
-                return;
-            }
-            // A live notice can arrive and expire between two otherwise
-            // identical snapshots. Make the withdrawal observable as well.
-            if !ended {
-                row["retiredFingerprint"] = revision.into();
-            }
+    /// Only the window queues session snapshots. Read both sources at the
+    /// point of publication and keep them stable through deduplication and
+    /// enqueue. The callback must not wait for the UI or reenter the catalog.
+    pub fn publish_connection(
+        &self,
+        mut row: Value,
+        link: Option<&sessions::Link>,
+        ended: bool,
+        publish: impl FnOnce(Value),
+    ) {
+        let alternative = if ended {
+            self.alternative(row["reason"].as_str().unwrap_or(""), link)
+        } else {
+            None
+        };
+        let state = self.state.lock().unwrap();
+        let directory = self.catalog.directory.borrow();
+        if directory.show_endpoint(&self.host) {
+            row["endpoint"] = self.host.endpoint_label().into();
         }
-        // A system policy can reject a key without a record to clear.
-        if ended && row["reason"] == "changed" && (s.cleared || s.change.is_some()) {
-            row["reason"] = if s.cleared {
+        row["jump"] = state.jump.into();
+        if ended && let Some(reason) = directory.problem(&self.host) {
+            row["reason"] = reason.into();
+            row["jump"] = false.into();
+            row["failureDetail"] = Value::Null;
+        } else if let Some(c) = state.comparison.pair().filter(|c| c.current(&directory)) {
+            row["oldFingerprint"] = c.saved.clone().into();
+            row["newFingerprint"] = c.presented.clone().into();
+            row["jump"] = c.jump.into();
+        } else if ended
+            && row["reason"] == "changed"
+            && !matches!(state.comparison, Comparison::None)
+        {
+            // A system policy rejection without a saved comparison stays visible.
+            row["reason"] = if matches!(state.comparison, Comparison::Cleared) {
                 "clearedPin"
             } else {
                 "disconnected"
@@ -759,15 +781,18 @@ impl Login {
             .into();
             row["failureDetail"] = Value::Null;
             row["jump"] = false.into();
+        } else if let Some(other) = alternative {
+            row["alternative"] = other.into();
         }
+        publish(row);
     }
 
     pub fn change(&self) -> Option<(String, String)> {
         self.state
             .lock()
             .unwrap()
-            .change
-            .as_ref()
+            .comparison
+            .pair()
             .filter(|c| c.current(&self.catalog.directory.borrow()))
             .map(|c| (c.saved.clone(), c.presented.clone()))
     }
@@ -775,8 +800,7 @@ impl Login {
     /// What this attempt found out says nothing about a later one that never began.
     pub fn forget(&self) {
         let mut state = self.state.lock().unwrap();
-        state.change = None;
-        state.cleared = false;
+        state.comparison = Comparison::None;
         state.detail = None;
         state.jump = false;
     }
@@ -796,7 +820,7 @@ impl Login {
         }
         let (key, revision) = {
             let s = self.state.lock().unwrap();
-            let change = s.change.as_ref().ok_or("stale")?;
+            let change = s.comparison.pair().ok_or("stale")?;
             if self.attempt != attempt
                 || change.jump != jump
                 || change.saved != saved
@@ -830,12 +854,14 @@ impl Login {
         let mut state = self.state.lock().unwrap();
         // Publishing the write can already have allowed a new comparison.
         if state
-            .change
-            .as_ref()
+            .comparison
+            .pair()
             .is_some_and(|c| c.key == key && c.revision == revision)
         {
-            state.change = None;
-            state.cleared = true;
+            state.comparison = Comparison::Cleared;
+            drop(state);
+            // The directory wakeup can precede this attempt's own result.
+            self.catalog.comparisons.send_replace(());
         }
         Ok(())
     }
@@ -1028,13 +1054,14 @@ impl Login {
                 let mut state = self.state.lock().unwrap();
                 self.check_verify(id, &state, deadline)?;
                 if let HostKeyDecision::Changed { saved } = &decision {
-                    state.change = Some(ChangedKey {
+                    state.comparison = Comparison::Changed(ChangedKey {
                         revision,
                         key: key.clone(),
                         saved: saved.clone(),
                         presented: fingerprint.to_owned(),
                         jump,
                     });
+                    self.catalog.comparisons.send_replace(());
                 }
             }
             let (ask, write) = verification(

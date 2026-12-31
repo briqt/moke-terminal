@@ -134,6 +134,7 @@ pub struct Catalog {
     // How often this process has replaced or cleared the password of a host.
     password_edits: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     directory: watch::Sender<Directory>,
+    comparisons: watch::Sender<()>,
     config: Option<Arc<dyn config::Source>>,
     agent: fn() -> moke_ssh::Agent,
     changes: watch::Sender<u64>,
@@ -210,6 +211,10 @@ impl Catalog {
     pub(crate) fn open(kernel: &Kernel) -> Arc<Self> {
         Self::start(kernel, None, || moke_ssh::Agent::Disabled)
     }
+    /// A wakeup only. Each window reads the current comparison when it publishes.
+    pub fn comparison_changes(&self) -> watch::Receiver<()> {
+        self.comparisons.subscribe()
+    }
     pub fn config_changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
     }
@@ -234,6 +239,7 @@ impl Catalog {
             rejected_passwords: Default::default(),
             password_edits: Default::default(),
             directory: watch::channel(Directory::default()).0,
+            comparisons: watch::channel(()).0,
             changes: watch::channel(0).0,
             config,
             agent,
@@ -712,6 +718,7 @@ mod tests {
             rejected_passwords: Default::default(),
             password_edits: Default::default(),
             directory: watch::channel(Directory::default()).0,
+            comparisons: watch::channel(()).0,
             changes: watch::channel(0).0,
             agent: || moke_ssh::Agent::Disabled,
             config: None,

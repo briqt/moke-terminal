@@ -654,18 +654,14 @@ generate, selectKey, passphraseRequired and wrongPassphrase. The server
 can return keyRejected. Agent errors include agentLogin, agentUnavailable
 and agentRefused. Failure after authentication can return opening.
 
-When a failed session reports changed with both oldFingerprint and
-newFingerprint, offer to clear the displayed pin after confirmation.
-Withdraw that offer when a newer session snapshot no longer contains the
-pair, including when a different tab cleared the pin or the host was removed.
-Send `{"op":"clearFingerprint","view":4,"attempt":5,"jump":true,"saved":"…"}`.
-A second connection for a live terminal can report the same mismatch
-in a `fingerprintChanged` event. Its value contains `attempt`, `jump`,
-`oldFingerprint` and `newFingerprint`. Offer the same comparison on the
-matching attempt. An accepted session snapshot supersedes the notice,
-including on a ready terminal. A retired comparison can carry an opaque
-`retiredFingerprint` revision so its withdrawal reaches the window even
-when the preceding snapshot had no comparison. The terminal stays open.
+The session snapshot alone describes a host key comparison. Both
+`oldFingerprint` and `newFingerprint` must be present. A secondary
+connection can encounter a changed key while the terminal stays ready.
+Withdraw the offer and close its comparison form if the attempt, hop or
+either fingerprint changes. A different tab may have cleared the pin.
+Send `{"op":"clearFingerprint","view":4,"attempt":5,"jump":true,"saved":"…"}`
+after confirmation. Its reply acknowledges the operation. Only a new
+snapshot can withdraw the warning or report `clearedPin`.
 The rejected handshake supplies the exact storage key. Only a matching
 attempt, hop and saved fingerprint can clear it. A conflicting record is
 left untouched. Clearing never opens a connection or trusts a new key.

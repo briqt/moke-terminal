@@ -837,10 +837,6 @@ impl Window {
         self.select_current();
         let pending = control.as_ref().is_some_and(|o| o.command.is_some());
         let changed = state["oldFingerprint"].is_string();
-        if !changed && let Some(dialog) = self.fingerprint_dialog.upgrade() {
-            self.fingerprint_dialog.set(None);
-            dialog.force_close();
-        }
         let picker = self.remote_panel(&state, prompt.is_some() || pending || changed);
         let typing = ready && !pending && !picker && prompt.is_none() && !self.closing.get();
         self.screen.accept(typing.then_some(f));
@@ -1011,6 +1007,15 @@ impl Window {
         };
         match kind {
             "session" => {
+                if self.focus.get().view == view
+                    && let Some(dialog) = self.fingerprint_dialog.upgrade()
+                    && ["attempt", "jump", "oldFingerprint", "newFingerprint"]
+                        .iter()
+                        .any(|key| p.session[*key] != data[*key])
+                {
+                    self.fingerprint_dialog.set(None);
+                    dialog.force_close();
+                }
                 if p.session["attempt"] != data["attempt"] {
                     p.control = None;
                     p.failure = None;
@@ -1029,13 +1034,6 @@ impl Window {
                 if data["stage"] == "disconnected" {
                     p.control = None;
                     p.prompt = None;
-                }
-            }
-            "fingerprintChanged"
-                if data["attempt"].is_u64() && data["attempt"] == p.session["attempt"] =>
-            {
-                for field in ["oldFingerprint", "newFingerprint", "jump"] {
-                    p.session[field] = data[field].clone();
                 }
             }
             "controlRequired"
@@ -1167,24 +1165,9 @@ impl Window {
             && request == id
         {
             self.clearing.set(None);
-            if !ok {
+            if !ok && self.focus.get() == focus {
                 self.report("login", error_code(&event), true);
-                return;
             }
-            if let Some(pane) = self
-                .panes
-                .borrow_mut()
-                .iter_mut()
-                .find(|p| p.view == focus.view && p.session["attempt"] == focus.attempt)
-            {
-                pane.session["oldFingerprint"] = Value::Null;
-                pane.session["newFingerprint"] = Value::Null;
-                if pane.session["reason"] == "changed" {
-                    pane.session["reason"] = "clearedPin".into();
-                    pane.failure = None;
-                }
-            }
-            self.refresh();
         } else if let Some((pending, action)) = self.controls.keys.pending.get()
             && pending == id
         {
