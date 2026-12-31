@@ -45,14 +45,14 @@ extension Bundle {
             exit(2)
             #endif
         }
-        guard CommandLine.arguments.count <= 2,
-              CommandLine.arguments.dropFirst().first?.isEmpty != true else {
-            FileHandle.standardError.write(Data("Usage: Moke [directory]\n".utf8))
+        let paths = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-psn_") }
+        guard !paths.contains("") else {
+            FileHandle.standardError.write(Data("Usage: Moke [directory ...]\n".utf8))
             exit(2)
         }
         let delegate = App()
-        if CommandLine.arguments.count == 2, !CommandLine.arguments[1].hasPrefix("-psn_") {
-            let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).absoluteURL
+        if !paths.isEmpty {
+            let folders = paths.map { URL(fileURLWithPath: $0, isDirectory: true).absoluteURL }
             let bundle = Bundle.moke
             if let identifier = bundle.bundleIdentifier,
                NSRunningApplication.runningApplications(withBundleIdentifier: identifier).contains(where: {
@@ -61,7 +61,7 @@ extension Bundle {
                 // A direct executable launch bypassed Launch Services. Hand off once.
                 let configuration = NSWorkspace.OpenConfiguration()
                 configuration.createsNewApplicationInstance = false
-                NSWorkspace.shared.open([folder], withApplicationAt: bundle.bundleURL, configuration: configuration) { _, error in
+                NSWorkspace.shared.open(folders, withApplicationAt: bundle.bundleURL, configuration: configuration) { _, error in
                     if error != nil { FileHandle.standardError.write(Data((label("openUnconfirmed") + "\n").utf8)) }
                     exit(error == nil ? 0 : 1)
                 }
@@ -71,7 +71,7 @@ extension Bundle {
                 }
                 dispatchMain()
             }
-            delegate.directories.append(folder.path)
+            delegate.directories = folders.map(\.path)
         }
         application.setActivationPolicy(.regular)
         application.delegate = delegate
@@ -117,12 +117,14 @@ extension Bundle {
         }
     }
     private func receive(_ urls: [URL]) -> Bool {
-        guard !finished, urls.count == 1, let url = urls.first,
-              url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
-              !url.path.utf8.contains(0), url.path.hasPrefix("/") else { return false }
-        guard ready, let workspace else { directories.append(url.path); return true }
+        guard !finished, !urls.isEmpty, urls.allSatisfy({ url in
+            url.isFileURL && (url.host == nil || url.host == "" || url.host == "localhost") &&
+                !url.path.utf8.contains(0) && url.path.hasPrefix("/")
+        }) else { return false }
+        let paths = urls.map(\.path)
+        guard ready, let workspace else { directories.append(contentsOf: paths); return true }
         guard !workspace.closing else { return false }
-        workspace.openDirectory(url.path)
+        workspace.openDirectories(paths)
         workspace.window.makeKeyAndOrderFront(nil)
         NSApp.activate()
         return true

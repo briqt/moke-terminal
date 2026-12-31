@@ -4,16 +4,18 @@
 import AppKit
 
 extension Workspace {
-    func openDirectory(_ path: String) {
+    func openDirectories(_ paths: [String]) {
         guard !closing else { return }
-        pendingDirectories.append(path)
-        if !loadingWindow && pendingDirectories.count == 1 { openPendingDirectories() }
+        let idle = pendingDirectories.isEmpty
+        pendingDirectories.append(contentsOf: paths)
+        if idle && !loadingWindow { openPendingDirectories() }
     }
 
     private func openPendingDirectories() {
         while !closing && !pendingDirectories.isEmpty {
             guard canRequestQuit, !loadingWindow, NSApp.modalWindow == nil,
-                  card == nil || card is RemotePicker, remotePopup?.isShown != true else {
+                  card == nil || card is RemotePicker || current?.prompt != nil,
+                  remotePopup?.isShown != true else {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
                     self?.openPendingDirectories()
                 }
