@@ -176,12 +176,17 @@ impl Terminal {
         };
         Some(below(Watched::new(&image.frame), rows, reach, was))
     }
+    pub fn cursor_rect(&self) -> Option<gtk::gdk::Rectangle> {
+        let slot = self.imp().image.borrow();
+        let image = slot.as_ref()?;
+        let mut cursor = self.grid().cursor(&image.frame);
+        cursor.set_y(cursor.y() - i32::from(image.crop) / self.scale_factor());
+        Some(cursor)
+    }
     fn cursor(&self) {
         if let Some(im) = self.context()
-            && let Some(image) = self.imp().image.borrow().as_ref()
+            && let Some(cursor) = self.cursor_rect()
         {
-            let mut cursor = self.grid().cursor(&image.frame);
-            cursor.set_y(cursor.y() - (i32::from(image.crop) / self.scale_factor()));
             im.set_cursor_location(&cursor);
         }
     }

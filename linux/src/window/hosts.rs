@@ -544,6 +544,7 @@ impl Window {
         inner.append(&refresh);
         c.conflict_box.append(&inner);
         self.reveal_conflict(&refresh);
+        text.announce(&text.text(), gtk::AccessibleAnnouncementPriority::Medium);
     }
 
     fn reveal_conflict(&self, next: &gtk::Button) {

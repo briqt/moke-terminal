@@ -223,12 +223,13 @@ impl Window {
         );
     }
     pub(crate) fn keyboard_menu(self: &Rc<Self>, focus: Focus) {
-        self.menu(
-            focus,
-            f64::from(self.screen.width()) / 2.,
-            f64::from(self.screen.height()) / 2.,
-            &Value::Null,
-        );
+        let (w, h) = (self.screen.width(), self.screen.height());
+        let (x, y) = self
+            .screen
+            .cursor_rect()
+            .filter(|r| r.y() < h && r.y() + r.height() > 0 && r.x() < w)
+            .map_or((w / 2, h / 2), |r| (r.x(), (r.y() + r.height()).min(h - 1)));
+        self.menu(focus, f64::from(x), f64::from(y), &Value::Null);
     }
     pub(super) fn point(
         &self,

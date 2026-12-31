@@ -336,8 +336,8 @@ fn nothing_covers_an_open_menu() {
         }
         rest(1000);
     };
-    beside(&mut mouse);
-    assert_eq!(above(&ui), (0, 1), "told of a button");
+    arrive(&ui, &mut mouse, &hosts);
+    until("told of a button", || above(&ui) == (0, 1));
     // The pointer can still go to the button from every menu.
     let clear = |mouse: &mut Mouse, button: u32, on: &gtk::Widget, what: &str| {
         arrive(&ui, mouse, on);
@@ -376,8 +376,7 @@ fn nothing_covers_an_open_menu() {
     // At rest where a menu was opened.
     let card = told("test@sample");
     arrive(&ui, &mut mouse, &card);
-    rest(1000);
-    assert_eq!(above(&ui), (0, 1), "told of a card");
+    until("told of a card", || above(&ui) == (0, 1));
     click(&mut mouse, RIGHT);
     until("of a card", || above(&ui).0 == 1);
     rest(2000);
@@ -387,8 +386,7 @@ fn nothing_covers_an_open_menu() {
     assert_eq!(above(&ui), (1, 0), "beside the menu of a card");
     close();
     arrive(&ui, &mut mouse, &card);
-    rest(1000);
-    assert_eq!(above(&ui), (0, 1), "told again");
+    until("told again", || above(&ui) == (0, 1));
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }

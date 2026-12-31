@@ -536,7 +536,16 @@ impl Window {
             self,
             move |_| ui.submit_host(true)
         ));
-        for line in [&c.address, &c.port, &c.user] {
+        for line in [
+            &c.address,
+            &c.port,
+            &c.user,
+            &c.name,
+            &c.group,
+            c.change.upcast_ref(),
+            &c.startup_command,
+            &c.forward_ports,
+        ] {
             line.connect_entry_activated(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
@@ -758,6 +767,8 @@ impl Window {
         c.refused.replace(about);
         c.invalid.set_text(message);
         c.invalid.set_visible(true);
+        c.invalid
+            .announce(message, gtk::AccessibleAnnouncementPriority::Medium);
     }
     /// After a host was not saved: what is wrong comes into sight, and the keyboard to where that
     /// can be put right, or else to the button that was pressed.

@@ -83,30 +83,37 @@ pub(super) fn keep_menus_clear(window: &adw::ApplicationWindow) {
         }
         None
     }
-    fn update(window: &adw::ApplicationWindow) {
-        let (Some(content), menu) = (window.content(), menu(window)) else {
+    type Watch = Rc<Cell<Option<(glib::WeakRef<gtk::Widget>, glib::SignalHandlerId)>>>;
+    fn update(window: &adw::ApplicationWindow, watch: &Watch) {
+        let Some(content) = window.content() else {
             return;
         };
-        if content.can_target() == menu.is_none() {
-            return;
-        }
-        content.set_can_target(menu.is_none());
-        let Some(menu) = menu else { return };
-        // The keyboard only leaves a menu that is closed with the next frame.
-        let id = Rc::new(Cell::new(None));
-        let own = id.clone();
-        id.set(Some(menu.connect_unmap(glib::clone!(
-            #[weak]
-            window,
-            move |menu| {
-                if let Some(id) = own.take() {
-                    menu.disconnect(id);
-                }
-                update(&window);
+        let current = menu(window);
+        // Focus can go straight from one popover to another, including a submenu.
+        if let Some((last, id)) = watch.take()
+            && let Some(old) = last.upgrade()
+        {
+            if Some(&old) == current.as_ref() {
+                watch.set(Some((last, id)));
+                return;
             }
-        ))));
+            old.disconnect(id);
+        }
+        if let Some(pop) = &current {
+            // Focus can stay inside the closed menu until the next frame.
+            let id = pop.connect_unmap(glib::clone!(
+                #[weak]
+                window,
+                #[strong]
+                watch,
+                move |_| update(&window, &watch)
+            ));
+            watch.set(Some((pop.downgrade(), id)));
+        }
+        content.set_can_target(current.is_none());
     }
-    window.connect_focus_widget_notify(update);
+    let watch = Rc::new(Cell::new(None));
+    window.connect_focus_widget_notify(move |window| update(window, &watch));
 }
 
 /// Opens a menu where the right button is let go, if that is still on the widget. A menu that opens

@@ -1593,6 +1593,35 @@ fn terminal_keys() {
     until("alternate screen", || {
         screen.output().contains("keys ready")
     });
+    let send = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("wtype")
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    // Only the dedicated menu key opens the terminal menu.
+    send(&["-k", "Menu"]);
+    until("terminal context menu", || {
+        screen
+            .last_child()
+            .and_downcast::<gtk::PopoverMenu>()
+            .is_some_and(|menu| menu.is_mapped())
+    });
+    let menu = screen
+        .last_child()
+        .and_downcast::<gtk::PopoverMenu>()
+        .unwrap();
+    let (set, at) = menu.pointing_to();
+    let grid = screen.grid();
+    // The prompt on the alternate screen starts at the first cell.
+    assert!(set);
+    assert_eq!(at.x(), PAD + "keys ready".len() as i32 * grid.width);
+    assert_eq!(at.y(), PAD + grid.height);
+    send(&["-k", "Escape"]);
+    until("back to terminal", || screen.has_focus());
     let mut input = std::process::Command::new("wtype");
     for n in 1..=12 {
         input.args(["-k", &format!("F{n}")]);
@@ -1612,25 +1641,6 @@ fn terminal_keys() {
     let actual = fs::read(dir.join("keys.bin")).unwrap();
     assert_eq!(actual,b"\x1bOP\x1bOQ\x1bOR\x1bOS\x1b[15~\x1b[17~\x1b[18~\x1b[19~\x1b[20~\x1b[21~\x1b[23~\x1b[24~\x1b[21;2~\x1b[5;2~\x1b[6;2~\x06\x02\x1bb");
     capture(&ui, &dir, "keys-delivered.png");
-    let send = |args: &[&str]| {
-        assert!(
-            std::process::Command::new("wtype")
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    };
-    // Only the dedicated menu key opens the terminal menu.
-    send(&["-k", "Menu"]);
-    until("terminal context menu", || {
-        screen
-            .last_child()
-            .and_downcast::<gtk::PopoverMenu>()
-            .is_some_and(|menu| menu.is_mapped())
-    });
-    send(&["-k", "Escape"]);
-    until("back to terminal", || screen.has_focus());
     enter(
         &ui,
         r#"for i in {1..90}; do echo row$i; done; printf '%s %s\n' last line"#,
@@ -1970,9 +1980,18 @@ fn told_in_place(ui: &Rc<Window>, dir: &Path) {
     c.keys.auth.set_selected(0);
     assert!(!c.invalid.is_visible());
 
-    // Enter ends the address and the port as it does the username.
+    // All single-line entries submit the form.
     c.port.set_text("70000");
-    for field in [&c.address, &c.port, &c.user] {
+    for field in [
+        &c.address,
+        &c.port,
+        &c.user,
+        &c.name,
+        &c.group,
+        c.change.upcast_ref(),
+        &c.startup_command,
+        &c.forward_ports,
+    ] {
         c.invalid.set_visible(false);
         c.name.grab_focus();
         field.emit_by_name::<()>("entry-activated", &[]);
