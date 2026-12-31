@@ -767,7 +767,9 @@ impl Window {
         c.refused.replace(about);
         c.invalid.set_text(message);
         c.invalid.set_visible(true);
-        c.invalid
+        // The label may have just moved to another row and not yet be mapped.
+        c.hosts
+            .editor_body
             .announce(message, gtk::AccessibleAnnouncementPriority::Medium);
     }
     /// After a host was not saved: what is wrong comes into sight, and the keyboard to where that
