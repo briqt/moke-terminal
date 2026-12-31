@@ -106,8 +106,12 @@ class TermSession internal constructor(
     internal val fileBinding: OperationId? = null,
     /** The host is set to mosh, but this session was opened over SSH because the server has no mosh-server. */
     val sshInsteadOfMosh: Boolean = false,
+    private val startsCommand: Boolean = false,
 ) {
     val destination = MutableStateFlow(initial)
+    // Only a picker host has a shell choice. An explicit command or a
+    // saved startup command on another host can attach after the first read.
+    internal val plainShell get() = host.tmuxEnabled && !startsCommand && destination.value == Destination.Shell
     val undecided get() = destination.value == Destination.Undecided
     internal var published = false
     internal val connectionId get() = scopeKey.connectionId
@@ -445,7 +449,7 @@ class SessionManager internal constructor(
                 tmuxIntent is TmuxIntent.Open -> Destination.Remote(tmuxIntent.target.listKey())
                 else -> Destination.Shell
             },
-            missing = missing,
+            missing = missing, startsCommand = command != null,
             id = id, host = host, controller = controller, session = session, transport = transport,
             jumpHost = jumpHost, network = network,
             scopeKey = scopeKey, sshInsteadOfMosh = fallbackToSsh,

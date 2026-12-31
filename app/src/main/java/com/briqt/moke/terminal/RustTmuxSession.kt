@@ -102,7 +102,7 @@ internal class RustTmuxSession(
         val all = this.visible.values
         commands.post(TmuxInput.Visibility(
             key, all.isNotEmpty(), all.any { it.panel }, all.any { it.unknown },
-            session.destination.value == Destination.Shell,
+            session.plainShell,
         ))
     }
 }

@@ -15,6 +15,7 @@ import com.briqt.moke.core.uniffi.Stage
 import com.briqt.moke.core.uniffi.TerminalProjection
 import com.briqt.moke.core.uniffi.VtEngineUpdate
 import com.briqt.moke.data.Host
+import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.data.summary
 import com.briqt.moke.ui.finishTerminalApplication
 import kotlinx.coroutines.flow.first
@@ -87,6 +88,19 @@ class SessionAttentionTest {
         pending.dataReady.value = true
         assertTrue(app.sessions.settle(pending))
         assertEquals("Work (2)", shell.displayTitle.value)
+    }
+
+    @Test fun aStartupCommandIsNotAChoiceToStayInTheShell() {
+        val host = Host(host = "box", username = "dev", useMosh = true, persistence = SessionPersistence.TMUX)
+        val picker = app.sessions.open(host.summary(), networkEpoch = 0, ephemeral = true, undecided = true)
+        assertFalse(picker.plainShell)
+        picker.dataReady.value = true
+        assertTrue(app.sessions.settle(picker))
+        assertTrue(picker.plainShell)
+        val command = app.sessions.open(host.summary(), networkEpoch = 0, ephemeral = true, startupCommand = "exec tmux")
+        assertFalse(command.plainShell)
+        val automatic = host.copy(persistence = SessionPersistence.NONE, startupCommand = "exec tmux")
+        assertFalse(app.sessions.open(automatic.summary(), networkEpoch = 0, ephemeral = true).plainShell)
     }
 
     @Before fun inFront() {
