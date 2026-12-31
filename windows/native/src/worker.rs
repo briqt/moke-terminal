@@ -171,6 +171,9 @@ struct View {
     uploads: Option<moke_desktop::remote::upload::Uploads>,
     revoked: Arc<AtomicBool>,
     detached: Arc<AtomicBool>,
+    // A paste was revoked before the worker reached the focus or surface
+    // message. Presses ahead of that message belong to the lost paste.
+    orphaned: bool,
     early: Vec<Message>,
     shift_enter: Option<input::Stroke>,
     frame: Option<Arc<Frame>>,
@@ -195,6 +198,10 @@ struct View {
     #[cfg(debug_assertions)]
     device: u64,
     consumed: std::collections::HashSet<u32>,
+}
+
+fn press(message: &Message) -> bool {
+    matches!(message, Message::Key(k) if !k.up()) || matches!(message, Message::Text(_))
 }
 
 fn begins_paste(message: &Message) -> bool {
@@ -260,6 +267,7 @@ impl View {
             uploads: None,
             revoked: Default::default(),
             detached: Default::default(),
+            orphaned: false,
             early: Vec::new(),
             shift_enter: None,
             frame: None,
@@ -432,6 +440,7 @@ impl View {
         self.look.invalidate();
         self.look.reported = None;
         self.shift_enter = None;
+        self.orphaned = false;
         self.early.clear();
         self.finish_open(Err(reason));
         if let Some(shell) = self.shell.take() {
@@ -630,6 +639,9 @@ impl View {
         // must remain responsive even while waiting for clipboard data.
         let interrupt = matches!(&msg, Message::Key(k) if !k.up() && k.interrupt());
         let paste = begins_paste(&msg);
+        if self.orphaned && press(&msg) {
+            return Ok(());
+        }
         if self.waiting_for_paste() {
             if let Message::Key(k) = &msg
                 && k.up()
@@ -650,6 +662,7 @@ impl View {
         }
         // Never capture a clipboard item on behalf of a future connection.
         if paste && !self.can_paste() {
+            self.skip_revoked_paste();
             return Ok(());
         }
         if (self.opening.is_some() && self.login.is_none()
@@ -754,6 +767,8 @@ impl View {
                 window,
                 view,
             } => {
+                self.orphaned = false;
+                self.discard_deferred_paste();
                 self.detached = detached;
                 self.generation = generation;
                 if self.pasting() {
@@ -816,15 +831,16 @@ impl View {
             }
             Message::Activation => self.sync_visibility().await?,
             Message::Focus(binding) => {
+                // An active transfer stays with the surface while a menu
+                // has the focus. A paste that has not started cannot follow.
                 if binding.is_none() && self.pasting() {
                     self.early.clear();
                 }
-                if self.window == 0 {
-                    if self.pasting() {
-                        self.finish_transfer(Err("cancelled")).await;
-                    }
-                    self.discard_deferred_paste();
+                if self.window == 0 && self.pasting() {
+                    self.finish_transfer(Err("cancelled")).await;
                 }
+                self.discard_deferred_paste();
+                self.orphaned = false;
                 self.focus = binding.is_some();
                 if !self.focus {
                     self.hover = Default::default();

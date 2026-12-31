@@ -39,10 +39,7 @@ use moke_kernel::{
     rules::{InputResult, Stage},
     session::{Input, Paste, Snapshot},
 };
-use moke_vt::{
-    Frame, Size,
-    engine::VtInput,
-};
+use moke_vt::{Frame, Size, engine::VtInput};
 use mouse::Drawn;
 pub use mouse::Highlight;
 use pane::Pane;
@@ -53,7 +50,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::Duration,
@@ -103,6 +100,7 @@ struct Shared<W> {
     activity: Mutex<clipboard::Activity>,
     board_version: std::sync::OnceLock<extern "C" fn() -> u64>,
     reads: Mutex<HashMap<u64, oneshot::Sender<Result<ClipboardData>>>>,
+    input_epoch: AtomicU64,
     sending: Mutex<Vec<(Focus, Weak<AtomicBool>)>>,
 }
 
@@ -113,6 +111,7 @@ impl<W: Wake> Shared<W> {
             events: Events::new(wake),
             image: Mutex::default(),
             presented: Mutex::default(),
+            input_epoch: AtomicU64::new(0),
             sending: Mutex::default(),
             reads: Mutex::default(),
             activity: Mutex::default(),
@@ -188,8 +187,8 @@ enum Work {
     DragTick,
     FindPage,
     Presented(u64, u64),
-    Key(Focus, VtInput),
-    Text(Focus, InputText, Option<Flag>),
+    Key(Focus, VtInput, u64),
+    Text(Focus, InputText, Option<Flag>, u64),
     Drop(Focus, content::Attachment),
     Read(
         Focus,
@@ -388,9 +387,13 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         {
             return INVALID;
         }
-        self.shared
-            .interrupt(|owner| (owner.view, owner.binding) != (focus.view, focus.binding));
-        self.post(Work::Surface(focus, size))
+        // Only an admitted switch can release a cancelled paste in order.
+        let status = self.post(Work::Surface(focus, size));
+        if status == OK {
+            self.shared
+                .interrupt(|owner| focus.view == 0 || owner.binding < focus.binding);
+        }
+        status
     }
     pub fn text(&self, focus: Focus, text: &str, paste: bool) -> i32 {
         if text.is_empty() || text.len() > 1024 * 1024 {
@@ -400,13 +403,20 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             focus,
             InputText::new(text.to_owned()),
             (paste || text.contains(['\r', '\n'])).then(|| self.shared.paste(focus)),
+            self.shared.input_epoch.load(Ordering::Acquire),
         ))
     }
     pub fn key(&self, focus: Focus, key: VtInput) -> i32 {
-        if paste::interrupts(&key) {
+        let interrupt = paste::interrupts(&key);
+        let status = self.post(Work::Key(
+            focus,
+            key,
+            self.shared.input_epoch.load(Ordering::Acquire),
+        ));
+        if status == OK && interrupt {
             self.shared.interrupt(|owner| owner == focus);
         }
-        self.post(Work::Key(focus, key))
+        status
     }
     /// The serial belongs to an image already reported as presented.
     pub fn pointer(&self, focus: Focus, serial: u64, event: Pointer) -> i32 {

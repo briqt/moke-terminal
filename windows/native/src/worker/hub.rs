@@ -96,6 +96,32 @@ impl View {
     }
 }
 
+// Only messages already queued at the failed delivery belong to it.
+// Later input and a new paste have independent destinations.
+fn skip_queued(message: &Message, remaining: &mut usize) -> bool {
+    if *remaining == 0 {
+        return false;
+    }
+    *remaining -= 1;
+    let message = match message {
+        Message::Bound(_, input) => input.as_ref(),
+        other => other,
+    };
+    if begins_paste(message)
+        || matches!(
+            message,
+            Message::Surface { .. }
+                | Message::Focus(_)
+                | Message::Command(_, _, Op::DropFiles | Op::Paste, ..)
+        )
+        || matches!(message, Message::Key(k) if !k.up() && k.interrupt())
+    {
+        *remaining = 0;
+        return false;
+    }
+    press(message)
+}
+
 impl Hub {
     pub fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
         let (jobs, answers) = preferences::start();
@@ -210,6 +236,7 @@ impl Hub {
         let mut comparisons = kernel.catalog.comparison_changes();
         let mut directory = kernel.catalog.directory();
         self.directory = directory.borrow_and_update().clone();
+        let mut pending_keys = 0;
         while !self.shared.events.closing.load(Ordering::Acquire) {
             let wake = self
                 .views
@@ -260,6 +287,7 @@ impl Hub {
                 message=rx.recv()=>{
                     let Some(message)=message else{break};
                     if matches!(message,Message::Shutdown){break}
+                    if skip_queued(&message, &mut pending_keys) { continue; }
                     changed=matches!(message,Message::Command(..)|Message::Surface{..}|Message::Focus(_)|Message::Activation);
                     self.message(kernel,message).await;
                 }
@@ -276,7 +304,17 @@ impl Hub {
                                 Err(code)=>{changed=true;v.phase="failed";v.reason="start";v.error(code);v.close(kernel).await;}
                             }
                         }
-                        Ready::Transfer(i,result)=>self.views[i].resume_transfer(kernel,result).await,
+                        Ready::Transfer(i,result)=>{
+                            let v = &mut self.views[i];
+                            // A provider can complete before keys already in
+                            // the UI queue reach the view's deferred input.
+                            let interrupted = v.id == self.active && v.pasting()
+                                && !matches!(result, Ok(moke_desktop::transfer::Delivery::Inline));
+                            v.resume_transfer(kernel,result).await;
+                            if interrupted && !v.pasting() {
+                                pending_keys = rx.len();
+                            }
+                        }
                     }
                 }
                 _=tokio::time::sleep_until(wake.unwrap_or_else(Instant::now)),if wake.is_some()=>{changed=false;}
@@ -482,6 +520,8 @@ impl Hub {
                     {
                         shell.session.moved_on();
                     }
+                    v.discard_deferred_paste();
+                    v.orphaned = false;
                     v.window = 0;
                     v.close_find().await;
                     v.focus = false;
@@ -1268,6 +1308,25 @@ mod tests {
                     v.action(&kernel, stroke(13, 28, 0)).await.unwrap();
                     assert_ne!(session.place().await.unwrap(), before);
                 }
+                // An ordinary failure may also overtake an Enter in the
+                // input queue. Its effect ends with that queue or a new paste.
+                let mut queued = 1;
+                assert!(skip_queued(&stroke(13, 28, 0), &mut queued));
+                assert!(!skip_queued(&stroke(13, 28, 0), &mut queued));
+                let mut queued = 2;
+                assert!(!skip_queued(&stroke(86, 47, 9), &mut queued));
+                assert!(!skip_queued(&stroke(13, 28, 0), &mut queued));
+
+                // A temporary loss of keyboard focus does not revoke
+                // the surface that accepted an earlier paste.
+                v.start_transfer(Action::Text(" ".to_owned().into()), 0, Default::default())
+                    .await
+                    .unwrap();
+                v.revoked.store(true, Ordering::Release);
+                v.action(&kernel, Message::Focus(None)).await.unwrap();
+                let delivered = transfer::next(&mut v.transfer).await;
+                assert_eq!(delivered, Ok(moke_desktop::transfer::Delivery::Inline));
+                v.resume_transfer(&kernel, delivered).await;
                 v.close(&kernel).await;
             })
             .await
@@ -1294,8 +1353,10 @@ mod tests {
                     assert!(hub.views[0].shift_enter.is_some());
                     assert_eq!(hub.views[0].early.len(), 2);
                     hub.views[0].detached.store(true, Ordering::Release);
-                    hub.views[0].revoked.store(true, Ordering::Release);
-                    hub.message(&kernel, Message::Focus(None)).await;
+                    if n % 2 == 0 {
+                        hub.views[0].revoked.store(true, Ordering::Release);
+                        hub.message(&kernel, Message::Focus(None)).await;
+                    }
                     let surface = |window| Message::Surface {
                         detached: Default::default(),
                         generation: 2 * n + window as u64,

@@ -55,11 +55,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         due: Instant,
     ) -> Result<()> {
         self.target(f)?;
-        if cancel.load(Ordering::Acquire) {
-            return Err("cancelled");
-        }
         let p = self.panes.get_mut(&f.view).ok_or("stale")?;
         p.transfer = Some(paste::Transfer::new(f, cancel.clone()));
+        if cancel.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let loaded = match tokio::time::timeout_at(due, rx).await {
@@ -76,13 +76,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let Some(p) = self.panes.get_mut(&f.view) else {
             return;
         };
-        if p.transfer(&cancel).is_none() {
+        if !p.completing(&cancel) {
             return;
         }
         p.transfer = None;
         let epoch = p.window_epoch;
         let early = std::mem::take(&mut p.early);
-        if cancel.load(Ordering::Acquire) || self.target(f).is_err() {
+        if self.target(f).is_err() {
             return;
         }
         let sent = match result {
@@ -101,6 +101,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 self.attachment(f, Attachment::Picture(encode)).await
             }
         };
+        if !matches!(sent, Ok(Delivery::Inline)) {
+            self.discard_queued(f);
+        }
         if let Err(e) = sent
             && !matches!(e, "cancelled" | "no_text" | "stale")
         {
@@ -257,10 +260,12 @@ mod tests {
                         key: "ENTER".into(),
                         modifiers: 0,
                     },
+                    0,
                 ));
                 let text = "next\nextra".to_owned().into();
                 let first = if failed {
-                    pane.early.push(Work::Text(f, text, Some(Flag::default())));
+                    pane.early
+                        .push(Work::Text(f, text, Some(Flag::default()), 0));
                     ClipboardData::Files(vec![])
                 } else {
                     ClipboardData::Text(text)

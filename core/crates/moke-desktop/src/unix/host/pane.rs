@@ -65,6 +65,7 @@ pub(super) struct Pane {
     pub composing: bool,
     pub paste_shell: Option<crate::local_shell::PasteShell>,
     pub transfer: Option<paste::Transfer>,
+    pub discarded: Option<(Focus, u64)>,
     /// What was typed while a paste was on its way.
     pub early: Vec<Work>,
     /// Opened in the place of a session that had ended or failed.
@@ -242,6 +243,7 @@ impl Pane {
             composing: false,
             paste_shell,
             transfer: None,
+            discarded: None,
             early: vec![],
             again,
             previous: None,

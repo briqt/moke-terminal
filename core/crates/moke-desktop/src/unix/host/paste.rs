@@ -42,6 +42,19 @@ impl Pane {
         let transfer = self.transfer.as_mut();
         transfer.filter(|t| Arc::ptr_eq(&t.cancel, cancel))
     }
+    // Cancellation can reach the sender before the switch or interrupt
+    // reaches the worker. Keep the queue position until that message.
+    pub(super) fn completing(&mut self, cancel: &Flag) -> bool {
+        if self.transfer(cancel).is_none() {
+            return false;
+        }
+        if cancel.load(Ordering::Acquire) {
+            self.early.clear();
+            return false;
+        }
+        true
+    }
+
     /// Whether the user is asked about a paste.
     pub(super) fn asks(&self) -> bool {
         self.transfer.as_ref().is_some_and(|t| t.asked.is_some())
@@ -65,11 +78,23 @@ impl Pane {
 fn begins_paste(work: &Work) -> bool {
     matches!(
         work,
-        Work::Text(_, _, Some(_)) | Work::Drop(..) | Work::Read(..)
+        Work::Text(_, _, Some(_), _) | Work::Drop(..) | Work::Read(..)
     )
 }
 
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
+    // early holds only the input already seen by the worker. Keys may
+    // still be in its mailbox when a read fails or turns into an upload.
+    pub(super) fn discard_queued(&mut self, f: Focus) {
+        if let Some(p) = self.panes.get_mut(&f.view)
+            && p.attempt == f.attempt
+            && self.active.binding == f.binding
+        {
+            let last = self.shared.input_epoch.fetch_add(1, Ordering::AcqRel);
+            p.discarded = Some((f, last));
+        }
+    }
+
     pub(super) async fn replay(
         &mut self,
         epoch: Option<u64>,
@@ -91,54 +116,73 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
 
     /// A key or text for the program or for the question that a server asks.
     pub(super) async fn typed(&mut self, work: Work) -> Result<Delivery> {
-        let (focus, interrupt) = match &work {
-            Work::Key(focus, key) => (*focus, interrupts(key)),
+        let (focus, interrupt, epoch) = match &work {
+            Work::Key(focus, key, n) => (*focus, interrupts(key), Some(*n)),
+            Work::Text(focus, _, None, n) => (*focus, false, Some(*n)),
             Work::Text(focus, ..) | Work::Read(focus, ..) | Work::Drop(focus, ..) => {
-                (*focus, false)
+                (*focus, false, None)
             }
             _ => return Err("invalid"),
         };
+        let paste = epoch.is_none();
         let events = &self.shared.events;
-        if let Some(p) = self.panes.get_mut(&focus.view)
-            && let Some(t) = &p.transfer
-        {
-            // Whoever shows the question has the keyboard. If something is typed here instead,
-            // nobody shows it, and it must not keep the terminal to itself. A key is never its
-            // answer and goes no further. Another paste takes its place.
-            if p.asks() {
-                p.stop_paste(events).await;
-                if !begins_paste(&work) {
+        if let Some(p) = self.panes.get_mut(&focus.view) {
+            if let Some((owner, last)) = p.discarded
+                && owner == focus
+            {
+                if !interrupt && epoch.is_some_and(|n| n <= last) {
                     return Err("cancelled");
                 }
-            } else if interrupt || t.cancel.load(Ordering::Acquire) {
-                p.stop_paste(events).await;
+                p.discarded = None;
             }
-            if p.transfer.is_some() {
-                if p.early.len() < EARLY {
-                    p.early.push(work);
-                    return Ok(Delivery::Inline);
+            if let Some(t) = &p.transfer {
+                if t.focus != focus {
+                    return Err("stale");
                 }
-                events.notify(focus.view, "error", json!("busy"));
-                return Err("busy");
+                if !interrupt && t.cancel.load(Ordering::Acquire) {
+                    return Err("cancelled");
+                }
+                // Whoever shows the question has the keyboard. If something is typed here instead,
+                // nobody shows it, and it must not keep the terminal to itself. A key is never its
+                // answer and goes no further. Another paste takes its place.
+                if p.asks() {
+                    p.stop_paste(events).await;
+                    if !paste {
+                        return Err("cancelled");
+                    }
+                } else if interrupt {
+                    p.stop_paste(events).await;
+                }
+                if p.transfer.is_some() {
+                    if p.early.len() < EARLY {
+                        p.early.push(work);
+                        return Ok(Delivery::Inline);
+                    }
+                    events.notify(focus.view, "error", json!("busy"));
+                    return Err("busy");
+                }
             }
         }
         let result = match work {
-            Work::Text(_, text, Some(cancel)) if focus.question == 0 => self
+            Work::Text(_, text, Some(cancel), _) if focus.question == 0 => self
                 .paste(focus, Content::Text(text), cancel)
                 .map(|()| Delivery::Inline),
-            Work::Text(_, text, cancel) => {
+            Work::Text(_, text, cancel, _) => {
                 if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
                     return Err("cancelled");
                 }
                 self.write(focus, None, Some(text)).await
             }
-            Work::Key(_, key) => self.write(focus, Some(key), None).await,
+            Work::Key(_, key, _) => self.write(focus, Some(key), None).await,
             Work::Read(_, cancel, receiver, until) => self
                 .await_clipboard(focus, cancel, receiver, until)
                 .map(|()| Delivery::Inline),
             Work::Drop(_, attachment) => self.attachment(focus, attachment).await,
             _ => return Err("invalid"),
         };
+        if paste && !matches!(result, Ok(Delivery::Inline)) {
+            self.discard_queued(focus);
+        }
         if let Err(code) = result
             && !matches!(code, "cancelled" | "no_text")
             && !(focus.question != 0 && code == "stale")
@@ -160,12 +204,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     pub(super) fn paste(&mut self, f: Focus, content: Content, cancel: Flag) -> Result<()> {
-        if cancel.load(Ordering::Acquire) {
-            return Err("cancelled");
-        }
         let p = self.target(f)?;
         let (session, context) = (p.session.clone(), p.context);
-        let (tx, flag) = (self.tx.clone(), cancel.clone());
+        self.panes.get_mut(&f.view).ok_or("stale")?.transfer =
+            Some(Transfer::new(f, cancel.clone()));
+        if cancel.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let (tx, flag) = (self.tx.clone(), cancel);
         tokio::spawn(async move {
             let prepared = async {
                 let (mut text, image) = content.prepare(flag.clone()).await?;
@@ -178,7 +224,6 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             .await;
             let _ = tx.send(Work::Prepared(f, flag, prepared)).await;
         });
-        self.panes.get_mut(&f.view).ok_or("stale")?.transfer = Some(Transfer::new(f, cancel));
         Ok(())
     }
 
@@ -267,14 +312,16 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let Some(p) = self.panes.get_mut(&f.view) else {
             return;
         };
-        if p.transfer(&cancel).is_none() {
+        if !p.completing(&cancel) {
             return;
         }
         let t = p.transfer.take().unwrap();
         let epoch = p.window_epoch;
         let early = std::mem::take(&mut p.early);
-        let interrupted = t.cancel.load(Ordering::Acquire);
         let result = crate::transfer::finish(&p.session, t.cancel, t.opened, sent).await;
+        if result.is_err() {
+            self.discard_queued(f);
+        }
         match result {
             Ok(()) => self.deselect(f).await,
             Err(code) if !matches!(code, "closed" | "cancelled") => {
@@ -282,7 +329,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
             _ => (),
         }
-        if !interrupted && self.target(f).is_ok() {
+        if self.target(f).is_ok() {
             Box::pin(self.replay(epoch, result.map(|()| Delivery::Inline), early)).await;
         }
     }
@@ -342,3 +389,6 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+mod order;

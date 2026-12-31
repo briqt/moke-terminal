@@ -1,0 +1,304 @@
+// Copyright (C) 2026 郑州墨客智能科技有限公司
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Drive the UI queue one message at a time. The real PTY and clipboard
+//! provider run independently, but neither decides when the worker resumes.
+use super::*;
+use crate::unix::host::choices::tests::{Bell, alone, open};
+use moke_kernel::session::Session;
+
+const LIMIT: Duration = Duration::from_secs(12);
+
+fn with_shell(
+    test: impl AsyncFnOnce(&mut Window<'_, Bell>, &Host<Bell>, &mut mpsc::Receiver<Work>, Focus),
+) {
+    alone(async |w| {
+        tokio::time::timeout(LIMIT, async {
+            open(w, 1).await;
+            let focus = Focus {
+                view: 1,
+                binding: 1,
+                attempt: w.panes[&1].attempt,
+                question: 0,
+            };
+            // The session monitor has its own queue. Only the UI and
+            // completions of these paste requests use this channel.
+            let (tx, mut rx) = mpsc::channel(8);
+            w.tx = tx.clone();
+            let ui = Host {
+                tx,
+                shared: w.shared.clone(),
+                worker: None,
+            };
+            assert_eq!(ui.surface(focus, w.size), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            test(w, &ui, &mut rx, focus).await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+fn enter() -> VtInput {
+    VtInput::Physical {
+        key: "ENTER".into(),
+        modifiers: 0,
+    }
+}
+
+fn interrupt() -> VtInput {
+    VtInput::Character {
+        scalar: 99,
+        physical: true,
+        modifiers: 4,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Stop {
+    Reading,
+    Loaded,
+    Sent,
+    Encoding,
+    AlreadyQueued,
+    Interrupt,
+}
+
+fn interrupted(at: Stop) {
+    with_shell(async |w, ui, rx, f| {
+        let session = w.panes[&1].session.clone();
+        // Wait until a real reader owns the terminal. Interrupting the
+        // login shell during startup could end the session instead.
+        w.write(
+            f,
+            None,
+            Some("stty raw -echo; printf rea''dy; exec cat".to_owned().into()),
+        )
+        .await
+        .unwrap();
+        w.write(f, Some(enter()), None).await.unwrap();
+        output(&session, "ready").await;
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let mut completion = None;
+        match at {
+            Stop::Encoding => {
+                let (entered, ready) = oneshot::channel();
+                assert_eq!(
+                    ui.picture(f, move || {
+                        let _ = entered.send(());
+                        let _ = held.recv_timeout(LIMIT);
+                        Err("paste.clipboard")
+                    }),
+                    OK
+                );
+                w.handle(rx.try_recv().unwrap()).await;
+                ready.await.unwrap();
+            }
+            Stop::Sent => {
+                assert_eq!(ui.text(f, "fragment", true), OK);
+                w.handle(rx.try_recv().unwrap()).await;
+                // A failed send can be waiting for the same worker as Enter.
+                let Work::Prepared(_, cancel, _) = rx.recv().await.unwrap() else {
+                    panic!()
+                };
+                completion = Some(Work::Pasted(f, cancel, Err("cancelled")));
+            }
+            _ => {
+                assert_eq!(ui.begin_read(f, 7), OK);
+                w.handle(rx.try_recv().unwrap()).await;
+                if matches!(at, Stop::Loaded) {
+                    ui.finish_read(7, Ok(ClipboardData::Text("item".to_owned().into())));
+                    completion = Some(rx.recv().await.unwrap());
+                    assert!(matches!(completion, Some(Work::Loaded(..))));
+                }
+            }
+        }
+        let before = session.place().await.unwrap();
+        assert_eq!(ui.key(f, enter()), OK);
+        if matches!(at, Stop::AlreadyQueued) {
+            w.handle(rx.try_recv().unwrap()).await;
+            assert_eq!(w.panes[&1].early.len(), 1);
+            assert_eq!(ui.text(f, "suffix", false), OK);
+        }
+        if matches!(at, Stop::Interrupt) {
+            assert_eq!(ui.key(f, interrupt()), OK);
+        } else {
+            assert_eq!(ui.surface(Focus::default(), w.size), OK);
+        }
+        if let Some(done) = completion {
+            w.handle(done).await;
+        }
+        w.handle(rx.try_recv().unwrap()).await;
+        assert_eq!(
+            session.place().await.unwrap(),
+            before,
+            "Enter reached the shell"
+        );
+        w.handle(rx.try_recv().unwrap()).await;
+        drop(release);
+        assert!(w.panes[&1].transfer.is_none() && w.panes[&1].early.is_empty());
+        let back = Focus { binding: 2, ..f };
+        assert_eq!(ui.surface(back, w.size), OK);
+        loop {
+            let work = rx.try_recv().unwrap();
+            let showing = matches!(work, Work::Surface(..));
+            w.handle(work).await;
+            if showing {
+                break;
+            }
+        }
+        let before = session.place().await;
+        w.write(back, Some(enter()), None).await.unwrap();
+        assert_ne!(session.place().await, before);
+    });
+}
+
+#[test]
+fn switch_during_clipboard_read() {
+    interrupted(Stop::Reading);
+}
+#[test]
+fn switch_after_clipboard_result_before_enter() {
+    interrupted(Stop::Loaded);
+}
+#[test]
+fn switch_after_send_result_before_enter() {
+    interrupted(Stop::Sent);
+}
+#[test]
+fn switch_during_picture_encoding() {
+    interrupted(Stop::Encoding);
+}
+#[test]
+fn switch_after_enter_was_deferred() {
+    interrupted(Stop::AlreadyQueued);
+}
+#[test]
+fn interrupt_after_enter_during_read() {
+    interrupted(Stop::Interrupt);
+}
+
+#[test]
+fn full_queue_does_not_cancel_a_paste_without_its_stop() {
+    with_shell(async |w, ui, rx, f| {
+        assert_eq!(ui.begin_read(f, 1), OK);
+        w.handle(rx.try_recv().unwrap()).await;
+        for _ in 0..8 {
+            assert_eq!(ui.post(Work::Check), OK);
+        }
+        assert_eq!(ui.key(f, interrupt()), BUSY);
+        assert_eq!(ui.surface(Focus::default(), w.size), BUSY);
+        assert!(
+            !w.panes[&1]
+                .transfer
+                .as_ref()
+                .unwrap()
+                .cancel
+                .load(Ordering::Acquire)
+        );
+    });
+}
+
+async fn output(session: &Session, needle: &'static str) {
+    let mut through = 0;
+    loop {
+        let snapshot = session.next(through).await.unwrap();
+        through = snapshot.through;
+        if session
+            .turn(move |d| d.terminal().transcript_text().unwrap().contains(needle))
+            .await
+            .unwrap()
+        {
+            return;
+        }
+    }
+}
+
+#[test]
+fn switching_after_the_first_chunk_closes_the_bracket_without_enter() {
+    partial_paste(true);
+    partial_paste(false);
+}
+
+fn partial_paste(bracketed: bool) {
+    with_shell(async |w, ui, rx, f| {
+        let session = w.panes[&1].session.clone();
+        let (mode, count, opening, closing) = if bracketed {
+            ("h", 7, "\x1b[200~", "\x1b[201~")
+        } else {
+            ("l", 1, "", "")
+        };
+        let command = format!(
+            r#"stty raw -echo; printf '\033[?2004{mode}rea%s\n' dy; head -c 2048 > first; printf 'par%s\n' t; head -c {count} > tail; printf 'fin%s\n' ished; exec cat"#
+        );
+        w.write(f, None, Some(command.into())).await.unwrap();
+        w.write(f, Some(enter()), None).await.unwrap();
+        output(&session, "ready").await;
+        assert_eq!(ui.text(f, &"x".repeat(10000), true), OK);
+        w.handle(rx.try_recv().unwrap()).await;
+        let Work::Prepared(_, cancel, Ok((paste, _))) = rx.recv().await.unwrap() else {
+            panic!()
+        };
+        let opened = w.panes[&1].transfer.as_ref().unwrap().opened.clone();
+        // Poll only the first chunk. Wait for the reader to take it, never
+        // for an estimated interval between two writes.
+        let mut send = Box::pin(crate::transfer::send(
+            paste,
+            cancel,
+            Flag::default(),
+            opened.clone(),
+        ));
+        assert!(
+            send.as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                .is_pending()
+        );
+        output(&session, "part").await;
+        assert_eq!(opened.load(Ordering::Acquire), bracketed);
+        assert_eq!(ui.key(f, enter()), OK);
+        assert_eq!(ui.surface(Focus::default(), w.size), OK);
+        let back = Focus { binding: 2, ..f };
+        assert_eq!(ui.surface(back, w.size), OK);
+        assert_eq!(ui.text(back, "!", false), OK);
+        for _ in 0..4 {
+            w.handle(rx.try_recv().unwrap()).await;
+        }
+        assert!(send.await.is_err());
+        output(&session, "finished").await;
+        let home = w.isolated_home.as_ref().unwrap();
+        assert_eq!(
+            std::fs::read(home.join("first")).unwrap(),
+            format!("{opening}{}", "x".repeat(2048 - opening.len())).as_bytes()
+        );
+        assert_eq!(
+            std::fs::read(home.join("tail")).unwrap(),
+            format!("{closing}!").as_bytes()
+        );
+    });
+}
+
+#[test]
+fn clipboard_failure_cannot_release_an_enter_still_in_the_worker_queue() {
+    with_shell(async |w, ui, rx, f| {
+        let session = w.panes[&1].session.clone();
+        ui.activity(1, 1, false);
+        w.handle(rx.try_recv().unwrap()).await;
+        w.refresh().await;
+        assert_eq!(ui.begin_read(f, 1), OK);
+        w.handle(rx.try_recv().unwrap()).await;
+        ui.finish_read(1, Err("paste.clipboard"));
+        let failed = rx.recv().await.unwrap();
+        let before = session.place().await;
+        assert_eq!(ui.key(f, enter()), OK);
+        ui.activity(0, 2, false);
+        w.handle(failed).await;
+        w.handle(rx.try_recv().unwrap()).await;
+        assert_eq!(session.place().await, before);
+        w.handle(rx.try_recv().unwrap()).await;
+        ui.activity(2, 3, false);
+        w.handle(rx.try_recv().unwrap()).await;
+        assert_eq!(ui.key(f, enter()), OK);
+        w.handle(rx.try_recv().unwrap()).await;
+        assert_ne!(session.place().await, before);
+    });
+}

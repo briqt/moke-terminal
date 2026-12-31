@@ -2390,3 +2390,33 @@ fn a_restored_shell_keeps_its_changed_directory_after_exit_and_restart() {
         work.to_str().unwrap()
     );
 }
+
+#[test]
+fn a_switch_queued_behind_a_clipboard_read_cannot_submit_the_line() {
+    let mut p = Probe::new("return");
+    let f = p.shell(1);
+    p.answers(f, "ready");
+    p.enter(
+        f,
+        "stty raw -echo; printf rea''ding; head -c 1 > key; printf fi''nished; exec cat",
+    );
+    p.until("reader", |p| p.shown.1.contains("reading"));
+    let shared = p.host.shared.clone();
+    // The next refresh must take this lock before reading another message.
+    let fence = shared.activity.lock().unwrap();
+    assert_eq!(p.host.post(Work::Check), OK);
+    assert_eq!(p.host.begin_read(f, 7), OK);
+    p.enter(f, "");
+    let size = Size {
+        cols: 80,
+        rows: 24,
+        cell_width: 8,
+        cell_height: 18,
+    };
+    assert_eq!(p.host.surface(Focus::default(), size), OK);
+    let back = p.show(1);
+    assert_eq!(p.host.text(back, "!", false), OK);
+    drop(fence);
+    p.until("first byte", |p| p.shown.1.contains("finished"));
+    assert_eq!(std::fs::read(p.home.join("key")).unwrap(), b"!");
+}

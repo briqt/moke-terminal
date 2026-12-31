@@ -37,6 +37,11 @@ pub(super) struct Transfer {
 }
 
 impl View {
+    pub(super) fn skip_revoked_paste(&mut self) {
+        self.orphaned |=
+            self.revoked.load(Ordering::Acquire) || self.detached.load(Ordering::Acquire);
+    }
+
     pub(super) fn can_paste(&self) -> bool {
         self.focus
             && self.shell.is_some()
@@ -108,6 +113,7 @@ impl View {
         // An unbound direct click or keystroke has no caller to notify.
         // The menu command still needs one final result.
         if !matches!(action, Action::Copy { .. }) && !self.can_paste() {
+            self.skip_revoked_paste();
             return if id == 0 { Ok(()) } else { Err("stale") };
         }
         if self.transfer.is_some() || self.shift_enter.is_some() {
@@ -300,6 +306,9 @@ impl View {
     pub(super) async fn resume_transfer(&mut self, kernel: &Kernel, delivery: Result<Delivery>) {
         let paste = self.pasting();
         self.finish_transfer(delivery).await;
+        if paste && !matches!(delivery, Ok(Delivery::Inline)) {
+            self.skip_revoked_paste();
+        }
         let pending = std::mem::take(&mut self.early);
         if !paste && matches!(delivery, Err("closed" | "cancelled")) {
             return;
