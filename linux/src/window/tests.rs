@@ -1224,7 +1224,13 @@ fn session_rows() {
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
-    assert!(dialog.extra_child().unwrap().is::<gtk::Entry>());
+    reachable(&ui, &dialog);
+    let field = dialog
+        .extra_child()
+        .unwrap()
+        .downcast::<gtk::Entry>()
+        .unwrap();
+    assert!(field.is_mapped() && field.width() > 0);
     capture(&ui, &dir, "title-dialog.png");
     respond(&ui, &dialog, "cancel");
     ui.split.set_show_sidebar(true);
