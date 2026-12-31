@@ -9,7 +9,9 @@ moke_prior_gone() {
     moke_prior_rc=$?
     if [ "$moke_prior_rc" -ne 0 ]; then
         case "$moke_prior_uid" in
-            "stat: cannot stat '/proc/@@pid@@': No such file or directory"|"stat: cannot statx '/proc/@@pid@@': No such file or directory") :;;
+            "stat: cannot stat '/proc/@@pid@@': No such file or directory"|\
+            "stat: cannot statx '/proc/@@pid@@': No such file or directory"|\
+            "stat: can't stat '/proc/@@pid@@': No such file or directory") :;;
             *) return 2;;
         esac
         moke_proc_visible 2>/dev/null || return 2

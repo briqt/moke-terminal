@@ -50,7 +50,7 @@ pub use tmux_wire::*;
 pub use transfer_plan::*;
 
 /// Resolve an installed helper only if the command shell cannot find it.
-/// The extra directories are visible only to the lookup in the subshell.
+/// Check each extra directory without changing the command search path.
 pub const REMOTE_TOOL_LOOKUP: &str = include_str!("remote_tool.sh");
 
 // The persisted identifiers use Char.isWhitespace (including non-breaking spaces).

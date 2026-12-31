@@ -43,7 +43,7 @@ proc_fields() {
 }
 first=$(proc_fields) || unknown
 [ "$first" = "$expected_fields" ] || unknown
-grep -Fzqx -- "$nonce" "/proc/$pid/cmdline" 2>/dev/null || unknown
+moke_has_arg "$nonce" 2>/dev/null < "/proc/$pid/cmdline" || unknown
 [ "$(readlink -- "/proc/$pid/fd/0" 2>/dev/null)" = "$expected_tty" ] || unknown
 set -- $first
 [ "$#" -eq 2 ] || unknown

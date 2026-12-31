@@ -64,19 +64,7 @@ if [ -n "$owner_tty" ] && safe_base && [ -r "/proc/$$/stat" ]; then
     fi
 fi
 case "$mode" in
-    shell)
-        shell_path=${SHELL:-/bin/sh}
-        shell_name=${shell_path##*/}
-        if [ -x /bin/bash ]; then
-            # mosh execvp(shell, ["-basename"]), including argv[0] and BASH_ENV.
-            BASH_ENV=/dev/null /bin/bash --noprofile --norc -c '
-                if [ "$3" = x ]; then export BASH_ENV="$4"; else unset BASH_ENV; fi
-                exec -a "$1" "$2"
-            ' moke-login "-$shell_name" "$shell_path" "${BASH_ENV+x}" "${BASH_ENV-}"
-        else
-            exit 69
-        fi
-        ;;
+    shell) moke_login ;;
     command) sh -c "$payload" ;;
     *) exit 64 ;;
 esac

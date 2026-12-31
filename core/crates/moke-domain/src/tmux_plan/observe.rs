@@ -1,18 +1,20 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::{CORE, core, lean, negotiate, quote, render, server_row, shell, socket};
+use super::{CORE, core, lean, negotiate, quote, raw_shell, render, server_row, shell, socket};
 use crate::tmux_wire::{boot, nonce, request};
 use crate::{TmuxSystem, TmuxWireServer, tmux_strong_server};
 
+const LOGIN: &str = include_str!("scripts/login.sh");
+const LINUX_PROBE: &str = concat!(
+    include_str!("scripts/argument.sh"),
+    include_str!("scripts/probe.sh")
+);
+
 pub fn capability() -> String {
-    shell(
-        &format!(
-            "{CORE}\n{}",
-            include_str!("scripts/capability.sh").trim_end()
-        ),
-        &[],
-    )
+    let argument = include_str!("scripts/argument.sh");
+    let check = include_str!("scripts/capability.sh").trim_end();
+    raw_shell(&format!("{CORE}\n{LOGIN}{argument}{check}"), &[])
 }
 
 pub fn launch(token: &str, command: Option<&str>) -> Option<String> {
@@ -26,9 +28,9 @@ pub fn launch(token: &str, command: Option<&str>) -> Option<String> {
     } else {
         "shell"
     };
-    Some(shell(
+    Some(raw_shell(
         &format!(
-            "{CORE}\nif [ \"$moke_platform\" = Darwin ]; then\n{darwin}fi\nmoke_restore_locale\n{linux}"
+            "{CORE}\nif [ \"$moke_platform\" = Darwin ]; then\n{darwin}fi\nmoke_restore_locale\n{LOGIN}{linux}"
         ),
         &[token, mode, command.unwrap_or_default()],
     ))
@@ -63,7 +65,7 @@ fn owner(
             "Darwin",
             include_str!("scripts/darwin_probe.sh"),
         ),
-        (TmuxSystem::Linux, "Linux", include_str!("scripts/probe.sh")),
+        (TmuxSystem::Linux, "Linux", LINUX_PROBE),
     ] {
         if system.is_none_or(|s| s == of) {
             result += &format!("{name})\n{script}\n;;\n");
@@ -88,10 +90,10 @@ pub fn guard_peer(
     command: &str,
 ) -> Option<String> {
     let Some(peer) = peer.filter(|p| boot(p)) else {
-        return Some(shell(&format!("{CORE}\nmoke_result UNKNOWN"), &[]));
+        return Some(raw_shell(&format!("{CORE}\nmoke_result UNKNOWN"), &[]));
     };
     let proof = owner(token, required, false, None)?;
-    Some(shell(
+    Some(raw_shell(
         &format!(
             r#"{CORE}
 moke_boot || {{ moke_result UNKNOWN; exit 0; }}
@@ -256,7 +258,7 @@ pub fn shell_cwd(token: &str) -> Option<String> {
     if !nonce(token) {
         return None;
     }
-    let probe = super::raw_shell(include_str!("scripts/probe.sh"), &[token]);
+    let probe = raw_shell(LINUX_PROBE, &[token]);
     let unavailable = r#"printf '__MOKE_TMUX_V1__|SHELL_CWD_BEGIN\n__MOKE_TMUX_V1__|UNAVAILABLE\n__MOKE_TMUX_V1__|SHELL_CWD_END|0\n'; exit 0"#;
     let body = render(
         include_str!("scripts/shell_cwd.sh.in"),
@@ -266,5 +268,5 @@ pub fn shell_cwd(token: &str) -> Option<String> {
             ("nonce", &quote(token)),
         ],
     );
-    Some(super::raw_shell(&body, &[]))
+    Some(raw_shell(&body, &[]))
 }

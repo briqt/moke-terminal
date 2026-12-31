@@ -297,3 +297,24 @@ matches /tmp//tmux-1000///default &&
         .unwrap();
     assert!(status.success());
 }
+
+#[cfg(unix)]
+#[test]
+fn the_owner_token_must_be_a_complete_nul_delimited_argument() {
+    let script = concat!(
+        include_str!("../src/tmux_plan/scripts/argument.sh"),
+        r#"
+export LC_ALL=C
+printf 'text\n\000%s\000end\000' "$1" | moke_has_arg "$1" &&
+    ! printf 'text\n%s\nend\000' "$1" | moke_has_arg "$1" &&
+    ! printf 'x%s\000' "$1" | moke_has_arg "$1" &&
+    ! printf '%s!\000' "$1" | moke_has_arg "$1" &&
+    ! printf 'text\000%s' "$1" | moke_has_arg "$1"
+"#
+    );
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", script, "test", NONCE])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

@@ -45,7 +45,12 @@ fn a_server_outside_the_command_path_keeps_the_child_environment() {
     let extra = dir.join("extra programs");
     std::fs::create_dir(&extra).unwrap();
     symlink("/bin/sh", dir.join("sh")).unwrap();
-    symlink("/usr/bin/uname", dir.join("uname")).unwrap();
+    let uname = dir.join("uname");
+    std::fs::write(&uname, "#!/bin/sh\necho Darwin\n").unwrap();
+    std::fs::set_permissions(&uname, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let blocked = dir.join("blocked");
+    std::fs::create_dir(&blocked).unwrap();
+    std::fs::write(blocked.join("mosh-server"), "").unwrap();
     let install = |root: &std::path::Path| {
         let file = root.join("mosh-server");
         std::fs::write(&file, "#!/bin/sh\nprintf '%s\\n' \"$0\" \"$PATH\" \"$@\"\n").unwrap();
@@ -53,23 +58,26 @@ fn a_server_outside_the_command_path_keeps_the_child_environment() {
     };
     let command = server_command(Some("sh -c 'echo hello'"), NONCE)
         .unwrap()
-        .replace("/opt/homebrew/bin", "$EXTRA")
-        .replace("/usr/local/bin", "$EXTRA")
-        .replace("/opt/local/bin", "$EXTRA");
+        .replace("/opt/homebrew/bin", r#""$BLOCKED""#)
+        .replace("/usr/local/bin", r#""$EXTRA""#)
+        .replace("/opt/local/bin", r#""$EXTRA""#);
     let run = || {
         std::process::Command::new("/bin/sh")
             .env_clear()
             .env("PATH", &dir)
             .env("EXTRA", &extra)
+            .env("BLOCKED", &blocked)
             .args(["-c", &command])
             .output()
             .unwrap()
     };
+    let unavailable = run();
     install(&extra);
     let fallback = run();
     install(&dir);
     let original = run();
     std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(unavailable.status.code(), Some(127), "{unavailable:?}");
     for (result, root) in [(fallback, &extra), (original, &dir)] {
         assert!(result.status.success(), "{result:?}");
         let actual = String::from_utf8(result.stdout).unwrap();
@@ -80,6 +88,32 @@ fn a_server_outside_the_command_path_keeps_the_child_environment() {
             "MOKE_MOSH_INSTANCE={NONCE}\n--\nsh\n-c\necho hello\n"
         )));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_exported_server_function_receives_the_original_arguments_and_status() {
+    // Exercise a command shell that imports exported functions even as sh.
+    let command = server_command(Some("sh -c 'a b'"), NONCE).unwrap();
+    let script = format!(
+        r#"sh() {{ exec -a sh /bin/bash "$@"; }}
+mosh-server() {{ printf '%s\n' "$MOSH_SERVER_NETWORK_TMOUT" "$@"; return 42; }}
+export -f mosh-server
+{command}"#
+    );
+    let result = std::process::Command::new("/bin/bash")
+        .env_clear()
+        .env("PATH", "/nonexistent")
+        .args(["-c", &script])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(42), "{result:?}");
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        format!(
+            "86400\nnew\n-s\n-c\n256\n-l\nLANG=en_US.UTF-8\n-l\nMOKE_MOSH_INSTANCE={NONCE}\n--\nsh\n-c\na b\n"
+        )
+    );
 }
 
 #[test]

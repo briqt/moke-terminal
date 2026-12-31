@@ -31,9 +31,10 @@ pub(crate) fn server_command(startup: Option<&str>, nonce: &str) -> Option<Strin
     }
     // Keep the child argv outside the shell program. Its quoting and
     // environment are independent of how the server was found.
+    // Only exec a resolved file. The command shell may have imported a function.
     let program = format!(
-        r#"{}moke_fallback mosh-server || moke_binary=mosh-server
-exec "$moke_binary" "$@""#,
+        r#"{}if moke_fallback mosh-server; then exec "$moke_binary" "$@"; fi
+mosh-server "$@""#,
         moke_domain::REMOTE_TOOL_LOOKUP
     );
     let mut command = format!(
