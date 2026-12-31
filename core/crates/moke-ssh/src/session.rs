@@ -731,6 +731,27 @@ pub struct SshSession {
     jump: Option<Link>,
 }
 
+fn independent_terminals(id: &[u8]) -> bool {
+    let Some(version) = id
+        .strip_prefix(b"SSH-2.0-dropbear_")
+        .and_then(|s| s.split(u8::is_ascii_whitespace).next())
+    else {
+        return false;
+    };
+    matches!(
+        version,
+        [
+            b'2',
+            b'0',
+            b'0'..=b'9',
+            b'0'..=b'9',
+            b'.',
+            b'0'..=b'9',
+            b'0'..=b'9'
+        ]
+    ) && version >= b"2024.84".as_slice()
+}
+
 impl SshSession {
     pub fn executor(&self) -> &SshExecutor {
         &self.executor
@@ -860,9 +881,53 @@ impl SshSession {
     ) -> Result<crate::ShellChannel, SshError> {
         let end = Instant::now() + HANDSHAKE_TIMEOUT;
         let channel = self.terminal_channel(end).await?;
-        self.start_shell(end, channel, pty, command, false)
+        self.start_shell(end, channel, pty, command, false, || true)
             .await?
             .ok_or_else(|| SshError::protocol("terminal request refused"))
+    }
+
+    /// Whether a terminal channel can be retired without closing the connection.
+    /// Older servers kept the master side of the terminal open until logout.
+    pub fn independent_terminals(&self) -> bool {
+        !self.short_exec
+            || self
+                .target
+                .server
+                .get()
+                .is_some_and(|id| independent_terminals(id))
+    }
+
+    /// Start a generated terminal command on an authenticated connection.
+    /// Only a refused channel open permits trying a fresh connection.
+    pub async fn open_scripted_shell(
+        &self,
+        pty: crate::Pty,
+        command: &str,
+        authorized: impl Fn() -> bool,
+    ) -> Result<Option<crate::ShellChannel>, SshError> {
+        let end = Instant::now() + HANDSHAKE_TIMEOUT;
+        let channel = tokio::select! {
+            biased;
+            _ = self.route.target.cancelled() => return Err(SshError::Cancelled),
+            opened = timeout_at(end, self.target.handle.channel_open_session()) => match opened? {
+                Err(russh::Error::ChannelOpenFailure(_)) => return Ok(None),
+                other => other?,
+            }
+        };
+        match self
+            .start_shell(
+                end,
+                channel,
+                pty,
+                Some(command),
+                self.short_exec,
+                authorized,
+            )
+            .await?
+        {
+            Some(shell) => Ok(Some(shell)),
+            None => Err(SshError::protocol("terminal request refused")),
+        }
     }
 
     /// Probe before deciding which generated program should start the terminal.
@@ -902,7 +967,14 @@ impl SshSession {
             None => self.terminal_channel(end).await?,
         };
         if let Some(shell) = self
-            .start_shell(end, channel, pty, command.as_deref(), self.short_exec)
+            .start_shell(
+                end,
+                channel,
+                pty,
+                command.as_deref(),
+                self.short_exec,
+                || true,
+            )
             .await?
         {
             return Ok(shell);
@@ -910,7 +982,7 @@ impl SshSession {
         // No script bytes were sent. Never replay a submitted script.
         let channel = self.terminal_channel(end).await?;
         let mut shell = self
-            .start_shell(end, channel, pty, None, false)
+            .start_shell(end, channel, pty, None, false, || true)
             .await?
             .ok_or_else(|| SshError::protocol("terminal request refused"))?;
         shell.script_refused = true;
@@ -995,6 +1067,7 @@ impl SshSession {
         pty: crate::Pty,
         command: Option<&str>,
         scripted: bool,
+        authorized: impl Fn() -> bool,
     ) -> Result<Option<crate::ShellChannel>, SshError> {
         let stop = self.route.target.clone();
         let start = crate::ShellChannel::start(
@@ -1004,6 +1077,7 @@ impl SshSession {
             pty,
             command,
             scripted,
+            authorized,
         );
         tokio::select! {
             biased;
@@ -1116,6 +1190,24 @@ impl SshSession {
 mod tests {
     use super::*;
     use crate::hooks::{GatewayLease, Hook};
+
+    #[test]
+    fn only_known_releases_can_retire_one_terminal_independently() {
+        for (id, allowed) in [
+            ("dropbear", false),
+            ("dropbear_2022.83", false),
+            ("dropbear_2024.84", true),
+            ("dropbear_2025.89 custom", true),
+            ("dropbear_2026.95", true),
+            ("dropbear_2025.x", false),
+            ("dropbear_2024.84pre", false),
+        ] {
+            assert_eq!(
+                independent_terminals(format!("SSH-2.0-{id}").as_bytes()),
+                allowed
+            );
+        }
+    }
 
     #[test]
     fn a_forwarded_eof_cannot_hide_a_disconnect_message() {

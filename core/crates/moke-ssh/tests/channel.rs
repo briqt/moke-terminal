@@ -1675,3 +1675,53 @@ fn exhausted_jump_reserve_without_credit_times_out() {
 fn overloaded_jump_with_delayed_credit_finishes_or_disconnects() {
     pressure(Grant::Overload);
 }
+
+#[test]
+fn only_an_explicit_open_refusal_can_retry_a_scripted_terminal() {
+    with_server(
+        Server {
+            grants: Some(0),
+            ..Default::default()
+        },
+        async |session| {
+            assert!(matches!(
+                session.open_scripted_shell(PTY, "exit", || true).await,
+                Ok(None)
+            ));
+            assert!(session.alive());
+        },
+    );
+    with_session(async |session| {
+        assert!(
+            session
+                .open_scripted_shell(PTY, "none", || true)
+                .await
+                .is_err()
+        );
+        assert!(
+            session
+                .open_scripted_shell(PTY, "end-probe", || true)
+                .await
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn withdrawn_authority_after_pty_allocation_keeps_the_command_local() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    with_server(
+        Server {
+            commands: Some(tx),
+            ..Default::default()
+        },
+        async |session| {
+            let first = AtomicBool::new(true);
+            let result = session
+                .open_scripted_shell(PTY, "exit", || first.swap(false, Ordering::SeqCst))
+                .await;
+            assert!(matches!(result, Err(SshError::Cancelled)));
+            assert!(rx.try_recv().is_err());
+        },
+    );
+}

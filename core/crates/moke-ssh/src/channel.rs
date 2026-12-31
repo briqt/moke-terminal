@@ -717,8 +717,12 @@ impl ShellChannel {
         pty: Pty,
         command: Option<&str>,
         scripted: bool,
+        authorized: impl Fn() -> bool,
     ) -> Result<Option<Self>, SshError> {
         let (stream, mut pump) = Stream::pair(executor, channel, connection, Flow::Terminal);
+        if !authorized() {
+            return Err(SshError::Cancelled);
+        }
         stream
             .writer
             .request_pty(
@@ -748,10 +752,16 @@ impl ShellChannel {
             ) {
                 return Ok(None);
             }
+            if !authorized() {
+                return Err(SshError::Cancelled);
+            }
             stream.start(pump, true);
             stream.write(&script.input).await?;
         } else {
             pump.expect_success(None).await?;
+            if !authorized() {
+                return Err(SshError::Cancelled);
+            }
             match command {
                 Some(command) => stream.writer.exec(true, command).await?,
                 None => stream.writer.request_shell(true).await?,
