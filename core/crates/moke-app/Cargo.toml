@@ -1,0 +1,17 @@
+[package]
+name = "moke-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+moke-domain.workspace = true
+moke-kernel = { path = "../moke-kernel", features = ["vt"] }
+moke-ssh.workspace = true
+moke-vt = { path = "../moke-vt" }
+serde_json = "=1.0.157"
+sha2 = "=0.10.9"
+tokio = { workspace = true, features = ["sync"] }
+zeroize.workspace = true

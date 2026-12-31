@@ -11,6 +11,7 @@ on:
       - 'core/Cargo.toml'
       - 'core/Cargo.lock'
       - 'core/crates/moke-pty/Cargo.toml'
+      - 'core/crates/moke-app/Cargo.toml'
       - 'core/crates/moke-desktop/Cargo.toml'
       - 'windows/native/Cargo.toml'
       - 'windows/native/Cargo.lock'

@@ -11,6 +11,7 @@ members = [
     "crates/moke-sync",
     "crates/moke-telnet",
     "crates/moke-text",
+    "crates/moke-app",
     "crates/moke-desktop",
     "crates/moke-ffi",
     "crates/moke-bindgen",

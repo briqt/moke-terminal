@@ -67,10 +67,10 @@ build_macos() {
 check() {
   pictures="$PWD/build/pictures"
   mkdir -p "$pictures"
-  (cd core && cargo test --locked -p moke-pty -p moke-desktop --lib)
+  (cd core && cargo test --locked -p moke-pty -p moke-app -p moke-desktop --lib)
   if [[ $platform == macos ]]; then
     # The other checks never see what is only for this system.
-    (cd core && cargo clippy --locked -p moke-pty -p moke-desktop --all-targets -- -D warnings)
+    (cd core && cargo clippy --locked -p moke-pty -p moke-app -p moke-desktop --all-targets -- -D warnings)
     app=$(build_macos debug)
     home=$(mktemp -d)
     trap 'rm -rf -- "$home"' EXIT

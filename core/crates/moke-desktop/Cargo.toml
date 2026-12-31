@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+moke-app = { path = "../moke-app" }
 getrandom.workspace = true
 moke-domain.workspace = true
 moke-kernel = { path = "../moke-kernel", features = ["vt"] }

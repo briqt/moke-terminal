@@ -1,24 +1,21 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Application workflows, platform adapters and the native desktop UI protocol.
+//! Platform adapters and the native desktop UI protocol for moke-app.
 
-mod id;
-use id::new_id;
 mod catalog;
+use moke_app::{identity, new_id, osc52, search, storage};
 mod config;
 pub mod control;
 mod editor;
 pub mod find;
 mod history;
 pub mod host_card;
-mod identity;
 mod list;
 pub mod message;
 pub mod network;
 pub mod notice;
 pub mod operations;
-mod osc52;
 pub mod paste;
 pub mod protocol;
 mod reader;
@@ -26,11 +23,9 @@ mod record;
 pub mod remote;
 mod restore;
 mod routes;
-mod search;
 mod selection;
 pub mod session;
 mod status;
-mod storage;
 pub mod transfer;
 pub mod update;
 mod updates;

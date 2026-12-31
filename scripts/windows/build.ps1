@@ -73,7 +73,7 @@ function Test-RustLibraries {
     # Cargo tells us where each executable lives. Stage the console there so
     # the tests exercise the shipped host, including its process lifetime.
     $argsForTest = @('test', '--locked', '--target', $target, '--lib', '--no-run', '--message-format=json-render-diagnostics')
-    $core = cargo @argsForTest --manifest-path ../../core/Cargo.toml -p moke-pty -p moke-desktop -p moke-domain -p moke-vt
+    $core = cargo @argsForTest --manifest-path ../../core/Cargo.toml -p moke-pty -p moke-app -p moke-desktop -p moke-domain -p moke-vt
     $native = cargo @argsForTest
     $binaries = @{}
     foreach ($line in $core + $native) {
@@ -82,7 +82,7 @@ function Test-RustLibraries {
             $binaries[$message.target.name] = $message.executable
         }
     }
-    foreach ($name in 'moke_pty','moke_desktop','moke_domain','moke_vt','moke_win') {
+    foreach ($name in 'moke_pty','moke_app','moke_desktop','moke_domain','moke_vt','moke_win') {
         $exe = $binaries[$name]
         if (!$exe) { throw "Missing test binary for $name" }
         $dest = Join-Path (Split-Path $exe) conpty
