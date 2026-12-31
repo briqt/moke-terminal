@@ -3,30 +3,24 @@
 
 //! Platform adapters and the native desktop UI protocol for moke-app.
 
-mod catalog;
-use moke_app::{identity, new_id, osc52, search, storage};
+use moke_app::{catalog, identity, list, new_id, osc52, reader, record, restore, routes, search, storage};
 mod config;
 pub mod control;
 mod editor;
 pub mod find;
 mod history;
 pub mod host_card;
-mod list;
 pub mod message;
 pub mod network;
 pub mod notice;
 pub mod operations;
 pub mod paste;
 pub mod protocol;
-mod reader;
-mod record;
 pub mod remote;
-mod restore;
-mod routes;
 mod selection;
 pub mod session;
 mod status;
-pub mod transfer;
+pub use moke_app::transfer;
 pub mod update;
 mod updates;
 pub mod window;
