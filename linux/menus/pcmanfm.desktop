@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Action
+Name=Open in Moke Terminal
+Name[zh_CN]=在 Moke Terminal 中打开
+Icon=com.mokelabs.terminal
+Profiles=local;
+
+[X-Action-Profile local]
+MimeTypes=inode/directory;
+Capabilities=Local;
+SelectionCount==1
+Exec=/usr/bin/moke-terminal %f

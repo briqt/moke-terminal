@@ -7,6 +7,28 @@ export LC_ALL=C
 # Invoked only inside a disposable container by test-install.sh.
 [[ -f /.dockerenv && -f /tmp/install-test.sh ]]
 app=com.mokelabs.terminal
+
+# Give each manager its own application database with no explicit default.
+# A single shared database can hide a change in fallback order.
+check_folders() {
+    local stage=$1 manager data actual
+    update-desktop-database /usr/share/applications
+    for manager in thunar pcmanfm org.gnome.Nautilus org.kde.dolphin nemo; do
+        data=$(mktemp -d)
+        mkdir -p "$data/share/applications" "$data/config"
+        ln -s /usr/share/mime "$data/share/mime"
+        cp "/usr/share/applications/$manager.desktop" "$data/share/applications/"
+        if [[ $stage == installed ]]; then
+            cp "/usr/share/applications/$app.desktop" "$data/share/applications/"
+        fi
+        update-desktop-database "$data/share/applications"
+        actual=$(env -i HOME="$data" PATH=/usr/bin:/bin LC_ALL=C XDG_CONFIG_DIRS="$data/config" \
+            XDG_DATA_DIRS="$data/share" xdg-mime query default inode/directory)
+        echo "Folder handler $stage: $manager -> $actual"
+        [[ $actual == "$manager.desktop" ]]
+    done
+}
+
 case "$1" in
     install)
         cat /etc/os-release
@@ -14,8 +36,14 @@ case "$1" in
         if [[ $2 == deb ]]; then
             export DEBIAN_FRONTEND=noninteractive
             apt-get update --error-on=any
+            if grep -qx 'ID=ubuntu' /etc/os-release; then
+                apt-get install -y --no-install-recommends desktop-file-utils xdg-utils shared-mime-info \
+                    thunar pcmanfm nautilus dolphin nemo
+                check_folders before
+            fi
             apt-get install -y --no-install-recommends /tmp/moke-terminal.deb \
                 sway wtype jq dbus-daemon procps fonts-dejavu-core librsvg2-common adwaita-icon-theme
+            if grep -qx 'ID=ubuntu' /etc/os-release; then check_folders installed; fi
             apt-get clean
         else
             dnf install -y --setopt=install_weak_deps=False /tmp/moke-terminal.rpm \
@@ -32,6 +60,11 @@ case "$1" in
                "/usr/share/icons/hicolor/scalable/apps/$app.svg")
         fonts=(/usr/share/moke-terminal/fonts/{noto_sans_symbols2,symbols_nerd_font}.ttf)
         for file in "${icons[@]}" "${fonts[@]}"; do test -s "$file"; done
+        test -f "/usr/share/kio/servicemenus/$app.desktop"
+        test -f "/usr/share/nemo/actions/$app.nemo_action"
+        test -f "/usr/share/nemo/actions/$app-background.nemo_action"
+        test -f "/usr/share/file-manager/actions/$app.desktop"
+        test -f "/usr/share/Thunar/sendto/$app.desktop"
         test -x /usr/bin/moke-terminal
         test -x /usr/libexec/moke-terminal/moke-netbridge
         ldd /usr/bin/moke-terminal
@@ -43,6 +76,11 @@ case "$1" in
         else
             rpm -U --replacepkgs /tmp/moke-terminal.rpm
         fi
+        test -f "/usr/share/kio/servicemenus/$app.desktop"
+        test -f "/usr/share/nemo/actions/$app.nemo_action"
+        test -f "/usr/share/nemo/actions/$app-background.nemo_action"
+        test -f "/usr/share/file-manager/actions/$app.desktop"
+        test -f "/usr/share/Thunar/sendto/$app.desktop"
         test -x /usr/bin/moke-terminal
         test -x /usr/libexec/moke-terminal/moke-netbridge
         test -s "$path"

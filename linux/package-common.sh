@@ -40,6 +40,14 @@ icons=usr/share/icons/hicolor
 fontdir=usr/share/moke-terminal/fonts
 fonts=(noto_sans_symbols2.ttf symbols_nerd_font.ttf)
 desktop=usr/share/applications/$app.desktop
+# Only the launcher goes into the desktop application database.
+menus=(
+    "dolphin.desktop:kio/servicemenus/$app.desktop"
+    "directory.nemo_action:nemo/actions/$app.nemo_action"
+    "background.nemo_action:nemo/actions/$app-background.nemo_action"
+    "pcmanfm.desktop:file-manager/actions/$app.desktop"
+    "thunar.desktop:Thunar/sendto/$app.desktop"
+)
 man=usr/share/man/man1/moke-terminal.1.gz
 : "${MOKE_VT_NATIVE:?Expected the folder of the terminal engine}"
 notices=$MOKE_VT_NATIVE/NOTICES.txt

@@ -20,7 +20,6 @@ internal static class Program
         Environment.ExitCode = 1;
     }
 
-
     [STAThread]
     private static void Main()
     {

@@ -3,8 +3,11 @@
 moke-terminal \- open local and remote terminal sessions
 .SH SYNOPSIS
 .B moke-terminal
+.RI [ directory ]
 .SH DESCRIPTION
 Open a window with the current user's shell.
+With a directory argument, open a local tab there, using the existing window if available.
+If a remote host is the default, use the automatic local shell.
 Use the sidebar to create a local terminal or connect to an SSH server.
 .SH FILES
 .B $XDG_DATA_HOME/com.mokelabs.terminal

@@ -47,6 +47,14 @@ for root in "$work/deb" "$work/rpm"; do
     cmp "$bridge" "$root/$helper"
     desktop-file-validate "$root/$desktop"
     cmp "linux/$app.desktop" "$root/$desktop"
+    if grep -q '^MimeType=' "$root/$desktop"; then
+        echo 'The terminal launcher must not claim file associations' >&2
+        exit 1
+    fi
+    for menu in "${menus[@]}"; do
+        cmp "linux/menus/${menu%%:*}" "$root/usr/share/${menu#*:}"
+    done
+    desktop-file-validate "$root/usr/share/Thunar/sendto/$app.desktop"
     cmp "linux/$app-48.png" "$root/$icons/48x48/apps/$app.png"
     cmp "linux/$app.png" "$root/$icons/256x256/apps/$app.png"
     cmp "linux/$app-512.png" "$root/$icons/512x512/apps/$app.png"

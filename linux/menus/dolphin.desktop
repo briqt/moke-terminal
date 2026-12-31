@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Service
+MimeType=inode/directory;
+X-KDE-Protocol=file
+X-KDE-RequiredNumberOfUrls=1
+X-KDE-Priority=TopLevel
+Actions=OpenDirectory;
+
+[Desktop Action OpenDirectory]
+Name=Open in Moke Terminal
+Name[zh_CN]=在 Moke Terminal 中打开
+Icon=com.mokelabs.terminal
+Exec=/usr/bin/moke-terminal %f

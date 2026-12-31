@@ -32,6 +32,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.mokelabs.terminal
 %{_bindir}/moke-terminal
 %{_libexecdir}/moke-terminal/
 %{_datadir}/applications/com.mokelabs.terminal.desktop
+%{_datadir}/kio/servicemenus/com.mokelabs.terminal.desktop
+%{_datadir}/nemo/actions/com.mokelabs.terminal.nemo_action
+%{_datadir}/nemo/actions/com.mokelabs.terminal-background.nemo_action
+%{_datadir}/file-manager/actions/com.mokelabs.terminal.desktop
+%{_datadir}/Thunar/sendto/com.mokelabs.terminal.desktop
 %{_datadir}/icons/hicolor/48x48/apps/com.mokelabs.terminal.png
 %{_datadir}/icons/hicolor/256x256/apps/com.mokelabs.terminal.png
 %{_datadir}/icons/hicolor/512x512/apps/com.mokelabs.terminal.png

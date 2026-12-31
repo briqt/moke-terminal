@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Open in Moke Terminal
+Name[zh_CN]=在 Moke Terminal 中打开
+Icon=com.mokelabs.terminal
+Exec=/usr/bin/moke-terminal %f
+MimeType=inode/directory;
+Terminal=false

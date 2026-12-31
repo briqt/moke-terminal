@@ -1452,15 +1452,6 @@ impl Window {
                 move || clipboard.set_text(&command),
             );
         }
-        let address = endpoint_text(item, false);
-        let clipboard = self.window.clipboard();
-        menu.item(
-            &section,
-            "copy-address",
-            tr("Copy address", "复制地址"),
-            true,
-            move || clipboard.set_text(&address),
-        );
         menu.item(
             &menu.section(),
             "delete",

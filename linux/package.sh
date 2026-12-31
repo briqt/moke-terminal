@@ -12,6 +12,9 @@ root="$work/root"
 install -Dm755 "$input" "$root/$bin"
 install -Dm755 "$bridge" "$root/$helper"
 install -Dm644 "linux/$app.desktop" "$root/$desktop"
+for menu in "${menus[@]}"; do
+    install -Dm644 "linux/menus/${menu%%:*}" "$root/usr/share/${menu#*:}"
+done
 install -Dm644 "linux/$app-48.png" "$root/$icons/48x48/apps/$app.png"
 install -Dm644 "linux/$app.png" "$root/$icons/256x256/apps/$app.png"
 install -Dm644 "linux/$app-512.png" "$root/$icons/512x512/apps/$app.png"
