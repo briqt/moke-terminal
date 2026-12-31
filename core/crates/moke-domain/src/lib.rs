@@ -21,6 +21,7 @@ mod remote_sessions;
 mod route;
 mod session_list;
 mod session_title;
+pub mod split;
 mod ssh_config;
 pub mod store;
 mod tmux_identity;

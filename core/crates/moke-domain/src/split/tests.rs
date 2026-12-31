@@ -1,0 +1,608 @@
+// Copyright (C) 2026 郑州墨客智能科技有限公司
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::Side::*;
+use super::*;
+use serde_json::{Value, json};
+
+fn bounds(right: i32, bottom: i32) -> Rect {
+    Rect {
+        right,
+        bottom,
+        ..Rect::default()
+    }
+}
+
+fn metrics() -> Metrics {
+    Metrics::new(
+        1.0,
+        Size {
+            width: 8,
+            height: 20,
+        },
+        Size::default(),
+    )
+    .unwrap()
+}
+
+fn widths(t: &Layout) -> Vec<u32> {
+    t.view(bounds(902, 401), metrics())
+        .panes()
+        .iter()
+        .map(|p| p.1.width())
+        .collect()
+}
+
+fn row() -> Layout {
+    Layout::single(1).split(1, Right, 2).split(2, Right, 3)
+}
+
+#[test]
+fn closing_returns_space_to_the_donor_even_after_an_intervening_split() {
+    let two = Layout::single(1).split(1, Right, 2);
+    let three = two.split(1, Right, 3);
+    assert_eq!(three.panes(), [1, 3, 2]);
+    assert_eq!(widths(&three), [225, 225, 450]);
+    assert_eq!(three.close(3).unwrap(), two);
+    let four = three.split(3, Right, 4).equalize();
+    assert_eq!(widths(&four.close(2).unwrap()), [450, 225, 225]);
+    let missing = four.close(1).unwrap();
+    assert_eq!(missing.close(2).unwrap().panes(), [3, 4]);
+    assert_eq!(three.close(99).unwrap(), three);
+    assert_eq!(Layout::single(1).close(1), None);
+    assert_eq!(three.split(2, Left, 1), three);
+    assert_eq!(three.swap(1, 9), three);
+    assert_eq!(three.move_to(8, 2, Bottom), three);
+}
+
+#[test]
+fn collapse_and_merge_flatten_parallel_groups_without_losing_their_ratios() {
+    let base = Layout::single(1).split(1, Right, 2);
+    let nested = base.split(2, Top, 4).split(2, Right, 3);
+    let merged = nested.close(4).unwrap();
+    assert_eq!(merged.root.depth(), 1);
+    assert_eq!(merged, row());
+    let part = Layout::single(2).split(2, Right, 3);
+    assert_eq!(Layout::single(1).insert(1, Right, &part), row());
+    assert_eq!(merged.insert(3, Left, &part), merged);
+    let moved = merged.move_to(2, 3, Bottom);
+    assert_eq!(moved.panes(), [1, 3, 2]);
+    assert_eq!(moved.root.depth(), 2);
+    assert_eq!(moved.swap(1, 2).swap(1, 2), moved);
+    assert_eq!(
+        moved.detach(2),
+        Some((merged.close(2).unwrap(), Layout::single(2)))
+    );
+    assert!(Layout::single(1).detach(1).is_none());
+}
+
+#[test]
+fn zoom_preserves_hidden_geometry_and_follows_focus() {
+    let t = row();
+    let rect = bounds(902, 401);
+    let zoom = t.zoom(Some(2));
+    assert_eq!(zoom.view(rect, metrics()).panes(), &[(2, rect)]);
+    assert!(zoom.view(rect, metrics()).dividers().is_empty());
+    assert_eq!(zoom.view(rect, metrics()).neighbor(2, Right), Some(3));
+    assert_eq!(zoom.zoom(Some(1)).zoomed(), Some(1));
+    assert_eq!(zoom.zoom(None), t);
+    assert_eq!(zoom.zoom(Some(99)), zoom);
+    assert_eq!(zoom.split(1, Top, 9).zoomed(), None);
+    assert_eq!(Layout::single(1).zoom(Some(1)).zoomed(), None);
+}
+
+#[test]
+fn dividers_only_adjust_their_pair_and_stop_at_the_minima() {
+    let rect = bounds(902, 401);
+    let t = row().equalize();
+    let view = t.view(rect, metrics());
+    assert_eq!(widths(&t), [300, 300, 300]);
+    for x in 295..=304 {
+        assert_eq!(
+            view.divider_at(Point { x, y: 100 }),
+            (296..304).contains(&x).then_some(0)
+        );
+    }
+    assert_eq!(widths(&view.resize(0, i64::MAX)), [440, 160, 300]);
+    assert_eq!(widths(&view.resize(0, i64::MIN)), [160, 440, 300]);
+    let skew = view.resize(1, -27);
+    assert_eq!(widths(&skew), [300, 273, 327]);
+    assert_eq!(
+        widths(&skew.view(rect, metrics()).equalize_pair(1)),
+        [300; 3]
+    );
+    assert_eq!(
+        widths(&row().view(rect, metrics()).equalize_pair(1)),
+        [450, 225, 225]
+    );
+    assert_eq!(widths(&view.adjust(2, Right)), [300, 316, 284]);
+    assert_eq!(widths(&view.adjust(1, Left)), [284, 316, 300]);
+    assert_eq!(view.adjust(1, Top), t);
+    assert_eq!(view.resize(99, 10), t);
+}
+
+#[test]
+fn arrows_use_the_shared_edge_in_both_directions() {
+    let rect = bounds(901, 601);
+    let t = Layout::single(1)
+        .split(1, Right, 2)
+        .split(2, Bottom, 3)
+        .split(1, Bottom, 4);
+    let view = t.view(rect, metrics());
+    assert_eq!(view.neighbor(1, Right), Some(2));
+    assert_eq!(view.neighbor(3, Left), Some(4));
+    assert_eq!(view.neighbor(4, Top), Some(1));
+    assert_eq!(view.neighbor(3, Bottom), None);
+    let taller = view.adjust(3, Top);
+    assert_eq!(taller.view(rect, metrics()).rect(2).unwrap().height(), 280);
+    assert_eq!(taller.view(rect, metrics()).rect(4).unwrap().height(), 300);
+    let left = taller.close(4).unwrap();
+    assert_eq!(left.view(rect, metrics()).neighbor(1, Right), Some(3));
+}
+
+#[test]
+fn nested_minimums_and_tiny_windows_do_not_rewrite_proportions() {
+    let t = Layout::single(1)
+        .split(1, Right, 2)
+        .split(1, Bottom, 3)
+        .split(3, Left, 4);
+    let exact = t.view(bounds(482, 201), metrics());
+    assert_eq!(exact.rect(1).unwrap().width(), 321);
+    assert_eq!(exact.rect(4).unwrap().width(), 160);
+    assert_eq!(exact.rect(3).unwrap().height(), 100);
+    let squeezed = t.view(bounds(3, 2), metrics());
+    assert_eq!(squeezed.panes().len(), 4);
+    assert_eq!(squeezed.resize(0, 10), t);
+    for n in [0, 1, 2, 3, 100, 500, 920] {
+        check_tiling(&t, bounds(n, n), metrics());
+    }
+    assert_eq!(t.view(bounds(482, 201), metrics()).panes(), exact.panes());
+    let full = Rect {
+        left: i32::MIN,
+        right: i32::MAX,
+        top: -5,
+        bottom: 30,
+    };
+    check_tiling(
+        &t,
+        full,
+        Metrics {
+            divider: u32::MAX,
+            ..metrics()
+        },
+    );
+}
+
+#[test]
+fn scaled_distances_and_gesture_thresholds_are_in_pixels() {
+    let m = Metrics::new(
+        1.5,
+        Size {
+            width: 12,
+            height: 30,
+        },
+        Size {
+            width: 8,
+            height: 39,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        m.minimum,
+        Size {
+            width: 248,
+            height: 189
+        }
+    );
+    assert_eq!(
+        (m.divider, m.edge, m.hysteresis, m.hit_width),
+        (2, 72, 12, 12)
+    );
+    assert_eq!(
+        m.step,
+        Size {
+            width: 24,
+            height: 30
+        }
+    );
+    assert!(Metrics::new(f64::NAN, Size::default(), Size::default()).is_none());
+    let start = Point { x: 0, y: 0 };
+    assert!(!metrics().drag_started(start, Point { x: 3, y: 4 }));
+    assert!(metrics().drag_started(start, Point { x: 4, y: 4 }));
+    let t = row();
+    for (scale, width) in [(1.0, 902), (1.5, 1354), (2.0, 1804), (1.0, 902)] {
+        let scaled = Metrics::new(scale, Size::default(), Size::default()).unwrap();
+        assert_eq!(
+            t.view(bounds(width, 501), scaled).rect(1).unwrap().width(),
+            (450.0 * scale) as u32
+        );
+    }
+}
+
+#[test]
+fn edges_insert_and_center_swaps_only_panes() {
+    let rect = bounds(1201, 400);
+    let t = Layout::single(1).split(1, Right, 2);
+    let v = t.view(rect, metrics());
+    let pane = Drag::Pane(2);
+    let center = Point { x: 200, y: 175 };
+    let Drop::Change {
+        action,
+        highlight,
+        layout,
+        ..
+    } = v.hit(pane, center, None)
+    else {
+        panic!()
+    };
+    assert_eq!(action.zone, Zone::Center);
+    assert_eq!(highlight, v.rect(1).unwrap());
+    assert_eq!(layout.panes(), [2, 1]);
+    let tab = Layout::single(3).split(3, Right, 4);
+    let drag = Drag::Tab(&tab);
+    for (x, y, side) in [
+        (149, 200, Left),
+        (450, 200, Right),
+        (250, 99, Top),
+        (250, 300, Bottom),
+        (200, 175, Top),
+    ] {
+        let dropped = v.hit(drag, Point { x, y }, None);
+        let Drop::Change {
+            action,
+            highlight,
+            layout,
+            ..
+        } = dropped
+        else {
+            panic!("{dropped:?}")
+        };
+        assert_eq!(action.zone, Zone::Edge(side));
+        let after = layout.view(rect, metrics());
+        assert_eq!(
+            highlight,
+            after.rect(3).unwrap().union(after.rect(4).unwrap())
+        );
+        assert_eq!(v.rect(1), Some(bounds(600, 400)));
+    }
+    assert_eq!(v.hit(pane, Point { x: 590, y: 200 }, None), Drop::Unchanged);
+    assert_eq!(v.hit(pane, Point { x: 900, y: 200 }, None), Drop::Unchanged);
+    assert_eq!(v.hit(pane, Point { x: 600, y: 200 }, None), Drop::Unchanged);
+    assert_eq!(v.hit(Drag::Tab(&t), center, None), Drop::Unchanged);
+    let Drop::Change {
+        layout, highlight, ..
+    } = v.place(pane, 1, Bottom)
+    else {
+        panic!()
+    };
+    assert_eq!(highlight, layout.view(rect, metrics()).rect(2).unwrap());
+    assert_eq!(highlight.width(), 1201);
+}
+
+#[test]
+fn cross_tab_swaps_and_detach_keep_every_pane_once() {
+    let a = Layout::single(1);
+    let b = Layout::single(2).split(2, Bottom, 3);
+    let v = a.view(bounds(700, 400), metrics());
+    let drag = Drag::FromTab { tab: &b, pane: 2 };
+    let Drop::Change {
+        layout,
+        source: Some(source),
+        ..
+    } = v.hit(drag, Point { x: 350, y: 200 }, None)
+    else {
+        panic!()
+    };
+    assert_eq!(layout.panes(), [2]);
+    assert_eq!(source.panes(), [1, 3]);
+    let Drop::Change {
+        layout,
+        source: Some(source),
+        ..
+    } = v.place(drag, 1, Right)
+    else {
+        panic!()
+    };
+    assert_eq!(layout.panes(), [1, 2]);
+    assert_eq!(source.panes(), [3]);
+}
+
+#[test]
+fn corner_hysteresis_and_insufficient_space_have_no_false_previews() {
+    let t = Layout::single(1);
+    let v = t.view(bounds(400, 300), metrics());
+    let other = Layout::single(2);
+    let drag = Drag::Tab(&other);
+    let left = Action {
+        target: 1,
+        zone: Zone::Edge(Left),
+    };
+    for (x, side) in [(27, Left), (28, Top)] {
+        let Drop::Change { action, .. } = v.hit(drag, Point { x, y: 20 }, Some(left)) else {
+            panic!()
+        };
+        assert_eq!(action.zone, Zone::Edge(side));
+    }
+    let v = t.view(bounds(320, 300), metrics());
+    assert_eq!(v.place(drag, 1, Left), Drop::NoSpace(left));
+    assert!(matches!(v.place(drag, 1, Top), Drop::Change { .. }));
+    let tall = other.split(2, Bottom, 3);
+    assert!(matches!(
+        v.place(Drag::Tab(&tall), 1, Top),
+        Drop::NoSpace(_)
+    ));
+    let narrow = t.split(1, Right, 2);
+    let v = narrow.view(bounds(301, 201), metrics());
+    assert!(matches!(
+        v.hit(Drag::Pane(2), Point { x: 47, y: 90 }, None),
+        Drop::NoSpace(_)
+    ));
+    assert!(matches!(
+        v.hit(Drag::Pane(2), Point { x: 48, y: 90 }, None),
+        Drop::Change {
+            action: Action {
+                zone: Zone::Center,
+                ..
+            },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn undo_spans_tabs_but_never_creates_or_drops_a_destination() {
+    let before = [row().zoom(Some(1)), Layout::single(4)];
+    let merged = before[0].insert(2, Top, &before[1]);
+    let undo = || Undo::capture(&before).unwrap();
+    assert_eq!(undo().apply(std::slice::from_ref(&merged)).unwrap(), before);
+    assert!(undo().apply(&[merged.close(1).unwrap()]).is_none());
+    assert!(undo().apply(&[merged.split(1, Top, 5)]).is_none());
+    assert!(undo().apply(&[merged.clone(), Layout::single(4)]).is_none());
+    let (rest, detached) = merged.detach(4).unwrap();
+    assert_eq!(
+        Undo::capture(std::slice::from_ref(&merged))
+            .unwrap()
+            .apply(&[rest, detached]),
+        Some(vec![merged])
+    );
+}
+
+fn round_trip(tabs: &[Layout]) {
+    let field = save(tabs).unwrap();
+    let bytes = serde_json::to_vec(&json!({"v":1,"splits":field})).unwrap();
+    let parsed: Value = serde_json::from_slice(&bytes).unwrap();
+    let rows: Vec<_> = tabs.iter().flat_map(Layout::panes).map(Some).collect();
+    assert_eq!(
+        restore(parsed.get("splits").filter(|v| !v.is_null()), &rows).unwrap(),
+        tabs
+    );
+}
+
+#[test]
+fn restore_rebinds_rows_and_prunes_only_missing_destinations() {
+    let t = row().split(2, Top, 7).zoom(Some(2));
+    let tabs = [Layout::single(20), t, Layout::single(30)];
+    round_trip(&tabs);
+    let saved = save(&tabs).unwrap().unwrap();
+    let partial = restore(
+        Some(&saved),
+        &[None, Some(10), None, Some(11), Some(12), Some(13)],
+    )
+    .unwrap();
+    assert_eq!(partial[0].panes(), [10, 11, 12]);
+    assert_eq!(partial[0].root.depth(), 1);
+    assert_eq!(partial[0].zoomed(), Some(11));
+    assert_eq!(partial[1], Layout::single(13));
+    assert_eq!(restore(Some(&saved), &[None; 6]).unwrap(), []);
+    let legacy = restore(None, &[Some(10), None, Some(12)]).unwrap();
+    assert_eq!(legacy, [Layout::single(10), Layout::single(12)]);
+    assert_eq!(save(&legacy), Ok(None));
+    assert!(restore(Some(&saved), &[Some(1)]).is_err());
+    assert!(restore(None, &[Some(1), Some(1)]).is_err());
+}
+
+#[test]
+fn malformed_trees_and_non_finite_or_non_positive_shares_are_rejected() {
+    let t = row();
+    let field = save(&[t]).unwrap().unwrap();
+    let rows = [Some(1), Some(2), Some(3)];
+    for (path, value) in [
+        ("/tabs", json!([])),
+        ("/tabs/0/root", json!({})),
+        ("/tabs/0/root/split/parts", json!([])),
+        ("/tabs/0/root/split/parts/1/node/pane", json!(0)),
+        ("/tabs/0/root/split/parts/1/from", json!(1)),
+        ("/tabs/0/zoom", json!(8)),
+        ("/tabs/0/root/split/parts/0/weight", json!(0)),
+        ("/tabs/0/root/split/parts/0/weight", json!(-1)),
+        ("/tabs/0/root/split/parts/0/weight", json!(u64::MAX)),
+        ("/tabs/0/root/split/parts/0/weight", json!(f64::INFINITY)),
+        ("/tabs/0/root/split/parts/0/weight", json!(f64::NAN)),
+        ("/tabs/0/root/split/parts/0/weight", json!(1)),
+    ] {
+        let mut input = field.clone();
+        *input.pointer_mut(path).unwrap() = value;
+        assert_eq!(
+            restore(Some(&input), &rows),
+            Err(Invalid::Malformed),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn extreme_splits_remain_readable_and_do_not_erase_tiny_siblings() {
+    let mut t = Layout::single(0);
+    for id in 1..=80 {
+        t = t.split(0, Right, id);
+    }
+    assert_eq!(t.panes().len(), 81);
+    round_trip(&[t]);
+    let mut deep = Layout::single(0);
+    for id in 1..=80 {
+        deep = deep.split(0, if id % 2 == 1 { Right } else { Top }, id);
+    }
+    assert_eq!(deep.root.depth(), MAX_DEPTH);
+    round_trip(&[deep]);
+}
+
+fn check_tiling(t: &Layout, rect: Rect, m: Metrics) {
+    let v = t.view(rect, m);
+    let count = if t.zoomed().is_some() {
+        1
+    } else {
+        t.panes().len()
+    };
+    assert_eq!(v.panes().len(), count);
+    assert_eq!(v.dividers().len(), count - 1);
+    let all: Vec<_> = v
+        .panes()
+        .iter()
+        .map(|p| p.1)
+        .chain(v.dividers().iter().map(|d| d.rect))
+        .collect();
+    let area = |r: Rect| u64::from(r.width()) * u64::from(r.height());
+    assert_eq!(all.iter().copied().map(area).sum::<u64>(), area(rect));
+    for (i, &a) in all.iter().enumerate() {
+        assert_eq!(rect.union(a), rect);
+        assert!(a.left <= a.right && a.top <= a.bottom);
+        for b in &all[..i] {
+            assert!(
+                a.left.max(b.left) >= a.right.min(b.right)
+                    || a.top.max(b.top) >= a.bottom.min(b.bottom)
+            );
+        }
+    }
+    if t.root.minimum(Axis::Row, m) <= u64::from(rect.width())
+        && t.root.minimum(Axis::Column, m) <= u64::from(rect.height())
+    {
+        for (_, r) in v.panes() {
+            assert!(r.width() >= m.minimum.width && r.height() >= m.minimum.height);
+        }
+    }
+}
+
+#[test]
+fn arbitrary_edits_preserve_membership_tiling_and_saved_layout() {
+    let mut seed = 0xb427_ae63_9615_dc21u64;
+    let mut random = |limit: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed as usize % limit
+    };
+    let mut t = row();
+    for step in 0..3000 {
+        let ids = t.panes();
+        let pane = ids[random(ids.len())];
+        let target = ids[random(ids.len())];
+        let side = [Left, Right, Top, Bottom][random(4)];
+        let mut expected: BTreeSet<_> = ids.iter().copied().collect();
+        let undo = Undo::capture(std::slice::from_ref(&t)).unwrap();
+        let rect = bounds(random(1700) as i32, random(1200) as i32);
+        let m = Metrics {
+            divider: random(5) as u32,
+            ..metrics()
+        };
+        let v = t.view(rect, m);
+        let divider = random(v.dividers().len().max(1));
+        let next = match random(14) {
+            0..=2 if ids.len() < 16 => {
+                let new = 10 + step;
+                expected.insert(new);
+                t.split(pane, side, new)
+            }
+            3..=4 if ids.len() > 1 => {
+                expected.remove(&pane);
+                t.close(pane).unwrap()
+            }
+            5 => t.swap(pane, target),
+            6 => t.move_to(pane, target, side),
+            7 => v.resize(divider, random(801) as i64 - 400),
+            8 => v.equalize_pair(divider),
+            9 => t.equalize(),
+            10 => t.zoom(Some(pane)),
+            11 => t.zoom(None),
+            12 if ids.len() > 1 && pane != target => {
+                let (rest, detached) = t.detach(pane).unwrap();
+                rest.insert(target, side, &detached)
+            }
+            _ => v.adjust(pane, side),
+        };
+        assert_eq!(
+            members(std::slice::from_ref(&next)),
+            Some(expected),
+            "step {step}"
+        );
+        let restored = undo.apply(std::slice::from_ref(&next));
+        if ids.len() == next.panes().len() {
+            assert_eq!(restored.as_deref(), Some(std::slice::from_ref(&t)));
+        } else {
+            assert!(restored.is_none());
+        }
+        round_trip(std::slice::from_ref(&next));
+        check_tiling(&next, rect, m);
+        t = next;
+    }
+}
+
+#[test]
+fn swapping_while_zoomed_highlights_the_committed_slot() {
+    let t = row().zoom(Some(2));
+    let rect = bounds(902, 401);
+    let v = t.view(rect, metrics());
+    let Drop::Change {
+        layout, highlight, ..
+    } = v.hit(Drag::Pane(1), Point { x: 450, y: 200 }, None)
+    else {
+        panic!()
+    };
+    assert_eq!(highlight, layout.view(rect, metrics()).rect(1).unwrap());
+}
+
+#[test]
+fn resizing_keeps_the_unrelated_share_when_the_window_grows() {
+    let t = row().equalize();
+    let changed = t.view(bounds(1002, 301), metrics()).resize(0, 25);
+    let large = bounds(4002, 301);
+    assert_eq!(
+        changed.view(large, metrics()).rect(3),
+        t.view(large, metrics()).rect(3)
+    );
+}
+
+#[test]
+fn a_compressed_group_cannot_offer_a_drop_below_minimum() {
+    let t = row().split(3, Bottom, 4);
+    // The left pane can fit two rows horizontally but the right group is
+    // already too short. A flat split must not squeeze any pane below minimum.
+    let view = t.view(bounds(1002, 150), metrics());
+    let drag = Layout::single(5);
+    assert!(matches!(
+        view.place(Drag::Tab(&drag), 1, Left),
+        Drop::NoSpace(_)
+    ));
+}
+
+#[test]
+fn title_actions_collapse_at_logical_widths() {
+    assert_eq!(PaneButtons::for_width(700, false), PaneButtons::Hidden);
+    for (width, buttons) in [
+        (199, PaneButtons::Hidden),
+        (200, PaneButtons::More),
+        (319, PaneButtons::More),
+        (320, PaneButtons::All),
+    ] {
+        assert_eq!(PaneButtons::for_width(width, true), buttons);
+    }
+    for (width, corner) in [
+        (289, Corner::SeparateTitle),
+        (290, Corner::More),
+        (339, Corner::More),
+        (340, Corner::Files),
+        (360, Corner::Files),
+        (361, Corner::All),
+    ] {
+        assert_eq!(Corner::for_width(width), corner);
+    }
+}
