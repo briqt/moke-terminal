@@ -245,11 +245,15 @@ fn matching_global_pin_cannot_authorize_a_conflicting_network() {
             direct.describe_connection(&mut row, None, true);
             assert_eq!(row["reason"], "disconnected");
             assert!(row["oldFingerprint"].is_null());
+            let flag = AtomicBool::new(false);
+            assert_eq!(
+                direct.clear_fingerprint(1, false, "private", &flag).await,
+                Err("stale")
+            );
 
             // Even if the original key later returns, an old comparison must
             // not clear a new trust decision about that key.
             let (back, _, _) = connect(&d, 4, "one", &[(false, "private")]).await;
-            let flag = AtomicBool::new(false);
             back.clear_fingerprint(4, false, "global", &flag)
                 .await
                 .unwrap();

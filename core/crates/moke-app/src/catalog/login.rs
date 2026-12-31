@@ -774,15 +774,17 @@ impl Login {
             {
                 return Err("stale");
             }
-            (change.key.clone(), change.presented.clone(), change.revision)
+            (
+                change.key.clone(),
+                change.presented.clone(),
+                change.revision,
+            )
         };
         let (bytes, _) = self.catalog.read(Block::Trust).await?;
         let pins = parse(bytes.as_ref()).map_err(|_| "read")?;
         // Comparing the bytes alone cannot distinguish a key trusted again
         // since the comparison was shown. Keep an absent record idempotent.
-        if pins[&key].as_str() == Some(saved)
-            && self.catalog.directory.borrow().pin_revision(&key) != revision
-        {
+        if !pins[&key].is_null() && self.catalog.directory.borrow().pin_revision(&key) != revision {
             return Err("stale");
         }
         if pins[&key].as_str() == Some(&presented) {
