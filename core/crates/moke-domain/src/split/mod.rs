@@ -11,7 +11,7 @@ mod saved;
 mod tests;
 
 pub use geometry::{Corner, Divider, Metrics, PaneButtons, Point, Rect, Size, View};
-pub use hit::{Action, Drag, Drop, Zone};
+pub use hit::{Action, Drag, DropResult, Zone};
 pub use saved::{Invalid, restore, save};
 use serde::Serialize;
 use std::collections::BTreeSet;

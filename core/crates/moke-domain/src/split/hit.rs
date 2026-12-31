@@ -1,13 +1,26 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::{Axis, Layout, PaneId, Point, Rect, Side, View};
+use super::{Axis, Layout, Node, PaneId, Point, Rect, Side, View};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Drag<'a> {
     Pane(PaneId),
-    FromTab { tab: &'a Layout, pane: PaneId },
+    /// One pane from a multi-pane tab. A sole pane moves as the whole tab.
+    FromTab {
+        tab: &'a Layout,
+        pane: PaneId,
+    },
     Tab(&'a Layout),
+}
+
+impl Drag<'_> {
+    fn normalized(self) -> Self {
+        match self {
+            Self::FromTab { tab, pane } if tab.root == Node::Pane(pane) => Self::Tab(tab),
+            _ => self,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,10 +35,10 @@ pub struct Action {
     pub zone: Zone,
 }
 
-/// On release, use both returned layouts together. An empty source after
-/// moving a tab or its last pane removes that tab. Cancellation discards both.
+/// On release, apply the destination and any remaining source together.
+/// A whole tab leaves no source. Cancellation discards the preview.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Drop {
+pub enum DropResult {
     Unchanged,
     NoSpace(Action),
     Change {
@@ -38,9 +51,9 @@ pub enum Drop {
 
 impl View<'_> {
     /// Pass the previous action in this drag to retain the edge near a tie.
-    pub fn hit(&self, drag: Drag<'_>, point: Point, previous: Option<Action>) -> Drop {
+    pub fn hit(&self, drag: Drag<'_>, point: Point, previous: Option<Action>) -> DropResult {
         let Some(&(target, rect)) = self.panes().iter().find(|(_, r)| r.contains(point)) else {
-            return Drop::Unchanged;
+            return DropResult::Unchanged;
         };
         let w = self.metrics.edge.max(rect.width().div_ceil(4));
         let h = self.metrics.edge.max(rect.height().div_ceil(4));
@@ -50,11 +63,19 @@ impl View<'_> {
             (Side::Top, point.y.abs_diff(rect.top), h),
             (Side::Bottom, point.y.abs_diff(rect.bottom - 1), h),
         ];
-        let tab = matches!(drag, Drag::Tab(_));
-        let nearest = edges
+        let drag = drag.normalized();
+        let in_band = edges
             .iter()
-            .filter(|(_, distance, band)| tab || distance < band)
+            .filter(|(_, distance, band)| distance < band)
             .min_by_key(|(_, distance, _)| *distance);
+        // Only a tab in the center considers edges outside their bands.
+        // The previous edge must follow the same priority.
+        let fallback = in_band.is_none() && matches!(drag, Drag::Tab(_));
+        let nearest = if fallback {
+            edges.iter().min_by_key(|(_, distance, _)| *distance)
+        } else {
+            in_band
+        };
         let mut zone = nearest.map_or(Zone::Center, |&(side, _, _)| Zone::Edge(side));
         if let Some(Action {
             target: last,
@@ -62,8 +83,11 @@ impl View<'_> {
         }) = previous
             && target == last
             && let Some(&(_, distance, band)) = edges.iter().find(|e| e.0 == old)
-            && (tab || distance < band.saturating_add(self.metrics.hysteresis))
-            && nearest.is_none_or(|&(_, d, _)| distance < d.saturating_add(self.metrics.hysteresis))
+            && (in_band.is_none() || distance < band)
+            && distance
+                < nearest
+                    .map_or(band, |e| e.1)
+                    .saturating_add(self.metrics.hysteresis)
         {
             zone = Zone::Edge(old);
         }
@@ -71,9 +95,9 @@ impl View<'_> {
     }
 
     /// Menu and keyboard splits use the same fit check and result as a drop.
-    pub fn place(&self, drag: Drag<'_>, target: PaneId, side: Side) -> Drop {
+    pub fn place(&self, drag: Drag<'_>, target: PaneId, side: Side) -> DropResult {
         self.preview(
-            drag,
+            drag.normalized(),
             Action {
                 target,
                 zone: Zone::Edge(side),
@@ -81,16 +105,16 @@ impl View<'_> {
         )
     }
 
-    fn preview(&self, drag: Drag<'_>, action: Action) -> Drop {
+    fn preview(&self, drag: Drag<'_>, action: Action) -> DropResult {
         let Action { target, zone } = action;
-        if self.rect(target).is_none() {
-            return Drop::Unchanged;
+        if !self.layout.root.contains(target) {
+            return DropResult::Unchanged;
         }
         if let Drag::FromTab { tab, pane } = drag
             && (!tab.root.contains(pane)
                 || tab.panes().iter().any(|&id| self.layout.root.contains(id)))
         {
-            return Drop::Unchanged;
+            return DropResult::Unchanged;
         }
         let Zone::Edge(side) = zone else {
             let (pane, layout, source) = match drag {
@@ -107,12 +131,12 @@ impl View<'_> {
                             .zoom(None),
                     ),
                 ),
-                _ => return Drop::Unchanged,
+                _ => return DropResult::Unchanged,
             };
             let Some(highlight) = layout.view(self.bounds, self.metrics).rect(pane) else {
-                return Drop::Unchanged;
+                return DropResult::Unchanged;
             };
-            return Drop::Change {
+            return DropResult::Change {
                 action,
                 highlight,
                 layout,
@@ -123,7 +147,7 @@ impl View<'_> {
         let (base, incoming, source) = match drag {
             Drag::Pane(id) => {
                 let Some(rest) = self.layout.before_move(id, target, side) else {
-                    return Drop::Unchanged;
+                    return DropResult::Unchanged;
                 };
                 (rest, Layout::single(id), None)
             }
@@ -136,12 +160,12 @@ impl View<'_> {
         };
         let layout = base.insert(target, side, &incoming);
         if layout == base || layout == *self.layout {
-            return Drop::Unchanged;
+            return DropResult::Unchanged;
         }
         // Only spend the space of the target slot after the source has left.
         // A large sibling elsewhere must not make an undersized drop valid.
         let Some(slot) = base.view(self.bounds, self.metrics).rect(target) else {
-            return Drop::Unchanged;
+            return DropResult::Unchanged;
         };
         let minimum = |axis: Axis| {
             let old = u64::from(axis.length(self.metrics.minimum));
@@ -157,7 +181,7 @@ impl View<'_> {
             || layout.root.minimum(Axis::Row, self.metrics) > u64::from(self.bounds.width())
             || layout.root.minimum(Axis::Column, self.metrics) > u64::from(self.bounds.height())
         {
-            return Drop::NoSpace(action);
+            return DropResult::NoSpace(action);
         }
         let view = layout.view(self.bounds, self.metrics);
         let Some(highlight) = incoming
@@ -166,9 +190,9 @@ impl View<'_> {
             .filter_map(|id| view.rect(id))
             .reduce(Rect::union)
         else {
-            return Drop::Unchanged;
+            return DropResult::Unchanged;
         };
-        Drop::Change {
+        DropResult::Change {
             action,
             highlight,
             layout,

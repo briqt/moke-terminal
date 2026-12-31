@@ -38,18 +38,23 @@ pub fn save(tabs: &[Layout]) -> Result<Option<Value>, Invalid> {
 
 /// Supply one fresh ID per original row, or None only for a destination
 /// definitively omitted. An unavailable service is still a pane.
+///
+/// Missing or null grouping means one tab per surviving row. For valid
+/// destination rows, handle [Invalid::Malformed] by discarding only the
+/// grouping and retrying with `restore(None, rows)`. On [Invalid::Unsupported],
+/// preserve the record without rewriting it.
 pub fn restore(saved: Option<&Value>, rows: &[Option<PaneId>]) -> Result<Vec<Layout>, Invalid> {
     if rows.len() > MAX_ROWS {
-        return Err(Invalid::Unsupported);
+        return Err(Invalid::Malformed);
     }
     let mut seen = BTreeSet::new();
     if !rows.iter().flatten().all(|id| seen.insert(*id)) {
         return Err(Invalid::Malformed);
     }
-    let Some(saved) = saved else {
+    let Some(saved) = saved.filter(|v| !v.is_null()) else {
         return Ok(rows.iter().flatten().copied().map(Layout::single).collect());
     };
-    if saved["v"] != 1 {
+    if saved["v"].as_i64().ok_or(Invalid::Malformed)? != 1 {
         return Err(Invalid::Unsupported);
     }
     let tabs = saved["tabs"].as_array().ok_or(Invalid::Malformed)?;

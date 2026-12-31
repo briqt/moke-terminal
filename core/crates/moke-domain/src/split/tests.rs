@@ -46,6 +46,10 @@ fn closing_returns_space_to_the_donor_even_after_an_intervening_split() {
     assert_eq!(three.close(3).unwrap(), two);
     let four = three.split(3, Right, 4).equalize();
     assert_eq!(widths(&four.close(2).unwrap()), [450, 225, 225]);
+    // Swapping occupants leaves the return path attached to the slots.
+    let closed = four.swap(1, 3).close(2).unwrap();
+    assert_eq!(closed.panes(), [3, 1, 4]);
+    assert_eq!(widths(&closed), [450, 225, 225]);
     let missing = four.close(1).unwrap();
     assert_eq!(missing.close(2).unwrap().panes(), [3, 4]);
     assert_eq!(three.close(99).unwrap(), three);
@@ -226,7 +230,7 @@ fn edges_insert_and_center_swaps_only_panes() {
     let v = t.view(rect, metrics());
     let pane = Drag::Pane(2);
     let center = Point { x: 200, y: 175 };
-    let Drop::Change {
+    let DropResult::Change {
         action,
         highlight,
         layout,
@@ -240,15 +244,27 @@ fn edges_insert_and_center_swaps_only_panes() {
     assert_eq!(layout.panes(), [2, 1]);
     let tab = Layout::single(3).split(3, Right, 4);
     let drag = Drag::Tab(&tab);
-    for (x, y, side) in [
-        (149, 200, Left),
-        (450, 200, Right),
-        (250, 99, Top),
-        (250, 300, Bottom),
-        (200, 175, Top),
+    for (x, y, pane_zone, tab_edge) in [
+        (149, 200, Zone::Edge(Left), Left),
+        (150, 200, Zone::Center, Left),
+        (450, 200, Zone::Edge(Right), Right),
+        (250, 99, Zone::Edge(Top), Top),
+        (250, 100, Zone::Center, Top),
+        (250, 299, Zone::Center, Bottom),
+        (250, 300, Zone::Edge(Bottom), Bottom),
     ] {
-        let dropped = v.hit(drag, Point { x, y }, None);
-        let Drop::Change {
+        let point = Point { x, y };
+        let pane_drop = v.hit(pane, point, None);
+        if pane_zone == Zone::Edge(Right) {
+            assert_eq!(pane_drop, DropResult::Unchanged);
+        } else {
+            let DropResult::Change { action, .. } = pane_drop else {
+                panic!()
+            };
+            assert_eq!(action.zone, pane_zone);
+        }
+        let dropped = v.hit(drag, point, None);
+        let DropResult::Change {
             action,
             highlight,
             layout,
@@ -257,7 +273,7 @@ fn edges_insert_and_center_swaps_only_panes() {
         else {
             panic!("{dropped:?}")
         };
-        assert_eq!(action.zone, Zone::Edge(side));
+        assert_eq!(action.zone, Zone::Edge(tab_edge));
         let after = layout.view(rect, metrics());
         assert_eq!(
             highlight,
@@ -265,11 +281,16 @@ fn edges_insert_and_center_swaps_only_panes() {
         );
         assert_eq!(v.rect(1), Some(bounds(600, 400)));
     }
-    assert_eq!(v.hit(pane, Point { x: 590, y: 200 }, None), Drop::Unchanged);
-    assert_eq!(v.hit(pane, Point { x: 900, y: 200 }, None), Drop::Unchanged);
-    assert_eq!(v.hit(pane, Point { x: 600, y: 200 }, None), Drop::Unchanged);
-    assert_eq!(v.hit(Drag::Tab(&t), center, None), Drop::Unchanged);
-    let Drop::Change {
+    assert_eq!(
+        v.hit(pane, Point { x: 900, y: 200 }, None),
+        DropResult::Unchanged
+    );
+    assert_eq!(
+        v.hit(pane, Point { x: 600, y: 200 }, None),
+        DropResult::Unchanged
+    );
+    assert_eq!(v.hit(Drag::Tab(&t), center, None), DropResult::Unchanged);
+    let DropResult::Change {
         layout, highlight, ..
     } = v.place(pane, 1, Bottom)
     else {
@@ -285,7 +306,7 @@ fn cross_tab_swaps_and_detach_keep_every_pane_once() {
     let b = Layout::single(2).split(2, Bottom, 3);
     let v = a.view(bounds(700, 400), metrics());
     let drag = Drag::FromTab { tab: &b, pane: 2 };
-    let Drop::Change {
+    let DropResult::Change {
         layout,
         source: Some(source),
         ..
@@ -295,7 +316,7 @@ fn cross_tab_swaps_and_detach_keep_every_pane_once() {
     };
     assert_eq!(layout.panes(), [2]);
     assert_eq!(source.panes(), [1, 3]);
-    let Drop::Change {
+    let DropResult::Change {
         layout,
         source: Some(source),
         ..
@@ -318,28 +339,39 @@ fn corner_hysteresis_and_insufficient_space_have_no_false_previews() {
         zone: Zone::Edge(Left),
     };
     for (x, side) in [(27, Left), (28, Top)] {
-        let Drop::Change { action, .. } = v.hit(drag, Point { x, y: 20 }, Some(left)) else {
+        let DropResult::Change { action, .. } = v.hit(drag, Point { x, y: 20 }, Some(left)) else {
             panic!()
         };
         assert_eq!(action.zone, Zone::Edge(side));
     }
+    // A previous edge outside its band cannot beat an eligible edge,
+    // even if it is still closer in pixels.
+    let wide = t.view(bounds(1200, 200), metrics());
+    let top = Action {
+        target: 1,
+        zone: Zone::Edge(Top),
+    };
+    assert_eq!(
+        wide.hit(drag, Point { x: 150, y: 51 }, Some(top)),
+        wide.place(drag, 1, Left)
+    );
     let v = t.view(bounds(320, 300), metrics());
-    assert_eq!(v.place(drag, 1, Left), Drop::NoSpace(left));
-    assert!(matches!(v.place(drag, 1, Top), Drop::Change { .. }));
+    assert_eq!(v.place(drag, 1, Left), DropResult::NoSpace(left));
+    assert!(matches!(v.place(drag, 1, Top), DropResult::Change { .. }));
     let tall = other.split(2, Bottom, 3);
     assert!(matches!(
         v.place(Drag::Tab(&tall), 1, Top),
-        Drop::NoSpace(_)
+        DropResult::NoSpace(_)
     ));
     let narrow = t.split(1, Right, 2);
     let v = narrow.view(bounds(301, 201), metrics());
     assert!(matches!(
         v.hit(Drag::Pane(2), Point { x: 47, y: 90 }, None),
-        Drop::NoSpace(_)
+        DropResult::NoSpace(_)
     ));
     assert!(matches!(
         v.hit(Drag::Pane(2), Point { x: 48, y: 90 }, None),
-        Drop::Change {
+        DropResult::Change {
             action: Action {
                 zone: Zone::Center,
                 ..
@@ -372,10 +404,7 @@ fn round_trip(tabs: &[Layout]) {
     let bytes = serde_json::to_vec(&json!({"v":1,"splits":field})).unwrap();
     let parsed: Value = serde_json::from_slice(&bytes).unwrap();
     let rows: Vec<_> = tabs.iter().flat_map(Layout::panes).map(Some).collect();
-    assert_eq!(
-        restore(parsed.get("splits").filter(|v| !v.is_null()), &rows).unwrap(),
-        tabs
-    );
+    assert_eq!(restore(parsed.get("splits"), &rows).unwrap(), tabs);
 }
 
 #[test]
@@ -482,6 +511,60 @@ fn check_tiling(t: &Layout, rect: Rect, m: Metrics) {
     }
 }
 
+// In traversal order, divider i lies between leaves i and i+1. Only
+// their two branches at the common split can resize.
+fn check_unrelated_panes(v: &View<'_>, i: usize, next: &Layout) {
+    if i >= v.dividers().len() {
+        assert_eq!(next, v.layout);
+        return;
+    }
+    let a = v.panes()[i].0;
+    let b = v.panes()[i + 1].0;
+    let after = next.view(v.bounds, v.metrics);
+    let mut node = &v.layout.root;
+    while let Node::Split { parts, .. } = node {
+        let mut common = None;
+        for part in parts {
+            match (part.node.contains(a), part.node.contains(b)) {
+                (true, true) => common = Some(&part.node),
+                (false, false) => part
+                    .node
+                    .visit(&mut |id| assert_eq!(after.rect(id), v.rect(id))),
+                _ => {}
+            }
+        }
+        let Some(child) = common else { break };
+        node = child;
+    }
+}
+
+fn check_highlights(v: &View<'_>, pane: PaneId, side: Side, point: Point) {
+    let other = Layout::single(0).split(0, side, u64::MAX);
+    for (drag, moving) in [
+        (Drag::Pane(pane), vec![pane]),
+        (
+            Drag::FromTab {
+                tab: &other,
+                pane: 0,
+            },
+            vec![0],
+        ),
+        (Drag::Tab(&other), other.panes()),
+    ] {
+        if let DropResult::Change {
+            layout, highlight, ..
+        } = v.hit(drag, point, None)
+        {
+            let after = layout.view(v.bounds, v.metrics);
+            let occupied = moving
+                .into_iter()
+                .map(|id| after.rect(id).unwrap())
+                .reduce(Rect::union);
+            assert_eq!(Some(highlight), occupied);
+        }
+    }
+}
+
 #[test]
 fn arbitrary_edits_preserve_membership_tiling_and_saved_layout() {
     let mut seed = 0xb427_ae63_9615_dc21u64;
@@ -506,6 +589,11 @@ fn arbitrary_edits_preserve_membership_tiling_and_saved_layout() {
         };
         let v = t.view(rect, m);
         let divider = random(v.dividers().len().max(1));
+        let point = Point {
+            x: random(rect.width().max(1) as usize) as i32,
+            y: random(rect.height().max(1) as usize) as i32,
+        };
+        check_highlights(&v, pane, side, point);
         let next = match random(14) {
             0..=2 if ids.len() < 16 => {
                 let new = 10 + step;
@@ -518,8 +606,15 @@ fn arbitrary_edits_preserve_membership_tiling_and_saved_layout() {
             }
             5 => t.swap(pane, target),
             6 => t.move_to(pane, target, side),
-            7 => v.resize(divider, random(801) as i64 - 400),
-            8 => v.equalize_pair(divider),
+            action @ (7 | 8) => {
+                let changed = if action == 7 {
+                    v.resize(divider, random(801) as i64 - 400)
+                } else {
+                    v.equalize_pair(divider)
+                };
+                check_unrelated_panes(&v, divider, &changed);
+                changed
+            }
             9 => t.equalize(),
             10 => t.zoom(Some(pane)),
             11 => t.zoom(None),
@@ -551,7 +646,7 @@ fn swapping_while_zoomed_highlights_the_committed_slot() {
     let t = row().zoom(Some(2));
     let rect = bounds(902, 401);
     let v = t.view(rect, metrics());
-    let Drop::Change {
+    let DropResult::Change {
         layout, highlight, ..
     } = v.hit(Drag::Pane(1), Point { x: 450, y: 200 }, None)
     else {
@@ -580,7 +675,7 @@ fn a_compressed_group_cannot_offer_a_drop_below_minimum() {
     let drag = Layout::single(5);
     assert!(matches!(
         view.place(Drag::Tab(&drag), 1, Left),
-        Drop::NoSpace(_)
+        DropResult::NoSpace(_)
     ));
 }
 
@@ -632,20 +727,141 @@ fn a_clamped_or_unmoved_divider_keeps_subpixel_shares() {
 }
 
 #[test]
-fn pane_edges_use_a_quarter_of_each_dimension() {
-    let t = Layout::single(1).split(1, Right, 2);
-    let v = t.view(bounds(1201, 400), metrics());
-    for (x, y, zone) in [
-        (149, 200, Zone::Edge(Left)),
-        (150, 200, Zone::Center),
-        (200, 99, Zone::Edge(Top)),
-        (200, 100, Zone::Center),
-        (200, 299, Zone::Center),
-        (200, 300, Zone::Edge(Bottom)),
-    ] {
-        let Drop::Change { action, .. } = v.hit(Drag::Pane(2), Point { x, y }, None) else {
-            panic!()
-        };
-        assert_eq!(action.zone, zone);
+fn a_null_extension_is_the_same_as_no_groups() {
+    let rows = [Some(1), None, Some(2)];
+    assert_eq!(
+        restore(Some(&Value::Null), &rows),
+        Ok(vec![Layout::single(1), Layout::single(2)])
+    );
+}
+
+#[test]
+fn only_a_valid_different_version_is_unsupported() {
+    let rows = [Some(1), Some(2)];
+    for version in [0, 2, -1, i64::MAX] {
+        assert_eq!(
+            restore(Some(&json!({"v":version})), &rows),
+            Err(Invalid::Unsupported)
+        );
     }
+    for saved in [
+        json!(123),
+        json!("corrupt"),
+        json!([]),
+        json!({}),
+        json!({"v":null}),
+        json!({"v":"1"}),
+        json!({"v":1.0}),
+        json!({"v":true}),
+        json!({"v":u64::MAX}),
+        json!({"v":1}),
+        json!({"v":1,"tabs":false}),
+    ] {
+        assert_eq!(
+            restore(Some(&saved), &rows),
+            Err(Invalid::Malformed),
+            "{saved}"
+        );
+    }
+}
+
+#[test]
+fn tab_midlines_respect_bands_before_falling_back_to_the_nearest_edge() {
+    let t = Layout::single(1);
+    let other = Layout::single(2);
+    for (rect, start, middle, end, n) in [
+        (bounds(300, 900), Top, Right, Bottom, 900),
+        (bounds(1200, 200), Left, Bottom, Right, 1200),
+    ] {
+        let view = t.view(rect, metrics());
+        let drag = Drag::Tab(&other);
+        let previous = Action {
+            target: 1,
+            zone: Zone::Edge(middle),
+        };
+        // Check every pixel of the three runs, including both transitions.
+        for i in 0..n {
+            let point = if start == Left {
+                Point { x: i, y: 100 }
+            } else {
+                Point { x: 150, y: i }
+            };
+            let edge = if i < n / 4 {
+                start
+            } else if i < 3 * n / 4 {
+                middle
+            } else {
+                end
+            };
+            let expected = view.place(drag, 1, edge);
+            assert_eq!(matches!(expected, DropResult::NoSpace(_)), edge == middle);
+            for old in [None, Some(previous)] {
+                assert_eq!(view.hit(drag, point, old), expected, "{point:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_single_pane_from_another_tab_never_swaps_at_the_center() {
+    let t = Layout::single(1);
+    let other = Layout::single(2);
+    let v = t.view(bounds(700, 400), metrics());
+    let point = Point { x: 350, y: 200 };
+    let drag = Drag::FromTab {
+        tab: &other,
+        pane: 2,
+    };
+    assert_eq!(
+        v.hit(drag, point, None),
+        v.hit(Drag::Tab(&other), point, None)
+    );
+    assert_eq!(
+        v.hit(
+            Drag::FromTab {
+                tab: &other,
+                pane: 4
+            },
+            point,
+            None
+        ),
+        DropResult::Unchanged
+    );
+}
+
+#[test]
+fn placing_next_to_a_hidden_pane_uses_its_unzoomed_slot() {
+    let t = Layout::single(1).split(1, Right, 2);
+    let zoom = t.zoom(Some(1));
+    let new = Layout::single(3);
+    for width in [1201, 641] {
+        let rect = bounds(width, 401);
+        let place = |layout: &Layout| {
+            layout
+                .view(rect, metrics())
+                .place(Drag::Tab(&new), 2, Right)
+        };
+        assert_eq!(place(&zoom), place(&t));
+    }
+}
+
+#[test]
+fn compressed_dividers_never_jump_to_the_full_size_minimum() {
+    let rect = bounds(452, 400);
+    let m = metrics();
+    let t = row();
+    let sized = t.view(bounds(1352, 400), m).resize(0, 123);
+    let v = sized.view(rect, m);
+    let widths = |layout: &Layout| {
+        layout
+            .view(rect, m)
+            .panes()
+            .iter()
+            .map(|p| p.1.width())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(widths(&sized), [266, 72, 112]);
+    assert_eq!(widths(&v.resize(0, -1)), [265, 73, 112]);
+    assert_eq!(v.resize(0, 1), sized);
+    assert_eq!(widths(&v.adjust(2, Left)), [250, 88, 112]);
 }

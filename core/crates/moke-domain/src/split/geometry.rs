@@ -287,8 +287,18 @@ impl View<'_> {
         let group = &self.groups[d.group];
         let i = d.index;
         let total = group.spans[i] + group.spans[i + 1];
-        let low = group.minima[i].max(1);
-        let high = group.minima[i + 1].max(1);
+        // After the window shrinks, let a compressed child recover gradually.
+        // A drag cannot shrink it further or jump it up to its normal minimum.
+        let minimum = |k: usize| {
+            let size = group.minima[k];
+            if delta.is_some() {
+                size.min(u64::from(group.spans[k])).max(1)
+            } else {
+                size.max(1)
+            }
+        };
+        let low = minimum(i);
+        let high = minimum(i + 1);
         if low + high > u64::from(total) {
             return self.layout.clone();
         }
