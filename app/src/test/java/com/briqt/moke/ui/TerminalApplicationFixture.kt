@@ -38,7 +38,9 @@ internal fun finishTerminalApplication(timeoutMs: Long = 5_000L, advanceMain: Bo
             app.maintenance?.join()
             app.sessions.sessions.value.forEach { app.sessions.close(it.id) }
             suspend fun finish() {
-                while (!app.kernelHost.idle) yield()
+                // The first registration can still be queued before the host
+                // has a multiplexer through which to see the pending work.
+                while (app.sessions.tmux.busy || !app.kernelHost.idle) yield()
                 app.kernelHost.finishApplication()
             }
             if (advanceMain) drainMain(app) { finish() } else finish()

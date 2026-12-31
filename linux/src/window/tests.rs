@@ -104,6 +104,10 @@ fn capture_part(ui: &Window, part: &impl IsA<gtk::Widget>, dir: &Path, name: &st
 fn capture_menu(ui: &Window, menu: context::Menu, dir: &Path, name: &str) {
     let popup = menu.popover();
     popup.set_parent(&ui.toast);
+    // A point near the top leaves room for the complete menu. Anchoring to
+    // the entire window gives the compositor no space on either side.
+    popup.set_pointing_to(Some(&gdk::Rectangle::new(ui.toast.width() / 2, 16, 1, 1)));
+    popup.set_position(gtk::PositionType::Bottom);
     popup.popup();
     until("menu visible", || {
         popup.is_mapped() && popup.width() > 1 && popup.height() > 1

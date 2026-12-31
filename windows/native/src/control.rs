@@ -94,7 +94,7 @@ fn a_concurrent_edit_does_not_delete_or_replace_a_new_target() {
                 let mut next = catalog.list().await.unwrap()["hosts"][0].clone();
                 assert_eq!(next["address"], "second");
                 // The form does not send back what a card only shows.
-                for shown in ["last", "passwordSaved"] {
+                for shown in ["last", "passwordSaved", "connectCommand"] {
                     next.as_object_mut().unwrap().remove(shown);
                 }
                 next["address"] = "replacement".into();
