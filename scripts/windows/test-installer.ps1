@@ -41,18 +41,22 @@ function Find-Control($Window, $Id) {
     $Window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
-# The process may own other top-level windows, including an input indicator.
-# Close the window that actually displayed the shell prompt, not a fresh lookup
-# of Process.MainWindowHandle.
+# UI Automation can expose the terminal through a child window. Posting
+# WM_CLOSE to that child destroys the content without asking the app to close.
 Add-Type -Namespace Moke -Name TestWindow -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")]
 private static extern uint GetWindowThreadProcessId(IntPtr window, out uint owner);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+private static extern IntPtr GetAncestor(IntPtr window, uint flags);
 [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "PostMessageW")]
 private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 public static bool Close(IntPtr window, uint pid) {
+    const uint GA_ROOT = 2;
     uint owner;
-    return GetWindowThreadProcessId(window, out owner) != 0 && owner == pid &&
-           PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    if (GetWindowThreadProcessId(window, out owner) == 0 || owner != pid) return false;
+    IntPtr root = GetAncestor(window, GA_ROOT);
+    return root != IntPtr.Zero && GetWindowThreadProcessId(root, out owner) != 0 && owner == pid &&
+           PostMessage(root, 0x0010, IntPtr.Zero, IntPtr.Zero);
 }
 '@
 
@@ -90,7 +94,7 @@ function Show-WindowState($Process) {
     } catch { Write-Warning "Process diagnostics failed: $_" }
     try {
         $window = Find-TerminalWindow $Process
-        if (!$window) { throw 'No application window' }
+        if (!$window) { throw 'No window exposing the terminal location' }
         $nodes = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
             [Windows.Automation.Condition]::TrueCondition)
         foreach ($node in $nodes) {
