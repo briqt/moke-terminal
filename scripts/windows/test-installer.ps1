@@ -200,7 +200,8 @@ function Wait-ShellPrompt($Process, $Timer, [int]$Deadline) {
 
 function Test-OpenDirectory {
     # Run after the update checks. Existing restored tabs remain in place.
-    $folder = Join-Path $env:TEMP ("-moke ' folder " + [char]0x4E2D + [guid]::NewGuid().ToString('N'))
+    # TEMP can contain a short name whereas the terminal reports the long path.
+    $folder = Join-Path $env:USERPROFILE ("-moke ' folder " + [char]0x4E2D + [guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($folder)
     $process = Start-Process $app -ArgumentList ('"' + $folder + '\."') -PassThru
     try {
@@ -222,6 +223,7 @@ function Test-OpenDirectory {
             $count = @(Get-CimInstance Win32_Process -Filter $filter).Count
             if ($expected -eq $folder) { $initial = $count }
             elseif ($count -ne $initial + 1) { throw 'Expected exactly one new shell' }
+            Write-Host "Verified working directory $expected with $count shells"
         }
         Request-WindowClose $process $window
         if (!$process.WaitForExit(30000) -or $process.ExitCode) { throw 'Folder window did not close' }
@@ -229,9 +231,10 @@ function Test-OpenDirectory {
         Show-WindowState $process
         throw
     } finally {
-        if (!$process.HasExited) { $process.Kill() }
+        if (!$process.HasExited) { $process.Kill(); [void]$process.WaitForExit(5000) }
         $process.Dispose()
-        [IO.Directory]::Delete($folder, $false)
+        # A shell still closing after a failure can hold its directory for a moment.
+        try { [IO.Directory]::Delete($folder, $false) } catch { Write-Warning "Could not remove $folder" }
     }
 }
 
