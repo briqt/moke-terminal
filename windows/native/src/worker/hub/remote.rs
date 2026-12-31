@@ -388,7 +388,7 @@ impl Hub {
         }
         let (lists, sections) =
             self.sections
-                .arrange(&members, self.active, self.remote_management);
+                .arrange(&members, self.current, self.remote_management);
         let mut rows = Vec::new();
         let visible = members.iter().zip(lists);
         for (member, list) in visible.chain(hidden.iter().map(|m| (m, Value::Null))) {

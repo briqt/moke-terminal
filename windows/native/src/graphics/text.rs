@@ -410,10 +410,14 @@ mod tests {
         let mut terminal = moke_vt::Terminal::new(size.grid(), 16).unwrap();
         terminal.feed(b"text").unwrap();
         let mut frame = || terminal.read_rows(terminal.version(), 0, 1).unwrap();
-        let mut device = Device::new(&scene(frame(), size)).unwrap();
+        let gpu = Device::new().unwrap();
+        let mut fonts = Fonts::default();
+        let mut device = Target::new(&gpu, &scene(frame(), size)).unwrap();
         for width in [400, 500] {
             size.width = width;
-            device.present(&scene(frame(), size)).unwrap();
+            device
+                .present(&gpu, &mut fonts, &Arc::new(scene(frame(), size)))
+                .unwrap();
             let target = device.target.as_ref().unwrap();
             assert_eq!(
                 unsafe { target.GetTextAntialiasMode() },
@@ -425,7 +429,7 @@ mod tests {
         let mut applied = |change| {
             let mut scene = scene(frame(), size);
             scene.text = change;
-            device.present(&scene).unwrap();
+            device.present(&gpu, &mut fonts, &Arc::new(scene)).unwrap();
             unsafe { device.target.as_ref().unwrap().GetTextRenderingParams() }.unwrap()
         };
         let before = applied(0);

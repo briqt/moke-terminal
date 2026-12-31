@@ -3,7 +3,7 @@
 
 //! A transient UTF-16 text store. The system owns edits while a document
 //! lock is granted. Only a completed edit leaves the UI apartment.
-use super::{Message, Sender, Size};
+use super::{Message, Route, Sender, Size};
 use moke_desktop::transfer::InputEpoch;
 use moke_desktop::windows::Composition;
 use std::{
@@ -25,7 +25,7 @@ struct State {
     input_epoch: InputEpoch,
     window: HWND,
     tx: Sender,
-    destination: Option<super::Destination>,
+    route: Route,
     sink: RefCell<Option<Rc<ITextStoreACPSink>>>,
     text: RefCell<Composition>,
     selection: Cell<(i32, i32)>,
@@ -44,14 +44,14 @@ impl State {
     fn new(
         window: *mut c_void,
         tx: Sender,
-        destination: Option<super::Destination>,
+        route: Route,
         input_epoch: InputEpoch,
     ) -> Rc<Self> {
         Rc::new(State {
             input_epoch,
             window: HWND(window),
             tx,
-            destination,
+            route,
             sink: Default::default(),
             text: Default::default(),
             selection: Default::default(),
@@ -84,17 +84,12 @@ impl State {
         Ok((a as usize, b as usize))
     }
     fn send(&self, msg: Message) {
-        let msg = if let Some(dest) = self.destination {
-            Message::Bound(dest, Box::new(msg))
-        } else {
-            msg
-        };
-        let _ = self.tx.send(msg);
+        let _ = self.tx.send(Message::To(self.route, Box::new(msg)));
     }
     fn update(&self) {
         // A server may have requested hidden input. Keep composition only
         // in the system text store until it commits, never in a preview.
-        if !self.active.get() || self.destination.is_some_and(|d| d.question != 0) {
+        if !self.active.get() || self.route.destination.is_some_and(|d| d.question != 0) {
             return;
         }
         let text = String::from_utf16_lossy(&self.text.borrow());
@@ -229,10 +224,10 @@ impl Context {
     pub fn new(
         window: *mut c_void,
         tx: Sender,
-        destination: Option<super::Destination>,
+        route: Route,
         input_epoch: InputEpoch,
     ) -> Result<Self> {
-        let state = State::new(window, tx, destination, input_epoch);
+        let state = State::new(window, tx, route, input_epoch);
         unsafe {
             let manager: ITfThreadMgr =
                 CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)?;
@@ -761,7 +756,7 @@ mod tests {
     #[test]
     fn text_store_checks_outputs_before_writing() -> Result<()> {
         let (tx, _) = tokio::sync::mpsc::unbounded_channel();
-        let state = State::new(std::ptr::null_mut(), tx, None, Default::default());
+        let state = State::new(std::ptr::null_mut(), tx, Route::default(), Default::default());
         state.text.replace(vec![65, 66].into());
         let store: ITextStoreACP = Store(state.clone()).into();
         unsafe {
@@ -786,13 +781,16 @@ mod tests {
         let state = State::new(
             std::ptr::null_mut(),
             tx,
-            Some(crate::Destination {
-                view: 1,
-                attempt: 1,
-                question: 2,
-                sample: 0,
-                allowed: true,
-            }),
+            Route {
+                destination: Some(crate::Destination {
+                    view: 1,
+                    attempt: 1,
+                    question: 2,
+                    sample: 0,
+                    allowed: true,
+                }),
+                ..Default::default()
+            },
             Default::default(),
         );
         let mut context = Context {
@@ -806,7 +804,7 @@ mod tests {
         assert!(state.text.borrow().is_empty());
         assert_eq!(state.selection.get(), (0, 0));
         assert!(
-            matches!(rx.try_recv(), Ok(Message::Bound(_, m)) if matches!(*m, Message::Compose(ref s) if s.is_empty()))
+            matches!(rx.try_recv(), Ok(Message::To(_, m)) if matches!(*m, Message::Compose(ref s) if s.is_empty()))
         );
         assert!(rx.try_recv().is_err());
     }
@@ -827,7 +825,15 @@ mod tests {
         };
         for dest in [None, Some(ready), Some(question)] {
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-            let state = State::new(std::ptr::null_mut(), tx, dest, Default::default());
+            let state = State::new(
+                std::ptr::null_mut(),
+                tx,
+                Route {
+                    destination: dest,
+                    ..Default::default()
+                },
+                Default::default(),
+            );
             state.depth.set(1);
             let sample = String::from("文字");
             state
@@ -839,8 +845,7 @@ mod tests {
                 assert!(preview.is_none());
             } else {
                 let msg = match preview {
-                    Some(Message::Bound(d, m)) if Some(d) == dest => *m,
-                    Some(m) if dest.is_none() => m,
+                    Some(Message::To(d, m)) if d.destination == dest => *m,
                     _ => panic!("wrong preview route"),
                 };
                 assert!(matches!(msg,Message::Compose(s) if s==sample));
@@ -848,8 +853,7 @@ mod tests {
             state.depth.set(0);
             state.flush();
             let msg = match rx.try_recv().unwrap() {
-                Message::Bound(d, m) if Some(d) == dest => *m,
-                m if dest.is_none() => m,
+                Message::To(d, m) if d.destination == dest => *m,
                 _ => panic!("wrong commit route"),
             };
             assert!(matches!(msg,Message::Text(text, _) if *text==sample));
@@ -898,17 +902,20 @@ mod tests {
             )?;
             let mut host = Host::start(Wake(0)).unwrap();
             crate::UI_HOST.set(std::ptr::from_mut(&mut host));
-            host.view = 2;
-            host.window = window.0 as usize;
             // A zero-sized surface only needs an IUnknown to accept focus.
-            let panel: ITextStoreACP = Store(State::new(
-                input.0,
-                host.tx.clone(),
-                None,
-                Default::default(),
-            ))
-            .into();
-            host.panel = Some(panel.cast()?);
+            let panel: ITextStoreACP =
+                Store(State::new(input.0, host.tx.clone(), Route::default(), host.shared.input_epoch.clone())).into();
+            host.panels.insert(
+                2,
+                crate::Panel {
+                    panel: panel.cast()?,
+                    window: window.0 as usize,
+                    generation: 1,
+                    surface: crate::Surface::new(1),
+                    size: Default::default(),
+                    failed_binding: None,
+                },
+            );
             assert_eq!(moke_focus(&mut host, 2, input.0), OK);
             for (stage, question, sample) in [
                 ("asking", 1, 0),
@@ -932,10 +939,9 @@ mod tests {
                 );
                 let state = &host.ime.as_ref().unwrap().state;
                 assert_eq!(state.window, input);
-                assert!(state.destination == host.shared.events.destination(2));
+                assert!(state.route.destination == host.shared.events.destination(2));
                 assert!(old.load(std::sync::atomic::Ordering::Acquire));
             }
-            host.panel = None;
             host.shutdown();
             host.worker.take().unwrap().join().unwrap();
             crate::UI_HOST.set(std::ptr::null_mut());
@@ -975,13 +981,13 @@ mod tests {
                 let b = c.binding.as_ref().unwrap();
                 b.thread.0.AssociateFocus(window, &b.document).ok() == Some(b.document.clone())
             };
-            let mut first = Context::new(window.0, tx.clone(), None, Default::default())?;
+            let mut first = Context::new(window.0, tx.clone(), Route::default(), Default::default())?;
             assert!(had(&first));
             let before = first.binding.as_ref().unwrap().previous.clone();
             // An edit is still under way as the focus goes and comes back.
             first.state.draining.set(true);
             first.blur();
-            let mut second = Context::new(window.0, tx, None, Default::default())?;
+            let mut second = Context::new(window.0, tx, Route::default(), Default::default())?;
             first.state.draining.set(false);
             first.state.flush();
             assert!(first.state.retiring.borrow().is_none());
@@ -997,7 +1003,7 @@ mod tests {
     #[test]
     fn nested_requests_wait_for_the_whole_notification() -> Result<()> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = State::new(std::ptr::null_mut(), tx, None, Default::default());
+        let state = State::new(std::ptr::null_mut(), tx, Route::default(), Default::default());
         let store: ITextStoreACP = Store(state.clone()).into();
         let trace = Rc::new(RefCell::new(String::new()));
         state
@@ -1022,7 +1028,9 @@ mod tests {
         }
         state.sink.take();
         assert_eq!(trace.borrow().as_str(), "LLTSL");
-        assert!(matches!(rx.try_recv(),Ok(Message::Text(s, _)) if *s=="中文"));
+        assert!(
+            matches!(rx.try_recv(),Ok(Message::To(_, m)) if matches!(*m,Message::Text(ref s, _) if **s=="中文"))
+        );
         assert!(rx.try_recv().is_err());
         Ok(())
     }

@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define MOKE_ABI 5u
+#define MOKE_ABI 6u
 #define MOKE_PREVIEW UINT64_C(0x7fffffffffffffff)
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
 // pairs: [{name,dark,light}], more: [{name,id}].
@@ -80,6 +80,7 @@ int32_t moke_update(const uint8_t *question, size_t len, uint8_t *out, size_t ca
 
 // All calls on the creating UI thread. See INTERFACE.md for the lifetime protocol.
 int32_t moke_create(uint32_t abi, void *wake_event, Moke **out);
+// Attach or replace this view only. Two null pointers detach it.
 int32_t moke_surface(Moke *, uint64_t view, void *window, void *panel);
 int32_t moke_switched_port(const uint16_t *port, size_t units, int32_t was_telnet, int32_t telnet);
 int32_t moke_measure(uint32_t dpi, uint32_t cols, uint32_t rows, uint32_t font, MokeSize *out);
@@ -97,6 +98,7 @@ int32_t moke_window_active(Moke *, uint32_t active);
 // 0 dark, 1 light, 2 a contrast theme of the system. Report it whenever it or
 // the colors of that theme change. Sessions wait for the first report.
 int32_t moke_appearance(Moke *, uint32_t look);
+// Select this view. A null input window leaves keyboard input disabled.
 int32_t moke_focus(Moke *, uint64_t view, void *input_window);
 // OK for an application shortcut, PASS for composition or AltGr. No key is sent.
 int32_t moke_shortcut(Moke *, const MokeKey *);

@@ -45,9 +45,7 @@ impl View {
     ) -> Result<()> {
         use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsIconic};
         // Beside another window it is still in sight, so what the host reports is worth asking for.
-        self.in_sight = self.window != 0
-            && self.size.visible()
-            && unsafe { !IsIconic(HWND(self.window as _)).as_bool() };
+        self.in_sight = self.visible() && unsafe { !IsIconic(HWND(self.window as _)).as_bool() };
         let lease = self.shared.window_lease();
         let shown = !lease.load(Ordering::Acquire)
             && self.in_sight
@@ -203,8 +201,7 @@ fn window_visibility_survives_focus_moving_to_a_dialog() {
         )
     }
     .unwrap();
-    let (draw, _) = watch::channel(None);
-    let mut view = View::new(Shared::new(Wake(0)), draw, Default::default());
+    let mut view = View::new(Shared::new(Wake(0)), Default::default());
     view.id = 1;
     view.phase = "ready";
     view.window = hwnd.0 as usize;

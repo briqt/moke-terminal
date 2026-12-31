@@ -12,7 +12,7 @@ namespace MokeTerminal;
 
 internal static unsafe partial class Native
 {
-    internal const uint Abi = 5;
+    internal const uint Abi = 6;
     internal const ulong Preview = long.MaxValue;
     internal const int Closed = -3, Busy = -4;
     internal const int Empty = 1, More = 2, Pass = 3;

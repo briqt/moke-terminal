@@ -1,4 +1,4 @@
-# Terminal host ABI 5
+# Terminal host ABI 6
 
 Use the C calling convention and natural alignment from [moke.h](include/moke.h).
 Create one host per process. All windows share one UI thread. Pass the ABI constant
@@ -17,12 +17,14 @@ owns terminal state. A separate render thread presents visible changes.
 ## Views and input
 
 Assign a fresh increasing view ID in 1..2^63-2 for each new session.
-One process owns multiple sessions and one visible panel. For a new session
-bind with moke_surface(host, view, hwnd, panel), send moke_resize, submit
-open, then focus. For a switch, blur the old view, bind the new one, resize
-and focus. Never open again on switch. Binding automatically detaches the
-previous view. Explicit detach passes the current view and two nulls. The host
-retains a panel IUnknown until detach or replacement. Keep HWND alive until then.
+Each visible view has its own panel. Attach it with
+`moke_surface(host, view, hwnd, panel)`, report its size with `moke_resize`,
+then use `moke_focus(host, view, input)` to select the current view. Pass a
+null input window when another control has the keyboard. Submit open only
+for a new session, after its first size. Detach a view with
+`moke_surface(host, view, NULL, NULL)` before reusing its panel. Attaching or
+resizing one view leaves other views alone. The host retains a panel IUnknown
+until detach or replacement. Keep its HWND alive until then.
 Detached shells keep running without rendering. Only process exit calls shutdown.
 
 The reserved view MOKE_PREVIEW shows sample content through the same renderer.
@@ -33,7 +35,9 @@ font in moke_measure(dpi, cols, rows, font, out) and resize, including after
 settings changes. A zero extent suspends drawing. Focus takes the actual input
 HWND or null. Report window activation separately with `moke_window_active`
 (1 active, 0 inactive) even while a menu or sidebar holds keyboard focus.
-Deactivation immediately retires program clipboard writes. Route application
+All visible sessions follow window activation. Only the current view can
+accept keyboard input and program clipboard writes. Deactivation immediately
+retires program clipboard writes. Pointer events address their own panel. Route application
 shortcuts on the UI thread.
 Before consuming a shortcut call moke_shortcut(host, key). OK permits the
 application action. PASS leaves it to system text services. It does not post
@@ -164,7 +168,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info","tmuxClose":1}` | `{"abi":5,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1}` |
+| `{"op":"info","tmuxClose":1}` | `{"abi":6,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"restoreWindow"}` | Load the complete session list once after settings, before opening any view. |
@@ -482,7 +486,7 @@ The closed event retires the matching prompt and replaces any unread prompt
 for this view. Keep a pending paste and its preview through window
 deactivation and minimization. Only accept a decision in the foreground.
 
-Detaching or rebinding the surface, changing connection, switching
+Changing the current view, detaching or rebinding its surface, changing connection, switching
 the observed remote pane, changing input modes or closing the view invalidates
 pending input. Ctrl+C interrupts a long paste. If the opener reached the
 writer, the matching pane still receives one closing delimiter while the

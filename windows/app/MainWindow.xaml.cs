@@ -554,11 +554,17 @@ public sealed partial class MainWindow : Window
         ClearPaste();
         CloseFind(false);
         if (bound == 0 && id == 0) return true;
-        int status = Native.moke_surface(host.Handle, id == 0 ? bound : id, target == null ? 0 : hwnd,
-            target == null ? 0 : ((IWinRTObject)target).NativeObject.ThisPtr);
-        GC.KeepAlive(target);
-        if (!host.Check(status)) return false;
-        RetirePaper();
+        if (bound != 0)
+        {
+            if (!host.Check(Native.moke_surface(host.Handle, bound, 0, 0))) return false;
+            RetirePaper();
+        }
+        if (target != null)
+        {
+            int status = Native.moke_surface(host.Handle, id, hwnd, ((IWinRTObject)target).NativeObject.ThisPtr);
+            GC.KeepAlive(target);
+            if (!host.Check(status)) { bound = 0; return false; }
+        }
         if (id != bound) ++navigationEpoch;
         bound = id;
         ++inputEpoch;
@@ -567,7 +573,8 @@ public sealed partial class MainWindow : Window
         last = default;
         clicks = 0;
         Resize();
-        return true;
+        // The row can be current while a prompt or sidebar holds the keyboard.
+        return !attached || host.Check(Native.moke_focus(host.Handle, bound, 0));
     }
 
     private void ShowMenu(Point point, string link = "", bool opens = false)

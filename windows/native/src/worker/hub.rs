@@ -4,6 +4,8 @@
 use super::*;
 mod choices;
 mod network;
+#[cfg(all(test, debug_assertions))]
+mod panes;
 mod remote;
 mod transport;
 mod window;
@@ -18,7 +20,7 @@ pub(super) use moke_desktop::remote::sessions::desktop::Attachment;
 pub(super) struct Hub {
     workspace: window::Workspace,
     pub shared: Arc<Shared>,
-    draw: watch::Sender<Option<Scene>>,
+    visible: watch::Sender<Vec<Arc<Surface>>>,
     /// Unknown until the window reports it. No session starts before that, as
     /// its program can ask for the colors at once.
     look: Option<Look>,
@@ -27,7 +29,7 @@ pub(super) struct Hub {
     settings: Value,
     colors: Arc<Colors>,
     views: Vec<View>,
-    active: u64,
+    current: u64,
     serial: u64,
     high: u64,
     jobs: preferences::Jobs,
@@ -97,13 +99,13 @@ impl View {
 }
 
 impl Hub {
-    pub fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
+    pub fn new(shared: Arc<Shared>, visible: watch::Sender<Vec<Arc<Surface>>>) -> Self {
         let (jobs, answers) = preferences::start();
         let (starts, started) = mpsc::unbounded_channel();
         let (finishes, finished) = mpsc::unbounded_channel();
         Self {
             shared,
-            draw,
+            visible,
             look: None,
             prepared: vec![],
             settings: Value::Null,
@@ -116,7 +118,7 @@ impl Hub {
             warned_read: false,
             answers,
             views: vec![],
-            active: 0,
+            current: 0,
             serial: 0,
             high: 0,
             items: Default::default(),
@@ -180,11 +182,77 @@ impl Hub {
         if let Some(i) = self.index(id) {
             return i;
         }
-        let mut v = View::new(self.shared.clone(), self.draw.clone(), self.colors.clone());
+        let mut v = View::new(self.shared.clone(), self.colors.clone());
         v.id = id;
         self.views.push(v);
         self.views.len() - 1
     }
+    fn surfaces(&self) {
+        let mut visible = Vec::new();
+        for v in self.views.iter().filter(|v| v.window != 0 && !v.removed) {
+            visible.push(v.surface.clone());
+            if v.id == self.current {
+                let index = visible.len() - 1;
+                visible.swap(0, index);
+            }
+        }
+        self.visible.send_replace(visible);
+    }
+
+    async fn detach(&mut self, i: usize) {
+        if self.views[i].id == self.current {
+            self.current = 0;
+        }
+        self.views[i].detach().await;
+        self.surfaces();
+    }
+
+    async fn routed(&mut self, kernel: &Kernel, route: Route, message: Message) {
+        let Some(i) = self.index(route.view) else {
+            return;
+        };
+        let v = &self.views[i];
+        if v.window == 0 || v.surface.binding != route.binding || v.removed || v.expires.is_some() {
+            return;
+        }
+        match message {
+            Message::Current(departed) => {
+                if let Some(old) = self.index(self.current).filter(|&old| old != i) {
+                    self.views[old].leave().await;
+                }
+                self.current = route.view;
+                self.workspace.selected = route.view;
+                let v = &mut self.views[i];
+                v.departed = departed;
+                // Retire clipboard escapes begun while this view was not current.
+                v.window_lease = Arc::default();
+                let _ = v.sync_visibility().await;
+                self.surfaces();
+                return;
+            }
+            Message::Size(..) => (),
+            Message::Focus(_) if self.current == route.view => (),
+            Message::Key(..) | Message::Text(..) | Message::Compose(_) | Message::Pointer(..) => {
+                if !v.visible()
+                    || (!matches!(message, Message::Pointer(..))
+                        && (self.current != route.view || !v.focus))
+                {
+                    return;
+                }
+                match route.destination {
+                    Some(d) if d.allowed && Some(d) == v.input() => (),
+                    None if v.login.is_none() && v.item.get("source").is_none() => (),
+                    _ => return,
+                }
+            }
+            _ => return,
+        }
+        let v = &mut self.views[i];
+        if let Err(e) = v.action(kernel, message).await {
+            v.error(e);
+        }
+    }
+
     /// Every session follows, shown or not, and so do new ones.
     async fn recolor(&mut self) {
         let look = self.look.unwrap_or(Look::Dark);
@@ -217,7 +285,7 @@ impl Hub {
                 .flat_map(|v| {
                     [
                         v.expires,
-                        v.dirty.then_some(v.frame_due),
+                        (v.dirty && v.visible() && !v.surface.waiting()).then_some(v.frame_due),
                         v.look.due,
                         v.attachment.as_ref().map(Attachment::wake),
                     ]
@@ -225,9 +293,10 @@ impl Hub {
                 .flatten()
                 .min();
             let mut changed = true;
-            let page = self.index(self.active).filter(|&i| {
-                self.views[i].find.paging && self.views[i].size.visible() && rx.is_empty()
-            });
+            let page = rx
+                .is_empty()
+                .then(|| self.views.iter().position(|v| v.find.paging && v.visible()))
+                .flatten();
             tokio::select! {
                 _=std::future::ready(()), if page.is_some()=>{
                     changed=false;
@@ -235,9 +304,7 @@ impl Hub {
                 }
                 _=shared.frame_shown.notified()=>{
                     changed=false;
-                    if let Some(i)=self.index(self.active) {
-                        self.views[i].publish_find();
-                    }
+                    for v in self.views.iter_mut().filter(|v| v.visible()) { v.publish_find(); }
                 }
                 (batch,results)=probe::next(&mut self.queries)=>self.probed(batch,results),
                 Ok(())=changes.changed()=>{
@@ -260,7 +327,8 @@ impl Hub {
                 message=rx.recv()=>{
                     let Some(message)=message else{break};
                     if matches!(message,Message::Shutdown){break}
-                    changed=matches!(message,Message::Command(..)|Message::Surface{..}|Message::Focus(_)|Message::Activation);
+                    changed=matches!(message,Message::Command(..)|Message::Surface{..}|Message::Detach(_)|Message::Activation)
+                        || matches!(&message, Message::To(_, msg) if matches!(**msg, Message::Current(_)|Message::Focus(_)));
                     self.message(kernel,message).await;
                 }
                 ready=next(&mut self.views,self.cursor)=>{
@@ -414,23 +482,15 @@ impl Hub {
                     }
                 }
             }
-            if v.removed {
-                self.shared.events.forget(v.id);
-            }
-            if v.removed && self.active == v.id {
-                self.active = 0;
-                self.draw.send_replace(None);
-            }
             if v.look.due.is_some_and(|at| now >= at) {
                 v.start_probe();
             }
             changed |= v.status.changed || v.removed;
             v.status.changed = false;
-            if v.dirty && now >= v.frame_due {
+            if v.dirty && now >= v.frame_due && !v.surface.waiting() {
                 v.dirty = false;
                 v.frame_due = now + v.period;
-                if v.window != 0
-                    && v.size.visible()
+                if v.visible()
                     && let Err(code) = v.refresh().await
                 {
                     v.error(code);
@@ -439,18 +499,25 @@ impl Hub {
         }
         for (source, link) in answered {
             self.retire_picker(kernel, source, &link).await;
-            if let Some(i) = self.index(source)
-                && self.views[i].removed
-            {
-                self.shared.events.forget(source);
-                if self.active == source {
-                    self.active = 0;
-                    self.draw.send_replace(None);
-                }
-            }
         }
         self.cancel_choices(kernel, false).await;
-        self.views.retain(|v| !v.removed);
+        let mut redraw = false;
+        self.views.retain(|v| {
+            if v.removed {
+                self.shared.events.forget(v.id);
+                if v.id == self.current {
+                    self.current = 0;
+                }
+                if v.window != 0 {
+                    v.surface.retire();
+                    redraw = true;
+                }
+            }
+            !v.removed
+        });
+        if redraw {
+            self.surfaces();
+        }
         if changed {
             let ids = self
                 .views
@@ -470,55 +537,45 @@ impl Hub {
     async fn message(&mut self, kernel: &Kernel, msg: Message) {
         match msg {
             Message::Surface {
-                detached,
+                surface,
                 view,
                 window,
-                generation,
             } => {
-                if let Some(i) = self.index(self.active) {
-                    let v = &mut self.views[i];
-                    if (window == 0 || view != v.id)
-                        && let Some(shell) = &v.shell
-                    {
-                        shell.session.moved_on();
-                    }
-                    v.finish_input(End::Boundary).await;
-                    v.window = 0;
-                    v.close_find().await;
-                    v.focus = false;
-                    let _ = v.sync_visibility().await;
-                    v.motion.cancel_buttons();
-                    v.hover = Default::default();
-                }
-                self.active = if window == 0 { 0 } else { view };
-                if window != 0 && view != PREVIEW {
-                    self.workspace.selected = view;
-                }
-                if window == 0 {
-                    self.draw.send_replace(None);
-                    return;
-                }
                 if view <= self.high && self.index(view).is_none() && !self.provisional(view) {
-                    self.active = 0;
-                    self.draw.send_replace(None);
                     self.shared.retired().push(view);
                     return;
                 }
                 let i = self.ensure(view);
+                if self.views[i].window != 0 {
+                    self.detach(i).await;
+                }
                 let v = &mut self.views[i];
                 if let Err(e) = v
                     .action(
                         kernel,
                         Message::Surface {
-                            detached,
+                            surface,
                             view,
                             window,
-                            generation,
                         },
                     )
                     .await
                 {
-                    v.error(e)
+                    v.error(e);
+                }
+                self.surfaces();
+            }
+            Message::Detach(view) => {
+                if let Some(i) = self.index(view) {
+                    self.detach(i).await;
+                }
+            }
+            Message::To(route, message) => self.routed(kernel, route, *message).await,
+            Message::Activation => {
+                for v in self.views.iter_mut().filter(|v| v.window != 0) {
+                    if let Err(e) = v.sync_visibility().await {
+                        v.error(e);
+                    }
                 }
             }
             Message::NetworkSave(id, args, secret, cancel) => {
@@ -548,7 +605,7 @@ impl Hub {
                 point,
                 drawn,
             } => {
-                let link = match self.index(view).filter(|_| self.active == view) {
+                let link = match self.index(view).filter(|&i| self.views[i].visible()) {
                     Some(i) => self.views[i].drawn_link(point, drawn).await,
                     None => None,
                 };
@@ -644,27 +701,15 @@ impl Hub {
                     other => self.shared.events.complete(id, other),
                 }
             }
-            other => {
-                if let Some(i) = self.index(self.active) {
-                    let v = &mut self.views[i];
-                    let other = match other {
-                        Message::Bound(d, m) if d.allowed && Some(d) == v.input() => *m,
-                        Message::Bound(..) => return,
-                        Message::Text(..)
-                        | Message::Compose(_)
-                        | Message::Key(..)
-                        | Message::Pointer(..)
-                            if v.login.is_some() || v.item.get("source").is_some() =>
-                        {
-                            return;
-                        }
-                        x => x,
-                    };
-                    if let Err(e) = v.action(kernel, other).await {
-                        v.error(e)
-                    }
-                }
-            }
+            // View actions must arrive through a binding, including local input.
+            Message::Key(..)
+            | Message::Text(..)
+            | Message::Compose(_)
+            | Message::Pointer(..)
+            | Message::Size(..)
+            | Message::Current(_)
+            | Message::Focus(_)
+            | Message::Shutdown => (),
         }
     }
     async fn command(&mut self, kernel: &Kernel, mut job: Job) -> Result<Option<Value>> {
@@ -679,7 +724,7 @@ impl Hub {
             Op::Find | Op::FindStep | Op::FindClose => {
                 let i = self
                     .index(view)
-                    .filter(|_| self.active == view)
+                    .filter(|_| self.current == view)
                     .ok_or("stale")?;
                 self.views[i].find_command(id, op, &job.args).await?;
             }
@@ -755,7 +800,7 @@ impl Hub {
                 let i = self.index(view).unwrap();
                 let v = &mut self.views[i];
                 let stamp = v.input().ok_or("stale")?;
-                if self.active != view || !stamp.permits_paste(&job.args) {
+                if self.current != view || !stamp.permits_paste(&job.args) {
                     return Err("stale");
                 }
                 v.action(kernel, Message::Command(view, id, op, job.cancel, job.args))
@@ -932,19 +977,13 @@ impl Hub {
                     .filter(|v| v.id != PREVIEW && v.phase != "new" && v.expires.is_none())
                     .count()
                     > 1;
+                let undo = operations::can_defer(
+                    self.views[i].expires,
+                    undo,
+                    job.args["requireUndo"] == true,
+                )?;
+                self.detach(i).await;
                 let v = &mut self.views[i];
-                let undo = operations::can_defer(v.expires, undo, job.args["requireUndo"] == true)?;
-                v.window = 0;
-                if let Some(shell) = &v.shell {
-                    shell.session.moved_on();
-                }
-                if self.active == view {
-                    self.active = 0;
-                    self.draw.send_replace(None);
-                }
-                // An exit racing the close can already have stopped the
-                // kernel. The tab still needs a definitive close result.
-                let _ = v.action(kernel, Message::Focus(None)).await;
                 if v.opening.is_some() && (v.login.is_some() || v.phase == "new") {
                     if let Some((_, cancel)) = &v.opening {
                         cancel.store(true, Ordering::Release);
@@ -1223,6 +1262,20 @@ mod model;
 mod tests {
     use super::*;
 
+    impl Hub {
+        // The local console in these input schedules is always view 1.
+        async fn send_local(&mut self, kernel: &Kernel, msg: Message) {
+            let message = match msg {
+                Message::Command(..) | Message::Surface { .. } => msg,
+                _ => Message::To(
+                    Route { view: 1, binding: self.views[0].surface.binding, destination: None },
+                    Box::new(msg),
+                ),
+            };
+            self.message(kernel, message).await;
+        }
+    }
+
     fn stroke(vk: u32, scan: u32, modifiers: u32) -> Message {
         let key = Key {
             message: 256,
@@ -1254,7 +1307,7 @@ mod tests {
                     if started {
                         v.action(&kernel, stroke(86, 47, 9)).await.unwrap();
                         assert!(v.pasting());
-                        v.detached.store(true, Ordering::Release);
+                        v.departed.store(true, Ordering::Release);
                         v.resume_input(&kernel, End::Complete(Err("cancelled")))
                             .await;
                     } else {
@@ -1266,7 +1319,7 @@ mod tests {
                     v.action(&kernel, stroke(13, 28, 0)).await.unwrap();
                     assert_eq!(session.place().await.unwrap(), before);
                     v.action(&kernel, Message::Focus(None)).await.unwrap();
-                    v.detached = Default::default();
+                    v.departed = Default::default();
                     v.action(&kernel, Message::Focus(Some(Default::default())))
                         .await
                         .unwrap();
@@ -1315,36 +1368,35 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(15), async {
                 let view = super::super::tests::command_view(&kernel).await;
                 let size = view.size;
-                let (draw, _frames) = watch::channel(None);
+                let (draw, _frames) = watch::channel(Vec::new());
                 let mut hub = Hub::new(view.shared.clone(), draw);
                 hub.views.push(view);
-                hub.active = 1;
+                hub.current = 1;
                 for n in 1..=20 {
                     // Do not poll the foreground lookup until after detaching.
-                    hub.message(&kernel, stroke(13, 28, input::SHIFT)).await;
-                    hub.message(&kernel, stroke(86, 47, 9)).await;
-                    hub.message(&kernel, stroke(13, 28, 0)).await;
+                    hub.send_local(&kernel, stroke(13, 28, input::SHIFT)).await;
+                    hub.send_local(&kernel, stroke(86, 47, 9)).await;
+                    hub.send_local(&kernel, stroke(13, 28, 0)).await;
                     assert!(hub.views[0].shift_enter.is_some());
                     assert_eq!(hub.views[0].early.len(), 2);
-                    hub.views[0].detached.store(true, Ordering::Release);
+                    hub.views[0].departed.store(true, Ordering::Release);
                     if n % 2 == 0 {
                         hub.views[0].revoked.store(true, Ordering::Release);
-                        hub.message(&kernel, Message::Focus(None)).await;
+                        hub.send_local(&kernel, Message::Focus(None)).await;
                     }
-                    let surface = |window| Message::Surface {
-                        detached: Default::default(),
-                        generation: 2 * n + window as u64,
-                        window,
-                        view: 1,
-                    };
-                    hub.message(&kernel, surface(0)).await;
+                    hub.message(&kernel, Message::Detach(1)).await;
                     let v = &mut hub.views[0];
                     assert!(v.early.is_empty());
                     v.sampled(&kernel, v.look.epoch, Default::default()).await;
                     assert!(v.shift_enter.is_none());
-                    hub.message(&kernel, surface(1)).await;
-                    hub.message(&kernel, Message::Size(size, 2 * n + 1)).await;
-                    hub.message(&kernel, Message::Focus(Some(Default::default())))
+                    hub.message(&kernel, Message::Surface {
+                        surface: Surface::new(2 * n + 1),
+                        window: 1,
+                        view: 1,
+                    }).await;
+                    hub.send_local(&kernel, Message::Current(Default::default())).await;
+                    hub.send_local(&kernel, Message::Size(size, 2 * n + 1)).await;
+                    hub.send_local(&kernel, Message::Focus(Some(Default::default())))
                         .await;
                 }
                 hub.close(&kernel).await;
@@ -1374,10 +1426,10 @@ mod tests {
                     .unwrap();
                 super::super::tests::wait_for_line(&mut view, "READY").await;
                 let session = view.shell.as_ref().unwrap().session.clone();
-                let (draw, _frames) = watch::channel(None);
+                let (draw, _frames) = watch::channel(Vec::new());
                 let mut hub = Hub::new(view.shared.clone(), draw);
                 hub.views.push(view);
-                hub.active = 1;
+                hub.current = 1;
                 let (tx, mut rx) = mpsc::unbounded_channel();
                 let v = &mut hub.views[0];
                 v.start_transfer(
@@ -1405,12 +1457,12 @@ mod tests {
                 }
                 assert!(!v.pasting() && v.early.is_empty());
                 let before = session.place().await.unwrap();
-                hub.message(&kernel, rx.try_recv().unwrap()).await;
+                hub.send_local(&kernel, rx.try_recv().unwrap()).await;
                 assert_eq!(session.place().await, Some(before), "unexpected Enter");
-                hub.message(&kernel, Message::Focus(None)).await;
-                hub.message(&kernel, Message::Focus(Some(Default::default())))
+                hub.send_local(&kernel, Message::Focus(None)).await;
+                hub.send_local(&kernel, Message::Focus(Some(Default::default())))
                     .await;
-                hub.message(&kernel, stroke(13, 28, 0)).await;
+                hub.send_local(&kernel, stroke(13, 28, 0)).await;
                 assert_ne!(session.place().await, Some(before));
                 hub.close(&kernel).await;
             })
@@ -1427,10 +1479,10 @@ mod tests {
                 let view =
                     shown(async |size| Shell::sample(&kernel, 1, size, b"ready".to_vec()).await)
                         .await;
-                let (draw, _frames) = watch::channel(None);
+                let (draw, _frames) = watch::channel(Vec::new());
                 let mut hub = Hub::new(view.shared.clone(), draw);
                 hub.views.push(view);
-                hub.active = 1;
+                hub.current = 1;
                 check(&kernel, &mut hub).await;
                 hub.close(&kernel).await;
             })
@@ -1446,17 +1498,17 @@ mod tests {
             let mut counts = vec![];
             for full in [false, true] {
                 RETURNS.set(0);
-                hub.message(kernel, stroke(13, 28, input::SHIFT)).await;
+                hub.send_local(kernel, stroke(13, 28, input::SHIFT)).await;
                 if full {
                     for _ in 0..256 {
-                        hub.message(kernel, Message::Text("x".to_owned().into(), 0))
+                        hub.send_local(kernel, Message::Text("x".to_owned().into(), 0))
                             .await;
                     }
                 }
-                hub.message(kernel, stroke(86, 47, 9)).await;
+                hub.send_local(kernel, stroke(86, 47, 9)).await;
                 let enter = stroke(13, 28, 0);
                 if !full {
-                    hub.message(kernel, stroke(13, 28, 0)).await;
+                    hub.send_local(kernel, stroke(13, 28, 0)).await;
                 }
                 let v = &mut hub.views[0];
                 assert_eq!(v.early.len(), if full { 256 } else { 2 });
@@ -1467,11 +1519,11 @@ mod tests {
                 }
                 v.sampled(kernel, v.look.epoch, Default::default()).await;
                 if full {
-                    hub.message(kernel, enter).await;
+                    hub.send_local(kernel, enter).await;
                 }
                 counts.push(RETURNS.get());
-                hub.message(kernel, Message::Focus(None)).await;
-                hub.message(kernel, Message::Focus(Some(Default::default())))
+                hub.send_local(kernel, Message::Focus(None)).await;
+                hub.send_local(kernel, Message::Focus(Some(Default::default())))
                     .await;
             }
             // Only the original Shift+Enter is delivered each time.
@@ -1488,14 +1540,14 @@ mod tests {
             let enter = stroke(13, 28, 0);
             assert_eq!(hub.shared.events.cancel(1), OK);
             RETURNS.set(0);
-            hub.message(kernel, paste).await;
-            hub.message(kernel, enter).await;
+            hub.send_local(kernel, paste).await;
+            hub.send_local(kernel, enter).await;
             assert_eq!(RETURNS.get(), 0);
             let Message::Key(key, _) = stroke(13, 28, 0) else {
                 unreachable!()
             };
             let fresh = Message::Key(key, hub.shared.input_epoch.stamp());
-            hub.message(kernel, fresh).await;
+            hub.send_local(kernel, fresh).await;
             assert_eq!(RETURNS.get(), 1);
         });
     }
@@ -1547,7 +1599,7 @@ mod tests {
                 };
                 assert!(tx.send(Message::Key(key, clock.stamp())).is_ok());
                 while let Ok(msg) = rx.try_recv() {
-                    hub.message(kernel, msg).await;
+                    hub.send_local(kernel, msg).await;
                 }
                 let v = &mut hub.views[0];
                 assert_eq!(v.pasting(), r.accept);
@@ -1587,14 +1639,14 @@ mod tests {
                     } else {
                         Message::Text("x".to_owned().into(), clock.stamp())
                     };
-                    hub.message(kernel, msg).await;
+                    hub.send_local(kernel, msg).await;
                 }
                 let old = enter();
                 let v = &mut hub.views[0];
                 let outcome = transfer::next(&mut v.transfer).await;
                 assert!(outcome.is_ok());
                 v.resume_input(kernel, End::Complete(outcome)).await;
-                hub.message(kernel, old).await;
+                hub.send_local(kernel, old).await;
                 if r.accept {
                     let v = &mut hub.views[0];
                     assert!(v.pasting());
@@ -1607,9 +1659,9 @@ mod tests {
                 let typed = 256 - usize::from(r.accept);
                 assert_eq!(TYPED.take(), "x".repeat(typed), "{r:?}");
                 assert_eq!(RETURNS.get(), 0, "{r:?}");
-                hub.message(kernel, Message::Text(r.after.clone().into(), clock.stamp()))
+                hub.send_local(kernel, Message::Text(r.after.clone().into(), clock.stamp()))
                     .await;
-                hub.message(kernel, enter()).await;
+                hub.send_local(kernel, enter()).await;
                 assert_eq!(TYPED.take(), r.after);
                 assert_eq!(RETURNS.get(), 1);
             }
@@ -1621,16 +1673,7 @@ mod tests {
         use super::super::tests::{begin_copy, finish_copy};
         with_sample_hub(async |kernel, hub| {
             begin_copy(&mut hub.views[0]).await;
-            hub.message(
-                kernel,
-                Message::Surface {
-                    detached: Default::default(),
-                    generation: 2,
-                    window: 0,
-                    view: 1,
-                },
-            )
-            .await;
+            hub.message(kernel, Message::Detach(1)).await;
             finish_copy(&mut hub.views[0]).await;
         });
     }
@@ -1656,11 +1699,11 @@ mod tests {
             for seed in [7, 149, 303] {
                 for line in model::lines(seed) {
                     RETURNS.set(0);
-                    hub.message(kernel, text("a")).await;
+                    hub.send_local(kernel, text("a")).await;
                     COPIED.with(|slot| {
                         slot.replace(if line.event == Prompt { "b\nc" } else { "b" }.into())
                     });
-                    hub.message(kernel, key(86, 47, 9)).await;
+                    hub.send_local(kernel, key(86, 47, 9)).await;
                     assert!(hub.views[0].pasting(), "{seed}: {line:?}");
                     let mut queue = std::collections::VecDeque::new();
                     if line.second {
@@ -1671,7 +1714,7 @@ mod tests {
                     }
                     queue.push_back(key(13, 28, 0));
                     for _ in 0..line.taken {
-                        hub.message(kernel, queue.pop_front().unwrap()).await;
+                        hub.send_local(kernel, queue.pop_front().unwrap()).await;
                     }
                     let v = &mut hub.views[0];
                     match line.event {
@@ -1681,15 +1724,15 @@ mod tests {
                             queue.push_back(decision(hub, token, false));
                         }
                         Rebind => {
-                            v.detached.store(true, Ordering::Release);
+                            v.departed.store(true, Ordering::Release);
                             generation += 1;
                             queue.push_back(Message::Surface {
-                                detached: Default::default(),
-                                generation,
+                                surface: Surface::new(generation),
                                 window: 1,
                                 view: 1,
                             });
                             queue.push_back(Message::Size(size, generation));
+                            queue.push_back(Message::Current(Default::default()));
                             queue.push_back(Message::Focus(Some(Default::default())));
                         }
                         _ => {
@@ -1711,7 +1754,7 @@ mod tests {
                     }
                     COPIED.with(|slot| slot.replace("c".into()));
                     for message in queue {
-                        hub.message(kernel, message).await;
+                        hub.send_local(kernel, message).await;
                     }
                     let v = &mut hub.views[0];
                     if v.pasting() {
@@ -1724,7 +1767,7 @@ mod tests {
                         usize::from(line.event == Complete),
                         "{seed}: {line:?}"
                     );
-                    hub.message(kernel, key(13, 28, 0)).await;
+                    hub.send_local(kernel, key(13, 28, 0)).await;
                     assert_eq!(
                         RETURNS.get(),
                         1 + usize::from(line.event == Complete),
@@ -1763,12 +1806,12 @@ mod tests {
                 let y = 11 + row(&v, line).unwrap() as i32 * i32::from(v.size.grid().cell_height);
                 let x = |col: i32| v.size.padding() + col * i32::from(v.size.grid().cell_width);
                 let (site, local, text) = (x(6), x(30), x(1));
-                let drawn = crate::graphics::Presented::from(v.draw.borrow().as_ref().unwrap());
+                let drawn = crate::graphics::Presented::from(v.surface.scene().as_ref());
                 let shared = v.shared.clone();
-                let (draw, _frames) = watch::channel(None);
+                let (draw, _frames) = watch::channel(Vec::new());
                 let mut hub = Hub::new(shared.clone(), draw);
                 hub.views.push(v);
-                hub.active = 1;
+                hub.current = 1;
                 let open = json!({"url":"https://example.org/a","opens":true});
                 let copy = json!({"url":"http://localhost:8080/b","opens":false});
                 for (id, view, x, drawn, link) in [
@@ -1815,7 +1858,7 @@ mod tests {
     fn remote_management_requires_the_disconnect_handshake() {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
-            let (draw, _frames) = watch::channel(None);
+            let (draw, _frames) = watch::channel(Vec::new());
             let shared = Shared::new(Wake(0));
             let mut hub = Hub::new(shared, draw);
             let command = |op, args| Job {
@@ -1874,7 +1917,7 @@ mod tests {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
             let shared = Shared::new(Wake(0));
-            let (draw, _frames) = watch::channel(None);
+            let (draw, _frames) = watch::channel(Vec::new());
             let mut hub = Hub::new(shared.clone(), draw);
             for view in [2, 3] {
                 if view == 2 {
@@ -1896,15 +1939,14 @@ mod tests {
                 hub.message(
                     &kernel,
                     Message::Surface {
-                        detached: Default::default(),
+                        surface: Surface::new(1),
                         view,
                         window: 1,
-                        generation: 1,
                     },
                 )
                 .await;
                 assert!(hub.index(view).is_none());
-                assert_eq!(hub.active, 0);
+                assert_eq!(hub.current, 0);
             }
             hub.close(&kernel).await;
         })
@@ -1917,11 +1959,11 @@ mod tests {
         assert!(std::env::var_os("MOKE_TEST_HOME").is_some());
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
-            let (draw, frames) = watch::channel(None);
+            let (draw, _) = watch::channel(Vec::new());
             let shared = Shared::new(Wake(0));
             let mut hub = Hub::new(shared.clone(), draw);
             let i = hub.ensure(1);
-            hub.active = 1;
+            hub.current = 1;
             let v = &mut hub.views[i];
             v.window = 1;
             v.phase = "ended";
@@ -1940,7 +1982,7 @@ mod tests {
             v.frame = Some(old.clone());
             v.paint();
             for (id, op) in [(1, Op::Restart), (2, Op::Open)] {
-                hub.active = id;
+                hub.current = id;
                 let cancel = shared.events.accept(id).unwrap();
                 hub.command(
                     &kernel,
@@ -1962,12 +2004,12 @@ mod tests {
                         (v.phase, v.reason, v.detail_code),
                         ("ended", "crash", Some(88))
                     );
-                    assert!(Arc::ptr_eq(&old, &frames.borrow().as_ref().unwrap().frame));
-                    assert_eq!(hub.active, 1);
+                    assert!(Arc::ptr_eq(&old, &v.surface.scene().frame));
+                    assert_eq!(hub.current, 1);
                 }
             }
-            assert_eq!(hub.active, 0);
-            assert!(frames.borrow().is_none());
+            assert_eq!(hub.current, 0);
+            assert!(Arc::ptr_eq(&old, &hub.views[0].surface.scene().frame));
             assert!(hub.index(1).is_some() && hub.index(2).is_none());
             assert_eq!(shared.retired.lock().unwrap().as_slice(), &[2]);
             let events = crate::tests::drain(&shared.events);
@@ -2010,7 +2052,7 @@ mod tests {
             .unwrap();
         let id = store.crashes().unwrap().remove(0).id;
         let kernel = Kernel::new();
-        let (draw, _frames) = watch::channel(None);
+        let (draw, _frames) = watch::channel(Vec::new());
         let shared = Shared::new(Wake(0));
         let mut hub = Hub::new(shared.clone(), draw);
         let (tx, rx) = mpsc::unbounded_channel();
@@ -2037,7 +2079,7 @@ mod tests {
     #[test]
     fn stalled_close_check_keeps_serving_commands_and_times_out_unknown() {
         let kernel = Kernel::new();
-        let (draw, _) = watch::channel(None);
+        let (draw, _) = watch::channel(Vec::new());
         let shared = Shared::new(Wake(0));
         let mut hub = Hub::new(shared.clone(), draw);
         let i = hub.ensure(1);
@@ -2088,7 +2130,7 @@ mod tests {
     #[test]
     fn storage_warnings_are_once_per_process() {
         let kernel = Kernel::new();
-        let (draw, _) = watch::channel(None);
+        let (draw, _) = watch::channel(Vec::new());
         let shared = Shared::new(Wake(0));
         let mut hub = Hub::new(shared.clone(), draw);
         kernel.handle().block_on(async {
@@ -2118,7 +2160,7 @@ mod tests {
             let scenario = async {
                 let table = |id| moke_domain::colors::palette(id, "").table();
                 let (dark, light) = (table("default"), table("default_light"));
-                let (draw, scenes) = watch::channel(None);
+                let (draw, _) = watch::channel(Vec::new());
                 let mut hub = Hub::new(Shared::new(Wake(0)), draw);
                 let size = Size {
                     width: 960,
@@ -2155,9 +2197,8 @@ mod tests {
                         v.shell = Some(shell);
                     }
                 }
-                let shown = |table: &moke_vt::Palette, high| {
-                    let scene = scenes.borrow();
-                    let scene = scene.as_ref().unwrap();
+                let shown = |v: &View, table: &moke_vt::Palette, high| {
+                    let scene = v.surface.scene();
                     assert_eq!(scene.table[2..258], table[2..258]);
                     assert_eq!(scene.table[1], [0x12, 0x34, 0x56]);
                     assert_eq!(scene.table[258], [0xab, 0xcd, 0xef]);
@@ -2174,7 +2215,7 @@ mod tests {
                 };
 
                 hub.message(&kernel, Message::Appearance(Look::Light)).await;
-                shown(&light, false);
+                shown(&hub.views[0], &light, false);
                 for i in 0..2 {
                     let colors = in_use(&hub, i).await;
                     assert_eq!(colors[2..258], light[2..258], "{i}");
@@ -2182,7 +2223,7 @@ mod tests {
                 }
                 hub.views[2].window = 1;
                 hub.views[2].paint();
-                shown(&light, false);
+                shown(&hub.views[2], &light, false);
                 hub.views[2].window = 0;
 
                 // Another scheme and more contrast come with the settings.
@@ -2204,7 +2245,7 @@ mod tests {
                         warnings: vec![],
                     };
                     hub.answer(&kernel, reply).await;
-                    shown(&table(id), high);
+                    shown(&hub.views[0], &table(id), high);
                     assert_eq!(in_use(&hub, 1).await[2..258], table(id)[2..258]);
                 }
 
@@ -2217,7 +2258,7 @@ mod tests {
                     .await;
                 let theme = Colors::new(&Value::Null, Look::Contrast);
                 assert_eq!(in_use(&hub, 1).await[256..258], theme.table[256..258]);
-                assert_eq!(scenes.borrow().as_ref().unwrap().table, theme.table);
+                assert_eq!(hub.views[0].surface.scene().table, theme.table);
                 assert!(!theme.high);
 
                 // The one on the screen has just ended, and the hub is still to
@@ -2229,7 +2270,7 @@ mod tests {
                 }
                 crate::tests::drain(&hub.shared.events);
                 hub.message(&kernel, Message::Appearance(Look::Light)).await;
-                shown(&table("alucard"), true);
+                shown(&hub.views[0], &table("alucard"), true);
                 let events = crate::tests::drain(&hub.shared.events);
                 assert!(!events.iter().any(|e| e["event"] == "error"), "{events:?}");
                 for v in &mut hub.views {
@@ -2246,7 +2287,7 @@ mod tests {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
             let scenario = async {
-                let (draw, _scenes) = watch::channel(None);
+                let (draw, _scenes) = watch::channel(Vec::new());
                 let mut hub = Hub::new(Shared::new(Wake(0)), draw);
                 let i = hub.ensure(1);
                 hub.views[i].phase = "starting";
@@ -2304,7 +2345,7 @@ mod tests {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
             let scenario = async {
-                let (draw, _) = watch::channel(None);
+                let (draw, _) = watch::channel(Vec::new());
                 let mut hub = Hub::new(Shared::new(Wake(0)), draw);
                 let i = hub.ensure(1);
                 hub.views[i].phase = "ready";

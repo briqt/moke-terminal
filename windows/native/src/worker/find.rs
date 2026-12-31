@@ -4,7 +4,6 @@
 //! Yield to the host loop between history pages. Final navigation, viewport
 //! placement and capture all use the same session turn as the displayed rows.
 use super::*;
-use crate::selection::BINDING;
 pub(super) use moke_desktop::find::Finder;
 use moke_desktop::find::{Change, Context};
 
@@ -45,14 +44,15 @@ impl View {
         if let Some(id) = self.find.close(&self.shared.events, self.id) {
             self.paint();
             if let Some(shell) = &self.shell {
-                Finder::clear(&shell.session, BINDING, id).await;
+                Finder::clear(&shell.session, self.grid_binding(), id).await;
             }
         }
     }
 
     pub(super) async fn find_page(&mut self) {
         let Some(shell) = &self.shell else { return };
-        match self.find.page(&shell.session, BINDING).await {
+        let binding = self.grid_binding();
+        match self.find.page(&shell.session, binding).await {
             Change::Close => self.close_find().await,
             Change::Restart => self.dirty = true,
             Change::Keep if !self.find.paging => {
@@ -66,7 +66,7 @@ impl View {
     /// A replaced scene must not announce its count over a newer query.
     pub(super) fn publish_find(&mut self) {
         if let Some(frame) = &self.frame
-            && self.shared.presented().matches(
+            && self.surface.presented().matches(
                 frame,
                 self.crop_pixels(frame),
                 self.size,

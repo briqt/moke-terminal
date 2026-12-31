@@ -609,7 +609,12 @@ mod surface {
                 assert_eq!(moke_command(h, id, bytes.as_ptr(), bytes.len()), OK);
                 wait(&|v| v["id"] == id && v["status"] == "ok");
             };
+            let previous = Cell::new(0);
             let bind = |view| {
+                let old = previous.replace(view);
+                if old != 0 {
+                    assert_eq!(moke_surface(h, old, ptr::null_mut(), ptr::null_mut()), OK);
+                }
                 assert_eq!(moke_surface(h, view, hwnd.0, panel.as_raw()), OK);
                 let until = Instant::now() + Duration::from_millis(75);
                 while Instant::now() < until {
@@ -652,7 +657,26 @@ mod surface {
             poll();
             assert_eq!(moke_resize(h, 1, &size), OK);
             wait(&|_| attached.get());
+
+            // Both panels must receive a live chain and retain it across
+            // current-view changes. No keyboard window is needed for this.
+            let second = Rc::new(Cell::new(false));
+            let other: IPanel = Panel(second.clone(), Default::default()).into();
+            assert_eq!(moke_focus(h, 1, ptr::null_mut()), OK);
+            assert_eq!(moke_surface(h, 2, hwnd.0, other.as_raw()), OK);
+            let smaller = Size { width: 480, ..size };
+            assert_eq!(moke_resize(h, 2, &smaller), OK);
+            assert_eq!(moke_focus(h, 2, ptr::null_mut()), OK);
+            wait(&|_| {
+                second.get() && moke_strip(h, 1, 48, -1, 0) >= 0 && moke_strip(h, 2, 48, -1, 0) >= 0
+            });
+            assert!(attached.get());
+            assert_eq!(moke_surface(h, 1, ptr::null_mut(), ptr::null_mut()), OK);
+            assert!(!attached.get() && second.get());
+            assert_eq!(moke_resize(h, 1, &size), INVALID);
+            assert_eq!(moke_strip(h, 1, 48, -1, 1), INVALID);
             assert_eq!(moke_shutdown(h), OK);
+            assert!(!second.get());
             wait(&|v| v["event"] == "stopped");
             UI_HOST.set(ptr::null_mut());
             DestroyWindow(hwnd).unwrap();

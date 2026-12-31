@@ -60,7 +60,7 @@ impl Hub {
 fn network_notifications_finish_their_commands() {
     let kernel = Kernel::new();
     kernel.handle().block_on(async {
-        let (draw, _frames) = watch::channel(None);
+        let (draw, _frames) = watch::channel(Vec::new());
         let mut hub = Hub::new(Shared::new(Wake(0)), draw);
         for (id, kind) in [(1, "path"), (2, "resume")] {
             let cancel = hub.shared.events.accept(id).unwrap();

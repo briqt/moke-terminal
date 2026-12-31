@@ -26,9 +26,10 @@ mod ime;
 mod input;
 mod preferences;
 mod protocol;
-mod selection;
 mod session;
 mod shell;
+mod surface;
+use surface::{Panel, Surface};
 mod timing;
 mod worker;
 
@@ -45,7 +46,7 @@ use std::{
     ptr, slice,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
 };
 use tokio::sync::mpsc;
@@ -122,8 +123,17 @@ pub struct Pointer {
     clicks: u32,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Route {
+    view: u64,
+    binding: u64,
+    destination: Option<Destination>,
+}
+
 enum Message {
-    Bound(Destination, Box<Message>),
+    To(Route, Box<Message>),
+    Current(Arc<AtomicBool>),
+    Detach(u64),
     Answer {
         view: u64,
         id: u64,
@@ -133,8 +143,7 @@ enum Message {
         cancel: Arc<AtomicBool>,
     },
     Surface {
-        detached: Arc<AtomicBool>,
-        generation: u64,
+        surface: Arc<Surface>,
         window: usize,
         view: u64,
     },
@@ -171,7 +180,7 @@ enum Message {
     ),
 }
 /// Counts up with every change that an app built for the last one would not survive.
-const ABI: u32 = 5;
+const ABI: u32 = 6;
 static SESSION_END: std::sync::LazyLock<moke_desktop::window::Fence> =
     std::sync::LazyLock::new(Default::default);
 
@@ -190,17 +199,10 @@ struct Shared {
     input_epoch: moke_desktop::transfer::InputEpoch,
     shutdown: tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
     events: Events,
-    chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
-    drawing: Mutex<Option<(u64, Arc<graphics::material::Drawing>)>>,
-    presented: Mutex<graphics::Presented>,
-    /// Only the active view knows that it has no picture to present.
-    empty_surface: AtomicU64,
+    repaint: tokio::sync::Notify,
     frame_shown: tokio::sync::Notify,
     inactive: Mutex<Arc<AtomicBool>>,
-    cursor: AtomicU32,
     text: AtomicU32,
-    mouse: AtomicU32,
-    selected: AtomicBool,
     direct: AtomicBool,
     auto_copy: AtomicBool,
     retired: Mutex<Vec<u64>>,
@@ -242,68 +244,15 @@ impl Shared {
         true
     }
 
-    fn presented(&self) -> graphics::Presented {
-        self.presented
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
-    fn strip(&self, size: Size, generation: u64, reach: u32, was: i32, prefer_bottom: bool) -> i32 {
-        use moke_desktop::notice::{Rows, below};
-        if !size.visible() {
-            return BUSY;
-        }
-        let shown = if prefer_bottom
-            && generation != 0
-            && self.empty_surface.load(Ordering::Acquire) == generation
-        {
-            graphics::Presented::default()
-        } else {
-            let shown = self.presented();
-            if shown.generation != generation || shown.size != size {
-                return BUSY;
-            }
-            shown
-        };
-        let rows = Rows {
-            height: size.height as i32,
-            top: size.px(10) as i32 - shown.crop,
-            cell: i32::from(shown.cell),
-        };
-        let was = (was >= 0).then_some(was == 1);
-        i32::from(below(shown.watched, rows, reach as i32, was, prefer_bottom))
-    }
-
-    fn drawing(&self) -> Option<(u64, Arc<graphics::material::Drawing>)> {
-        self.drawing
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-    fn set_drawing(&self, target: Option<(u64, Arc<graphics::material::Drawing>)>) {
-        let old = std::mem::replace(
-            &mut *self.drawing.lock().unwrap_or_else(|e| e.into_inner()),
-            target,
-        );
-        // A final COM Release may pump messages.
-        drop(old);
-    }
     fn new(wake: Wake) -> Arc<Self> {
         Arc::new(Shared {
             input_epoch: Default::default(),
             shutdown: tokio::sync::watch::channel(None).0,
             events: Events::new(wake),
-            chain: Mutex::new(None),
-            drawing: Mutex::new(None),
-            presented: Default::default(),
-            empty_surface: Default::default(),
+            repaint: Default::default(),
             frame_shown: Default::default(),
             inactive: Default::default(),
-            cursor: AtomicU32::new(0),
             text: AtomicU32::new(0),
-            mouse: AtomicU32::new(0),
-            selected: AtomicBool::new(false),
             direct: AtomicBool::new(false),
             auto_copy: AtomicBool::new(false),
             retired: Mutex::default(),
@@ -315,17 +264,14 @@ type Sender = mpsc::UnboundedSender<Message>;
 pub struct Host {
     shared: Arc<Shared>,
     worker: Option<std::thread::JoinHandle<()>>,
-    failed_binding: Option<u64>,
     tx: Sender,
-    panel: Option<IUnknown>,
-    window: usize,
+    panels: std::collections::HashMap<u64, Panel>,
     generation: u64,
-    view: u64,
-    size: Size,
+    current: u64,
     text: Option<[f32; 3]>,
     input_window: Option<ptr::NonNull<c_void>>,
     revoked: Arc<AtomicBool>,
-    detached: Arc<AtomicBool>,
+    departed: Arc<AtomicBool>,
     keys: input::Keys,
     ime: Option<ime::Context>,
     registration: Option<Registration>,
@@ -345,58 +291,75 @@ impl Host {
         Ok(Self {
             shared,
             worker: Some(worker),
-            failed_binding: None,
             tx,
-            panel: None,
-            window: 0,
+            panels: Default::default(),
             generation: 0,
-            view: 0,
-            size: Default::default(),
+            current: 0,
             text: None,
             input_window: None,
             revoked: Default::default(),
-            detached: Default::default(),
+            departed: Default::default(),
             keys: Default::default(),
             ime: None,
             registration: None,
         })
     }
-    fn bind(&mut self, view: u64) -> bool {
-        if view == 0 {
-            return false;
+    fn route(&self, view: u64) -> Route {
+        Route {
+            view,
+            binding: self.panels[&view].surface.binding,
+            destination: self.shared.events.destination(view),
         }
-        if self.view == 0 {
-            self.view = view
-        }
-        view == self.view
+    }
+    fn send(&self, view: u64, msg: Message) -> i32 {
+        self.post(Message::To(self.route(view), Box::new(msg)))
     }
     fn post(&self, m: Message) -> i32 {
-        let m = match (&m, self.shared.events.destination(self.view)) {
-            (Message::Key(..) | Message::Text(..) | Message::Pointer(..), Some(target)) => {
-                Message::Bound(target, Box::new(m))
-            }
-            _ => m,
-        };
         if self.shared.events.closing.load(Ordering::Acquire) || self.tx.send(m).is_err() {
             CLOSED
         } else {
             OK
         }
     }
-    // Keyboard focus and the lifetime of a bound terminal are independent.
-    // A paste already started belongs to the latter.
+    // Menus and minimization can take keyboard focus without taking
+    // the current terminal's paste with them.
     fn renew_focus(&mut self) -> i32 {
         self.revoked.store(true, Ordering::Release);
         self.revoked = Default::default();
-        self.post(Message::Focus(
-            self.input_window.map(|_| self.revoked.clone()),
-        ))
+        self.send(
+            self.current,
+            Message::Focus(self.input_window.map(|_| self.revoked.clone())),
+        )
     }
-    fn set_focus(&mut self, input: Option<ptr::NonNull<c_void>>) -> i32 {
+    fn leave(&mut self) {
+        self.departed.store(true, Ordering::Release);
+        self.shared.renew_window(None);
         self.blur();
+        self.current = 0;
+    }
+    fn detach(&mut self, view: u64) {
+        if self.current == view {
+            self.leave();
+        }
+        if let Some(panel) = self.panels.remove(&view) {
+            panel.detach();
+        }
+    }
+    fn set_focus(&mut self, view: u64, input: Option<ptr::NonNull<c_void>>) -> i32 {
+        if self.current != view {
+            self.leave();
+            self.current = view;
+            self.departed = Default::default();
+            let result = self.send(view, Message::Current(self.departed.clone()));
+            if result != OK {
+                return result;
+            }
+        } else {
+            self.blur();
+        }
         self.input_window = input;
         if let Some(window) = input {
-            let target = self.shared.events.destination(self.view);
+            let target = self.route(view);
             self.ime = ime::Context::new(
                 window.as_ptr(),
                 self.tx.clone(),
@@ -407,7 +370,7 @@ impl Host {
             if self.ime.is_none() {
                 self.shared
                     .events
-                    .notify(self.view, "error", serde_json::json!("ime"));
+                    .notify(view, "error", serde_json::json!("ime"));
             }
             self.layout();
         }
@@ -422,11 +385,13 @@ impl Host {
         }
     }
     fn layout(&self) {
-        if let Some(ime) = &self.ime {
+        if let Some(ime) = &self.ime
+            && let Some(panel) = self.panels.get(&self.current)
+        {
             ime.layout(
-                self.window,
-                self.size,
-                self.shared.cursor.load(Ordering::Acquire),
+                panel.window,
+                panel.size,
+                panel.surface.cursor.load(Ordering::Acquire),
             );
         }
     }
@@ -476,7 +441,7 @@ impl Host {
         // issued before the ready snapshot was displayed must not cross it.
         if matches!(op, Op::Paste | Op::DropFiles)
             && (self.input_window.is_none()
-                || self.view != view
+                || self.current != view
                 || self
                     .shared
                     .events
@@ -502,7 +467,11 @@ impl Host {
                     args["x"].as_i64().unwrap() as i32,
                     args["y"].as_i64().unwrap() as i32,
                 ),
-                drawn: self.shared.presented(),
+                drawn: self
+                    .panels
+                    .get(&view)
+                    .map(|p| p.surface.presented())
+                    .unwrap_or_default(),
             },
             None => match (key, password) {
                 (Some(input), _) => Message::SaveKey(id, input, flag),
@@ -522,7 +491,7 @@ impl Host {
         if self.shared.events.closing.swap(true, Ordering::AcqRel) {
             return CLOSED;
         }
-        self.detached.store(true, Ordering::Release);
+        self.departed.store(true, Ordering::Release);
         self.shared.renew_window(Some(false));
         let remaining = remaining_ms
             .min(SHUTDOWN_MS)
@@ -531,9 +500,8 @@ impl Host {
             tokio::time::Instant::now() + std::time::Duration::from_millis(remaining.into());
         self.shared.shutdown.send_replace(Some(deadline));
         self.blur();
-        self.shared.set_drawing(None);
-        if let Some(panel) = self.panel.take() {
-            let _ = graphics::bind(&panel, None);
+        for (_, panel) in self.panels.drain() {
+            panel.detach();
         }
         let _ = self.tx.send(Message::Shutdown);
         OK
@@ -601,39 +569,45 @@ pub unsafe extern "C" fn moke_surface(
 ) -> i32 {
     unsafe {
         enter(h, |h| {
-            if window.is_null() != panel.is_null()
-                || view == 0
-                || view > PREVIEW
-                || (window.is_null() && h.view != view)
-            {
+            if window.is_null() != panel.is_null() || view == 0 || view > PREVIEW {
                 return INVALID;
             }
             if h.shared.events.closing.load(Ordering::Acquire) {
                 return CLOSED;
             }
-            h.detached.store(true, Ordering::Release);
-            h.detached = Default::default();
-            h.shared.renew_window(None);
-            if h.input_window.is_some() {
-                h.blur();
-                let _ = h.post(Message::Focus(None));
+            // Retirement may have reached poll before the view's exit event.
+            if window.is_null() {
+                if !h.panels.contains_key(&view) {
+                    return OK;
+                }
+                h.detach(view);
+                return h.post(Message::Detach(view));
             }
-            if let Some(old) = h.panel.take() {
-                let _ = graphics::bind(&old, None);
+            let panel = IUnknown::from_raw_borrowed(&panel).unwrap().clone();
+            if h.panels
+                .iter()
+                .any(|(&id, p)| id != view && p.panel == panel)
+            {
+                return INVALID;
             }
-            h.shared.set_drawing(None);
-            h.shared.show_frame(None);
-            h.view = view;
-            h.size = Size::default();
-            h.shared.mouse.store(0, Ordering::Release);
-            h.shared.cursor.store(0, Ordering::Release);
-            h.panel = IUnknown::from_raw_borrowed(&panel).cloned();
-            h.window = window as usize;
+            h.detach(view);
             h.generation += 1;
+            let surface = Surface::new(h.generation);
+            let window = window as usize;
+            h.panels.insert(
+                view,
+                Panel {
+                    panel,
+                    window,
+                    generation: h.generation,
+                    size: Size::default(),
+                    surface: surface.clone(),
+                    failed_binding: None,
+                },
+            );
             h.post(Message::Surface {
-                detached: h.detached.clone(),
-                generation: h.generation,
-                window: h.window,
+                surface,
+                window,
                 view,
             })
         })
@@ -931,11 +905,13 @@ unsafe fn resize(
                 || !(48..=768).contains(&s.dpi)
                 || s.width > 16384
                 || s.height > 16384
-                || !h.bind(view)
             {
                 return INVALID;
             }
-            let previous = h.shared.drawing();
+            let Some(p) = h.panels.get_mut(&view) else {
+                return INVALID;
+            };
+            let previous = p.surface.drawing();
             let drawing = if let Some(obj) = IUnknown::from_raw_borrowed(&surface) {
                 if !s.visible() {
                     return INVALID;
@@ -954,34 +930,30 @@ unsafe fn resize(
                 None
             };
             let changed = previous.as_ref().map(|(_, d)| d.as_ref()) != drawing.as_deref();
-            if !s.visible() && h.size.visible() {
-                h.shared.show_frame(None);
+            let hidden = !s.visible() && p.size.visible();
+            if hidden && h.current == view {
                 h.shared.renew_window(None);
                 h.revoked.store(true, Ordering::Release);
             }
-            if changed {
+            if changed || hidden {
                 if drawing.is_some()
                     && previous.is_none()
-                    && let Some(panel) = &h.panel
-                    && graphics::bind(panel, None).is_err()
+                    && graphics::bind(&p.panel, None).is_err()
                 {
                     return FAILED;
                 }
                 h.generation += 1;
-                h.shared.set_drawing(drawing.map(|d| (h.generation, d)));
-            } else if !s.visible()
-                && h.size.visible()
-                && let Some(panel) = &h.panel
-            {
-                // Even if a rapid restore coalesces away the empty frame,
-                // an old chain must not satisfy this new binding.
-                h.generation += 1;
-                let _ = graphics::bind(panel, None);
+                p.generation = h.generation;
+                p.surface.reset(p.generation);
+                p.surface.set_drawing(drawing.map(|d| (p.generation, d)));
+                if hidden && !changed {
+                    let _ = graphics::bind(&p.panel, None);
+                }
             }
             // The app calls this after a system setting changes too. Reading the text
             // settings takes most of a millisecond, too long for each step of a resize.
             let mut restyled = false;
-            if s == h.size {
+            if s == p.size {
                 let text = graphics::text::settings();
                 restyled = text != h.text;
                 if restyled {
@@ -989,34 +961,24 @@ unsafe fn resize(
                     h.shared.text.fetch_add(1, Ordering::AcqRel);
                 }
             }
-            if !changed && !restyled && s == h.size {
+            if !changed && !restyled && s == p.size {
                 h.layout();
                 return OK;
             }
-            if s.visible()
-                && !h.size.visible()
-                && h.shared
-                    .chain
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .is_some_and(|(generation, _)| *generation == h.generation)
-            {
-                h.shared.events.wake.signal();
-            }
-            if s.visible()
-                && !h.size.visible()
+            let restore = s.visible()
+                && !p.size.visible()
+                && h.current == view
                 && h.input_window.is_some()
-                && h.revoked.load(Ordering::Acquire)
-            {
+                && h.revoked.load(Ordering::Acquire);
+            p.size = s;
+            let generation = p.generation;
+            if restore {
                 let _ = h.renew_focus();
             }
-            h.size = s;
             h.layout();
-            let status = h.post(Message::Size(s, h.generation));
+            let status = h.send(view, Message::Size(s, generation));
             if status != OK && changed {
-                // No scene can adopt a generation that was never posted.
-                h.shared.set_drawing(None);
+                h.panels[&view].surface.set_drawing(None);
             }
             status
         })
@@ -1027,10 +989,13 @@ unsafe fn resize(
 pub unsafe extern "C" fn moke_menu_point(h: *mut Host, view: u64, x: *mut i32, y: *mut i32) -> i32 {
     unsafe {
         enter(h, |h| {
-            if view == 0 || view != h.view || x.is_null() || y.is_null() {
+            if x.is_null() || y.is_null() {
                 return INVALID;
             }
-            let Some(point) = h.shared.presented().menu_point(h.size, h.generation) else {
+            let Some(p) = h.panels.get(&view) else {
+                return INVALID;
+            };
+            let Some(point) = p.surface.presented().menu_point(p.size, p.generation) else {
                 return EMPTY;
             };
             (*x, *y) = point;
@@ -1051,15 +1016,14 @@ pub unsafe extern "C" fn moke_strip(
 ) -> i32 {
     unsafe {
         enter(h, |h| {
-            if reach > 16384
-                || !(-1..=1).contains(&was)
-                || !(0..=1).contains(&prefer_bottom)
-                || view != h.view
-            {
+            if reach > 16384 || !(-1..=1).contains(&was) || !(0..=1).contains(&prefer_bottom) {
                 return INVALID;
             }
-            h.shared
-                .strip(h.size, h.generation, reach, was, prefer_bottom != 0)
+            let Some(p) = h.panels.get(&view) else {
+                return INVALID;
+            };
+            p.surface
+                .strip(p.size, p.generation, reach, was, prefer_bottom != 0)
         })
     }
 }
@@ -1096,10 +1060,10 @@ pub unsafe extern "C" fn moke_window_active(h: *mut Host, active: u32) -> i32 {
 pub unsafe extern "C" fn moke_focus(h: *mut Host, view: u64, window: *mut c_void) -> i32 {
     unsafe {
         enter(h, |h| {
-            if view != h.view || h.panel.is_none() {
+            if view == PREVIEW || !h.panels.contains_key(&view) {
                 return INVALID;
             }
-            h.set_focus(ptr::NonNull::new(window))
+            h.set_focus(view, ptr::NonNull::new(window))
         })
     }
 }
@@ -1128,14 +1092,14 @@ pub unsafe extern "C" fn moke_key(h: *mut Host, view: u64, key: *const Key) -> i
             if !key.up() {
                 timing::mark("key")
             }
-            if h.input_window.is_none() || h.view != view {
+            if h.input_window.is_none() || h.current != view {
                 return PASS;
             }
             let composing = h.ime.as_ref().is_some_and(|ime| ime.composing());
             let Some(key) = h.keys.claim(key, composing) else {
                 return PASS;
             };
-            h.post(Message::Key(key, h.shared.input_epoch.stamp()))
+            h.send(view, Message::Key(key, h.shared.input_epoch.stamp()))
         })
     }
 }
@@ -1154,7 +1118,7 @@ pub unsafe extern "C" fn moke_text(h: *mut Host, view: u64, data: *const u16, un
     unsafe {
         enter(h, |h| {
             timing::mark("text");
-            if h.input_window.is_none() || h.view != view || data.is_null() || units > 1 << 20 {
+            if h.input_window.is_none() || h.current != view || data.is_null() || units > 1 << 20 {
                 return INVALID;
             }
             if h.ime.as_ref().is_some_and(|ime| ime.composing()) {
@@ -1165,7 +1129,7 @@ pub unsafe extern "C" fn moke_text(h: *mut Host, view: u64, data: *const u16, un
                 let Ok(c) = scalar else { return INVALID };
                 text.push(c);
             }
-            h.post(Message::Text(text, h.shared.input_epoch.stamp()))
+            h.send(view, Message::Text(text, h.shared.input_epoch.stamp()))
         })
     }
 }
@@ -1176,24 +1140,30 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
             let Some(&p) = event.as_ref() else {
                 return INVALID;
             };
-            if view != h.view || p.action > 5 || p.button > 3 {
+            if p.action > 5 || p.button > 3 {
                 return INVALID;
             }
-            let mouse = h.shared.mouse.load(Ordering::Acquire);
+            let Some(panel) = h.panels.get(&view) else {
+                return INVALID;
+            };
+            let mouse = panel.surface.mouse.load(Ordering::Acquire);
             if p.button == 3
                 && mouse == 0
                 && p.modifiers & 4 == 0
                 && h.shared.direct.load(Ordering::Acquire)
             {
-                return h.post(Message::Pointer(
-                    p,
-                    if p.action == 1 {
-                        clipboard_sequence()
-                    } else {
-                        0
-                    },
-                    Default::default(),
-                ));
+                return h.send(
+                    view,
+                    Message::Pointer(
+                        p,
+                        if p.action == 1 {
+                            clipboard_sequence()
+                        } else {
+                            0
+                        },
+                        Default::default(),
+                    ),
+                );
             }
             if (p.button == 3 || p.button == 2) && (mouse == 0 || p.modifiers & 4 != 0) {
                 return PASS;
@@ -1202,11 +1172,11 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
                 return PASS;
             }
             let drawn = if p.action == 1 && p.button == 1 {
-                h.shared.presented()
+                panel.surface.presented()
             } else {
                 Default::default()
             };
-            h.post(Message::Pointer(p, 0, drawn))
+            h.send(view, Message::Pointer(p, 0, drawn))
         })
     }
 }
@@ -1249,57 +1219,11 @@ pub unsafe extern "C" fn moke_poll(
                 return INVALID;
             }
             let retired = std::mem::take(&mut *h.shared.retired());
-            if retired.contains(&h.view) {
-                h.detached.store(true, Ordering::Release);
-                h.blur();
-                if let Some(panel) = h.panel.take() {
-                    let _ = graphics::bind(&panel, None);
-                }
-                h.shared.selected.store(false, Ordering::Release);
-                h.shared.mouse.store(0, Ordering::Release);
-                h.shared.cursor.store(0, Ordering::Release);
-                h.generation += 1;
-                h.shared.set_drawing(None);
-                h.size = Size::default();
-                h.window = 0;
-                h.view = 0;
+            for view in retired {
+                h.detach(view);
             }
-            // COM can pump messages. Never hold the mailbox lock over a
-            // panel call or consume another chain published during that call.
-            if h.size.visible()
-                && let Some(panel) = &h.panel
-            {
-                let current = h
-                    .shared
-                    .chain
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .filter(|(generation, _)| *generation == h.generation)
-                    .map(|(_, chain)| chain.clone());
-                if let Some(chain) = current {
-                    if graphics::bind(panel, Some(&chain)).is_ok() {
-                        if h.failed_binding.take() == Some(h.generation) {
-                            h.shared.events.notify(
-                                h.view,
-                                "recovered",
-                                serde_json::json!("surface"),
-                            );
-                        }
-                        let mut mailbox = h.shared.chain.lock().unwrap_or_else(|e| e.into_inner());
-                        if mailbox.as_ref().is_some_and(|(generation, pending)| {
-                            *generation == h.generation && *pending == chain
-                        }) {
-                            mailbox.take();
-                        }
-                    } else if h.failed_binding.replace(h.generation) != Some(h.generation) {
-                        // One notification per generation. Otherwise a failed
-                        // poll would enqueue its own next retry forever.
-                        h.shared
-                            .events
-                            .notify(h.view, "error", serde_json::json!("surface"));
-                    }
-                }
+            for (&view, panel) in &mut h.panels {
+                panel.poll(view, &h.shared);
             }
             h.layout();
             let dst = if capacity == 0 {
@@ -1307,11 +1231,11 @@ pub unsafe extern "C" fn moke_poll(
             } else {
                 slice::from_raw_parts_mut(buffer, capacity)
             };
-            let before = h.shared.events.destination(h.view);
+            let before = h.shared.events.destination(h.current);
             let result = h.shared.events.poll(dst, &mut *bytes);
-            let after = h.shared.events.destination(h.view);
+            let after = h.shared.events.destination(h.current);
             if h.input_window.is_some() && before != after {
-                let _ = h.set_focus(h.input_window);
+                let _ = h.set_focus(h.current, h.input_window);
             }
             result
         })
@@ -1341,8 +1265,8 @@ pub unsafe extern "C" fn moke_destroy(h: *mut Host) -> i32 {
         UI_HOST.set(ptr::null_mut());
         let mut host = unsafe { Box::from_raw(h) };
         host.blur();
-        if let Some(panel) = host.panel.take() {
-            let _ = graphics::bind(&panel, None);
+        for (_, panel) in host.panels.drain() {
+            panel.detach();
         }
         if let Some(thread) = host.worker.take() {
             let _ = thread.join();

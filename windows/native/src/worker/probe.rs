@@ -201,8 +201,7 @@ mod tests {
     fn old_observation_cannot_undo_new_directory() {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
-            let (draw, _) = watch::channel(None);
-            let mut v = View::new(Shared::new(Wake(0)), draw, Default::default());
+            let mut v = View::new(Shared::new(Wake(0)), Default::default());
             let stale = Target::new(&v).stamp;
             v.report_directory("new".into());
             let epoch = v.look.epoch;

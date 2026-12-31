@@ -11,7 +11,7 @@ use moke_desktop::{
 };
 
 fn hub() -> Hub {
-    let (draw, _) = watch::channel(None);
+    let (draw, _) = watch::channel(Vec::new());
     Hub::new(Shared::new(Wake(0)), draw)
 }
 

@@ -90,6 +90,10 @@ pub(super) async fn wait_for_line(view: &mut View, expected: &str) -> i32 {
 }
 
 pub(super) async fn command_view(kernel: &Kernel) -> View {
+    command_view_for(kernel, 1).await
+}
+
+pub(super) async fn command_view_for(kernel: &Kernel, id: u64) -> View {
     let root = std::env::var_os("SystemRoot").unwrap();
     let program = moke_pty::Program {
         program: std::path::PathBuf::from(root)
@@ -98,7 +102,10 @@ pub(super) async fn command_view(kernel: &Kernel) -> View {
         args: ["/d", "/q"].map(Into::into).into(),
         ..Default::default()
     };
-    shown(async |size| Shell::open(kernel, 1, size, program, "shell".into()).await).await
+    let mut view =
+        shown(async |size| Shell::open(kernel, id, size, program, "shell".into()).await).await;
+    view.id = id;
+    view
 }
 
 pub(super) async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>) -> View {
@@ -108,12 +115,12 @@ pub(super) async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>
         dpi: 96,
         ..Default::default()
     };
-    let (draw, _) = watch::channel(None);
-    let mut view = View::new(Shared::new(Wake(0)), draw, Default::default());
+    let mut view = View::new(Shared::new(Wake(0)), Default::default());
     view.size = size;
     view.window = 1;
     view.id = 1;
     view.focus = true;
+    view.departed = Default::default();
     view.phase = "ready";
     let mut shell = open(size.grid()).await.unwrap();
     loop {
@@ -253,7 +260,7 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             .await
             .unwrap();
             assert!(view.end.is_none() && view.transfer.is_none());
-            assert!(!view.shared.selected.load(Ordering::Acquire));
+            assert!(!view.surface.selected.load(Ordering::Acquire));
             let answered = json!({"id":7,"status":"ok"});
             assert!(crate::tests::drain(&view.shared.events).contains(&answered));
             assert_eq!(
@@ -269,7 +276,7 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             view.pointer(pointer(1, 0), 0).await.unwrap();
             view.pointer(pointer(0, 11), 0).await.unwrap();
             view.pointer(pointer(2, 11), 0).await.unwrap();
-            assert!(view.shared.selected.load(Ordering::Acquire));
+            assert!(view.surface.selected.load(Ordering::Acquire));
             let mut keys = input::Keys::default();
             for (vk, scan) in [(67, 46), (86, 47)] {
                 let messages: &[u32] = if vk == 67 {
@@ -296,7 +303,7 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                 let result = transfer::next(&mut view.transfer).await;
                 assert_eq!(result, Ok(Delivery::Inline));
                 view.finish_input(End::Complete(result)).await;
-                assert!(!view.shared.selected.load(Ordering::Acquire));
+                assert!(!view.surface.selected.load(Ordering::Acquire));
                 assert_eq!(
                     exchange(0, None, Default::default(), 1, TEXT)
                         .await
@@ -736,7 +743,7 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
             .await
             .unwrap();
             let row = wait_for_line(&mut v, &format!("go {url}")).await;
-            let drawn = graphics::Presented::from(v.draw.borrow().as_ref().unwrap());
+            let drawn = graphics::Presented::from(v.surface.scene().as_ref());
             let grid = v.size.grid();
             let event = |action, col| Pointer {
                 x: v.size.padding() + col * i32::from(grid.cell_width),
@@ -888,7 +895,7 @@ fn a_link_click_cannot_follow_a_pending_fractional_scroll_or_steal_shift() {
             let mut v = shown(open).await;
             wait_for_line(&mut v, "ready").await;
             v.scroll(1).await.unwrap();
-            let draw = graphics::Presented::from(v.draw.borrow().as_ref().unwrap());
+            let draw = graphics::Presented::from(v.surface.scene().as_ref());
             let mut p = Pointer {
                 x: v.size.padding() + 4,
                 y: v.size.px(10) as i32 + i32::from(v.size.grid().cell_height) - 1,
@@ -946,32 +953,43 @@ fn the_shown_picture_tells_which_rows_somebody_follows() {
             let last = wait_for_line(&mut v, "status").await as u16;
             // A tab that never started has no frame to wait for. A tab
             // returning to its saved picture must wait for presentation.
-            let mut empty = View::new(v.shared.clone(), v.draw.clone(), Default::default());
+            let mut empty = View::new(v.shared.clone(), Default::default());
             empty.window = 1;
             empty.size = v.size;
             empty.generation = 10;
-            let strip = |generation, ended| v.shared.strip(v.size, generation, 48, -1, ended);
+            empty.surface = Surface::new(10);
+            v.generation = 11;
+            v.surface = Surface::new(11);
+            let strip = |generation, ended| {
+                let panel = if generation == 10 {
+                    &empty.surface
+                } else {
+                    &v.surface
+                };
+                panel.strip(v.size, generation, 48, -1, ended)
+            };
             assert_eq!(strip(10, true), BUSY);
             empty.paint();
             assert_eq!(strip(10, true), 1);
             assert_eq!(strip(10, false), BUSY);
             assert_eq!(strip(11, true), BUSY);
-            v.generation = 11;
             v.paint();
             assert_eq!(strip(11, true), BUSY);
-            let mut scene = v.draw.borrow().clone().unwrap();
-            v.shared.show_frame(Some(&scene));
+            let mut scene = (*v.surface.scene()).clone();
+            v.surface.show(&v.shared);
             assert_eq!(strip(11, true), 0);
-            let watched = v.shared.presented().watched;
+            let watched = v.surface.presented().watched;
             assert_eq!((watched.cursor, watched.last), (Some(2), Some(last)));
             let anchor = |scene: &graphics::Scene| {
                 graphics::Presented::from(scene).menu_point(v.size, v.generation)
             };
             assert_eq!(anchor(&scene), Some((14 + 4 * 8, 10 + 3 * 18)));
             scene.crop = 7;
-            assert_eq!(v.shared.presented().crop, 0);
-            v.shared.show_frame(Some(&scene));
-            assert_eq!(v.shared.presented().crop, 7);
+            assert_eq!(v.surface.presented().crop, 0);
+            v.surface
+                .submit(&v.shared, v.generation, v.size, Some(scene.clone()));
+            v.surface.show(&v.shared);
+            assert_eq!(v.surface.presented().crop, 7);
             assert_eq!(anchor(&scene), Some((46, 57)));
             scene.generation += 1;
             assert_eq!(anchor(&scene), None);
@@ -982,15 +1000,15 @@ fn the_shown_picture_tells_which_rows_somebody_follows() {
             })
             .await;
             wait_for_line(&mut hidden, "hidden").await;
-            let scene = hidden.draw.borrow().clone().unwrap();
-            let drawn = graphics::Presented::from(&scene);
+            let scene = hidden.surface.scene();
+            let drawn = graphics::Presented::from(scene.as_ref());
             assert_eq!(drawn.menu_point(hidden.size, hidden.generation), None);
             hidden.close(&kernel).await;
 
             let mut top =
                 shown(async |size| Shell::sample(&kernel, 3, size, b"top".to_vec()).await).await;
             wait_for_line(&mut top, "top").await;
-            let mut scene = top.draw.borrow().clone().unwrap();
+            let mut scene = (*top.surface.scene()).clone();
             // Fractional scrolling moves the first row into the top margin.
             scene.crop = 7;
             for (height, expected) in [(9, None), (10, None), (11, Some((38, 10)))] {

@@ -41,7 +41,7 @@ impl View {
         self.focus
             && self.shell.is_some()
             && !self.revoked.load(Ordering::Acquire)
-            && !self.detached.load(Ordering::Acquire)
+            && !self.departed.load(Ordering::Acquire)
             && self.window != 0
             && self.size.visible()
             && self.expires.is_none()
@@ -127,7 +127,7 @@ impl View {
         let text = if selection.is_some() {
             match moke_desktop::pointer::selected(
                 &shell.session,
-                crate::selection::BINDING,
+                self.grid_binding(),
                 self.held.ok_or("changed")?,
             )
             .await
@@ -182,13 +182,14 @@ impl View {
         };
         let opening = self.opening.as_ref().map(|(_, flag)| flag.clone());
         let flag = cancel.clone();
-        let revoked = self.detached.clone();
+        let revoked = self.departed.clone();
         let revision = shell.encoding_revision;
         let destination = self.input();
         let attempt = destination.map_or(0, |d| d.attempt);
         let sample = destination.map_or(0, |d| d.sample);
         let view = self.id;
         let shared = self.shared.clone();
+        let surface = self.surface.clone();
         let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
         let size = self.size;
         let reply = Rc::new(RefCell::new(None));
@@ -234,7 +235,7 @@ impl View {
                 }
                 let (tx, rx) = oneshot::channel();
                 prompt.replace(Some(tx));
-                let row = shared.cursor.load(Ordering::Acquire) >> 16;
+                let row = surface.cursor.load(Ordering::Acquire) >> 16;
                 let bottom = size.px(10) + (row + 1) * u32::from(size.grid().cell_height);
                 let top = bottom.saturating_mul(96) / size.dpi.max(1);
                 shared.events.notify(

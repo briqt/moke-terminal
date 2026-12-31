@@ -22,7 +22,7 @@ async fn sample(kernel: &Kernel, body: &str) -> View {
 }
 
 fn present(v: &mut View) {
-    v.shared.show_frame(v.draw.borrow().as_ref());
+    v.surface.show(&v.shared);
     v.publish_find();
 }
 

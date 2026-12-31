@@ -99,21 +99,12 @@ impl From<&Scene> for Presented {
     }
 }
 
-impl Shared {
-    pub(super) fn show_frame(&self, scene: Option<&Scene>) {
-        // The window must use the rows and scroll offset of the same picture.
-        let next = scene.map(Presented::from).unwrap_or_default();
-        let mut shown = self.presented.lock().unwrap_or_else(|e| e.into_inner());
-        let moved = shown.watched != next.watched
-            || shown.crop != next.crop
-            || shown.size != next.size
-            || shown.cell != next.cell
-            || shown.generation != next.generation;
-        *shown = next;
-        drop(shown);
-        self.frame_shown.notify_one();
-        if moved && scene.is_some() {
-            self.events.wake.signal();
+impl Presented {
+    pub(super) fn blank(generation: u64, size: Size) -> Self {
+        Self {
+            generation,
+            size,
+            ..Self::default()
         }
     }
 }
@@ -145,68 +136,76 @@ pub fn refresh_period() -> Duration {
     }
 }
 
-pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receiver<Option<Scene>>) {
-    // Drop the opaque device before the screen thread's COM apartment.
-    let mut canvas = material::Renderer::default();
-    let mut gpu: Option<Device> = None;
-    let mut warned = false;
-    'frame: while frames.changed().await.is_ok() {
-        let Some(mut next) = frames.borrow_and_update().clone() else {
-            shared.show_frame(None);
-            gpu = None;
-            canvas.reset();
-            shared
-                .chain
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
-            continue;
+#[derive(Default)]
+struct Output {
+    serial: u64,
+    opaque: Option<Target>,
+    canvas: material::Renderer,
+    retry: Option<tokio::time::Instant>,
+    delay: u64,
+    warned: bool,
+}
+
+impl Output {
+    fn draw(
+        &mut self,
+        shared: &Shared,
+        surface: &Surface,
+        gpu: &mut Option<Device>,
+        fonts: &mut Fonts,
+        count: usize,
+    ) {
+        let Some((serial, scene)) = surface.latest(self.serial) else {
+            return;
         };
-        let mut delay = 50;
-        loop {
-            if shared.events.closing.load(Ordering::Acquire) || frames.has_changed().is_err() {
+        let Some(next) = scene else {
+            *self = Self {
+                serial,
+                ..Default::default()
+            };
+            return;
+        };
+        if surface.retired.load(Ordering::Acquire) {
+            self.retry = None;
+            return;
+        }
+        if let Some((generation, target)) = surface.drawing() {
+            if generation != next.generation {
+                self.retry = None;
                 return;
             }
-
-            if let Some((generation, target)) = shared.drawing() {
-                if generation != next.generation {
-                    continue 'frame;
-                }
-                gpu = None;
-                let first = !canvas.current(&next);
-                if canvas.present(&next, &target).is_err() {
-                    shared.show_frame(None);
-                    if canvas.fail(target.token) {
-                        shared.events.notify(
-                            next.view,
-                            "surfaceFallback",
-                            serde_json::json!(target.token),
-                        );
-                    }
-                } else {
-                    shared.show_frame(Some(&next));
-                    if !first {
-                        continue 'frame;
-                    }
+            self.opaque = None;
+            self.retry = None;
+            self.serial = serial;
+            let first = !self.canvas.current(&next);
+            if self.canvas.present(&next, &target, fonts).is_err() {
+                if self.canvas.fail(target.token) {
                     shared.events.notify(
                         next.view,
-                        "surfaceReady",
+                        "surfaceFallback",
                         serde_json::json!(target.token),
                     );
-                    if warned {
-                        shared
-                            .events
-                            .notify(next.view, "recovered", serde_json::json!("render"));
-                        warned = false;
-                    }
                 }
-                continue 'frame;
+                return;
             }
-            canvas.reset();
+            if first {
+                shared
+                    .events
+                    .notify(next.view, "surfaceReady", serde_json::json!(target.token));
+            }
+        } else {
+            self.canvas.reset();
+            if self
+                .retry
+                .is_some_and(|at| at > tokio::time::Instant::now())
+            {
+                return;
+            }
             let result = (|| -> Result<()> {
                 #[cfg(debug_assertions)]
                 if fault::injected(
-                    gpu.as_ref()
+                    self.opaque
+                        .as_ref()
                         .and_then(|d| d.last.as_ref())
                         .map(|s| (s.view, s.device)),
                     next.view,
@@ -214,20 +213,23 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
                 ) {
                     return Err(DXGI_ERROR_DEVICE_REMOVED.into());
                 }
-                let new = gpu.as_ref().is_none_or(|d| d.generation != next.generation);
                 if gpu.is_none() {
-                    gpu = Some(Device::new(&next)?)
+                    *gpu = Some(Device::new()?);
                 }
                 let device = gpu.as_mut().unwrap();
+                device.latency(count)?;
+                let new = self
+                    .opaque
+                    .as_ref()
+                    .is_none_or(|d| d.generation != next.generation);
                 if new {
-                    device.generation = next.generation;
-                    device.last = None;
+                    self.opaque = Some(Target::new(device, &next)?);
                 }
-                device.present(&next)?;
-                shared.show_frame(Some(&next));
-                if new {
-                    *shared.chain.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some((next.generation, device.chain.clone()));
+                let output = self.opaque.as_mut().unwrap();
+                output.present(device, fonts, &next)?;
+                if new && !surface.retired.load(Ordering::Acquire) {
+                    *surface.chain.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some((next.generation, output.chain.clone()));
                     shared.events.wake.signal();
                     #[cfg(debug_assertions)]
                     shared
@@ -236,41 +238,82 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
                 }
                 Ok(())
             })();
-            if result.is_ok() {
-                if warned {
+            if result.is_err() {
+                self.opaque = None;
+                self.delay = (self.delay * 2).clamp(50, 1600);
+                self.retry = Some(tokio::time::Instant::now() + Duration::from_millis(self.delay));
+                if self.delay >= 800 && !self.warned {
+                    self.warned = true;
                     shared
                         .events
-                        .notify(next.view, "recovered", serde_json::json!("render"));
-                    warned = false;
+                        .notify(next.view, "error", serde_json::json!("render"));
                 }
+                return;
+            }
+        }
+        self.serial = serial;
+        self.retry = None;
+        self.delay = 0;
+        surface.confirm(shared, serial, &next);
+        if std::mem::take(&mut self.warned) {
+            shared
+                .events
+                .notify(next.view, "recovered", serde_json::json!("render"));
+        }
+    }
+}
+
+pub async fn render(
+    shared: Arc<Shared>,
+    mut roster: tokio::sync::watch::Receiver<Vec<Arc<Surface>>>,
+) {
+    let mut outputs = Vec::<(Arc<Surface>, Output)>::new();
+    let mut gpu: Option<Device> = None;
+    let mut fonts = Fonts::default();
+    loop {
+        let deadline = outputs.iter().filter_map(|(_, o)| o.retry).min();
+        tokio::select! {
+            biased;
+            changed = roster.changed() => {
+                if changed.is_err() { return; }
+                // The worker lists the current terminal first. Keep the other
+                // swap chains and their damage history across focus changes.
+                let visible = roster.borrow_and_update().clone();
+                outputs = visible.into_iter().map(|surface| {
+                    let output = outputs.iter().position(|(s, _)| Arc::ptr_eq(s, &surface))
+                        .map(|i| outputs.swap_remove(i).1).unwrap_or_default();
+                    (surface, output)
+                }).collect();
+            }
+            _ = shared.repaint.notified() => {}
+            _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {}
+        }
+        let count = outputs.len();
+        let mut lost = false;
+        for (surface, output) in &mut outputs {
+            if shared.events.closing.load(Ordering::Acquire) {
+                return;
+            }
+            output.draw(&shared, surface, &mut gpu, &mut fonts, count);
+            if output.retry.is_some()
+                && gpu
+                    .as_ref()
+                    .is_some_and(|d| unsafe { d.d3d.GetDeviceRemovedReason().is_err() })
+            {
+                lost = true;
                 break;
             }
-            shared.show_frame(None);
-            gpu = None;
-            if delay >= 800 && !warned {
-                warned = true;
-                shared
-                    .events
-                    .notify(next.view, "error", serde_json::json!("render"));
-            }
-            // Newer content replaces the pending scene, never the retry deadline.
-            let retry = tokio::time::sleep(Duration::from_millis(delay));
-            tokio::pin!(retry);
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = &mut retry => break,
-                    result = frames.changed() => {
-                        if result.is_err() { return; }
-                        let Some(current) = frames.borrow_and_update().clone() else {
-                            shared.chain.lock().unwrap_or_else(|e| e.into_inner()).take();
-                            continue 'frame;
-                        };
-                        next = current;
-                    }
+        }
+        // Lost devices invalidate even the idle panels. Their latest scenes
+        // are retained by their own mailboxes and can be replayed immediately.
+        if lost {
+            for (_, output) in &mut outputs {
+                if output.opaque.take().is_some() {
+                    output.serial = 0;
                 }
             }
-            delay = (delay * 2).min(1600);
+            gpu = None;
+            shared.repaint.notify_one();
         }
     }
 }
@@ -427,24 +470,73 @@ fn rendering_device() -> Result<ID3D11Device> {
     }
 }
 
-struct Device {
-    chain: IDXGISwapChain1,
-    target: Option<ID2D1RenderTarget>,
-    factory: ID2D1Factory,
-    text: IDWriteFactory,
+#[derive(Default)]
+struct Fonts {
+    text: Option<IDWriteFactory>,
     layouts: Layouts,
-    size: Size,
-    last: Option<Scene>,
-    generation: u64,
+    style: Option<(u32, u32, u32)>,
+}
+
+impl Fonts {
+    fn for_scene(&mut self, scene: &Scene) -> Result<(&IDWriteFactory, &mut Layouts)> {
+        if self.text.is_none() {
+            self.text = Some(unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? });
+        }
+        let text = self.text.as_ref().unwrap();
+        let style = (scene.size.font, scene.size.dpi, scene.text);
+        if self.style != Some(style) {
+            self.layouts = Layouts::for_size(text, scene.size)?;
+            self.style = Some(style);
+        }
+        Ok((text, &mut self.layouts))
+    }
+}
+
+struct Device {
+    d3d: ID3D11Device,
+    dxgi: IDXGIDevice1,
+    chains: IDXGIFactory2,
+    factory: ID2D1Factory,
+    latency: u32,
 }
 impl Device {
-    fn new(scene: &Scene) -> Result<Self> {
+    fn new() -> Result<Self> {
         unsafe {
             let d3d = rendering_device()?;
-            let dxgi: IDXGIDevice = d3d.cast()?;
-            // Bound the queue without delaying the first change after an idle interval.
-            dxgi.cast::<IDXGIDevice1>()?.SetMaximumFrameLatency(1)?;
-            let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
+            let dxgi: IDXGIDevice1 = d3d.cast()?;
+            let chains = dxgi.GetAdapter()?.GetParent()?;
+            Ok(Self {
+                d3d,
+                dxgi,
+                chains,
+                factory: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
+                latency: 0,
+            })
+        }
+    }
+    fn latency(&mut self, count: usize) -> Result<()> {
+        // DXGI applies this limit to all chains on the device together.
+        let limit = count.clamp(1, 16) as u32;
+        if limit != self.latency {
+            unsafe {
+                self.dxgi.SetMaximumFrameLatency(limit)?;
+            }
+            self.latency = limit;
+        }
+        Ok(())
+    }
+}
+
+struct Target {
+    chain: IDXGISwapChain1,
+    target: Option<ID2D1RenderTarget>,
+    size: Size,
+    last: Option<Arc<Scene>>,
+    generation: u64,
+}
+impl Target {
+    fn new(device: &Device, scene: &Scene) -> Result<Self> {
+        unsafe {
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: scene.size.width,
                 Height: scene.size.height,
@@ -460,20 +552,19 @@ impl Device {
                 AlphaMode: DXGI_ALPHA_MODE_IGNORE,
                 ..Default::default()
             };
-            let chain = factory.CreateSwapChainForComposition(&d3d, &desc, None)?;
+            let chain = device
+                .chains
+                .CreateSwapChainForComposition(&device.d3d, &desc, None)?;
             Ok(Self {
                 chain,
                 target: None,
-                factory: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
-                text: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?,
-                layouts: Default::default(),
                 size: scene.size,
                 last: None,
                 generation: scene.generation,
             })
         }
     }
-    fn configure(&mut self, scene: &Scene) -> Result<()> {
+    fn configure(&mut self, device: &Device, layouts: &Layouts, scene: &Scene) -> Result<()> {
         let s = scene.size;
         let text = self.last.as_ref().is_some_and(|old| old.text != scene.text);
         unsafe {
@@ -497,7 +588,7 @@ impl Device {
                         ..Default::default()
                     })?;
                 let surface: IDXGISurface = self.chain.GetBuffer(0)?;
-                self.target = Some(self.factory.CreateDxgiSurfaceRenderTarget(
+                self.target = Some(device.factory.CreateDxgiSurfaceRenderTarget(
                     &surface,
                     &D2D1_RENDER_TARGET_PROPERTIES {
                         pixelFormat: D2D1_PIXEL_FORMAT {
@@ -509,16 +600,16 @@ impl Device {
                         ..Default::default()
                     },
                 )?);
-                self.layouts = Layouts::for_size(&self.text, s)?;
-                self.layouts.smooth(self.target.as_ref().unwrap());
+                layouts.smooth(self.target.as_ref().unwrap());
             }
             self.size = s;
             Ok(())
         }
     }
 
-    fn present(&mut self, scene: &Scene) -> Result<()> {
-        self.configure(scene)?;
+    fn present(&mut self, device: &Device, fonts: &mut Fonts, scene: &Arc<Scene>) -> Result<()> {
+        let (text, layouts) = fonts.for_scene(scene)?;
+        self.configure(device, layouts, scene)?;
         let f = &scene.frame;
         let full = self.last.as_ref().is_none_or(|old| {
             old.size != scene.size
@@ -551,9 +642,9 @@ impl Device {
             let mut painter = Painter {
                 target,
                 brush,
-                text: &self.text,
-                layouts: &mut self.layouts,
-                factory: &self.factory,
+                text,
+                layouts,
+                factory: &device.factory,
             };
             target.BeginDraw();
             if full {

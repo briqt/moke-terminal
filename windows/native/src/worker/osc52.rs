@@ -22,7 +22,7 @@ impl View {
         let Some(shell) = self
             .shell
             .as_ref()
-            .filter(|_| self.on_show && self.expires.is_none())
+            .filter(|_| self.on_show && self.visible() && !self.departed.load(Ordering::Acquire))
         else {
             return;
         };
@@ -30,7 +30,10 @@ impl View {
         let Some((text, sample)) = write.current(&shell.session).await else {
             return;
         };
-        if self.cancelled() || self.shared.events.closing.load(Ordering::Acquire) {
+        if self.departed.load(Ordering::Acquire)
+            || self.cancelled()
+            || self.shared.events.closing.load(Ordering::Acquire)
+        {
             return;
         }
         let cancel = self.window_lease.clone();

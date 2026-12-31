@@ -45,18 +45,18 @@ pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
         .name("image cleanup".into())
         .spawn(moke_desktop::windows::storage::images::cleanup);
     let kernel = Kernel::new();
-    let (draw, frames) = watch::channel(None);
+    let (visible, roster) = watch::channel(Vec::new());
     let runtime = kernel.handle().clone();
     let renderer = shared.clone();
     let (failed, fault) = tokio::sync::oneshot::channel();
-    // Drop all frame senders before the scope joins the renderer, including
+    // Drop the roster sender before the scope joins the renderer, including
     // when constructing or closing the hub panics.
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new()
             .name("screen".into())
             .spawn_scoped(scope, move || {
                 let result = catch_unwind(AssertUnwindSafe(|| {
-                    runtime.block_on(graphics::render(renderer, frames))
+                    runtime.block_on(graphics::render(renderer, roster))
                 }));
                 if let Err(payload) = result {
                     let _ = failed.send(());
@@ -64,7 +64,7 @@ pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
                 }
             })
             .expect("renderer");
-        let mut hub = hub::Hub::new(shared.clone(), draw);
+        let mut hub = hub::Hub::new(shared.clone(), visible);
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             kernel.handle().block_on(async {
                 tokio::select! {
@@ -128,7 +128,7 @@ struct Previous {
 struct View {
     restore: Option<moke_desktop::window::Pane>,
     shared: Arc<Shared>,
-    draw: watch::Sender<Option<Scene>>,
+    surface: Arc<Surface>,
     colors: Arc<Colors>,
     window: usize,
     generation: u64,
@@ -170,7 +170,7 @@ struct View {
     /// Files on their way to the server of this view, over any reconnect.
     uploads: Option<moke_desktop::remote::upload::Uploads>,
     revoked: Arc<AtomicBool>,
-    detached: Arc<AtomicBool>,
+    departed: Arc<AtomicBool>,
     /// Last input generation invalidated by a missing part of a paste.
     discarded: Option<u64>,
     early: Vec<Message>,
@@ -206,13 +206,13 @@ fn begins_paste(message: &Message) -> bool {
 }
 
 impl View {
-    fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>, colors: Arc<Colors>) -> Self {
+    fn new(shared: Arc<Shared>, colors: Arc<Colors>) -> Self {
         Self {
             taken: colors.clone(),
             colors,
             window_lease: shared.window_lease(),
             shared,
-            draw,
+            surface: Default::default(),
             window: 0,
             generation: 0,
             id: 0,
@@ -253,7 +253,7 @@ impl View {
             transfer: None,
             uploads: None,
             revoked: Default::default(),
-            detached: Default::default(),
+            departed: Arc::new(AtomicBool::new(true)),
             discarded: None,
             early: Vec::new(),
             overflowed: false,
@@ -502,7 +502,7 @@ impl View {
         }
         self.mouse = snapshot.update.mouse_mode.into();
         if self.window != 0 {
-            self.shared.mouse.store(self.mouse, Ordering::Release);
+            self.surface.mouse.store(self.mouse, Ordering::Release);
         }
         if self.cancelled() {
             return;
@@ -541,9 +541,11 @@ impl View {
             }
             self.resume_input(kernel, End::Resume).await;
         }
-        if snapshot.stage.terminal() || self.window != 0 && self.size.visible() {
+        if self.visible() {
             let now = tokio::time::Instant::now();
-            if now < self.interactive || now >= self.frame_due || snapshot.stage.terminal() {
+            if snapshot.stage.terminal()
+                || (!self.surface.waiting() && (now < self.interactive || now >= self.frame_due))
+            {
                 self.dirty = false;
                 self.frame_due = now + self.period;
                 if let Err(code) = self.refresh().await {
@@ -551,6 +553,9 @@ impl View {
                 }
             } else {
                 self.dirty = true;
+                if now < self.interactive {
+                    self.frame_due = now;
+                }
             }
         }
         if snapshot.stage.terminal() {
@@ -767,32 +772,25 @@ impl View {
                 }
             }
             Message::Surface {
-                detached,
-                generation,
+                surface,
                 window,
                 view,
             } => {
                 self.finish_input(End::Boundary).await;
-                self.detached = detached;
-                self.generation = generation;
-                self.consumed.clear();
-                // Wait for this binding's first size. Replaying the previous
-                // window's extent would publish an unattachable swap chain.
-                self.hover = Default::default();
+                self.generation = surface.binding;
+                self.surface = surface;
+                // Wait for this panel's own dimensions before presenting.
                 self.size = Size::default();
-                self.dirty = false;
                 self.window = window;
                 self.id = view;
                 self.sync_visibility().await?;
-                if window != 0 {
-                    self.shared.mouse.store(self.mouse, Ordering::Release);
-                    self.shared
-                        .selected
-                        .store(self.end.is_some(), Ordering::Release);
-                    self.shared
-                        .events
-                        .notify(self.id, "selection", json!(self.end.is_some()));
-                }
+                self.surface.mouse.store(self.mouse, Ordering::Release);
+                self.surface
+                    .selected
+                    .store(self.end.is_some(), Ordering::Release);
+                self.shared
+                    .events
+                    .notify(self.id, "selection", json!(self.end.is_some()));
             }
             Message::Pointer(p, sequence, drawn) => {
                 match self.panel_pointer(p, sequence, drawn).await {
@@ -843,6 +841,7 @@ impl View {
                 }
                 self.focus = binding.is_some();
                 if !self.focus {
+                    self.preedit.clear();
                     self.hover = Default::default();
                 }
                 if let Some(revoked) = binding {
@@ -859,7 +858,9 @@ impl View {
             | Message::SaveHost(..)
             | Message::Appearance(_)
             | Message::Answer { .. }
-            | Message::Bound(..)
+            | Message::To(..)
+            | Message::Detach(_)
+            | Message::Current(_)
             | Message::Shutdown
             | Message::Cancel
             | Message::Text(..) => {}
@@ -883,27 +884,79 @@ impl View {
             self.held = None;
             self.motion.cancel_drag();
         }
-        if self.window != 0 && self.shared.selected.swap(active, Ordering::AcqRel) != active {
+        if self.window != 0 && self.surface.selected.swap(active, Ordering::AcqRel) != active {
             self.shared
                 .events
                 .notify(self.id, "selection", json!(active));
         }
     }
+    fn visible(&self) -> bool {
+        self.window != 0
+            && self.size.visible()
+            && !self.removed
+            && self.expires.is_none()
+            && !self.surface.retired.load(Ordering::Acquire)
+    }
+
+    async fn leave(&mut self) {
+        self.departed.store(true, Ordering::Release);
+        self.revoked.store(true, Ordering::Release);
+        self.focus = false;
+        self.preedit.clear();
+        self.consumed.clear();
+        if let Some(shell) = &self.shell {
+            shell.session.moved_on();
+        }
+        self.finish_input(End::Boundary).await;
+        let _ = self.sync_visibility().await;
+        self.paint();
+    }
+
+    async fn detach(&mut self) {
+        self.window = 0;
+        self.dirty = false;
+        self.surface.retire();
+        self.leave().await;
+        self.close_find().await;
+        // Detaching the kernel grid also drops its selection. Keep the
+        // proof for a held range so a switch back can validate its contents.
+        if self.end.is_none()
+            && let Some(shell) = &mut self.shell
+        {
+            shell.detach().await;
+        }
+        self.motion.cancel_buttons();
+        self.hover = Default::default();
+    }
+
+    fn grid_binding(&self) -> i64 {
+        self.shell
+            .as_ref()
+            .and_then(Shell::binding)
+            .unwrap_or_else(|| self.surface.binding.max(1) as i64)
+    }
+
     async fn refresh(&mut self) -> Result<()> {
+        if !self.visible() {
+            return Ok(());
+        }
         if self.login.is_some() && self.previous.is_some() && self.stage != "asking" {
             self.paint();
             return Ok(());
         }
+        let binding = self.grid_binding();
         let Some(shell) = &mut self.shell else {
             return Ok(());
         };
+        #[cfg(test)]
+        self.surface.captures.fetch_add(1, Ordering::Relaxed);
         timing::mark("frame.begin");
         let covered = self
             .size
             .px(44)
             .div_ceil(self.size.grid().cell_height.into());
         let (frame, update) = shell
-            .capture(self.find.request(covered as i32), self.cropped > 0)
+            .capture(binding, self.find.request(covered as i32), self.cropped > 0)
             .await?;
         let frame = Arc::new(frame);
         timing::mark("frame.end");
@@ -919,7 +972,7 @@ impl View {
         if changed {
             self.select(false)
         } else if let Some(held) = self.held
-            && pointer::geometry(&shell.session, crate::selection::BINDING, held)
+            && pointer::geometry(&shell.session, binding, held)
                 .await
                 .is_err()
         {
@@ -984,45 +1037,41 @@ impl View {
         if self.window == 0 {
             return;
         }
-        // A new binding can be waiting for a saved picture. Only confirm
-        // an empty surface after looking at the view itself, before drawing.
-        let empty = if self.frame.is_none() && self.size.visible() {
-            self.generation
-        } else {
-            0
-        };
-        if self.shared.empty_surface.load(Ordering::Relaxed) != empty {
-            self.shared.empty_surface.store(empty, Ordering::Release);
-            if empty != 0 {
-                self.shared.events.wake.signal();
-            }
-        }
         if !self.size.visible() || self.frame.is_none() {
-            self.draw.send_replace(None);
+            self.surface
+                .submit(&self.shared, self.generation, self.size, None);
+            return;
+        }
+        if !self.visible() {
             return;
         }
         let frame = self.frame.as_ref().unwrap().clone();
         let cursor = ((frame.cursor.row - frame.first) as u32) << 16 | u32::from(frame.cursor.col);
-        if self.shared.cursor.swap(cursor, Ordering::AcqRel) != cursor {
+        if self.surface.cursor.swap(cursor, Ordering::AcqRel) != cursor {
             self.shared.events.wake.signal()
         }
-        self.draw.send_replace(Some(Scene {
-            table: self.colors.draw(&frame.colors, &self.taken),
-            colors: self.colors.clone(),
-            crop: self.crop_pixels(&frame),
-            frame,
-            selection: self.range(),
-            highlights: self.find.marks.clone(),
-            underline: self.hover.spans.clone(),
-            size: self.size,
-            text: self.shared.text.load(Ordering::Acquire),
-            generation: self.generation,
-            #[cfg(debug_assertions)]
-            device: self.device,
-            preedit: self.preedit.clone(),
-            focus: self.focus,
-            view: self.id,
-        }));
+        self.surface.submit(
+            &self.shared,
+            self.generation,
+            self.size,
+            Some(Scene {
+                table: self.colors.draw(&frame.colors, &self.taken),
+                colors: self.colors.clone(),
+                crop: self.crop_pixels(&frame),
+                frame,
+                selection: self.range(),
+                highlights: self.find.marks.clone(),
+                underline: self.hover.spans.clone(),
+                size: self.size,
+                text: self.shared.text.load(Ordering::Acquire),
+                generation: self.generation,
+                #[cfg(debug_assertions)]
+                device: self.device,
+                preedit: self.preedit.clone(),
+                focus: self.focus,
+                view: self.id,
+            }),
+        );
     }
     async fn write(&mut self, input: Input) -> Result<()> {
         self.write_with(async |shell| shell.write(input, true).await)
@@ -1139,7 +1188,7 @@ impl View {
         let single = matches!(at, Some((_, _, Start(Character))));
         self.end = (!single).then(|| mark(range.end));
         if single {
-            if self.shared.selected.swap(false, Ordering::AcqRel) {
+            if self.surface.selected.swap(false, Ordering::AcqRel) {
                 self.shared
                     .events
                     .notify(self.id, "selection", json!(false));

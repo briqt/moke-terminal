@@ -33,6 +33,8 @@ pub struct Shell {
     pub(crate) shown: Option<moke_desktop::pointer::Proof>,
     pub through: u64,
     size: Size,
+    #[cfg(test)]
+    pub resizes: usize,
     pub encoding_revision: i64,
     context: Context,
     foreground: bool,
@@ -201,6 +203,8 @@ impl Shell {
             op: inbox.owner(),
             inbox,
             through: 0,
+            #[cfg(test)]
+            resizes: 0,
             size,
             encoding_revision: 0,
             context: Context::default(),
@@ -236,6 +240,10 @@ impl Shell {
             .map_err(|_| "closed")?
             .map_err(|_| "resize")?;
         self.size = size;
+        #[cfg(test)]
+        {
+            self.resizes += 1;
+        }
         Ok(())
     }
 
@@ -358,9 +366,22 @@ impl Shell {
             .await
             .map_err(|_| "closed")?
     }
+    pub fn binding(&self) -> Option<i64> {
+        self.shown.as_ref().map(|p| p.stamp.binding)
+    }
+
+    pub async fn detach(&mut self) {
+        if let Some(proof) = self.shown.take() {
+            let _ = self
+                .session
+                .turn(move |d| d.detach(proof.stamp.binding))
+                .await;
+        }
+    }
+
     pub fn grid(&self, frame: &Frame, crop: i32) -> moke_desktop::pointer::Grid {
         let id = self.shown.as_ref().map_or(0, |p| p.stamp.frame_id);
-        moke_desktop::pointer::Grid::new(crate::selection::BINDING, id, frame, crop as u16)
+        moke_desktop::pointer::Grid::new(self.binding().unwrap_or_default(), id, frame, crop as u16)
     }
 
     pub async fn scroll(&self, units: i32, crop: i32) -> Result<(bool, i32)> {
@@ -390,11 +411,12 @@ impl Shell {
         &mut self,
         query: Option<(find::Search, i32)>,
     ) -> Result<(Frame, Option<find::Update>)> {
-        self.capture(query, false).await
+        self.capture(1, query, false).await
     }
 
     pub async fn capture(
         &mut self,
+        binding: i64,
         query: Option<(find::Search, i32)>,
         extra: bool,
     ) -> Result<(Frame, Option<find::Update>)> {
@@ -408,15 +430,7 @@ impl Shell {
                     frame,
                     frozen,
                     mut update,
-                } = find::read_frame(
-                    d,
-                    id,
-                    crate::selection::BINDING,
-                    size,
-                    has_base,
-                    query,
-                    extra,
-                )?;
+                } = find::read_frame(d, id, binding, size, has_base, query, extra)?;
                 let proof = frozen
                     .and_then(|frozen| {
                         let stamp = frozen.stamp().clone();

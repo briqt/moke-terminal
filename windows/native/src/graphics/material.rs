@@ -141,8 +141,7 @@ impl Drop for Apartment {
 }
 #[derive(Default)]
 pub(super) struct Renderer {
-    last: Option<Scene>,
-    fonts: Option<(IDWriteFactory, Layouts)>,
+    last: Option<Arc<Scene>>,
     failed: Option<u64>,
     apartment: Option<Apartment>,
 }
@@ -154,14 +153,18 @@ impl Renderer {
     }
     pub(super) fn reset(&mut self) {
         self.last = None;
-        self.fonts = None;
         self.failed = None;
     }
     pub(super) fn fail(&mut self, token: u64) -> bool {
         self.last = None;
         self.failed.replace(token) != Some(token)
     }
-    pub(super) fn present(&mut self, scene: &Scene, target: &Drawing) -> Result<()> {
+    pub(super) fn present(
+        &mut self,
+        scene: &Arc<Scene>,
+        target: &Drawing,
+        fonts: &mut Fonts,
+    ) -> Result<()> {
         #[cfg(debug_assertions)]
         if fault::injected(
             self.last.as_ref().map(|old| (old.view, old.device)),
@@ -184,13 +187,6 @@ impl Renderer {
         let cell = i32::from(frame.size.cell_height);
         let margin = size.px(10) as i32;
         let bottom = (margin + cell * i32::from(frame.size.rows)).min(size.height as i32);
-        if self.last.as_ref().is_none_or(|old| {
-            old.size.font != size.font || old.size.dpi != size.dpi || old.text != scene.text
-        }) {
-            let text = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-            let layouts = Layouts::for_size(&text, size)?;
-            self.fonts = Some((text, layouts));
-        }
         let previous = self.last.as_ref().filter(|old| {
             old.generation == scene.generation
                 && old.view == scene.view
@@ -222,7 +218,7 @@ impl Renderer {
         } else {
             None
         };
-        let (text, layouts) = self.fonts.as_mut().unwrap();
+        let (text, layouts) = fonts.for_scene(scene)?;
         target.draw(update, |ctx| unsafe {
             let brush = ctx.CreateSolidColorBrush(&color(scene.ink(), 1.), None)?;
             let factory = ctx.GetFactory()?;
