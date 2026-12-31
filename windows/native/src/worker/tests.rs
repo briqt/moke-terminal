@@ -743,7 +743,8 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
             .await
             .unwrap();
             let row = wait_for_line(&mut v, &format!("go {url}")).await;
-            let drawn = graphics::Presented::from(v.surface.scene().as_ref());
+            v.surface.show(&v.shared);
+            let drawn = v.surface.presented();
             let grid = v.size.grid();
             let event = |action, col| Pointer {
                 x: v.size.padding() + col * i32::from(grid.cell_width),
@@ -895,7 +896,8 @@ fn a_link_click_cannot_follow_a_pending_fractional_scroll_or_steal_shift() {
             let mut v = shown(open).await;
             wait_for_line(&mut v, "ready").await;
             v.scroll(1).await.unwrap();
-            let draw = graphics::Presented::from(v.surface.scene().as_ref());
+            v.surface.show(&v.shared);
+            let draw = v.surface.presented();
             let mut p = Pointer {
                 x: v.size.padding() + 4,
                 y: v.size.px(10) as i32 + i32::from(v.size.grid().cell_height) - 1,

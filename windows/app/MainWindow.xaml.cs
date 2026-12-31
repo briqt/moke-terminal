@@ -779,12 +779,14 @@ public sealed partial class MainWindow : Window
             packet.Clicks = ++clicks;
         }
         else clicks = 0;
-        if (Native.moke_pointer(host.Handle, bound, packet) == Native.Pass)
+        int status = Native.moke_pointer(host.Handle, bound, packet);
+        if (status != 0)
         {
-            if (button == 3)
+            if (status == Native.Pass && button == 3)
             {
                 ShowLinkMenu(p.Position, packet);
             }
+            clicks = 0;
             button = 0;
         }
         else Terminal.CapturePointer(e.Pointer);

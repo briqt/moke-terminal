@@ -181,9 +181,8 @@ public sealed partial class MainWindow
     {
         if (kind == "surfaceReleased")
         {
-            // A retired view can release its idle surface before the window
-            // receives the close result that would normally detach it.
-            if (paperSurface?.Token == token) RetirePaper();
+            // Only native release of a retired surface permits disposal.
+            // Reassigning its panel does not release a live surface.
             ReleasePaper(token);
             return;
         }

@@ -55,7 +55,15 @@ impl View {
         if !drawn.matches(frame, self.crop_pixels(frame), self.size, self.generation) {
             return None;
         }
-        self.link(point).await
+        let link = self.link(point).await?;
+        (self.visible()
+            && self.surface.presented().matches(
+                frame,
+                self.crop_pixels(frame),
+                self.size,
+                self.generation,
+            ))
+        .then_some(link)
     }
 
     pub(super) async fn refresh_hover(&mut self) {
@@ -99,9 +107,10 @@ impl View {
         }
         if matches!(action, PointerAction::Down) && p.button == 1 && p.modifiers & 28 == 8 {
             let link = self.drawn_link((p.x, p.y), drawn).await;
-            if !self.revoked.load(Ordering::Acquire)
-                && let Some(url) = self.hover.press(link)
-            {
+            if !self.visible() || !self.surface.has_picture(self.generation) {
+                return Ok(());
+            }
+            if let Some(url) = self.hover.press(link) {
                 self.shared
                     .events
                     .notify(self.id, "openLink", Value::String(url));

@@ -282,6 +282,9 @@ impl View {
             uploads.close(token);
             return Ok(());
         }
+        if !self.visible() {
+            return Err("stale");
+        }
         let shell = self.shell.as_ref().ok_or("closed")?;
         let login = self.login.as_ref().ok_or("stale")?;
         if self.stage != "ready" || self.phase != "ready" {
@@ -290,12 +293,16 @@ impl View {
         if action == "insert" {
             return uploads.insert(token, &shell.session).await;
         }
+        let place = self.place().await;
+        if !self.visible() {
+            return Err("stale");
+        }
         uploads.confirm(
             token,
             Goal {
                 session: shell.session.clone(),
                 user: login.host.target.host.endpoint.username.clone(),
-                place: self.place().await,
+                place,
             },
         )
     }

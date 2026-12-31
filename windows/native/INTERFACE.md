@@ -37,10 +37,25 @@ font in moke_measure(dpi, cols, rows, font, out) and resize, including after
 settings changes. A zero extent suspends drawing. Focus takes the actual input
 HWND or null. Report window activation separately with `moke_window_active`
 (1 active, 0 inactive) even while a menu or sidebar holds keyboard focus.
-All visible sessions follow window activation. Only the current view can
-accept keyboard input and program clipboard writes. Deactivation immediately
-retires program clipboard writes. Pointer events address their own panel. Route application
-shortcuts on the UI thread.
+Report each visible panel independently. A view is visible while attached
+with a nonzero extent, outside close and retirement. A visible view may be
+current even while another control has keyboard focus.
+
+| Owner | Operations |
+| --- | --- |
+| Window | Activation, appearance, application shortcuts, close confirmation, shutdown and clipboard revocation |
+| Panel | Swap chain, rendering target and optional drawing surface |
+| Visible view | Grid size, frame delivery and acknowledgement, pointer input, links, selection, copy, find, notice placement and upload actions |
+| Current view | Keyboard and text input, composition, paste and file drop, program clipboard writes, remembered selection in the window record |
+
+Every visible session in the foreground window counts as seen and receives
+the window's focus state. Input requires the current binding and keyboard
+focus. Losing keyboard focus alone need not end a paste. Changing the
+current view ends composition and cancels pending paste. Deactivation
+immediately revokes program clipboard writes. An upload may be dismissed
+after its view disappears.
+
+Route application shortcuts on the UI thread.
 Before consuming a shortcut call moke_shortcut(host, key). OK permits the
 application action. PASS leaves it to system text services. It does not post
 a key. Send ordinary terminal keys only through moke_key. Forward terminal
@@ -49,6 +64,12 @@ Only PASS leaves a key to the system. Pointer coordinates are in panel pixels.
 Append uint32 clicks to MokePointer. Supply system click count on left DOWN.
 The native layer handles Shift extension, copy-on-select and direct right clicks.
 PASS on right DOWN opens the menu. Shift+right always opens it locally.
+Capture a press only on OK. Before a picture is available, including a
+failed start and a panel handoff, local right clicks, middle clicks and
+ordinary movement return PASS. A left or direct-paste press returns EMPTY
+without starting a drag, copying or pasting. Other grid-dependent events
+are consumed without using the previous grid. Hover and Ctrl+click on a
+visible picture do not require keyboard focus.
 
 For the keyboard menu, call `moke_menu_point(host, view, &x, &y)`. On OK,
 the bottom left of the displayed cursor cell is in physical pixels relative
@@ -147,19 +168,22 @@ When settings reports `drawingSurface: true`, a UI thread may call
 creating the composition graphics device on the UI thread. For an attached
 view, `moke_material_resize` takes the same physical size as `moke_resize`,
 a borrowed agile composition drawing surface, a background opacity in
-percent (10–100) and a fresh nonzero token for that surface. Use that token
-throughout resizing and changes of opacity. The surface must be at least as
-large as the view. Do not resize or draw to the surface while it is bound.
+percent (10–100) and a nonzero token. The surface must be at least as large as
+the view. Do not resize, draw to or close a submitted surface while the native
+host holds it. The native host controls the lease for each physical panel.
 
-The screen thread owns BeginDraw and EndDraw and holds the surface until
-drawing has finished. The UI thread alone attaches the visual, after
-`surfaceReady`. For `surfaceFallback` revert the matching binding to
-`moke_resize`. Both events carry the token as value. A regular resize
-or a new view detaches the previous drawing surface. Wait for
-`surfaceReleased` with the old token, or complete shutdown, before closing
-that surface. Ignore stale ready and fallback events. User preferences
-`terminalTransparent` (false) and `terminalOpacity` (30) are independent of
-current availability.
+| Step | Lifetime of a drawing surface token |
+| --- | --- |
+| Allocate | The UI proposes a fresh token for a new surface. First submissions must increase across all panels of the host. Never reuse a surface with another token. |
+| Admit | On successful validation the host records the token and retains the surface. A rejected first submission owns no lease. BUSY allows retry. A token already admitted on another panel or retired cannot be admitted again. |
+| Draw | The screen thread holds a reference through EndDraw. The UI may attach the visual on a matching `surfaceReady`. Repeated size and opacity reports use the same surface and token. |
+| Reassign | Retirement, cancellation, close and undo of a view invalidate its grid. The lease stays with the panel. Replacing its view transfers the same lease to the new binding before dropping the previous reference. |
+| Replace or remove | A different surface, an opaque resize or explicit panel removal ends the panel's use of the old lease. Detach its visual and keep its surface until release. On a matching `surfaceFallback` submit a replacement or switch to `moke_resize`. |
+| Release | The last native reference emits one `surfaceReleased`. Dispose only that retired surface. Ignore obsolete ready and fallback notifications. Each event carries the token as its value. |
+| Shut down | Keep submitted surfaces through final delivery. Successful host destruction joins the screen thread and permits disposal even if the last release event could not be delivered. |
+
+User preferences `terminalTransparent` (false) and `terminalOpacity` (30)
+are independent of current availability.
 
 ## Commands
 
@@ -378,7 +402,7 @@ goes below the visible output if it fits without hiding the cursor or the
 last nonempty row, otherwise above. Other notices prefer the top.
 Use -1 for `was` on a new notice, view or page and the current side on
 subsequent wakes. The result is BUSY until a picture has been presented,
-except that an end notice can use the empty panel once the current view
+except that an end notice can use the empty panel once its view
 confirms it has no picture. A saved picture still awaiting presentation
 does not count as an empty panel.
 
@@ -413,6 +437,9 @@ items. Both `count` and `total` cover the entire batch.
   A reconnect never resends a batch by itself.
 - `closed`: remove whatever is shown.
 
+Confirm or insert only in the visible view owning the batch. The close
+action also works while that view is hidden.
+
 A stopped or failed batch removes the files it wrote. Those a lost connection
 left behind are removed before the next upload of the view. Files that could
 not be read, a folder among them or an unreadable picture arrive as an `error` event
@@ -423,8 +450,9 @@ session on a Windows server with `windowsServer`.
 ## Program clipboard writes
 
 The kernel accepts only complete OSC 52 writes within its 1 MiB limit.
-The host rechecks the originating session and visibility epoch, then writes
-on a separate best-effort thread while the window is still in front.
+Only the visible current view may offer a write. The host rechecks the
+originating session and visibility epoch, then writes on a separate
+best-effort thread while the window is still in front.
 While a write is in progress, only the latest program request waits.
 User operations take priority and discard any waiting program request.
 Only a confirmed write by the same owner can advance the expected clipboard
@@ -945,8 +973,9 @@ Use zero for both connection fields on a local shell.
 ```
 
 The command result acknowledges the change. Stale targets return `stale`.
-Find events replace unread find events for the view. Display only the current
-view and query. The first result selects the newest match. False moves toward
+Find events replace unread find events for the view. Display only the
+matching query in its visible view. Changing the current view leaves other
+visible searches open. A suspended view may close an existing query. The first result selects the newest match. False moves toward
 older matches, true toward newer ones, wrapping at each end. Steps received
 while scanning apply on completion. Counts are one-based, with 0/0 for an
 empty result. Keep the previous count during a refresh of the same query.
@@ -959,7 +988,7 @@ A pending or failed search has no new count. Errors are `limit` or `failed`.
 {"event":"find","view":2,"value":{"query":42,"closed":true}}
 ```
 
-Detach, disconnect and a different pane or connection retire the query.
+Detach, disconnect and a different remote pane or connection retire the query.
 A new grid or screen restarts it with the same text. Show the screen-only
 label when reported, including for empty text. Query text remains in
 memory. The renderer takes highlights from the confirmed frame.

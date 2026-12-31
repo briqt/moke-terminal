@@ -10,7 +10,7 @@ use moke_desktop::find::{Change, Context};
 impl View {
     fn find_context(&self) -> Context {
         Context {
-            attached: self.window != 0 && !self.removed && self.expires.is_none(),
+            attached: self.attached(),
             ready: self.shell.is_some()
                 && self.phase == "ready"
                 && (self.login.is_none() || self.stage == "ready"),

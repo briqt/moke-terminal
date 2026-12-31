@@ -59,6 +59,7 @@ impl Drawing {
         token: u64,
         old: Option<&Self>,
         owner: &Arc<Shared>,
+        unbind: impl FnOnce() -> Result<()>,
     ) -> Result<Self> {
         surface.cast::<IAgileObject>()?;
         const IID: GUID = GUID::from_u128(0x2d6355c2_ad57_4eae_92e4_4c3eff65d578);
@@ -72,6 +73,11 @@ impl Drawing {
                 }
                 prev.lease.clone()
             } else {
+                if old.is_some_and(|prev| prev.surface == surface) {
+                    return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+                }
+                // No release event for a submission that failed admission.
+                unbind()?;
                 Arc::new(Lease {
                     owner: Arc::downgrade(owner),
                     token,

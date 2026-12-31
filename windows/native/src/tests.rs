@@ -555,6 +555,184 @@ mod surface {
         }
     }
 
+    #[interface("2d6355c2-ad57-4eae-92e4-4c3eff65d578")]
+    unsafe trait ITestSurface: IUnknown {}
+    #[implement(ITestSurface)]
+    struct Paint;
+    impl ITestSurface_Impl for Paint_Impl {}
+
+    // Hold the worker and renderer at the two mailboxes. The drawing
+    // double accepts a reference, but never receives a drawing call.
+    fn with_panel(check: impl FnOnce(*mut Host, &IPanel, &Shared)) {
+        let shared = Shared::new(Wake(0));
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (outputs, _roster) = tokio::sync::watch::channel(Vec::new());
+        let mut host = Host {
+            shared: shared.clone(),
+            worker: None,
+            tx,
+            outputs,
+            panels: Default::default(),
+            generation: 0,
+            material_high: 0,
+            current: 0,
+            text: None,
+            input_window: None,
+            revoked: Default::default(),
+            departed: Default::default(),
+            keys: Default::default(),
+            ime: None,
+            registration: None,
+        };
+        let panel: IPanel =
+            Panel(Default::default(), Default::default(), Default::default()).into();
+        let h = ptr::from_mut(&mut host);
+        UI_HOST.set(h);
+        check(h, &panel, &shared);
+        UI_HOST.set(ptr::null_mut());
+    }
+
+    #[test]
+    fn a_retired_view_cannot_release_the_panels_material() {
+        with_panel(|h, panel, shared| unsafe {
+            let size = Size {
+                width: 480,
+                height: 390,
+                dpi: 96,
+                ..Default::default()
+            };
+            let surface: ITestSurface = Paint.into();
+            let show = |view| {
+                assert_eq!(moke_surface(h, view, 1 as _, panel.as_raw()), OK);
+                assert_eq!(
+                    moke_material_resize(h, view, &size, surface.as_raw(), 80, 1),
+                    OK
+                );
+            };
+            show(1);
+            let other: IPanel =
+                Panel(Default::default(), Default::default(), Default::default()).into();
+            assert_eq!(moke_surface(h, 99, 1 as _, other.as_raw()), OK);
+            assert_eq!(
+                moke_material_resize(h, 99, &size, surface.as_raw(), 80, 1),
+                INVALID
+            );
+            assert_eq!(moke_surface(h, 99, ptr::null_mut(), ptr::null_mut()), OK);
+            let in_flight = (&*h).panels[&1].surface.drawing().unwrap();
+            // A cancelled open retires the view before its exit reaches the UI.
+            shared.retired().push(1);
+            shared.events.notify(1, "exit", Value::Null);
+            let mut data = [0; 512];
+            let mut bytes = 0;
+            assert_eq!(moke_poll(h, data.as_mut_ptr(), data.len(), &mut bytes), OK);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&data[..bytes]).unwrap()["event"],
+                "exit"
+            );
+            show(2);
+            drop(in_flight);
+            let early = drain(&shared.events);
+            assert!(early.is_empty(), "released a live material: {early:?}");
+            // Closing a not-yet-ready view can deliver a result instead
+            // of exit. Its replacement must retain the same lease too.
+            let _ = shared.events.accept(1).unwrap();
+            shared.retired().push(2);
+            shared.events.complete(1, Ok(Some(json!({"undo":false}))));
+            assert_eq!(moke_poll(h, data.as_mut_ptr(), data.len(), &mut bytes), OK);
+            assert_eq!(
+                serde_json::from_slice::<Value>(&data[..bytes]).unwrap()["id"],
+                1
+            );
+            show(3);
+            assert!(drain(&shared.events).is_empty());
+
+            // Reopen a deferred close. A frame still owns the old material
+            // across a simultaneous change of view and surface.
+            let old = (&*h).panels[&3].surface.clone();
+            old.retire();
+            show(4);
+            show(3);
+            let drawing = (&*h).panels[&3].surface.drawing().unwrap();
+            let new_surface: ITestSurface = Paint.into();
+            assert_eq!(moke_surface(h, 4, 1 as _, panel.as_raw()), OK);
+            assert_eq!(
+                moke_material_resize(h, 4, &size, new_surface.as_raw(), 40, 2),
+                OK
+            );
+            assert_eq!(
+                moke_material_resize(h, 4, &size, new_surface.as_raw(), 60, 2),
+                OK
+            );
+            assert_eq!(
+                moke_material_resize(h, 4, &size, surface.as_raw(), 80, 1),
+                INVALID
+            );
+            assert!(drain(&shared.events).is_empty());
+            drop(drawing);
+            let release = |token| json!({"event":"surfaceReleased","value":token,"view":0});
+            assert_eq!(drain(&shared.events), [release(1)]);
+            assert_eq!(moke_surface(h, 4, ptr::null_mut(), ptr::null_mut()), OK);
+            assert_eq!(drain(&shared.events), [release(2)]);
+            assert_eq!(moke_surface(h, 5, 1 as _, panel.as_raw()), OK);
+            assert_eq!(
+                moke_material_resize(h, 5, &size, new_surface.as_raw(), 60, 2),
+                INVALID
+            );
+            assert!(drain(&shared.events).is_empty());
+        });
+    }
+
+    #[test]
+    fn an_empty_panel_passes_local_pointer_actions_to_the_window() {
+        with_panel(|h, panel, _| unsafe {
+            let point = |button, action, modifiers| {
+                let p = Pointer {
+                    x: 30,
+                    y: 16,
+                    button,
+                    action,
+                    modifiers,
+                    clicks: 1,
+                    delta: 0,
+                };
+                moke_pointer(h, 1, &p)
+            };
+            assert_eq!(moke_surface(h, 1, 1 as _, panel.as_raw()), OK);
+            let shared = (&*h).shared.clone();
+            for phase in ["before first frame", "failed start", "reassigned panel"] {
+                if phase == "failed start" {
+                    let p = &(&*h).panels[&1];
+                    p.surface.clear(
+                        &shared,
+                        1,
+                        p.generation,
+                        Size {
+                            width: 600,
+                            height: 400,
+                            dpi: 96,
+                            ..Default::default()
+                        },
+                        [0; 3],
+                    );
+                } else if phase == "reassigned panel" {
+                    assert_eq!(moke_surface(h, 2, 1 as _, panel.as_raw()), OK);
+                    assert_eq!(moke_surface(h, 1, 1 as _, panel.as_raw()), OK);
+                }
+                for direct in [false, true] {
+                    shared.direct.store(direct, Ordering::Release);
+                    assert_eq!(point(3, 1, 0), if direct { EMPTY } else { PASS }, "{phase}");
+                    assert_eq!(point(3, 1, 4), PASS);
+                    assert_eq!(point(2, 1, 0), PASS);
+                    assert_eq!(point(0, 0, 0), PASS);
+                    assert_eq!(point(1, 1, 0), EMPTY);
+                    for (button, action) in [(1, 0), (1, 2), (0, 3), (1, 4), (0, 5)] {
+                        assert_eq!(point(button, action, 0), OK, "{phase}");
+                    }
+                }
+            }
+        });
+    }
+
     #[test]
     #[ignore = "requires an isolated MOKE_TEST_HOME, staged runtime and DXGI"]
     fn poll_before_resize_keeps_rebound_and_undone_surfaces() {
@@ -665,9 +843,9 @@ mod surface {
                     modifiers: 0,
                 };
                 assert_eq!(moke_pointer(h, old, &down), INVALID);
-                assert_eq!(moke_pointer(h, view, &down), OK);
+                assert_eq!(moke_pointer(h, view, &down), EMPTY);
                 let middle = Pointer { button: 2, ..down };
-                assert_eq!(moke_pointer(h, view, &middle), OK);
+                assert_eq!(moke_pointer(h, view, &middle), PASS);
                 assert!(attached.get());
                 assert_eq!(moke_resize(h, view, &size), OK);
                 wait(&|_| moke_strip(h, view, 48, -1, 0) >= 0);
@@ -692,7 +870,21 @@ mod surface {
             assert_eq!(moke_strip(h, 3, 48, -1, 0), BUSY);
             assert_eq!(moke_menu_point(h, 3, &mut 0, &mut 0), EMPTY);
             assert_eq!(sets.get(), calls);
-            previous.set(3);
+            assert_eq!(moke_surface(h, 2, hwnd.0, panel.as_raw()), OK);
+            assert_eq!(
+                moke_resize(
+                    h,
+                    2,
+                    &Size {
+                        width: 0,
+                        height: 0,
+                        ..size
+                    }
+                ),
+                OK
+            );
+            assert!(!attached.get());
+            previous.set(2);
             bind(1);
             reject.set(true);
             assert_eq!(moke_resize(h, 1, &size), OK);

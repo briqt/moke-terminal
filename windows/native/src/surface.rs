@@ -44,7 +44,14 @@ impl Panel {
         self.size = Size::default();
     }
 
+    pub fn attached(&self) -> bool {
+        self.attached.is_some()
+    }
+
     pub fn unbind(&mut self) -> windows_core::Result<()> {
+        if !self.attached() {
+            return Ok(());
+        }
         graphics::bind(&self.panel, None)?;
         self.attached = None;
         Ok(())
@@ -57,7 +64,7 @@ impl Panel {
     }
 
     pub fn poll(&mut self, view: u64, shared: &Shared) {
-        if !self.size.visible() {
+        if !self.size.visible() || self.surface.retired.load(Ordering::Acquire) {
             return;
         }
         // COM may pump messages. Leave a chain published during the call alone.
@@ -219,7 +226,9 @@ impl Surface {
 
     pub fn has_picture(&self, generation: u64) -> bool {
         let frames = self.frames();
-        frames.shown.generation == generation && frames.shown.cell != 0
+        !self.retired.load(Ordering::Acquire)
+            && frames.shown.generation == generation
+            && frames.shown.cell != 0
     }
 
     pub fn presented(&self) -> Presented {

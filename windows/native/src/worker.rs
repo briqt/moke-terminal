@@ -901,8 +901,10 @@ impl View {
         }
     }
     fn visible(&self) -> bool {
+        self.size.visible() && self.attached()
+    }
+    fn attached(&self) -> bool {
         self.window != 0
-            && self.size.visible()
             && !self.removed
             && self.expires.is_none()
             && !self.surface.retired.load(Ordering::Acquire)

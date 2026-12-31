@@ -268,6 +268,7 @@ pub struct Host {
     panels: std::collections::HashMap<u64, Panel>,
     outputs: tokio::sync::watch::Sender<Vec<Arc<Surface>>>,
     generation: u64,
+    material_high: u64,
     current: u64,
     text: Option<[f32; 3]>,
     input_window: Option<ptr::NonNull<c_void>>,
@@ -298,6 +299,7 @@ impl Host {
             panels: Default::default(),
             outputs,
             generation: 0,
+            material_high: 0,
             current: 0,
             text: None,
             input_window: None,
@@ -522,6 +524,7 @@ impl Host {
         for (_, panel) in self.panels.drain() {
             panel.detach();
         }
+        self.publish_panels();
         let _ = self.tx.send(Message::Shutdown);
         OK
     }
@@ -938,7 +941,12 @@ unsafe fn resize(
             };
             let previous = p.surface.drawing();
             let drawing = if let Some(obj) = IUnknown::from_raw_borrowed(&surface) {
-                if !s.visible() {
+                // A token belongs to one panel and one surface for its entire
+                // lifetime. Only that panel may continue an existing lease.
+                if !s.visible()
+                    || (token <= h.material_high
+                        && previous.as_ref().is_none_or(|(_, d)| d.token != token))
+                {
                     return INVALID;
                 }
                 let Ok(target) = graphics::material::Drawing::new(
@@ -947,23 +955,22 @@ unsafe fn resize(
                     token,
                     previous.as_ref().map(|(_, d)| d.as_ref()),
                     &h.shared,
+                    || p.unbind(),
                 ) else {
                     return FAILED;
                 };
+                h.material_high = h.material_high.max(token);
                 Some(Arc::new(target))
             } else {
                 None
             };
             let changed = previous.as_ref().map(|(_, d)| d.as_ref()) != drawing.as_deref();
-            let hidden = !s.visible() && p.size.visible();
+            let hidden = !s.visible() && (p.size.visible() || p.attached());
             if hidden && h.current == view {
                 h.shared.renew_window(None);
                 h.revoked.store(true, Ordering::Release);
             }
             if changed || hidden {
-                if drawing.is_some() && previous.is_none() && p.unbind().is_err() {
-                    return FAILED;
-                }
                 h.generation += 1;
                 p.generation = h.generation;
                 p.surface.reset(p.generation);
@@ -1085,6 +1092,9 @@ pub unsafe extern "C" fn moke_focus(h: *mut Host, view: u64, window: *mut c_void
             if view == PREVIEW || !h.panels.contains_key(&view) {
                 return INVALID;
             }
+            if h.panels[&view].surface.retired.load(Ordering::Acquire) {
+                return if window.is_null() { OK } else { INVALID };
+            }
             h.set_focus(view, ptr::NonNull::new(window))
         })
     }
@@ -1168,17 +1178,20 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
             let Some(panel) = h.panels.get(&view) else {
                 return INVALID;
             };
-            // During a handoff the panel can still contain the previous
-            // picture. It cannot supply coordinates to the new view.
+            let direct =
+                p.button == 3 && p.modifiers & 4 == 0 && h.shared.direct.load(Ordering::Acquire);
+            // A local menu needs no grid. Do not capture a press on a
+            // different view's pixels or deliver it after the first frame.
             if !panel.surface.has_picture(panel.generation) {
-                return OK;
+                return match (p.action, p.button) {
+                    (0, 0) | (_, 2) => PASS,
+                    (_, 3) if !direct => PASS,
+                    (1, _) => EMPTY,
+                    _ => OK,
+                };
             }
             let mouse = panel.surface.mouse.load(Ordering::Acquire);
-            if p.button == 3
-                && mouse == 0
-                && p.modifiers & 4 == 0
-                && h.shared.direct.load(Ordering::Acquire)
-            {
+            if direct && mouse == 0 {
                 return h.send(
                     view,
                     Message::Pointer(
@@ -1246,11 +1259,15 @@ pub unsafe extern "C" fn moke_poll(
                 return INVALID;
             }
             let retired = std::mem::take(&mut *h.shared.retired());
-            if !retired.is_empty() {
-                for view in retired {
-                    h.detach(view);
+            // Retirement invalidates input and the old picture. The window
+            // still owns the physical panel until it removes or reassigns it.
+            for view in retired {
+                if h.current == view {
+                    h.leave();
                 }
-                h.publish_panels();
+                if let Some(panel) = h.panels.get(&view) {
+                    panel.surface.retire();
+                }
             }
             for (&view, panel) in &mut h.panels {
                 panel.poll(view, &h.shared);

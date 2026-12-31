@@ -702,7 +702,9 @@ impl Hub {
             Op::Find | Op::FindStep | Op::FindClose => {
                 let i = self
                     .index(view)
-                    .filter(|_| self.current == view)
+                    .filter(|&i| {
+                        self.views[i].visible() || (op == Op::FindClose && self.views[i].attached())
+                    })
                     .ok_or("stale")?;
                 self.views[i].find_command(id, op, &job.args).await?;
             }
@@ -763,10 +765,14 @@ impl Hub {
             {
                 return self.request(kernel, job).await;
             }
-            Op::Copy | Op::SelectAll
-                if self
-                    .index(view)
-                    .is_some_and(|i| self.views[i].stage == "selecting") =>
+            Op::Copy | Op::CopyLink | Op::SelectAll
+                if self.index(view).is_some_and(|i| {
+                    let v = &self.views[i];
+                    !v.visible()
+                        || !v.surface.has_picture(v.generation)
+                        || v.stage == "selecting"
+                        || v.shell.as_ref().is_some_and(|shell| shell.question != 0)
+                }) =>
             {
                 return Err("stale");
             }
@@ -1781,7 +1787,8 @@ mod tests {
                 let y = 11 + row(&v, line).unwrap() as i32 * i32::from(v.size.grid().cell_height);
                 let x = |col: i32| v.size.padding() + col * i32::from(v.size.grid().cell_width);
                 let (site, local, text) = (x(6), x(30), x(1));
-                let drawn = crate::graphics::Presented::from(v.surface.scene().as_ref());
+                v.surface.show(&v.shared);
+                let drawn = v.surface.presented();
                 let shared = v.shared.clone();
                 let mut hub = Hub::new(shared.clone());
                 hub.views.push(v);

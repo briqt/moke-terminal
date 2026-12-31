@@ -426,14 +426,17 @@ mod tests {
         }
 
         // The system's text settings are read again only after they change.
-        let mut applied = |change| {
+        let mut applied = |change, blank| {
+            if blank {
+                device.clear([0; 3]).unwrap();
+            }
             let mut scene = scene(frame(), size);
             scene.text = change;
             device.present(&gpu, &mut fonts, &Arc::new(scene)).unwrap();
             unsafe { device.target.as_ref().unwrap().GetTextRenderingParams() }.unwrap()
         };
-        let before = applied(0);
-        assert_eq!(applied(0), before);
-        assert_ne!(applied(1), before);
+        let before = applied(0, false);
+        assert_eq!(applied(0, false), before);
+        assert_ne!(applied(1, true), before);
     }
 }

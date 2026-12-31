@@ -201,3 +201,201 @@ fn visible_terminals_have_independent_frames_input_and_sizes() {
         .unwrap();
     });
 }
+
+async fn two_terminals(kernel: &Kernel) -> Hub {
+    let shared = Shared::new(Wake(0));
+    let mut hub = Hub::new(shared.clone());
+    for id in [1, 2] {
+        let mut v = command_view_for(kernel, id).await;
+        v.shared = shared.clone();
+        v.surface = Surface::new(id);
+        v.generation = id;
+        hub.views.push(v);
+    }
+    hub.current = 1;
+    select(
+        &mut hub,
+        kernel,
+        Route {
+            view: 2,
+            binding: 2,
+            destination: None,
+        },
+    )
+    .await;
+    hub
+}
+
+#[test]
+#[ignore = "requires an isolated MOKE_TEST_HOME and staged runtime"]
+fn find_stays_with_the_visible_terminal() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut hub = two_terminals(&kernel).await;
+            let run = |view, id, op, args| Job {
+                view,
+                id,
+                op,
+                args,
+                cancel: Default::default(),
+            };
+            let query = json!({"text":"go","attempt":0,"paneSample":0});
+            hub.command(&kernel, run(1, 10, Op::Find, query.clone()))
+                .await
+                .unwrap();
+            hub.command(
+                &kernel,
+                run(1, 11, Op::FindStep, json!({"query":10,"newer":false})),
+            )
+            .await
+            .unwrap();
+            hub.command(&kernel, run(1, 12, Op::FindClose, json!({"query":10})))
+                .await
+                .unwrap();
+            hub.views[1].size = Size::default();
+            assert_eq!(
+                hub.command(&kernel, run(2, 13, Op::Find, query)).await,
+                Err("stale")
+            );
+            hub.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated MOKE_TEST_HOME and staged runtime"]
+fn control_click_uses_the_drawn_link_without_keyboard_focus() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut hub = two_terminals(&kernel).await;
+            let v = &mut hub.views[0];
+            let url = "https://example.org/a";
+            v.write(Input::Bytes(format!("echo go {url}\r").into_bytes()))
+                .await
+                .unwrap();
+            let row = wait_for_line(v, &format!("go {url}")).await;
+            v.surface.show(&v.shared);
+            let p = Pointer {
+                x: v.size.padding() + 6 * i32::from(v.size.grid().cell_width),
+                y: 11 + row * i32::from(v.size.grid().cell_height),
+                action: 1,
+                modifiers: 8,
+                button: 1,
+                clicks: 1,
+                delta: 0,
+            };
+            let picture = v.surface.presented();
+            assert!(v.revoked.load(Ordering::Acquire));
+            assert!(v.drawn_link((p.x, p.y), picture.clone()).await.is_some());
+            let route = Route {
+                view: 1,
+                binding: 1,
+                destination: None,
+            };
+            hub.message(&kernel, to(route, Message::Pointer(p, 0, picture)))
+                .await;
+            let events = crate::tests::drain(&hub.shared.events);
+            assert!(
+                events.contains(&json!({"event":"openLink","view":1,"value":url})),
+                "missing link: {events:?}"
+            );
+            assert!(!hub.views[0].motion.dragging());
+            assert_eq!(hub.current, 2);
+            hub.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated MOKE_TEST_HOME"]
+fn only_the_current_visible_terminal_can_offer_program_clipboard_writes() {
+    use crate::worker::tests::{COPIED, shown};
+    use moke_vt::engine::Mutation;
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let shared = Shared::new(Wake(0));
+            let mut hub = Hub::new(shared.clone());
+            for id in [1, 2] {
+                let mut v =
+                    shown(async |size| Shell::sample(&kernel, id, size, b"ready".to_vec()).await)
+                        .await;
+                let shell = v.shell.as_mut().unwrap();
+                while !shell
+                    .session
+                    .turn(|d| d.terminal().transcript_text().unwrap().contains("ready"))
+                    .await
+                    .unwrap()
+                {
+                    let snapshot = session::next(Some(shell)).await.unwrap();
+                    assert!(!snapshot.stage.terminal());
+                    shell.through = snapshot.through;
+                }
+                v.id = id;
+                v.shared = shared.clone();
+                v.surface = Surface::new(id);
+                v.generation = id;
+                v.departed.store(true, Ordering::Release);
+                v.focus = false;
+                hub.views.push(v);
+            }
+            for view in [1, 2] {
+                select(
+                    &mut hub,
+                    &kernel,
+                    Route {
+                        view,
+                        binding: view,
+                        destination: None,
+                    },
+                )
+                .await;
+                for v in &mut hub.views {
+                    // Both panels are in front, even the one without the keyboard.
+                    v.on_show = true;
+                    assert!(v.visible());
+                    let session = &v.shell.as_ref().unwrap().session;
+                    let name = format!("local-{}", v.id);
+                    let events = session
+                        .turn(move |d| {
+                            d.terminal().apply_mutation(
+                                name,
+                                Mutation::Feed {
+                                    bytes: b"\x1b]52;c;bmV3\x07".to_vec(),
+                                    visible: true,
+                                    visibility_epoch: 100 + view as i64,
+                                },
+                            )
+                        })
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .events;
+                    assert!(
+                        osc52::sample(&events)
+                            .unwrap()
+                            .current(session)
+                            .await
+                            .is_some()
+                    );
+                    COPIED.set("old".into());
+                    v.program_copy(osc52::sample(&events)).await;
+                    assert_eq!(COPIED.take(), if v.id == view { "new" } else { "old" });
+                    // The UI has left, but the worker has not received Current.
+                    v.departed.store(true, Ordering::Release);
+                    v.program_copy(osc52::sample(&events)).await;
+                    assert!(COPIED.take().is_empty());
+                }
+            }
+            hub.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}

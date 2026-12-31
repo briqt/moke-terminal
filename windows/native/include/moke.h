@@ -87,6 +87,7 @@ int32_t moke_measure(uint32_t dpi, uint32_t cols, uint32_t rows, uint32_t font, 
 int32_t moke_resize(Moke *, uint64_t view, const MokeSize *);
 // Optional composition path. The caller owns the returned ID2D1Device reference.
 int32_t moke_material_device(void **out);
+// Issue increasing tokens. Reuse a token only for its live panel and surface.
 int32_t moke_material_resize(Moke *, uint64_t view, const MokeSize *, void *surface, uint32_t opacity, uint64_t token);
 // Keyboard menu anchor in panel pixels, or EMPTY without a visible cursor.
 int32_t moke_menu_point(Moke *, uint64_t view, int32_t *x, int32_t *y);
@@ -104,6 +105,7 @@ int32_t moke_focus(Moke *, uint64_t view, void *input_window);
 int32_t moke_shortcut(Moke *, const MokeKey *);
 int32_t moke_key(Moke *, uint64_t view, const MokeKey *);
 int32_t moke_text(Moke *, uint64_t view, const uint16_t *text, size_t units);
+// Capture DOWN only on OK. PASS delegates to the UI. EMPTY ignores the press.
 int32_t moke_pointer(Moke *, uint64_t view, const MokePointer *);
 int32_t moke_command(Moke *, uint64_t id, const uint8_t *json, size_t bytes);
 int32_t moke_cancel(Moke *, uint64_t id);

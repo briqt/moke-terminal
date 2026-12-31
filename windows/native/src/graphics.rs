@@ -145,6 +145,7 @@ struct Output {
     retry: Option<tokio::time::Instant>,
     delay: u64,
     warned: bool,
+    check_device: bool,
 }
 
 impl Output {
@@ -173,6 +174,7 @@ impl Output {
             .as_mut()
             .is_none_or(|output| output.clear(paper).is_err())
         {
+            self.check_device = self.opaque.is_some();
             self.opaque = None;
             *surface.chain.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, None));
             shared.events.wake.signal();
@@ -285,6 +287,7 @@ impl Output {
                 Ok(())
             })();
             if result.is_err() {
+                self.check_device = true;
                 self.opaque = None;
                 self.delay = (self.delay * 2).clamp(50, 1600);
                 self.retry = Some(tokio::time::Instant::now() + Duration::from_millis(self.delay));
@@ -350,7 +353,7 @@ pub async fn render(
                 return;
             }
             output.draw(&shared, surface, &mut gpu, &mut fonts, count);
-            if output.retry.is_some()
+            if std::mem::take(&mut output.check_device)
                 && gpu
                     .as_ref()
                     .is_some_and(|d| unsafe { d.d3d.GetDeviceRemovedReason().is_err() })
@@ -587,6 +590,7 @@ struct Target {
     target: Option<ID2D1RenderTarget>,
     size: Size,
     last: Option<Arc<Scene>>,
+    text: u32,
     generation: u64,
 }
 impl Target {
@@ -615,6 +619,7 @@ impl Target {
                 target: None,
                 size: scene.size,
                 last: None,
+                text: scene.text,
                 generation: scene.generation,
             })
         }
@@ -636,7 +641,7 @@ impl Target {
 
     fn configure(&mut self, device: &Device, layouts: &Layouts, scene: &Scene) -> Result<()> {
         let s = scene.size;
-        let text = self.last.as_ref().is_some_and(|old| old.text != scene.text);
+        let text = self.text != scene.text;
         unsafe {
             if (s.width, s.height) != (self.size.width, self.size.height) {
                 self.target = None;
@@ -671,6 +676,7 @@ impl Target {
                     },
                 )?);
                 layouts.smooth(self.target.as_ref().unwrap());
+                self.text = scene.text;
             }
             self.size = s;
             Ok(())
