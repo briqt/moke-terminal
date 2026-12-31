@@ -593,18 +593,17 @@ impl Window {
                 .margin_top(12)
                 .margin_bottom(12)
                 .build();
-            info.append(
-                &gtk::Label::builder()
-                    .label(tr("This host was deleted.", "这台主机已被删除。"))
-                    .xalign(0.)
-                    .build(),
-            );
+            let deleted = tr("This host was deleted.", "这台主机已被删除。");
+            info.append(&gtk::Label::builder().label(deleted).xalign(0.).build());
             info.append(&save_as);
             c.conflict_box.append(&info);
             c.conflict_blocked.set(true);
             c.connect.set_sensitive(false);
             c.save.set_sensitive(false);
             self.reveal_conflict(&save_as);
+            c.hosts
+                .editor_body
+                .announce(deleted, gtk::AccessibleAnnouncementPriority::Medium);
             return;
         };
         if latest["auth"] == "unsupported" {

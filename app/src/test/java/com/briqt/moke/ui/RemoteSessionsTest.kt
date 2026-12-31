@@ -1,8 +1,15 @@
 package com.briqt.moke.ui
 
+import androidx.compose.runtime.mutableStateOf
 import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.terminal.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class RemoteSessionsTest {
@@ -25,6 +32,33 @@ class RemoteSessionsTest {
         val destination = (inside ?: wanted)?.let { Destination.Remote(it.ref(server).listKey()) } ?: Destination.Shell
         return RemoteViewer(id, host, scope, alive, TmuxUiState(TmuxPhase.READY, list, snapshot = snapshot, presence = presence, lastBinding = (presence as? TmuxPresence.Attached)?.binding).change(), readAt, wanted?.let { TmuxIntent.Open(it.ref(server)) } ?: TmuxIntent.None, telnet = false, ready = true, destination = destination)
     }
+    @Test fun repeatedFailuresAreDistinctAndCancellationReleasesTheSheet() {
+        val source = viewer("a", rows[0])
+        val target = rows[1].ref(server)
+        val held = mutableStateOf(false)
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        var suspendRequest = false
+        val opener = RemoteOpener(scope, held, { true }) { _, _ ->
+            if (suspendRequest) awaitCancellation()
+            SessionResult.Failure()
+        }
+        try {
+            opener.open(source, target)
+            val first = checkNotNull(opener.failed)
+            opener.open(source, target)
+            assertNotEquals(first, checkNotNull(opener.failed))
+            suspendRequest = true
+            opener.open(source, target)
+            assertEquals(target, opener.opening)
+            assertEquals(true, held.value)
+        } finally {
+            scope.cancel()
+        }
+        assertNull(opener.failed)
+        assertNull(opener.opening)
+        assertEquals(false, held.value)
+    }
+
     @Test fun aListThatComesUpLooksWhereTheOthersAre() {
         val list = viewer("b").state.snapshot
         fun late(host: String = "host", alive: Boolean = true, change: TmuxUiState.() -> TmuxUiState = { this }) =

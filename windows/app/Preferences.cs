@@ -145,6 +145,7 @@ public sealed partial class MainWindow
         transparent.Toggled += (_, _) =>
         {
             if (loading) return;
+            materialFailed = false;
             ApplyTheme();
             UpdateMaterialControls();
             Resize(true);

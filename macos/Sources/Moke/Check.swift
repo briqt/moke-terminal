@@ -1303,8 +1303,8 @@ import Network
         let row = SessionRow(900, host: ["source":"saved", "id":"box", "name":"this-mac", "address":"127.0.0.1", "tmux":true])
         row.phase = "ready"
         row.stage = "ready"
-        func draw(_ picker: RemotePicker, _ name: String) throws {
-            picker.setFrameSize(picker.fittingSize)
+        func draw(_ picker: RemotePicker, _ name: String, size: NSSize? = nil) throws {
+            picker.setFrameSize(size ?? picker.fittingSize)
             picker.layoutSubtreeIfNeeded()
             guard let picture = picker.bitmapImageRepForCachingDisplay(in: picker.bounds) else { throw Failure.failed("popover") }
             picker.cacheDisplay(in: picker.bounds, to: picture)
@@ -1378,6 +1378,28 @@ import Network
                 try whole(picker, "\(name) again among \(count)")
                 picker.cancelOperation(nil)
             }
+        }
+        // A long title yields to both the current-session label and the action.
+        let longName = String(repeating: "project-", count: 16)
+        let longItem: Payload = ["name":longName, "token":"long", "here":true, "front":true,
+                                 "canManage":true, "landing":0]
+        row.remote = RemoteList(["state":"known", "generation":1, "items":[longItem]])
+        for inline in [false, true] {
+            let view = workspace.remotePicker(row, inline: inline)
+            try draw(view, inline ? "-narrow" : "-long", size: inline ? NSSize(width: 440, height: 360) : nil)
+            guard let list = find(NSTableView.self, in: view),
+                  let cell = list.view(atColumn: 0, row: 0, makeIfNecessary: true),
+                  let name = find(NSTextField.self, in: cell, { $0.stringValue == longName }),
+                  let mark = find(NSTextField.self, in: cell, { $0.stringValue == label("remoteHere") }),
+                  let rename = find(HostButton.self, in: cell) else { throw Failure.failed("long session name") }
+            let action = rename.convert(rename.bounds, to: cell)
+            let bezel = cell.convert(rename.alignmentRect(forFrame: rename.frame), from: rename.superview)
+            let status = mark.convert(mark.bounds, to: cell)
+            try require(name.frame.width > 0 && name.frame.width < name.intrinsicContentSize.width &&
+                        name.lineBreakMode == .byTruncatingTail && status.width >= mark.intrinsicContentSize.width &&
+                        cell.bounds.contains(status) && status.maxX <= bezel.minX &&
+                        cell.bounds.contains(action) && cell.bounds.maxX - action.maxX <= 12,
+                        "long session name, inline \(inline): \(name.frame), \(status), \(action) in \(cell.bounds)")
         }
         // The list can come in while it is open.
         let picker = try shown(["state":"unreadable", "generation":1, "items":[Payload]()], "-before")

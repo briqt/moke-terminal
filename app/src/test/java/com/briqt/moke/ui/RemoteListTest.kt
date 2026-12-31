@@ -905,7 +905,16 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
-    fun closingTheSourceDismissesAnOpeningWithoutAnError() = onPage {
+    fun closingTheSourceDismissesAnOpeningWithoutAnError() = leavingSource { app.sessions.close(it.id) }
+
+    @Test(timeout = 90_000)
+    fun replacingTheConnectionDiscardsItsLateFailure() = leavingSource { source ->
+        val next = app.sessions.open(host.summary(), networkEpoch = 0, observeTmux = true, inPlaceOf = source)
+        assertEquals(source.id, next.id)
+        assertFalse(source.scopeKey == next.scopeKey)
+    }
+
+    private fun leavingSource(leave: (TermSession) -> Unit) = onPage {
         val source = open(host, "api")
         open(plain, null)
         toSessions()
@@ -915,7 +924,8 @@ class RemoteListTest {
         try {
             tap("build")
             until { app.sessions.openings[source.scopeKey]?.staged != null }
-            app.sessions.close(source.id)
+            leave(source)
+            if (app.sessions.get(source.id) != null) tap(host.label)
             until { !shows(heading) }
         } finally { gate.complete(Unit) }
         until { source.scopeKey !in app.sessions.openings }

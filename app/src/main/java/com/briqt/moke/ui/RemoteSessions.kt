@@ -256,7 +256,8 @@ internal class RemoteOpener(
 ) {
     var opening by mutableStateOf<TmuxSessionRef?>(null)
         private set
-    data class Failure(val target: TmuxSessionRef, val message: String?)
+    // Each failed attempt is a separate event, even with the same target and message.
+    class Failure(val target: TmuxSessionRef, val message: String?)
     var failed by mutableStateOf<Failure?>(null)
         private set
 

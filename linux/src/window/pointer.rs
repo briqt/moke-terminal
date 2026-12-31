@@ -227,7 +227,7 @@ impl Window {
         let (x, y) = self
             .screen
             .cursor_rect()
-            .filter(|r| r.y() < h && r.y() + r.height() > 0 && r.x() < w)
+            .filter(|r| w > 0 && h > 0 && r.y() < h && r.y() + r.height() > 0 && r.x() < w)
             .map_or((w / 2, h / 2), |r| (r.x(), (r.y() + r.height()).min(h - 1)));
         self.menu(focus, f64::from(x), f64::from(y), &Value::Null);
     }
