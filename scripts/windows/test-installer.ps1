@@ -180,13 +180,18 @@ function Wait-ShellPrompt($Process, $Timer, [int]$Deadline) {
     } until ($window -and $shells.Count)
     if ($shells.Count -ne 1) { throw 'Expected one local PowerShell process' }
     $shell = $shells[0]
+    Test-FreshPrompt $Process $window $shell $env:USERPROFILE $Timer $Deadline
+    return @{ Window = $window; Shell = $shell }
+}
+
+function Test-FreshPrompt($Process, $window, $shell, $Directory, $Timer, [int]$Deadline) {
     $leaf = 'moke-' + [guid]::NewGuid().ToString('N')
     $probe = Join-Path $env:USERPROFILE $leaf
     New-Item -ItemType Directory -Path $probe | Out-Null
     try {
-        foreach ($target in $probe, $env:USERPROFILE) {
-            $path = if ($target -eq $probe) { $leaf } else { '..' }
-            Send-ConsoleCommand $Process $shell "Set-Location -LiteralPath $path"
+        foreach ($target in $probe, $Directory) {
+            $command = if ($target -eq $probe) { 'Push-Location -LiteralPath $HOME\' + $leaf } else { 'Pop-Location' }
+            Send-ConsoleCommand $Process $shell $command
             do {
                 if ($Process.WaitForExit(100)) { throw 'Exited before the shell prompt' }
                 $location = Find-Control $window 'Location'
@@ -198,7 +203,6 @@ function Wait-ShellPrompt($Process, $Timer, [int]$Deadline) {
         try { [IO.Directory]::Delete($probe, $false) } catch { Write-Warning "Could not remove $probe" }
     }
     Write-Host "Verified a fresh shell prompt after $($Timer.ElapsedMilliseconds) ms"
-    return @{ Window = $window; Shell = $shell }
 }
 
 function Test-SingleWindow($Process) {
@@ -255,11 +259,21 @@ function Test-OpenDirectory {
                 if ($process.WaitForExit(120)) { throw 'Exited during directory activation' }
                 $window = Find-TerminalWindow $process
                 $location = if ($window) { Find-Control $window 'Location' }
-                $count = @(Get-CimInstance Win32_Process -Filter $filter).Count
+                $shells = @(Get-CimInstance Win32_Process -Filter $filter)
+                $count = $shells.Count
                 if ($count -gt $expectedCount -or $timer.Elapsed.TotalSeconds -gt 65) {
                     throw "Expected $expected with $expectedCount shells, found $count"
                 }
             } until ($count -eq $expectedCount -and $location -and $location.Current.Name.TrimEnd('\') -eq $expected.TrimEnd('\'))
+            if ($expected -eq $folder) {
+                $previous = $shells.ProcessId
+            } else {
+                # A directory label and a process can precede the first prompt.
+                # Let the new shell answer before asking whether it is idle.
+                $added = @($shells | Where-Object { $_.ProcessId -notin $previous })
+                if ($added.Count -ne 1) { throw 'Expected one additional shell' }
+                Test-FreshPrompt $process $window $added[0] $expected $timer 65
+            }
             Test-SingleWindow $process
             Write-Host "Verified working directory $expected with $count shells"
         }
