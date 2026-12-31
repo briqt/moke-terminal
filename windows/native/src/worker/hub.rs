@@ -1219,6 +1219,106 @@ impl Hub {
 mod tests {
     use super::*;
 
+    fn stroke(vk: u32, scan: u32, modifiers: u32) -> Message {
+        let key = Key {
+            message: 256,
+            vk,
+            scan_flags: scan << 16 | 1,
+            modifiers,
+        };
+        Message::Key(input::Keys::default().claim(key, false).unwrap())
+    }
+
+    #[test]
+    fn a_revoked_paste_key_keeps_the_following_enter_from_the_shell() {
+        paste_before_blur(false);
+    }
+
+    #[test]
+    fn a_cancelled_paste_keeps_enter_out_until_the_focus_message() {
+        paste_before_blur(true);
+    }
+
+    fn paste_before_blur(started: bool) {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let mut v = super::super::tests::command_view(&kernel).await;
+                let session = v.shell.as_ref().unwrap().session.clone();
+                for _ in 0..20 {
+                    let before = session.place().await.unwrap();
+                    if started {
+                        v.action(&kernel, stroke(86, 47, 9)).await.unwrap();
+                        assert!(v.pasting());
+                        v.detached.store(true, Ordering::Release);
+                        v.resume_transfer(&kernel, Err("cancelled")).await;
+                    } else {
+                        v.revoked.store(true, Ordering::Release);
+                        v.action(&kernel, stroke(86, 47, 9)).await.unwrap();
+                    }
+                    // The UI has revoked the paste. Its focus message is still
+                    // behind this Enter in the worker's input queue.
+                    v.action(&kernel, stroke(13, 28, 0)).await.unwrap();
+                    assert_eq!(session.place().await.unwrap(), before);
+                    v.action(&kernel, Message::Focus(None)).await.unwrap();
+                    v.detached = Default::default();
+                    v.action(&kernel, Message::Focus(Some(Default::default())))
+                        .await
+                        .unwrap();
+                    v.action(&kernel, stroke(13, 28, 0)).await.unwrap();
+                    assert_ne!(session.place().await.unwrap(), before);
+                }
+                v.close(&kernel).await;
+            })
+            .await
+            .unwrap()
+        });
+    }
+
+    #[test]
+    fn detaching_discards_the_paste_and_enter_held_behind_shift_enter() {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let view = super::super::tests::command_view(&kernel).await;
+                let size = view.size;
+                let (draw, _frames) = watch::channel(None);
+                let mut hub = Hub::new(view.shared.clone(), draw);
+                hub.views.push(view);
+                hub.active = 1;
+                for n in 1..=20 {
+                    // Do not poll the foreground lookup until after detaching.
+                    hub.message(&kernel, stroke(13, 28, input::SHIFT)).await;
+                    hub.message(&kernel, stroke(86, 47, 9)).await;
+                    hub.message(&kernel, stroke(13, 28, 0)).await;
+                    assert!(hub.views[0].shift_enter.is_some());
+                    assert_eq!(hub.views[0].early.len(), 2);
+                    hub.views[0].detached.store(true, Ordering::Release);
+                    hub.views[0].revoked.store(true, Ordering::Release);
+                    hub.message(&kernel, Message::Focus(None)).await;
+                    let surface = |window| Message::Surface {
+                        detached: Default::default(),
+                        generation: 2 * n + window as u64,
+                        window,
+                        view: 1,
+                    };
+                    hub.message(&kernel, surface(0)).await;
+                    let v = &mut hub.views[0];
+                    assert!(v.early.is_empty());
+                    v.sampled(&kernel, v.look.epoch, Default::default()).await;
+                    assert!(v.shift_enter.is_none());
+                    hub.message(&kernel, surface(1)).await;
+                    hub.message(&kernel, Message::Size(size, 2 * n + 1)).await;
+                    hub.message(&kernel, Message::Focus(Some(Default::default())))
+                        .await;
+                }
+                hub.close(&kernel).await;
+            })
+            .await
+            .unwrap();
+        });
+    }
+
     #[test]
     fn the_menu_gets_the_link_of_the_picture_it_was_opened_on() {
         let kernel = Kernel::new();
