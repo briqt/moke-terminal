@@ -604,7 +604,10 @@ impl Hub {
             Message::Command(view, id, op, cancel, args) => {
                 let provisional =
                     view > self.high && matches!(op, Op::RemoteSelect | Op::RemoteCreate);
-                let result = if cancel.load(Ordering::Acquire) {
+                // A cancelled paste still has a place in its view's input.
+                let result = if !matches!(op, Op::Paste | Op::DropFiles)
+                    && cancel.load(Ordering::Acquire)
+                {
                     if op == Op::Open && view > self.high {
                         self.high = view;
                         if let Some(i) = self.index(view) {

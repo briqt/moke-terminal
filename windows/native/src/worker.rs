@@ -658,7 +658,8 @@ impl View {
             && matches!(msg, Message::Key(..) | Message::Text(..))
         {
             if self.early.len() >= 256 {
-                self.finish_input(End::Blur).await;
+                self.finish_input(if paste { End::Full } else { End::Blur })
+                    .await;
                 return Err("busy");
             }
             self.early.push(msg);
@@ -667,6 +668,9 @@ impl View {
         match msg {
             Message::Command(_, id, op, cancel, args) => {
                 let result = if cancel.load(Ordering::Acquire) {
+                    if matches!(op, Op::Paste | Op::DropFiles) {
+                        self.finish_input(End::Missed).await;
+                    }
                     Err("cancelled")
                 } else {
                     match op {

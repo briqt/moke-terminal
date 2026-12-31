@@ -311,6 +311,8 @@ pub(super) enum End {
     Boundary,
     /// Keep an active transfer. Nothing queued behind it may follow.
     Blur,
+    /// The refused input is missing even if the queue held only a prefix.
+    Full,
     /// The paste was rejected or replay stopped before its last key.
     Missed,
     /// The shell or a foreground lookup that held the keyboard is ready.
@@ -319,9 +321,11 @@ pub(super) enum End {
 
 impl View {
     pub(super) async fn resume_input(&mut self, kernel: &Kernel, end: End) {
-        let paste = self.pasting();
+        let mut paste = self.pasting();
         let pending = self.finish_input(end).await;
         for msg in pending {
+            // The first paste may itself be waiting behind Shift+Enter.
+            paste |= begins_paste(&msg);
             if paste && !self.can_paste() {
                 self.finish_input(End::Missed).await;
                 break;
@@ -341,7 +345,7 @@ impl View {
         let mut pending = match end {
             // A foreground lookup can hold ordinary typing ahead of
             // a paste. Keep only that prefix on a change of focus.
-            End::Blur | End::Boundary if self.shift_enter.is_some() => {
+            End::Blur | End::Full | End::Boundary if self.shift_enter.is_some() => {
                 let split = self
                     .early
                     .iter()
@@ -356,7 +360,7 @@ impl View {
         };
         let (outcome, current) = match end {
             End::Resume => (Ok(Delivery::Inline), true),
-            End::Missed => (Err("cancelled"), false),
+            End::Missed | End::Full => (Err("cancelled"), false),
             End::Blur => (Ok(Delivery::Inline), false),
             End::Stop(_) | End::Boundary | End::Complete(_) => {
                 let completed = matches!(end, End::Complete(_));
