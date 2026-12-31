@@ -17,11 +17,14 @@ use std::{
     time::Duration,
 };
 
+type Kept = HashMap<Block, (u64, Vec<u8>)>;
+
 pub(crate) struct Profile {
     base: PathBuf,
     home: PathBuf,
     pub ssh: PathBuf,
     system: PathBuf,
+    kept: Arc<std::sync::Mutex<Kept>>,
 }
 impl Profile {
     pub fn new() -> Self {
@@ -47,6 +50,7 @@ impl Profile {
             home,
             ssh,
             system,
+            kept: Default::default(),
         }
     }
     fn snapshot(&self) -> crate::remote::Result<Snapshot> {
@@ -81,12 +85,15 @@ impl Profile {
     }
     /// Hosts cannot be read any more once they were written, as long as `fails` is set.
     fn failing(&self, fails: Arc<AtomicBool>) -> Desktop {
+        let kept = self.kept.clone();
         Desktop::new(
             |kernel| Catalog::open_with_profile(kernel, Some(self.home.clone())),
             move || {
-                let mut kept = HashMap::<Block, (u64, Vec<u8>)>::new();
+                let kept = kept.clone();
                 let fails = fails.clone();
-                Some(Box::new(move |call, _| match call {
+                Some(Box::new(move |call, _| {
+                    let mut kept = kept.lock().unwrap();
+                    match call {
                     StoreCall::Read {
                         name: Block::Hosts, ..
                     } if kept.contains_key(&Block::Hosts) && fails.load(Ordering::Acquire) => {
@@ -107,6 +114,7 @@ impl Profile {
                     }
                     StoreCall::Seal { .. } => StoreReply::Sealed,
                     _ => panic!("unexpected call"),
+                    }
                 }))
             },
         )
@@ -256,7 +264,7 @@ fn a_selected_identity_and_its_adjacent_files_are_bound_to_the_snapshot() {
 
 #[cfg(unix)]
 mod distributions;
-mod jump;
+pub(crate) mod jump;
 #[cfg(unix)]
 mod unix;
 
@@ -303,7 +311,7 @@ fn authenticated_connection_releases_both_watches_and_refuses_late_files() {
             let card = &list["config"][0];
             let host = desktop.catalog.resolve(card).await.unwrap();
             let config = host.config.as_ref().unwrap();
-            let (changes, files) = config.watches();
+            let (changes, files) = desktop.catalog.watches();
             let login = crate::remote::Login::new(
                 desktop.port.clone(),
                 host.clone(),

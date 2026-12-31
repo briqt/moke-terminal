@@ -21,7 +21,7 @@ impl Fixture {
                 instance: 1,
                 serial: 1,
             },
-            store: Arc::new(Identities(Mutex::new(Some(vault)))),
+            store: Arc::new(Identities::new(vault)),
             executable: self.0.join("helper"),
             temp: self.0.clone(),
             lifecycle: Mutex::default(),

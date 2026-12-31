@@ -3,7 +3,7 @@
 
 //! When a password is asked for, asked for again, saved and let go of.
 use super::{prompt_tests::desktop_with_hosts, *};
-use crate::control::Desktop;
+use crate::reader::Desktop;
 use moke_kernel::{
     control::{ReplyKind, RequestId},
     platform::{HostAnswer, HostRequest},

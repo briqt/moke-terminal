@@ -13,11 +13,9 @@ use super::{
 };
 use crate::config::{Roots, Snapshot};
 use moke_domain::{
-    SshConfigAction, SshConfigChange, SshConfigChoice, SshConfigExpansion, SshConfigField,
-    SshConfigImport, SshConfigImported, SshConfigPreview, SshConfigProblem, SshConfigReason,
-    SshConfigRow, SshConfigStatus,
+    SshConfigAction, SshConfigChange, SshConfigExpansion, SshConfigField, SshConfigImported,
+    SshConfigPreview, SshConfigProblem, SshConfigReason, SshConfigRow, SshConfigStatus,
 };
-use moke_kernel::store::SshConfigReply;
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -120,91 +118,35 @@ impl Catalog {
             picked,
         } = self.import_input(args).await?;
         let main = files.first().map(|f| roots.display(&f.name));
-        let _guard = self.writes.lock().await;
-        let reply = self
-            .store
-            .preview_ssh_config(&self.port, self.root, files, context)
-            .await;
-        match reply {
-            SshConfigReply::Ready { preview } => {
-                let mut out = describe(&preview, &roots, picked);
+        self.shared
+            .preview_import(files, context, |preview| {
+                let mut out = describe(preview, &roots, picked);
                 out["main"] = main.into();
-                Ok(out)
-            }
-            SshConfigReply::TooLarge => Err("too_large"),
-            SshConfigReply::Unreadable | SshConfigReply::Unavailable => Err("read"),
-        }
+                out
+            })
+            .await
     }
 
     /// Carries out the choices, all of them or none. A list that would look different by now is
     /// refused with `conflict`.
     pub async fn import(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {
-        let choices = args["choices"]
-            .as_array()
-            .filter(|choices| !choices.is_empty())
-            .ok_or("invalid")?
-            .iter()
-            .map(choice)
-            .collect::<Option<Vec<_>>>()
-            .ok_or("invalid")?;
-        let revision = args["revision"].as_str().ok_or("invalid")?.to_owned();
-        let Input {
-            files,
-            context,
-            roots,
-            ..
-        } = self.import_input(args).await?;
-        let request = SshConfigImport {
-            files,
-            username: context.username.clone(),
-            revision,
-            choices,
-            now: now(),
-        };
-        let mut guard = self.writes.lock().await;
-        // Another process may have changed the hosts since the list was made.
-        self.hosts(&guard).await?;
-        let result = self
-            .submit_with(&mut guard, cancel, |id| {
-                self.store
-                    .import_ssh_config(self.root, id, request, context)
-            })
-            .await?;
-        written(result.status)?;
-        let done = result.imported.ok_or("write")?;
-        // The hosts are saved. That they cannot be read again now does not change that.
-        let _ = self.hosts(&guard).await;
-        Ok(outcome(&done, &roots))
+        self.shared
+            .import(
+                args,
+                cancel,
+                async {
+                    let Input {
+                        files,
+                        context,
+                        roots,
+                        ..
+                    } = self.import_input(args).await?;
+                    Ok((files, context, roots))
+                },
+                outcome,
+            )
+            .await
     }
-
-    /// One saved key for all hosts that waited for the same file.
-    pub async fn use_key(&self, args: &Value, cancel: &AtomicBool) -> Result<()> {
-        let ids = args["hosts"].as_array().ok_or("invalid")?;
-        let ids = ids.iter().map(|id| id.as_str().map(str::to_owned));
-        let ids = ids.collect::<Option<Vec<_>>>().ok_or("invalid")?;
-        let key_id = args["keyId"].as_str().ok_or("invalid")?.to_owned();
-        let mut guard = self.writes.lock().await;
-        let keys = self.stored_keys(&guard).await?;
-        if !keys.iter().any(|k| k.record.id == key_id) {
-            return Err("keyMissing");
-        }
-        self.hosts(&guard).await?;
-        self.submit(&mut guard, StoreEdit::HostKeyUse { ids, key_id }, cancel)
-            .await?;
-        let _ = self.hosts(&guard).await;
-        Ok(())
-    }
-}
-
-fn choice(value: &Value) -> Option<SshConfigChoice> {
-    Some(SshConfigChoice {
-        row: value["row"].as_u64()?.try_into().ok()?,
-        action: match value["action"].as_str()? {
-            "add" => SshConfigAction::Add,
-            "update" => SshConfigAction::Update,
-            _ => return None,
-        },
-    })
 }
 
 fn action(action: &SshConfigAction) -> &'static str {

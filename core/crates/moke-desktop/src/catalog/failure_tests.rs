@@ -3,7 +3,7 @@
 
 //! What a session says about a connection that fails.
 use super::{prompt_tests::desktop_with_hosts, *};
-use crate::control::Desktop;
+use crate::reader::Desktop;
 use moke_kernel::{
     control::{ReplyKind, RequestId},
     platform::{HostAnswer, HostRequest},
@@ -60,12 +60,12 @@ async fn open(d: &Desktop, attempt: u64) -> (&'static str, Option<String>) {
     let login = login(d, host.clone(), attempt);
     let link = d.sessions.first(host.clone()).await.unwrap();
     d.sessions.adopt(&link);
-    let _inbox = d.listen(OperationId {
+    let _inbox = d.control.listen(OperationId {
         instance: d.port.instance(),
         serial: attempt,
     });
     let session = d
-        .open_remote(login.clone(), &link, seed(&host))
+        .control.open_remote(&d.kernel, login.clone(), &link, seed(&host))
         .await
         .unwrap();
     let mut after = 0;

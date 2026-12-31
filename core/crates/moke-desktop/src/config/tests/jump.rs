@@ -5,8 +5,8 @@
 //! server. The servers are only the keys they show.
 
 use super::*;
-use crate::remote::{Host, Login, Prompt, prompt_tests::trust::seed};
-use moke_kernel::{control::OperationId, session::Membership};
+use crate::remote::{Host, Login, Prompt};
+use moke_kernel::{control::OperationId, session::{Membership, Seed, Text}};
 use moke_ssh::{
     HostKeyInfo, HostKeyVerdict, SshError,
     hooks::{AsyncHooks, Hop},
@@ -14,6 +14,33 @@ use moke_ssh::{
     local::LocalEvent,
 };
 use serde_json::Value;
+
+pub(crate) fn seed(login: &Login) -> Seed {
+    Seed {
+        id: format!("verify-{}", login.attempt),
+        target: login.host.target.clone(),
+        epoch: login.host.epoch,
+        text: Text {
+            connecting: String::new(),
+            failed: String::new(),
+            errors: Default::default(),
+            disconnected: String::new(),
+            normal: String::new(),
+            interrupted: String::new(),
+            command_exit: String::new(),
+        },
+        size: moke_vt::Size {
+            cols: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        },
+        cursor: 0,
+        palette: None,
+        history: 100,
+        forwards: vec![],
+    }
+}
 
 const HOPS: [Hop; 2] = [Hop::Jump, Hop::Target];
 const KEYS: [&str; 2] = ["gw-key", "app-key"];
@@ -197,8 +224,12 @@ pub(super) async fn resolve(d: &Desktop, name: &str) -> Host {
     }
 }
 
-async fn pins(d: &Desktop) -> Value {
-    d.catalog.pins().await
+fn pins(profile: &Profile) -> Value {
+    let kept = profile.kept.lock().unwrap();
+    match kept.get(&Block::Trust) {
+        Some((_, bytes)) => serde_json::from_slice(bytes).unwrap(),
+        None => json!({}),
+    }
 }
 
 pub(super) fn run(d: Desktop, work: impl AsyncFnOnce(&Desktop)) {
@@ -230,7 +261,7 @@ fn each_hop_is_asked_about_and_kept_by_its_own_name() {
         );
         let kept =
             json!({"gate:22": shown(1).fingerprint(), "10.0.0.2:2201": shown(2).fingerprint()});
-        assert_eq!(pins(d).await, kept);
+        assert_eq!(pins(&p), kept);
         let (_, again) = connect(d, host.clone(), 2, [1, 2], UNKNOWN, || {}).await;
         assert_eq!((again.asked.len(), &again.reached[..]), (0, &both[..]));
 
@@ -246,7 +277,7 @@ fn each_hop_is_asked_about_and_kept_by_its_own_name() {
             let new = shown(keys[usize::from(!at_jump)]).fingerprint();
             assert_eq!(login.change(), Some((known, new)));
         }
-        assert_eq!(pins(d).await, kept);
+        assert_eq!(pins(&p), kept);
 
         // Clearing it only removes the record of that hop.
         let (login, _) = connect(d, host.clone(), 6, [3, 2], UNKNOWN, || {}).await;
@@ -256,7 +287,7 @@ fn each_hop_is_asked_about_and_kept_by_its_own_name() {
         assert_eq!(cleared, Err("stale"));
         login.clear_fingerprint(6, true, &old, &flag).await.unwrap();
         assert_eq!(
-            pins(d).await,
+            pins(&p),
             json!({"10.0.0.2:2201": shown(2).fingerprint()})
         );
     });
@@ -312,7 +343,7 @@ fn what_the_files_say_of_a_key_only_counts_for_the_hop_that_showed_it() {
             assert_eq!(login.on_jump(), at_jump, "{serial}");
         }
         assert_eq!(
-            pins(d).await,
+            pins(&p),
             json!({"10.0.0.2:2201": shown(2).fingerprint()})
         );
     });

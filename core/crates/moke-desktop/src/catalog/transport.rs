@@ -3,7 +3,7 @@
 
 //! Desktop terminals share the saved route and the session's own executor.
 use super::*;
-use crate::control::Desktop;
+use crate::reader::Control;
 use moke_kernel::{
     session::{
         MoshOptions, MoshText, Seed, Session, TelnetBackspace, TelnetCharset, TelnetCoding,
@@ -52,17 +52,18 @@ pub fn mosh_wait(health: Option<MoshHealth>) -> Option<(&'static str, u64)> {
     Some((code, h.age_seconds))
 }
 
-impl Desktop {
+impl Control {
     /// Recheck a suspended route before any more mosh traffic. A network
     /// change alone only needs a fresh path, without restarting the session.
     pub async fn transport_event<'a>(
         &self,
+        kernel: &Kernel,
         resumed: bool,
         sessions: impl Iterator<Item = (&'a Arc<Login>, &'a Session)>,
     ) -> Result<()> {
         static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let epoch = if resumed {
-            self.port.resume().await.map_err(|_| "closed")?;
+            kernel.port.resume().await.map_err(|_| "closed")?;
             Some(EPOCH.fetch_add(1, Ordering::Relaxed))
         } else {
             None
@@ -83,6 +84,7 @@ impl Desktop {
     /// resource guard. The control reader owns that root until Terminal.
     pub async fn open_remote(
         &self,
+        kernel: &Kernel,
         login: Arc<Login>,
         link: &sessions::Link,
         mut seed: Seed,
@@ -117,7 +119,7 @@ impl Desktop {
                 coding,
                 suppress_login: false,
             }
-            .link(self.ssh.clone());
+            .link(kernel.ssh.clone());
             port.open_session(op, seed, member, connector).await
         } else if host.uses_mosh() {
             let guard = login.guard();
@@ -146,8 +148,8 @@ impl Desktop {
                 .open_mosh(
                     op,
                     owner,
-                    self.ssh.clone(),
-                    self.pools.clone(),
+                    kernel.ssh.clone(),
+                    kernel.pools.clone(),
                     seed,
                     settings,
                 )
@@ -157,7 +159,7 @@ impl Desktop {
             }
             admission
         } else {
-            let (member, connector) = options.link(self.ssh.clone());
+            let (member, connector) = options.link(kernel.ssh.clone());
             port.open_session(op, seed, member, connector).await
         };
         if !matches!(result, Ok(Admission::Accepted)) {

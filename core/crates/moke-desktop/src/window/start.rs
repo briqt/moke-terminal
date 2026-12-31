@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use crate::remote::{Catalog, Result};
+use crate::catalog::{Catalog, Result};
 use std::sync::Arc;
 
 pub struct Initial {

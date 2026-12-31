@@ -9,7 +9,7 @@ use moke_kernel::{
     port::{ConfiguredHop, ConfiguredSsh, Port, route_fingerprint_key},
 };
 use moke_ssh::{
-    Agent, Hop, IoKind, SshError,
+    Hop, IoKind, SshError,
     hooks::Report,
     known_hosts::{HostStatus, Lookup},
     local::{ConfiguredAuth, Identities, LocalEvent, LocalSsh},
@@ -145,7 +145,7 @@ impl Login {
         base: Port,
         host: Host,
         attempt: u64,
-        catalog: Arc<Catalog>,
+        catalog: Arc<impl CatalogOwner>,
         cancel: Arc<AtomicBool>,
         notify: impl Fn(&'static str, Value) + Send + Sync + 'static,
     ) -> Arc<Self> {
@@ -153,7 +153,7 @@ impl Login {
             base,
             host,
             attempt,
-            catalog,
+            catalog: catalog.catalog(),
             cancel,
             stopped: AtomicBool::new(false),
             cleanup: false,
@@ -199,11 +199,7 @@ impl Login {
                 return Ok(base);
             }
             let owner = Arc::downgrade(self);
-            let isolated = self
-                .catalog
-                .config
-                .as_ref()
-                .is_some_and(config::Source::isolated);
+            let agent = self.catalog.agent;
             // The terminal's port also serves its independent management logins.
             // Each one checks the captured route again before signing.
             return Ok(base.with_local_ssh(Arc::new(move |op, expected, hop| {
@@ -218,11 +214,7 @@ impl Login {
                 Ok(Some(LocalSsh {
                     known_hosts: Default::default(),
                     identities: Some(Identities {
-                        agent: if isolated {
-                            crate::config::isolated_agent()
-                        } else {
-                            Agent::System
-                        },
+                        agent: agent(),
                         files: Some(vec![]),
                         ..Default::default()
                     }),

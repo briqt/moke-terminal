@@ -3,7 +3,11 @@
 
 //! Application workflows, platform adapters and the native desktop UI protocol.
 
+mod catalog;
 mod config;
+mod reader;
+mod identity;
+mod routes;
 pub mod control;
 pub mod find;
 pub mod host_card;

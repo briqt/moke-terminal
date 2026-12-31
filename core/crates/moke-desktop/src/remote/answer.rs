@@ -4,9 +4,7 @@
 //! Keep secret strings out of the general command tree and its parser's
 //! temporary string buffer, including when the command is rejected.
 use std::borrow::Cow;
-use zeroize::Zeroizing;
-
-pub type InputText = Zeroizing<String>;
+use super::InputText;
 
 #[derive(Default)]
 pub struct CommandSecrets {

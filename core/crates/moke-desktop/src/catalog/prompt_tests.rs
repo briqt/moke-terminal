@@ -4,7 +4,7 @@
 //! Drive the same questions and store as a connection. Stop at the
 //! credential handoff so a stale answer can never reach the transport.
 use super::*;
-use crate::control::Desktop;
+use crate::reader::Desktop;
 use moke_kernel::{
     control::{ReplyKind, RequestId},
     platform::{HostAnswer, HostRequest},
@@ -418,7 +418,7 @@ fn deleting_a_key_rechecks_users_including_hosts_behind_a_jump() {
             let cat = &d.catalog;
             let flag = AtomicBool::new(false);
             let input = KeyInput::take(&mut json!({"method":"ed25519","name":"one"})).unwrap();
-            let mut key = cat.save_key(input, &flag).await.unwrap();
+            let mut key = cat.save_key(input, &flag, |_| async { panic!("unexpected file") }).await.unwrap();
             let preview = cat.delete_key(&key, &flag).await.unwrap();
             assert_eq!(preview["deleted"], false);
             assert_eq!(preview["users"], json!([]));
@@ -1027,7 +1027,7 @@ fn verify_write(trust: Value, outcome: Write) -> (bool, bool, Vec<Value>, Value)
             let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
             let login = Login::new(d.port.clone(), host, op.serial, d.catalog.clone(), cancel,
                 move |event, body| tx.send((event, body)).unwrap());
-            d.register(login.clone());
+            d.control.register(login.clone());
             let seed = trust::seed(&login);
             let (tx, mut answer) = tokio::sync::oneshot::channel();
             let admitted = d.port.open_session(op, seed, Membership::Absent, Box::new(move |opening| {
@@ -1070,7 +1070,7 @@ fn verify_write(trust: Value, outcome: Write) -> (bool, bool, Vec<Value>, Value)
                 assert_eq!(login.change(), Some(("other".into(), "new".into())));
             }
             let (raw, _) = d.catalog.read(Block::Trust).await.unwrap();
-            d.unregister(op.serial);
+            d.control.unregister(op.serial);
             d.catalog.finish().await;
             (trusted, changed, warnings, parse(raw.as_ref()).unwrap())
         }).await.unwrap()

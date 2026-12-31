@@ -119,13 +119,13 @@ fn paired_frames() {
     ))
     .unwrap();
     assert!(!pairs.is_empty());
-    let store = Identities(Mutex::new(Some(Box::<Memory>::default())));
+    let mut store = Identities::new(Box::<Memory>::default());
     for pair in pairs {
         let input = &pair["in"];
         let output = &pair["out"];
         if output.get("state_id").is_some() {
             if input["ok"] == false {
-                *store.0.lock().unwrap() = Some(Box::new(Memory(Some(Zeroizing::new(vec![])))));
+                store = Identities::new(Box::new(Memory(Some(Zeroizing::new(vec![])))));
             }
             assert_eq!(store.callback(output.clone()).unwrap(), *input);
             continue;
@@ -181,30 +181,6 @@ fn reject_incomplete_or_misdirected_frames() {
     }
     let dial = json!({"id":1,"reply":"Dial","value":{"host":"remote.invalid","port":1,"username":"u","password":"p"}});
     assert!(wire::reply(dial, "Dial").is_none());
-}
-
-#[test]
-fn retirement_and_login_are_distinct_from_node_data() {
-    use NetCall::*;
-    let store = Identities(Mutex::new(Some(Box::<Memory>::default())));
-    let id = || "node".to_owned();
-    let call = |call| store.local(&call).unwrap();
-    assert_eq!(call(MarkerRead { network: id() }), NetReply::Exists(false));
-    call(MarkerWrite { network: id() });
-    call(RetireWrite { network: id() });
-    assert_eq!(call(IdentityList), NetReply::Ids(vec![id()]));
-    assert_eq!(call(RetireList), NetReply::Ids(vec![id()]));
-    let frame =
-        json!({"call":"Write","state_id":1,"key":"../private","network":"node","value":"AQI="});
-    assert_eq!(store.callback(frame).unwrap()["ok"], true);
-    assert_eq!(call(StateExists { network: id() }), NetReply::Exists(true));
-    call(MarkerClear { network: id() });
-    assert_eq!(call(IdentityList), NetReply::Ids(vec![id()]));
-    call(StateDelete { network: id() });
-    assert_eq!(call(IdentityList), NetReply::Ids(vec![]));
-    assert_eq!(call(RetireList), NetReply::Ids(vec![id()]));
-    call(RetireClear { network: id() });
-    assert_eq!(call(RetireList), NetReply::Ids(vec![]));
 }
 
 fn desktop() -> Desktop {
@@ -538,7 +514,7 @@ read -r third
             instance: kernel.port.instance(),
             serial: 11,
         },
-        store: Arc::new(Identities(Mutex::new(Some(Box::<Memory>::default())))),
+        store: Arc::new(Identities::new(Box::<Memory>::default())),
         executable: path,
         temp: dir.clone(),
         lifecycle: Mutex::default(),

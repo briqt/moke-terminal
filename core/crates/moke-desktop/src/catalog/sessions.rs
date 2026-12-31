@@ -212,10 +212,10 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    pub fn new(port: Port, catalog: Arc<Catalog>) -> Arc<Self> {
+    pub fn new(port: Port, catalog: Arc<impl super::CatalogOwner>) -> Arc<Self> {
         Arc::new(Self {
             port,
-            catalog,
+            catalog: catalog.catalog(),
             data: Default::default(),
             changed: watch::channel(0).0,
             working: watch::channel(()).0,

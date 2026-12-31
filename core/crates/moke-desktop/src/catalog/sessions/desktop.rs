@@ -4,7 +4,6 @@
 //! Both desktop hosts must validate a choice of a remote session against
 //! the same source and suggested landing pane.
 use super::{Link, Operation, Result};
-use crate::protocol::Op;
 use serde_json::Value;
 use tokio::time::{Duration, Instant};
 
@@ -49,28 +48,13 @@ fn attachment_check_retries_early_and_stops_when_the_client_never_appears() {
     assert_eq!(wait.due(start + Duration::from_secs(12)), Err("connect"));
 }
 
+/// Translate a host command against this connection without replacing its handle.
+pub trait Command {
+    fn operation(self, link: &Link, args: &Value) -> Result<Operation>;
+}
 impl Link {
-    pub fn operation(&self, op: Op, args: &Value) -> Result<Operation> {
-        let link = self;
-        let stamp = args["generation"].as_i64().unwrap_or_default();
-        let identity = args["token"].as_str();
-        let operation = match op {
-            Op::RemoteCreate | Op::RemoteRename => {
-                let name = args["name"].as_str().ok_or("invalid")?;
-                let token = if op == Op::RemoteRename {
-                    Some(identity.ok_or("invalid")?)
-                } else {
-                    None
-                };
-                link.management(stamp, name, token)?
-            }
-            Op::RemoteSelect => {
-                Operation::Select(link.selection(stamp, identity.ok_or("invalid")?)?)
-            }
-            Op::RemoteRefresh => Operation::Refresh,
-            _ => return Err("unsupported"),
-        };
-        Ok(operation)
+    pub fn operation(&self, op: impl Command, args: &Value) -> Result<Operation> {
+        op.operation(self, args)
     }
 }
 impl Operation {

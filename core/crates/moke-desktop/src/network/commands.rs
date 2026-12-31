@@ -65,12 +65,7 @@ impl Networks {
     }
 
     pub fn revoked(&self, host: &crate::remote::Host) -> bool {
-        host.target.network.as_ref().is_some_and(|route| {
-            self.cuts
-                .borrow()
-                .get(&route.id)
-                .is_some_and(|epoch| host.epoch < *epoch)
-        })
+        self.cuts.revoked(host)
     }
 }
 

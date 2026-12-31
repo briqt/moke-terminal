@@ -102,7 +102,7 @@ async fn connect_while(
             }
         },
     );
-    d.register(login.clone());
+    d.control.register(login.clone());
     let (tx, mut done) = tokio::sync::oneshot::channel();
     let admitted = d
         .port
@@ -166,7 +166,7 @@ async fn connect_while(
             result = &mut done => break result.unwrap(),
         }
     };
-    d.unregister(serial);
+    d.control.unregister(serial);
     (login, prompts, count)
 }
 
