@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The secure shell link: one interactive channel on an owned connection.
+mod handoff;
 use super::*;
+use handoff::Owned;
+pub(crate) use handoff::{Incoming, Outgoing, SendRoute};
 use moke_domain::{TmuxCapability, TmuxSystem, tmux_machine::TmuxReady, tmux_plan, tmux_probed};
 use moke_ssh::session::Probe;
 use moke_ssh::{
@@ -87,7 +90,9 @@ impl Port {
 }
 
 struct Shell {
-    route: Arc<SshSession>,
+    owner: Mutex<Option<Owned>>,
+    outgoing: Arc<Outgoing>,
+    stop: watch::Receiver<bool>,
     channel: ShellChannel,
 }
 impl Link for Shell {
@@ -98,9 +103,7 @@ impl Link for Shell {
                     display,
                     ..Chunk::default()
                 }),
-                ChannelRead::Eof { exit_status } => Received::Ended {
-                    exit: exit_status,
-                },
+                ChannelRead::Eof { exit_status } => Received::Ended { exit: exit_status },
             })
         })
     }
@@ -116,7 +119,9 @@ impl Link for Shell {
     }
     fn close(&self) {
         self.channel.close();
-        self.route.close();
+        if let Some(owner) = self.owner.lock().unwrap().take() {
+            self.outgoing.retire(owner, *self.stop.borrow());
+        }
     }
 }
 
@@ -185,6 +190,13 @@ fn terminal_command(
     (None, original.map(str::to_owned))
 }
 
+struct Started {
+    owner: Owned,
+    channel: ShellChannel,
+    nonce: Option<String>,
+    capability: Option<TmuxCapability>,
+}
+
 async fn connect_shell(
     options: SshOptions,
     opening: Opening,
@@ -194,9 +206,10 @@ async fn connect_shell(
         platform,
         size,
         server,
+        stop,
+        outgoing,
         ..
     } = opening;
-    let target = platform.target.clone();
     let HostAnswer::Commands {
         startup,
         login,
@@ -205,6 +218,79 @@ async fn connect_shell(
     else {
         return Err(SshError::Callback.into());
     };
+    let override_command = options.startup.as_ref().filter(|s| !s.trim().is_empty());
+    let original = override_command.cloned().or(startup);
+    let Started {
+        owner,
+        channel,
+        nonce,
+        capability,
+    } = if let Some((owner, channel)) = handoff::receive(&platform, &options, &size).await? {
+        Started {
+            owner,
+            channel,
+            nonce: options.observer.clone(),
+            capability: Some(TmuxCapability::Supported),
+        }
+    } else {
+        fresh(
+            &options,
+            &platform,
+            &size,
+            server,
+            original.as_deref(),
+            trust_wait,
+            executor,
+        )
+        .await?
+    };
+    if options.suppress_login
+        && options.startup.is_none()
+        && nonce.is_some()
+        && capability == Some(TmuxCapability::Supported)
+        && owner.route.independent_terminals()
+    {
+        outgoing.enable();
+    }
+    let system = owner.system;
+    let route = owner.route.clone();
+    Ok(Live {
+        link: Arc::new(Shell {
+            owner: Mutex::new(Some(owner)),
+            outgoing,
+            stop,
+            channel,
+        }),
+        origin: if route.console_host() {
+            Origin::Console
+        } else {
+            Origin::Remote
+        },
+        login: Login::new(login, options.startup.is_some()).hold(options.suppress_login),
+        tmux: Some(TmuxReady {
+            nonce,
+            capability,
+            require_owner: false,
+        }),
+        system,
+        server: Some(route.host_keys()),
+        lend: Some(Lender::Route(route)),
+        dial: None,
+        exit_notice: original.filter(|_| options.startup.is_none()),
+        extension: None,
+    })
+}
+
+async fn fresh(
+    options: &SshOptions,
+    platform: &Arc<Platform>,
+    size: &watch::Receiver<Size>,
+    server: Server,
+    original: Option<&str>,
+    trust_wait: bool,
+    executor: SshExecutor,
+) -> Result<Started, Failure> {
+    let target = platform.target.clone();
     let attempt = SshConnect::with_provider(
         address(&target.host)?,
         target.jump.as_ref().map(address).transpose()?,
@@ -216,16 +302,17 @@ async fn connect_shell(
     );
     let route = Arc::new(attempt.connect(executor).await?);
     platform.ask(platform.authenticated()).await?;
-    let override_command = options.startup.as_ref().filter(|s| !s.trim().is_empty());
-    let original = override_command.cloned().or(startup);
     let mut nonce = None;
     let mut capability = None;
     let mut system = None;
     let window = || pty(*size.borrow());
-    let observer = options
-        .observer
-        .as_ref()
-        .filter(|_| options.observe_default || override_command.is_some());
+    let observer = options.observer.as_ref().filter(|_| {
+        options.observe_default
+            || options
+                .startup
+                .as_ref()
+                .is_some_and(|s| !s.trim().is_empty())
+    });
     let channel = if let Some(token) = observer {
         let verified = route.host_keys();
         let mut peer_closed = false;
@@ -234,12 +321,8 @@ async fn connect_shell(
             let (result, found) = probe_result(&answer);
             capability = Some(result);
             system = found;
-            let (owner, script) = terminal_command(
-                result,
-                token,
-                original.as_deref(),
-                route.requires_short_exec(),
-            );
+            let (owner, script) =
+                terminal_command(result, token, original, route.requires_short_exec());
             nonce = owner;
             (window(), script)
         };
@@ -262,30 +345,17 @@ async fn connect_shell(
         }
         channel
     } else {
-        route.open_shell(window(), original.as_deref()).await?
+        route.open_shell(window(), original).await?
     };
-    Ok(Live {
-        link: Arc::new(Shell {
-            route: route.clone(),
-            channel,
-        }),
-        origin: if route.console_host() {
-            Origin::Console
-        } else {
-            Origin::Remote
+    Ok(Started {
+        owner: Owned {
+            route,
+            dial: platform.dial.clone(),
+            system,
         },
-        login: Login::new(login, options.startup.is_some()).hold(options.suppress_login),
-        tmux: Some(TmuxReady {
-            nonce,
-            capability,
-            require_owner: false,
-        }),
-        system,
-        server: Some(route.host_keys()),
-        lend: Some(Lender::Route(route)),
-        dial: None,
-        exit_notice: original.filter(|_| options.startup.is_none()),
-        extension: None,
+        channel,
+        nonce,
+        capability,
     })
 }
 

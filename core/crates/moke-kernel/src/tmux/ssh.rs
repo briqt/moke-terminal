@@ -35,14 +35,14 @@ pub(crate) enum Lifecycle {
 #[derive(Clone)]
 pub(super) struct Native {
     pub session: Session,
-    op: OperationId,
-    scope: TmuxScope,
-    port: Port,
-    target: Arc<EffectiveTarget>,
+    pub(super) op: OperationId,
+    pub(super) scope: TmuxScope,
+    pub(super) port: Port,
+    pub(super) target: Arc<EffectiveTarget>,
     executor: SshExecutor,
     /// The address the link dialed for the target, reused by owned writes.
     dial: Option<String>,
-    ended: bool,
+    pub(super) ended: bool,
 }
 
 impl Driver {

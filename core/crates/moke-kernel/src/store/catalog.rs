@@ -18,6 +18,38 @@ struct BoundCatalog {
 }
 
 impl Storage {
+    /// An authenticated transport alone cannot attest that the user still
+    /// trusts the keys. Read both hops from the same store binding.
+    #[cfg(feature = "vt")]
+    pub(crate) async fn still_trusted(
+        &self,
+        port: &Port,
+        target: &moke_domain::EffectiveTarget,
+        keys: &moke_ssh::HostKeys,
+    ) -> bool {
+        let Some(root) = self.active_root() else {
+            return false;
+        };
+        let Some(view) = self.view(root, vec![Block::Trust], false, true).await else {
+            return false;
+        };
+        if view.block(Block::Trust).state != ReadState::Values
+            || self.active_root() != Some(root)
+            || root.instance != port.instance()
+            || !keys.complete(target.jump.is_some())
+        {
+            return false;
+        }
+        let Ok(pins) = parse(view.raw(Block::Trust)) else {
+            return false;
+        };
+        let matches = |jump, key: &str| {
+            crate::port::route_fingerprint_key(target, jump, None)
+                .is_some_and(|id| pins[&id].as_str() == Some(key))
+        };
+        matches(false, &keys.target) && keys.jump.as_deref().is_none_or(|key| matches(true, key))
+    }
+
     /// Keep reads on the original binding even if an old caller wakes after shutdown.
     pub fn network_catalog(&self, port: &Port) -> Option<Arc<dyn Catalog>> {
         Some(Arc::new(BoundCatalog {

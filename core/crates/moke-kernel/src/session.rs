@@ -42,6 +42,7 @@ use moke_vt::{Size, engine::Mutation};
 pub use moke_telnet::{Backspace as TelnetBackspace, Charset as TelnetCharset};
 pub use mosh::{MoshOptions, MoshText};
 pub use paste::{Paste, PastePreview};
+pub(crate) use ssh::{Incoming, Outgoing, SendRoute};
 pub use ssh::{SshOptions, Start};
 pub(crate) use ssh::{address, command};
 pub use status::{ProgramStatus, display_label};
@@ -139,6 +140,7 @@ type Server = Arc<std::sync::OnceLock<HostKeys>>;
 #[derive(Clone)]
 pub struct Session {
     output: Arc<AtomicBool>,
+    pub(crate) outgoing: Arc<Outgoing>,
     place: Arc<Mutex<InputPlace>>,
     server: Server,
     tx: mpsc::Sender<Job>,
@@ -157,6 +159,7 @@ impl Session {
     }
 
     pub async fn choose_shell(&self) -> Result<(), Closed> {
+        self.outgoing.disarm();
         self.turn(|d| {
             if d.stage == Stage::Ready {
                 d.shell_chosen = true;
@@ -491,10 +494,12 @@ impl Port {
             // Ready may follow at once, so the automatic forwards are in place first.
             let forwards =
                 crate::forward::Registry::new(port.handle.clone(), std::mem::take(&mut seed.forwards));
+            let outgoing = Arc::new(Outgoing::default());
             l.sessions.insert(
                 op,
                 Session {
                     output: output.clone(),
+                    outgoing: outgoing.clone(),
                     place: place.clone(),
                     server: server.clone(),
                     tx,
@@ -524,6 +529,7 @@ impl Port {
                 connector,
                 Inbox {
                     output,
+                    outgoing,
                     rx,
                     end,
                     cancel,
@@ -610,6 +616,7 @@ async fn run_screen(
 
 struct Inbox {
     output: Arc<AtomicBool>,
+    outgoing: Arc<Outgoing>,
     place: Arc<Mutex<InputPlace>>,
     server: Server,
     rx: mpsc::Receiver<Job>,
@@ -741,6 +748,7 @@ async fn establish(
         seen: d.seen.clone(),
     });
     let mut opening = connector(Opening {
+        outgoing: inbox.outgoing.clone(),
         server: inbox.server.clone(),
         platform,
         size: latest,

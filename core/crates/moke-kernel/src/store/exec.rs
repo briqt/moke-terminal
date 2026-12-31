@@ -457,6 +457,7 @@ impl<B: Blobs> Executor<B> {
     }
     fn advance(&self) {
         self.port.lineage.fetch_add(1, Ordering::SeqCst);
+        let _ = self.port.handoff_changes.send(());
     }
     fn install(&mut self, name: Block, reply: StoreReply) {
         // A refresh still reads and opens the file. Reuse a successful parse
@@ -524,8 +525,8 @@ impl<B: Blobs> Executor<B> {
             .blocks
             .get(&name)
             .map(|block| (block.state, self.cache.physical.get(&name).copied()));
-        if before.is_some() && before != after && name.route() {
-            self.advance();
+        if before.is_some() && before != after {
+            self.changing(name);
         }
         if before != after && name == Block::Networks {
             self.port.network.stored();
@@ -695,10 +696,15 @@ impl<B: Blobs> Executor<B> {
         .await
     }
 
-    async fn persist(&mut self, name: Block, change: edit::Change) -> StoreResult {
+    fn changing(&self, name: Block) {
         if name.route() {
             self.advance()
+        } else if name == Block::Trust {
+            let _ = self.port.handoff_changes.send(());
         }
+    }
+    async fn persist(&mut self, name: Block, change: edit::Change) -> StoreResult {
+        self.changing(name);
         let mut membership = Vec::new();
         if name == Block::Networks {
             let before = edit::networks(self.cache.raw(name), &self.port);

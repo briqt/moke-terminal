@@ -191,6 +191,7 @@ pub type Setting = Arc<dyn Any + Send + Sync>;
 /// Inputs available while a link is being established. Stages follow the
 /// platform requests; localized lines go through `Platform::notices`.
 pub struct Opening {
+    pub(super) outgoing: Arc<super::Outgoing>,
     /// Also retain the authenticated peer when a probe ends the connection
     /// before a live terminal can publish it.
     pub(super) server: Server,

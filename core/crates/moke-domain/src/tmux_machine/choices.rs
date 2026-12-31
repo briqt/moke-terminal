@@ -13,6 +13,9 @@ impl TmuxHub {
     pub fn is_current(&self, host: &str, ticket: u64) -> bool {
         ticket > 0 && self.tickets.get(host) == Some(&ticket)
     }
+    pub fn registration(&self, scope: &TmuxScope) -> Option<&TmuxRegistration> {
+        self.get(scope).map(|c| &c.reg)
+    }
     pub fn assigned(&self, scope: &TmuxScope) -> Option<u64> {
         self.get(scope).map(|c| c.reg.ticket)
     }

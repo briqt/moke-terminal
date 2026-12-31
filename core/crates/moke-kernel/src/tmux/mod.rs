@@ -6,6 +6,8 @@
 mod api;
 mod contained;
 #[cfg(feature = "vt")]
+mod handoff;
+#[cfg(feature = "vt")]
 mod ssh;
 use crate::{
     control::{Admission, OperationId},
@@ -230,6 +232,8 @@ pub(crate) struct Driver {
     base: u64,
     time: Duration,
     pending: HashMap<u64, Pending>,
+    #[cfg(feature = "vt")]
+    offers: Vec<handoff::Offer>,
     // Preserve the original validation step: the hub has already recorded
     // this scroll target and must never replay a failed remote attempt.
     deferred_tracks: VecDeque<(TmuxStep, TmuxEffect)>,
@@ -258,6 +262,8 @@ impl Driver {
             base: 0,
             time: Duration::ZERO,
             pending: HashMap::new(),
+            #[cfg(feature = "vt")]
+            offers: Vec::new(),
             deferred_tracks: VecDeque::new(),
             waiters: HashMap::new(),
             out: VecDeque::new(),
@@ -315,6 +321,15 @@ impl Driver {
         self.out.len() >= BACKLOG || self.pending.len() >= REQUESTS
     }
     pub(crate) fn deadline(&self) -> Option<Duration> {
+        let next = self.hub_deadline();
+        #[cfg(feature = "vt")]
+        let next = next
+            .into_iter()
+            .chain(self.offers.iter().map(|o| o.until))
+            .min();
+        next
+    }
+    fn hub_deadline(&self) -> Option<Duration> {
         if self.full() {
             return None;
         }
@@ -329,7 +344,10 @@ impl Driver {
     }
     pub(crate) fn advance(&mut self, now: Duration) {
         self.time = now;
-        if self.deadline().is_some_and(|at| at <= now) {
+        #[cfg(feature = "vt")]
+        self.offers
+            .retain(|o| o.until > now && !o.changes.has_changed().unwrap_or(true));
+        if self.hub_deadline().is_some_and(|at| at <= now) {
             self.tick()
         }
     }
@@ -477,6 +495,10 @@ impl Driver {
         for effect in b.effects {
             match effect {
                 E::Published { state, .. } => {
+                    #[cfg(feature = "vt")]
+                    if state.target_changed {
+                        self.withdraw_offers(&state.scope);
+                    }
                     // The pane sample is part of the same immutable view. Hosts
                     // consume the full pane pass before publishing any view.
                     if let Some(input) = self.follow(&state) {
@@ -614,7 +636,11 @@ impl Driver {
             return TmuxClaim::Stale;
         }
         match self.claim_current(id, route.map(|v| v.target)) {
-            Some(execution) => TmuxClaim::Claimed { execution, server },
+            Some(execution) => {
+                #[cfg(feature = "vt")]
+                self.offer(id);
+                TmuxClaim::Claimed { execution, server }
+            }
             None => TmuxClaim::Rejected,
         }
     }
@@ -628,11 +654,20 @@ impl Driver {
         let step = pending.step.clone();
         let reuse = matches!(pending.task.effect, E::Reuse { .. });
         let remember = matches!(pending.task.effect, E::RememberPrepare { .. });
+        #[cfg(feature = "vt")]
+        let reused = reuse
+            .then(|| self.native(&step.scope))
+            .flatten()
+            .map(|n| n.session.outgoing.clone());
         let accepted = if remember {
             self.hub.lock().unwrap().source(&step).is_some()
         } else {
             self.input(I::Claim { step, route }).accepted
         };
+        #[cfg(feature = "vt")]
+        if accepted && let Some(outgoing) = reused {
+            outgoing.disarm();
+        }
         if !accepted || reuse {
             self.pending.remove(&id.serial);
         }
@@ -720,6 +755,8 @@ impl Driver {
                 return accepted;
             }
             (_, TmuxAnswer::Failed) => {
+                #[cfg(feature = "vt")]
+                self.offers.retain(|o| o.job != step.op_id);
                 self.pending.remove(&id.serial);
                 let Some(scope) = self.hub.lock().unwrap().source(&step).cloned() else {
                     return false;
@@ -733,6 +770,18 @@ impl Driver {
             _ => return false,
         };
         self.pending.remove(&id.serial);
+        #[cfg(feature = "vt")]
+        if let I::Opened {
+            step,
+            connection_id,
+        } = &input
+        {
+            let job = step.op_id;
+            let dest = connection_id.clone();
+            let accepted = self.input(input).accepted;
+            self.opened(job, dest.filter(|_| accepted));
+            return accepted;
+        }
         self.input(input).accepted
     }
 }

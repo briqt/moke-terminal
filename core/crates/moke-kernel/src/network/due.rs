@@ -396,6 +396,39 @@ pub struct Connection {
     due: u64,
 }
 
+#[cfg(feature = "vt")]
+impl Connection {
+    /// Move only the live socket. The original opener still settles its ticket.
+    pub(crate) fn transfer(&mut self, next: Holder) -> bool {
+        let Some(runtime) = self.runtime.upgrade() else {
+            return false;
+        };
+        let mut table = runtime.table.lock().unwrap();
+        if next.root.instance != self.root.instance || table.sealed(next.root) {
+            return false;
+        }
+        let Some(old) = table.holders.get_mut(&self.root) else {
+            return false;
+        };
+        if !old.links.get(&self.due).is_some_and(|a| a.connected) {
+            return false;
+        }
+        let mut link = old.links.remove(&self.due).unwrap();
+        let previous = std::mem::replace(&mut link.holder, next);
+        table.prune(self.root);
+        self.root = link.holder.root;
+        table
+            .holders
+            .entry(self.root)
+            .or_default()
+            .links
+            .insert(self.due, link);
+        drop(table);
+        drop(previous);
+        true
+    }
+}
+
 impl Drop for Connection {
     fn drop(&mut self) {
         if let Some(rt) = self.runtime.upgrade() {

@@ -386,3 +386,45 @@ async fn losing_a_process_does_not_release_a_ticket_held_by_a_caller() {
     assert!(!rig.net.bound_to(NET_ROOT));
     assert_eq!(rig.count(is("Stop")), 0);
 }
+
+#[cfg(feature = "vt")]
+#[tokio::test(start_paused = true)]
+async fn a_live_socket_moves_without_reissuing_the_dial_ticket() {
+    for end in 0..3 {
+        let r = Rig::with(|c| match c {
+            NetCall::OpenDial { .. } => Some(dial("d")),
+            c => routine(c),
+        })
+        .await;
+        r.put(proxy("p", 1));
+        let mut conn = within(r.dial("p", 1))
+            .await
+            .unwrap()
+            .complete(true)
+            .unwrap();
+        let first = r.holder(1, HolderKind::Session).root;
+        let slot = r.holder(0, HolderKind::Session);
+        let next = r.holder(2, HolderKind::Session);
+        if end != 1 {
+            assert!(conn.transfer(slot));
+            r.net.seal_holder(first);
+        }
+        if end == 2 {
+            assert!(conn.transfer(next.clone()));
+        }
+        sync(&r, "p").await;
+        assert!(r.net.settled(first, SHORT).await);
+        assert!(matches!(
+            within(r.spawn_retire("p", true)).await.unwrap(),
+            Retired::Cleared { .. }
+        ));
+        let expected = if end == 1 {
+            first
+        } else {
+            r.holder(end, HolderKind::Session).root
+        };
+        assert_eq!(*r.revoked.lock().unwrap(), [expected]);
+        assert!(!conn.transfer(next));
+        assert_eq!(r.count(is("OpenDial")), 1);
+    }
+}

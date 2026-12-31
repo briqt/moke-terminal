@@ -58,7 +58,7 @@ impl Kernel {
         );
         let lane = files::local::Lane::new(pools.cleanup().clone());
         Self {
-            store: store::Storage::default(),
+            store: port.storage.clone(),
             files: files::Registry::with_network(port.network.clone()),
             network: port.network.clone(),
             port,

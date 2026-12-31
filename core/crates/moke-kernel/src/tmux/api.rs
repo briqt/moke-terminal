@@ -27,6 +27,8 @@ impl Port {
                         let id = scope.connection_id.clone();
                         let mut receipt = t.input(input);
                         if receipt.accepted {
+                            #[cfg(feature = "vt")]
+                            t.offers.retain(|o| o.destination.as_ref() != Some(&id));
                             t.links.remove(&id);
                         }
                         receipt.accepted |= t.lost.close(&id);
@@ -108,6 +110,8 @@ impl Port {
                 if let Some(w) = t.waiters.remove(&id)
                     && w.result.borrow().is_none()
                 {
+                    #[cfg(feature = "vt")]
+                    t.offers.retain(|o| o.job != w.job);
                     let cancelled = t.input(I::Cancelled {
                         scope: w.source,
                         op_id: w.job,

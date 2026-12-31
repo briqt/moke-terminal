@@ -581,7 +581,25 @@ pub(crate) struct NetworkDial {
     holder: Holder,
     grant: Mutex<Option<Grant>>,
     ticket: Mutex<Weak<Lease>>,
-    connection: Mutex<Option<Connection>>,
+    owner: Mutex<Owner>,
+}
+
+#[derive(Default)]
+struct Owner {
+    connection: Option<Connection>,
+    // After authentication the only late report belongs to the current terminal.
+    #[cfg(feature = "vt")]
+    reporting: Reporting,
+}
+
+#[cfg(feature = "vt")]
+#[derive(Default)]
+enum Reporting {
+    #[default]
+    Original,
+    Between,
+    Terminal(OperationId, Option<Arc<crate::port::Reports>>),
+    Disconnected,
 }
 
 impl NetworkDial {
@@ -590,14 +608,19 @@ impl NetworkDial {
             holder,
             grant: Mutex::default(),
             ticket: Mutex::default(),
-            connection: Mutex::default(),
+            owner: Mutex::default(),
         })
     }
 
     #[cfg(any(feature = "vt", test))]
     pub(crate) fn session(port: &Port, root: OperationId, session: OperationId) -> Arc<Self> {
+        Self::new(Self::session_holder(port, root, session))
+    }
+
+    #[cfg(any(feature = "vt", test))]
+    fn session_holder(port: &Port, root: OperationId, session: OperationId) -> Holder {
         let port = port.clone();
-        Self::new(Holder {
+        Holder {
             root,
             kind: if root == session {
                 HolderKind::Session
@@ -611,7 +634,56 @@ impl NetworkDial {
                     let _ = port.cancel(session).await;
                 });
             }),
-        })
+        }
+    }
+
+    #[cfg(feature = "vt")]
+    pub(crate) fn park(&self, route: Weak<moke_ssh::SshSession>) -> bool {
+        let mut owner = self.owner.lock().unwrap();
+        if !matches!(
+            owner.reporting,
+            Reporting::Original | Reporting::Terminal(..)
+        ) {
+            return false;
+        }
+        let holder = Holder {
+            // No operation can be admitted with serial zero. Live connections
+            // under this root are distinct by their network record number.
+            root: OperationId {
+                serial: 0,
+                ..self.holder.root
+            },
+            kind: HolderKind::Session,
+            revoke: Arc::new(move || {
+                if let Some(route) = route.upgrade() {
+                    route.close();
+                }
+            }),
+        };
+        if owner
+            .connection
+            .as_mut()
+            .is_some_and(|c| !c.transfer(holder))
+        {
+            return false;
+        }
+        owner.reporting = Reporting::Between;
+        true
+    }
+
+    #[cfg(feature = "vt")]
+    pub(crate) fn adopt(&self, port: &Port, op: OperationId) -> bool {
+        let mut owner = self.owner.lock().unwrap();
+        if !matches!(owner.reporting, Reporting::Between)
+            || owner
+                .connection
+                .as_mut()
+                .is_some_and(|c| !c.transfer(Self::session_holder(port, op, op)))
+        {
+            return false;
+        }
+        owner.reporting = Reporting::Terminal(op, port.reports.clone());
+        true
     }
 }
 
@@ -644,6 +716,12 @@ impl Review for RouteReview<'_> {
 }
 
 impl Platform {
+    #[cfg(feature = "vt")]
+    pub(crate) async fn confirm_route(&self) -> bool {
+        (self.target.jump.is_none() || self.checked(Hop::Jump).await.is_ok())
+            && self.checked(Hop::Target).await.is_ok()
+    }
+
     fn check_configured_source(&self, hop: Hop) -> Result<(), SshError> {
         if let Some(source) = &self.port.configured_ssh
             && !source.accepts(self.root, &self.target, self.epoch.0, hop == Hop::Jump)
@@ -777,6 +855,18 @@ impl AsyncHooks for Platform {
         })
     }
     fn report(&self, hop: Hop, report: Report<'_>) {
+        #[cfg(feature = "vt")]
+        if matches!(report, Report::Closed(_)) {
+            let previous = {
+                let mut owner = self.dial.owner.lock().unwrap();
+                std::mem::replace(&mut owner.reporting, Reporting::Disconnected)
+            };
+            match previous {
+                Reporting::Original => (),
+                Reporting::Terminal(op, Some(listener)) => return listener(op, hop, report),
+                _ => return,
+            }
+        }
         if let Some(listener) = &self.port.reports {
             listener(self.root, hop, report);
         }
@@ -828,7 +918,7 @@ impl AsyncHooks for Platform {
                             return Box::pin(async { Err(SshError::Callback) });
                         };
                         let connection = ticket.complete(true);
-                        *this.dial.connection.lock().unwrap() = connection;
+                        this.dial.owner.lock().unwrap().connection = connection;
                     }
                     Box::pin(async { Ok(()) })
                 }),
@@ -973,5 +1063,79 @@ impl AsyncHooks for Platform {
             dial.terminal_answered.store(true, Ordering::Release);
             Ok(answer)
         })
+    }
+}
+
+#[cfg(all(test, feature = "vt"))]
+mod handoff_tests {
+    use super::*;
+    use crate::session::fake;
+
+    fn op(serial: u64) -> OperationId {
+        OperationId {
+            instance: 1,
+            serial,
+        }
+    }
+    fn platform(reports: Arc<Mutex<Vec<u64>>>) -> Platform {
+        let port = fake::port().with_reports(Arc::new(move |op, _, _| {
+            reports.lock().unwrap().push(op.serial);
+        }));
+        Platform {
+            root: op(1),
+            target: Arc::new(fake::seed().target),
+            epoch: SessionNetworkEpoch(0),
+            notices: tokio::sync::mpsc::channel(1).0,
+            approval: DialApproval::new(&port),
+            seen: Default::default(),
+            dial: NetworkDial::session(&port, op(1), op(1)),
+            port,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_disconnect_in_transit_cannot_be_adopted_or_reported() {
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let original = platform(reports.clone());
+        let next = platform(reports.clone());
+        assert!(original.dial.park(Weak::new()));
+        original.report(Hop::Target, Report::Closed(None));
+        assert!(!original.dial.adopt(&next.port, op(2)));
+        assert!(reports.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_disconnect_and_a_change_of_owner_have_one_order() {
+        for before in [true, false] {
+            let reports = Arc::new(Mutex::new(Vec::new()));
+            let original = platform(reports.clone());
+            let next = platform(reports.clone());
+            if before {
+                original.report(Hop::Jump, Report::Closed(None));
+                assert!(!original.dial.park(Weak::new()));
+            } else {
+                assert!(original.dial.park(Weak::new()));
+                assert!(original.dial.adopt(&next.port, op(2)));
+                original.report(Hop::Jump, Report::Closed(None));
+            }
+            assert_eq!(*reports.lock().unwrap(), [if before { 1 } else { 2 }]);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_new_login_receives_late_reports_after_the_old_login_is_gone() {
+        let old_login = Arc::new(Mutex::new(Vec::new()));
+        let mut original = platform(old_login.clone());
+        let old = Arc::downgrade(&old_login);
+        original.port.reports = Some(Arc::new(move |_, _, _| {
+            assert!(old.upgrade().is_some(), "retired login received a report");
+        }));
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let next = platform(reports.clone());
+        assert!(original.dial.park(Weak::new()));
+        assert!(original.dial.adopt(&next.port, op(2)));
+        drop(old_login);
+        original.report(Hop::Target, Report::Closed(None));
+        assert_eq!(*reports.lock().unwrap(), [2]);
     }
 }

@@ -140,6 +140,9 @@ pub struct Port {
     pub(crate) frame_budget: Arc<tokio::sync::Semaphore>,
     pub(crate) default_control: Arc<std::sync::OnceLock<String>>,
     pub(crate) store_hub: crate::tmux::Published,
+    pub(crate) storage: crate::store::Storage,
+    /// A live handoff also depends on the trust block, outside route lineage.
+    pub(crate) handoff_changes: watch::Sender<()>,
     pub(crate) gates: crate::store::TrustGates,
     pub(crate) lineage: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) clock: Arc<dyn Clock>,
@@ -203,6 +206,8 @@ impl Port {
             frame_budget: Arc::new(tokio::sync::Semaphore::new(FRAME_BUDGET)),
             default_control: Default::default(),
             store_hub: Default::default(),
+            storage: Default::default(),
+            handoff_changes: watch::channel(()).0,
             gates,
             lineage: Default::default(),
             clock,
