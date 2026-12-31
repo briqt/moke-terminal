@@ -344,14 +344,18 @@ public sealed partial class MainWindow : Window
     }
 
     // Both the window lookup and the handoff use this admission check.
-    // A confirmation can be cancelled. A committed window close cannot.
-    private bool ReceiveActivation(string? path)
+    // Only the updater takes over a restart. For an ordinary window close,
+    // the sender waits until this window can accept it or the process exits.
+    private nint ReceiveActivation(string? path)
     {
-        if (host.Closing || endingSession || (host.Phase == ClosePhase.Removing && closeTarget == null)) return false;
-        if (path == null) return true;
-        pendingDirectories.Enqueue(path);
-        if (themed && !directoryDelay.IsEnabled) directoryDelay.Start();
-        return true;
+        if (restartRequested || (host.Phase == ClosePhase.Removing && closeTarget == null)) return -1;
+        if (host.Closing || endingSession || (host.Phase == ClosePhase.Checking && closeTarget == null)) return 0;
+        if (path != null)
+        {
+            pendingDirectories.Enqueue(path);
+            if (themed && !directoryDelay.IsEnabled) directoryDelay.Start();
+        }
+        return 1;
     }
 
     private void OpenPendingDirectories()

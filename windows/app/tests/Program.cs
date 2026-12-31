@@ -942,7 +942,7 @@ internal static unsafe class Program
     {
         foreach (string path in new[] { @"C:\", @"\\server\share", @"\\wsl$\D\home", @"\\?\C:\src", @"\\?\UNC\server\share" })
             if (!FolderPath.Accepts(path)) throw new Exception($"Folder rejected: {path}");
-        foreach (string path in new[] { "", "relative", @"\\.\device", @"\\?\GLOBALROOT\Device", "//?/globalroot/path", @"\\??\C:\", "D:\\a\0b" })
+        foreach (string path in new[] { "", "relative", @"\\.\device", @"\\?\GLOBALROOT\Device", "//?/globalroot/path", @"\??\C:\", @"\??\GLOBALROOT\Device", "D:\\a\0b" })
             if (FolderPath.Accepts(path)) throw new Exception($"Invalid folder: {path}");
 
         foreach (var (last, settings, hosts, editing, close) in new[] {

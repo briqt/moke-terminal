@@ -95,17 +95,21 @@ internal static class Program
                 {
                     if (Native.IsWindowVisible(window) == 0 ||
                         Native.GetWindowThreadProcessId(window, out uint id) == 0 || id != owner.Id) continue;
-                    if (Native.SendMessageTimeout(window, WindowBounds.ShowRequest, 0, 0, 2, HungAfter, out nint open) == 0 &&
-                        Native.IsWindow(window) != 0) return false;
+                    if (Native.SendMessageTimeout(window, WindowBounds.ShowRequest, 0, 0, 2, HungAfter, out nint open) == 0)
+                    {
+                        if (Native.IsWindow(window) == 0) continue;
+                        return false;
+                    }
+                    // Closing can start between the two messages. Only retry an explicit
+                    // wait response, never a timeout that may already have delivered the folder.
+                    if (open > 0 && DirectoryToOpen is { } path &&
+                        !WindowBounds.SendDirectory(window, path, HungAfter, out open)) return false;
                     if (open == 0) continue;
                     if (open < 0)
                     {
                         if (DirectoryToOpen != null) Unconfirmed();
                         return true;
                     }
-                    // A timeout can mean the window already received the folder.
-                    if (DirectoryToOpen is { } path && !WindowBounds.SendDirectory(window, path, HungAfter))
-                        return false;
                     if (Native.IsIconic(window) != 0) Native.ShowWindow(window, 9); // SW_RESTORE
                     Native.SetForegroundWindow(window);
                     return true;

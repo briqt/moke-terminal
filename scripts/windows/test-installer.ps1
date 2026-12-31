@@ -75,13 +75,16 @@ public static bool Close(IntPtr window, uint pid) {
 }
 '@
 
-function Find-TerminalWindow($Process) {
+function Find-TerminalWindow($Process, [switch]$All) {
     $owner = [Windows.Automation.PropertyCondition]::new(
         [Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$Process.Id)
     $desktop = [Windows.Automation.AutomationElement]::RootElement
     foreach ($window in $desktop.FindAll([Windows.Automation.TreeScope]::Children, $owner)) {
         try {
-            if (Find-Control $window 'Location') { return $window }
+            if (Find-Control $window 'Location') {
+                if (!$All) { return $window }
+                $window
+            }
         } catch [Windows.Automation.ElementNotAvailableException] {
             # A transient window may disappear while enumerating.
         }
@@ -198,13 +201,40 @@ function Wait-ShellPrompt($Process, $Timer, [int]$Deadline) {
     return @{ Window = $window; Shell = $shell }
 }
 
+function Test-SingleWindow($Process) {
+    $copies = @(Get-Process MokeTerminal -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app })
+    $windows = @(Find-TerminalWindow $Process -All)
+    if ($copies.Count -ne 1 -or $copies[0].Id -ne $Process.Id -or $windows.Count -ne 1) {
+        throw "Expected one running copy and one terminal window, found $($copies.Count) and $($windows.Count)"
+    }
+    Write-Host "Verified a single terminal window in process $($Process.Id)"
+}
+
 function Test-OpenDirectory {
     # The update checks left one local tab to restore.
     # TEMP can contain a short name whereas the terminal reports the long path.
     $folder = Join-Path $env:USERPROFILE ("-moke ' folder " + [char]0x4E2D + [guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($folder)
-    $process = Start-Process $app -ArgumentList ('"' + $folder + '\."') -PassThru
+    $process = Start-Process $app -PassThru
+    $next = $null
     try {
+        # Start the replacement without waiting for the old process to exit.
+        # A fresh prompt in the first replacement proves it can accept input.
+        foreach ($target in @('', $folder)) {
+            $session = Wait-ShellPrompt $process ([Diagnostics.Stopwatch]::StartNew()) 45
+            $start = @{ FilePath = $app; PassThru = $true }
+            if ($target) {
+                Test-SingleWindow $process
+                $start.ArgumentList = '"' + $target + '\."'
+            }
+            Request-WindowClose $process $session.Window
+            $next = Start-Process @start
+            if (!$process.WaitForExit(30000) -or $process.ExitCode) { throw 'Old window did not close' }
+            Write-Host "Restarted during close: $($process.Id) -> $($next.Id)"
+            $process.Dispose()
+            $process = $next
+            $next = $null
+        }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         $filter = "ParentProcessId=$($process.Id) AND Name='pwsh.exe'"
         $expectedCount = 1
@@ -230,6 +260,7 @@ function Test-OpenDirectory {
                     throw "Expected $expected with $expectedCount shells, found $count"
                 }
             } until ($count -eq $expectedCount -and $location -and $location.Current.Name.TrimEnd('\') -eq $expected.TrimEnd('\'))
+            Test-SingleWindow $process
             Write-Host "Verified working directory $expected with $count shells"
         }
         Request-WindowClose $process $window
@@ -238,8 +269,11 @@ function Test-OpenDirectory {
         Show-WindowState $process
         throw
     } finally {
-        if (!$process.HasExited) { $process.Kill(); [void]$process.WaitForExit(5000) }
-        $process.Dispose()
+        foreach ($copy in $process, $next) {
+            if (!$copy) { continue }
+            if (!$copy.HasExited) { $copy.Kill(); [void]$copy.WaitForExit(5000) }
+            $copy.Dispose()
+        }
         # A shell still closing after a failure can hold its directory for a moment.
         try { [IO.Directory]::Delete($folder, $false) } catch { Write-Warning "Could not remove $folder" }
     }

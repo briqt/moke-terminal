@@ -206,7 +206,7 @@ internal static unsafe partial class Native
     [LibraryImport("user32")] internal static partial int SetForegroundWindow(nint window);
     [LibraryImport("user32", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial uint RegisterWindowMessage(string name);
-    [LibraryImport("user32", EntryPoint = "SendMessageTimeoutW")]
+    [LibraryImport("user32", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
     internal static partial nint SendMessageTimeout(nint window, uint message, nuint wParam, nint lParam,
         uint flags, uint milliseconds, out nint result);
     [LibraryImport("shell32", StringMarshalling = StringMarshalling.Utf16)]

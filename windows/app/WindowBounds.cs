@@ -16,12 +16,12 @@ internal static unsafe partial class WindowBounds
     private static partial nint DefSubclassProc(nint window, uint message, nuint wParam, nint lParam);
 
     private static nint Callback => (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nuint, nuint, nint>)&Bounds;
-    private sealed record Hooks(Action<bool> Changed, Action<bool> Ending, Func<string?, bool> Activate);
+    private sealed record Hooks(Action<bool> Changed, Action<bool> Ending, Func<string?, nint> Activate);
 
     // Another start of the app asks whether this window is still open for use.
     internal static readonly uint ShowRequest = Native.RegisterWindowMessage("com.mokelabs.terminal.show");
 
-    internal static void Attach(nint window, Action<bool> systemChanged, Action<bool> ending, Func<string?, bool> activate)
+    internal static void Attach(nint window, Action<bool> systemChanged, Action<bool> ending, Func<string?, nint> activate)
     {
         var handle = GCHandle.Alloc(new Hooks(systemChanged, ending, activate));
         if (SetWindowSubclass(window, Callback, 1, (nuint)GCHandle.ToIntPtr(handle)) == 0) handle.Free();
@@ -33,13 +33,18 @@ internal static unsafe partial class WindowBounds
     [StructLayout(LayoutKind.Sequential)]
     private struct Transfer { public nuint Kind; public uint Size; public char* Text; }
 
-    internal static bool SendDirectory(nint window, string path, uint timeout)
+    internal static bool SendDirectory(nint window, string path, uint timeout, out nint result)
     {
         fixed (char* text = path)
         {
             Transfer copy = new() { Kind = Folder, Size = checked((uint)path.Length * 2), Text = text };
-            return Native.SendMessageTimeout(window, CopyData, 0, (nint)(&copy), 2, timeout, out nint result) != 0
-                && result != 0;
+            if (Native.SendMessageTimeout(window, CopyData, 0, (nint)(&copy), 2, timeout, out result) != 0)
+                return true;
+            // The window went away between lookup and delivery. No message was sent.
+            const int InvalidWindowHandle = 1400;
+            if (Marshal.GetLastPInvokeError() != InvalidWindowHandle) return false;
+            result = 0;
+            return true;
         }
     }
 
@@ -73,12 +78,11 @@ internal static unsafe partial class WindowBounds
             {
                 // The source buffer belongs to the message only.
                 var path = new string(copy->Text, 0, (int)copy->Size / 2);
-                return FolderPath.Accepts(path) && ((Hooks)callback.Target!).Activate(path) ? 1 : 0;
+                return FolderPath.Accepts(path) ? ((Hooks)callback.Target!).Activate(path) : 0;
             }
             catch (Exception) { return 0; }
         }
-        // Zero is reserved for unrelated windows in the same process.
-        else if (message == ShowRequest) return ((Hooks)callback.Target!).Activate(null) ? 1 : -1;
+        else if (message == ShowRequest) return ((Hooks)callback.Target!).Activate(null);
         nint result = DefSubclassProc(window, message, wParam, lParam);
         if (message == GetMinMaxInfo && lParam != 0)
         {

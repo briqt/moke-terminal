@@ -34,7 +34,7 @@ internal static class FolderPath
         if (!Path.IsPathFullyQualified(path) || path.Contains('\0')) return false;
         string name = path.Replace('/', '\\');
         if (name.StartsWith(@"\\.\", StringComparison.Ordinal) ||
-            name.StartsWith(@"\\??\", StringComparison.Ordinal)) return false;
+            name.StartsWith(@"\??\", StringComparison.Ordinal)) return false;
         if (!name.StartsWith(@"\\?\", StringComparison.Ordinal)) return true;
         return name.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
             (name.Length >= 7 && char.IsAsciiLetter(name[4]) && name[5] == ':' && name[6] == '\\');
