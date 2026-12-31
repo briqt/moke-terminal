@@ -1399,6 +1399,71 @@ mod tests {
     }
 
     #[test]
+    fn blur_after_a_sent_paste_must_not_submit_the_line_without_the_second_paste() {
+        lost_part_of_a_paste(false);
+    }
+
+    #[test]
+    fn mode_change_during_a_paste_invalidates_enter_waiting_in_the_channel() {
+        lost_part_of_a_paste(true);
+    }
+
+    fn lost_part_of_a_paste(mode_change: bool) {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let mut view = super::super::tests::command_view(&kernel).await;
+                view.write(Input::Bytes(b"echo ^READY\r".to_vec()))
+                    .await
+                    .unwrap();
+                super::super::tests::wait_for_line(&mut view, "READY").await;
+                let session = view.shell.as_ref().unwrap().session.clone();
+                let (draw, _frames) = watch::channel(None);
+                let mut hub = Hub::new(view.shared.clone(), draw);
+                hub.views.push(view);
+                hub.active = 1;
+                let (tx, mut rx) = mpsc::unbounded_channel();
+                let v = &mut hub.views[0];
+                v.start_transfer(
+                    Action::Text("echo part".to_owned().into()),
+                    0,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+                if !mode_change {
+                    v.action(&kernel, stroke(86, 47, 9)).await.unwrap();
+                    assert_eq!(v.early.len(), 1);
+                }
+                // Hold Enter outside the view until the transfer or snapshot wins.
+                assert!(tx.send(stroke(13, 28, 0)).is_ok());
+                if mode_change {
+                    let mut snapshot = session.turn(|d| d.snapshot(0)).await.unwrap();
+                    snapshot.update.encoding_revision += 1;
+                    v.update(&kernel, snapshot).await;
+                } else {
+                    let result = transfer::next(&mut v.transfer).await;
+                    assert_eq!(result, Ok(moke_desktop::transfer::Delivery::Inline));
+                    v.revoked.store(true, Ordering::Release);
+                    v.resume_transfer(&kernel, result).await;
+                }
+                assert!(!v.pasting() && v.early.is_empty());
+                let before = session.place().await.unwrap();
+                hub.message(&kernel, rx.try_recv().unwrap()).await;
+                assert_eq!(session.place().await, Some(before), "unexpected Enter");
+                hub.message(&kernel, Message::Focus(None)).await;
+                hub.message(&kernel, Message::Focus(Some(Default::default())))
+                    .await;
+                hub.message(&kernel, stroke(13, 28, 0)).await;
+                assert_ne!(session.place().await, Some(before));
+                hub.close(&kernel).await;
+            })
+            .await
+            .unwrap();
+        });
+    }
+
+    #[test]
     fn the_menu_gets_the_link_of_the_picture_it_was_opened_on() {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
