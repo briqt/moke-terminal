@@ -21,7 +21,7 @@ public sealed partial class MainWindow
         {
             var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(AppWindow.Id);
             picker.FileTypeFilter.Add("*");
-            var found = await picker.PickMultipleFilesAsync();
+            var found = await AwaitFilePicker(picker.PickMultipleFilesAsync().AsTask());
             if (found is { Count: > 0 }) ImportHosts(files: found.Select(f => f.Path).ToArray());
         }
         catch { Report("import", "file"); }

@@ -404,7 +404,7 @@ public sealed partial class MainWindow
             {
                 var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(AppWindow.Id);
                 picker.FileTypeFilter.Add("*");
-                var result = await picker.PickSingleFileAsync();
+                var result = await AwaitFilePicker(picker.PickSingleFileAsync().AsTask());
                 if (result == null || !Active() || hostWrite || host.Closing) return;
                 path = result.Path;
                 file.Content = System.IO.Path.GetFileName(path);

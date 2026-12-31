@@ -162,6 +162,7 @@ pub struct Window {
     toast: adw::ToastOverlay,
     messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
     import: RefCell<Option<Rc<import::Panel>>>,
+    picking_import: Cell<bool>,
     transport: RefCell<Option<transport::Watch>>,
     controls: controls::Controls,
     panes: RefCell<Vec<Pane>>,
@@ -340,6 +341,7 @@ impl Window {
             ending_session: Cell::default(),
             confirming: Cell::default(),
             import: RefCell::default(),
+            picking_import: Cell::default(),
             transport: RefCell::default(),
             pasting: RefCell::default(),
         });

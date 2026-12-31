@@ -124,7 +124,7 @@ public sealed partial class MainWindow
                     DefaultFileExtension = ".json"
                 };
                 picker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
-                if (await picker.PickSaveFileAsync() is { } file)
+                if (await AwaitFilePicker(picker.PickSaveFileAsync().AsTask()) is { } file)
                 {
                     await System.IO.File.WriteAllTextAsync(file.Path, text);
                     save.Content = Strings.ReportSaved;

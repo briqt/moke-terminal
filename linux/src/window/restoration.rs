@@ -24,6 +24,7 @@ impl Window {
             if self.checking.get().is_some()
                 || self.confirming.get()
                 || self.saving.get().is_some()
+                || self.picking_import.get()
                 || self.window.visible_dialog().is_some()
                 || self.window.content().is_some_and(|w| !w.can_target())
             {

@@ -94,12 +94,18 @@ impl Window {
     }
 
     pub(super) fn pick_import(self: &Rc<Self>) {
+        // The system picker is separate from the window's own dialogs.
+        if self.picking_import.replace(true) {
+            return;
+        }
         let picker = gtk::FileDialog::new();
         let future = picker.open_multiple_future(Some(&self.window));
         let ui = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let Ok(files) = future.await else { return };
+            let result = future.await;
             let Some(ui) = ui.upgrade() else { return };
+            ui.picking_import.set(false);
+            let Ok(files) = result else { return };
             if !ui.controls.form.is_visible() || ui.closing.get() {
                 return;
             }

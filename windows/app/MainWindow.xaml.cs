@@ -333,6 +333,16 @@ public sealed partial class MainWindow : Window
     private readonly Queue<string> pendingDirectories = new();
     private readonly DispatcherTimer directoryDelay = new() { Interval = TimeSpan.FromMilliseconds(150) };
 
+    // Native file pickers are separate windows, outside the XAML popup tree.
+    private int filePickers;
+
+    private async Task<T> AwaitFilePicker<T>(Task<T> picker)
+    {
+        filePickers++;
+        try { return await picker; }
+        finally { filePickers--; }
+    }
+
     // Both the window lookup and the handoff use this admission check.
     // A confirmation can be cancelled. A committed window close cannot.
     private bool ReceiveActivation(string? path)
@@ -349,7 +359,7 @@ public sealed partial class MainWindow : Window
         while (pendingDirectories.Count > 0)
         {
             if (host.Closing) break;
-            if (host.Phase != ClosePhase.Ready || modal || hostWrite || updatePanel != null ||
+            if (host.Phase != ClosePhase.Ready || modal || hostWrite || filePickers != 0 || updatePanel != null ||
                 pendingPaste != null || RemoteMenuOpen || VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Count != 0)
             {
                 directoryDelay.Start();
