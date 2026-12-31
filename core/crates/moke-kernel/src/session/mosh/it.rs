@@ -453,6 +453,13 @@ fn a_ready_client_shows_remote_output_and_ends_with_the_server() {
                 text(&opened.session).await
             );
             let shown = text(&opened.session).await;
+            assert!(
+                opened
+                    .session
+                    .turn(|d| d.snapshot(0).received_output)
+                    .await
+                    .unwrap()
+            );
             let done = shown.find("DONE").expect("remote output");
             assert!(shown[done..].contains("finished"), "{shown}");
             assert_eq!(host.ended(guard).await, 1);

@@ -87,7 +87,6 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             pane.and_then(|p| p.link()).map(AsRef::as_ref),
             pane.and_then(|p| p.reason).unwrap_or_default(),
         )?;
-        let fallback = retry == remote::Retry::Ssh;
         let reference = match c.op {
             Op::Open => c.args.get("host").cloned(),
             _ => old
@@ -125,15 +124,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             tokio::spawn(async move {
                 let found = guarded(async move {
                     let host = if let Some(remote) = restored {
-                        let mut host = remote.resolve(&catalog).await?;
-                        if fallback {
-                            host.card["sshFallback"] = true.into();
-                        }
-                        host
+                        remote.resolve(&catalog).await?
                     } else if let Some(target) = reference.get("default") {
                         catalog.resolve_default(target).await?
                     } else {
-                        catalog.opening(&reference, old.as_ref(), fallback).await?
+                        catalog.opening(&reference, old.as_ref(), retry).await?
                     };
                     Found::remote(host, &networks, data).await
                 })

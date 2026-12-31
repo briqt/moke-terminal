@@ -1279,7 +1279,10 @@ fn a_plain_shell_requires_the_explicit_choice_and_the_original_connection() {
                     d.sessions.close(&again).await;
                     use crate::restore::{Destination, Remote};
                     assert!(Remote::capture(&next).destination == Destination::Pending);
-                    next.terminal_ready();
+                    assert!(!next.observe_output(false));
+                    assert!(!next.keep_shell());
+                    assert!(next.observe_output(true));
+                    assert!(!next.observe_output(true));
                     assert!(Remote::capture(&next).destination == Destination::Shell);
                     let again = d
                         .sessions
@@ -1295,16 +1298,58 @@ fn a_plain_shell_requires_the_explicit_choice_and_the_original_connection() {
             let mosh = d
                 .catalog
                 .save(
-                    &json!({"address":"remote","user":"test","protocol":"mosh"}),
+                    &json!({"address":"remote","user":"test","protocol":"mosh","tmux":true}),
                     &AtomicBool::new(false),
                 )
                 .await
                 .unwrap();
-            let ssh = d.catalog.opening(&mosh, None, true).await.unwrap();
+            let original = d.catalog.resolve(&mosh).await.unwrap();
+            let ssh = d
+                .catalog
+                .opening(&mosh, Some(&original), Retry::Ssh)
+                .await
+                .unwrap();
             assert!(!ssh.uses_mosh());
+            let via_ssh = d
+                .sessions
+                .register(
+                    ssh.clone(),
+                    moke_domain::TmuxIntent::None,
+                    Some(keys.clone()),
+                    None,
+                    false,
+                )
+                .await
+                .unwrap();
+            let login = Login::new(
+                d.port.clone(),
+                ssh.clone(),
+                5,
+                d.catalog.clone(),
+                Default::default(),
+                |_, _| panic!("unexpected prompt"),
+            );
+            let retry = Retry::requested(
+                &json!({"attempt":5,"useShell":true}),
+                Some(&login),
+                Some(&via_ssh),
+                "remoteUnsupported",
+            )
+            .unwrap();
+            let host = d.catalog.opening(&mosh, Some(&ssh), retry).await.unwrap();
+            let shell = d
+                .sessions
+                .open_link(host, Some(&via_ssh), retry.plain_reason())
+                .await
+                .unwrap();
+            assert!(!shell.host.uses_mosh(), "retry the failed SSH connection");
+            assert_eq!(shell.verified_keys(), Some(&keys));
+            assert!(shell.options().unwrap().observer.is_none());
+            d.sessions.close(&shell).await;
+            d.sessions.close(&via_ssh).await;
             assert!(
                 d.catalog
-                    .opening(&mosh, Some(&ssh), false)
+                    .opening(&mosh, Some(&ssh), Retry::Usual)
                     .await
                     .unwrap()
                     .uses_mosh()

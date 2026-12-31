@@ -515,11 +515,13 @@ impl View {
         if self.cancelled() {
             return;
         }
+        if let Some(link) = &self.link {
+            self.status.changed |= link.observe_output(snapshot.received_output);
+        }
         if session::ready(&snapshot) && self.opening.is_some() && self.phase != "attaching" {
             if let Some(link) = &self.link
                 && link.enabled
             {
-                link.terminal_ready();
                 link.remember_server(&self.shell.as_ref().unwrap().session)
                     .await;
                 self.early.clear();

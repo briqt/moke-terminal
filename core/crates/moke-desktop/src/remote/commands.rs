@@ -91,13 +91,13 @@ mod tests {
                 let flag = AtomicBool::new(false);
                 let mut args = json!({"user":"u","address":"node","op":"saveHost","tmux":false});
                 let mut card = cat.command(Op::SaveHost, &args, &flag).await.unwrap();
-                let first = cat.opening(&card, None, false).await.unwrap();
+                let first = cat.opening(&card, None, Retry::Usual).await.unwrap();
                 for field in ["id", "source", "revision"] {
                     args[field] = card[field].clone();
                 }
                 args["name"] = "updated".into();
                 card = cat.command(Op::SaveHost, &args, &flag).await.unwrap();
-                assert!(cat.opening(&card, Some(&first), false).await.is_ok());
+                assert!(cat.opening(&card, Some(&first), Retry::Usual).await.is_ok());
                 assert_eq!(
                     cat.command(Op::DeleteHost, &args, &flag).await,
                     Err("conflict")
@@ -106,7 +106,7 @@ mod tests {
                 args["address"] = "elsewhere".into();
                 let changed = cat.command(Op::SaveHost, &args, &flag).await.unwrap();
                 assert!(matches!(
-                    cat.opening(&changed, Some(&first), false).await,
+                    cat.opening(&changed, Some(&first), Retry::Usual).await,
                     Err("conflict")
                 ));
                 assert_eq!(
@@ -114,7 +114,7 @@ mod tests {
                     changed
                 );
                 cat.command(Op::DeleteHost, &changed, &flag).await.unwrap();
-                assert!(cat.opening(&changed, None, false).await.is_err());
+                assert!(cat.opening(&changed, None, Retry::Usual).await.is_err());
                 cat.finish().await;
             })
             .await

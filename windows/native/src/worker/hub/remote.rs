@@ -109,15 +109,13 @@ impl Hub {
                 let networks = kernel.networks.clone();
                 tokio::spawn(async move {
                     let result = if let Some(host) = previous {
-                        catalog
-                            .opening(&reference, Some(&host), retry == Retry::Ssh)
-                            .await
+                        catalog.opening(&reference, Some(&host), retry).await
                     } else if let Some(remote) = restored {
                         remote.resolve(&catalog).await
                     } else if let Some(target) = reference.get("default") {
                         catalog.resolve_default(target).await
                     } else {
-                        catalog.opening(&reference, None, false).await
+                        catalog.opening(&reference, None, retry).await
                     };
                     let result = match result {
                         Ok(resolved) => networks

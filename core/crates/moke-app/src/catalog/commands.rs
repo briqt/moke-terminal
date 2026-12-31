@@ -41,17 +41,22 @@ impl Catalog {
         Ok(true)
     }
 
-    /// The host of a new session, or of one that is opened again. `ssh` is for once in the place
-    /// of mosh.
+    /// The shell retry changes only session selection. It keeps the transport
+    /// used by its failed attempt, including a one-time switch to SSH.
     pub async fn opening(
         &self,
         reference: &Value,
         previous: Option<&Host>,
-        ssh: bool,
+        retry: Retry,
     ) -> Result<Host> {
         let mut host = match previous {
             Some(host) => self.reconnect(host).await?,
             None => self.resolve(reference).await?,
+        };
+        let ssh = match retry {
+            Retry::Usual => false,
+            Retry::Ssh => true,
+            Retry::Shell => previous.ok_or("stale")?.card["sshFallback"] == true,
         };
         if ssh {
             host.card["sshFallback"] = true.into();

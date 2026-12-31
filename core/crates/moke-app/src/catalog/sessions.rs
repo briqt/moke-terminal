@@ -84,8 +84,10 @@ impl Link {
     }
     // The retry itself needs shell options before it connects. Only a
     // usable terminal can change the destination for restart and restore.
-    pub fn terminal_ready(&self) {
-        self.provisional_shell.store(false, Ordering::Release);
+    pub fn observe_output(&self, received: bool) -> bool {
+        received
+            && self.provisional_shell.load(Ordering::Acquire)
+            && self.provisional_shell.swap(false, Ordering::AcqRel)
     }
     pub(crate) fn keep_shell(&self) -> bool {
         self.plain_shell() && !self.provisional_shell.load(Ordering::Acquire)

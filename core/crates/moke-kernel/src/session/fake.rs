@@ -287,10 +287,24 @@ async fn only_output_for_an_observed_terminal_counts_towards_its_next_read() {
             fake.consumed(1).await;
             session.turn(|_| ()).await.unwrap();
             assert!(!session.output_since_read());
+            assert!(
+                !session
+                    .turn(|d| d.snapshot(0).received_output)
+                    .await
+                    .unwrap(),
+                "negotiation is not terminal output"
+            );
             fake.output(b"login");
             fake.consumed(2).await;
             assert!(text(&session).await.contains("login"));
             assert_eq!(session.output_since_read(), observed);
+            assert!(
+                session
+                    .turn(|d| d.snapshot(0).received_output)
+                    .await
+                    .unwrap(),
+                "received output"
+            );
             fake.end(Some(0));
             until(&port, id, terminal(id)).await;
             finish(&port, id, &session).await;
@@ -2312,6 +2326,13 @@ async fn an_unanswered_link_ends_as_a_failed_connection_with_a_line_of_its_own()
             );
             let session = port.session(op(1)).await.unwrap().unwrap();
             until(&port, op(1), ready(op(1))).await;
+            assert!(
+                !session
+                    .turn(|d| d.snapshot(0).received_output)
+                    .await
+                    .unwrap(),
+                "ready before any server data"
+            );
             fake.push(if unanswered {
                 Ok(Received::Unanswered)
             } else {
@@ -2328,6 +2349,13 @@ async fn an_unanswered_link_ends_as_a_failed_connection_with_a_line_of_its_own()
             let shown = text(&session).await;
             if unanswered {
                 assert_eq!(state, (Stage::Ended, -1, "Unanswered".into()));
+                assert!(
+                    !session
+                        .turn(|d| d.snapshot(0).received_output)
+                        .await
+                        .unwrap(),
+                    "local notice"
+                );
                 // Like any failed connection: the reason alone, and no line
                 // for a session that ended.
                 assert_eq!(shown.matches("no answer").count(), 1, "{shown}");

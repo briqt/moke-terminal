@@ -617,8 +617,16 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 | Work::Pointer(..)
                 | Work::DragTick
                 | Work::FindPage => false,
-                Work::Update(view, _, snap, _) => self.panes.get(view).is_some_and(|p| {
-                    p.opening.is_some() || snap.as_ref().is_none_or(|s| p.stage != s.stage)
+                Work::Update(view, attempt, snap, _) => self.panes.get(view).is_some_and(|p| {
+                    let chosen = p.attempt == *attempt
+                        && !p.cancelled()
+                        && snap.as_ref().is_some_and(|s| {
+                            p.link()
+                                .is_some_and(|l| l.observe_output(s.received_output))
+                        });
+                    chosen
+                        || p.opening.is_some()
+                        || snap.as_ref().is_none_or(|s| p.stage != s.stage)
                 }),
                 _ => true,
             };

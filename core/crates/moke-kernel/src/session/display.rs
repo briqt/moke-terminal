@@ -48,6 +48,9 @@ pub struct Snapshot {
     pub mosh: Option<crate::udp::MoshHealth>,
     pub routes: Vec<moke_vt::engine::VtScrollRoute>,
     pub established: bool,
+    /// The link has delivered terminal content. Local status lines, input
+    /// prediction and a transport becoming ready do not count.
+    pub received_output: bool,
     pub through: u64,
     pub gap: bool,
     pub title: String,
@@ -177,6 +180,7 @@ pub struct Display {
     pub(super) before_claim: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     pub(super) shell_chosen: bool,
     pub(super) established: bool,
+    pub(super) received_output: bool,
     pub(super) presentation: Option<crate::udp::Control>,
     pub(super) mosh: Option<crate::udp::MoshHealth>,
     pub(super) focus: Focus,
@@ -264,6 +268,7 @@ impl Display {
             before_claim: None,
             shell_chosen: false,
             established: false,
+            received_output: false,
             presentation: None,
             mosh: None,
             focus: Focus::new(now),
@@ -347,6 +352,7 @@ impl Display {
             mosh: self.mosh.filter(|_| up),
             routes,
             established: self.established,
+            received_output: self.received_output,
             through,
             gap,
             title: self.title.clone(),

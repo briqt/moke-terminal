@@ -1077,8 +1077,11 @@ async fn serve(
                         }
                     }
                     Ok(Received::Paint(offer)) => {
-                        if d.paint(offer)? && d.nonce.is_some() {
-                            inbox.output.store(true, Ordering::Release);
+                        if d.paint(offer)? {
+                            d.received_output = true;
+                            if d.nonce.is_some() {
+                                inbox.output.store(true, Ordering::Release);
+                            }
                         }
                     }
                     Ok(Received::Output(chunk))=>{
@@ -1086,6 +1089,7 @@ async fn serve(
                         // does not wait in line there. Negotiation says nothing
                         // of that.
                         if !chunk.display.is_empty() {
+                            d.received_output = true;
                             if d.nonce.is_some() {
                                 inbox.output.store(true, Ordering::Release);
                             }
