@@ -31,7 +31,7 @@ pub(crate) fn seed(login: &Login) -> Seed {
     }
 }
 
-fn routed_desktop(trust: Value) -> Desktop {
+pub(super) fn routed_desktop(trust: Value) -> Desktop {
     let proxy = |id| {
         json!({"id":id, "name":id, "kind":"PROXY", "proxyType":"SOCKS5",
                "proxyHost":"relay.invalid", "proxyPort":1080})
@@ -304,6 +304,11 @@ fn a_network_that_changes_during_the_question_gets_no_pin_and_no_password() {
                 assert_eq!(result, Err("unconfirmed"));
                 assert_ne!(network("tailnet").await["stamp"], old["stamp"]);
             };
+            let list = d.catalog.list().await.unwrap();
+            let mut original = Vec::new();
+            for card in list["hosts"].as_array().unwrap() {
+                original.push(d.catalog.resolve(card).await.unwrap());
+            }
             let direct = &[(false, "key")];
             let jump = &[(true, "key"), (false, "inner")];
             save_passwords(&d, &["sample"; 5]).await;
@@ -315,6 +320,27 @@ fn a_network_that_changes_during_the_question_gets_no_pin_and_no_password() {
             ];
             for ((_, asked, count), jump) in outcomes.iter().zip([false, true, false, true]) {
                 assert_eq!((asked.as_slice(), *count), (&[jump][..], 0));
+            }
+            for host in original {
+                let refused = host.target.host.id != "two";
+                let login = Login::new(
+                    d.port.clone(),
+                    host.clone(),
+                    10,
+                    d.catalog.clone(),
+                    Default::default(),
+                    |_, _| {},
+                );
+                let mut row = json!({"reason":"disconnected"});
+                login.describe_connection(&mut row, None, true);
+                assert_eq!(
+                    row["reason"] == "conflict",
+                    refused,
+                    "{}",
+                    host.target.host.id
+                );
+                assert_eq!(d.catalog.reconnect(&host).await.is_err(), refused);
+                assert!(row["endpoint"].is_null());
             }
             assert_eq!(pins(&d).await, json!({}));
             d.catalog.finish().await;

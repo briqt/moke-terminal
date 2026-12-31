@@ -15,6 +15,7 @@ use moke_kernel::{
 };
 use moke_ssh::keys::storage_id;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -59,52 +60,50 @@ pub use login::{LOGIN_FAILURES, Login, Prompt};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 
+#[derive(Clone, PartialEq)]
+struct Saved {
+    group: (String, moke_domain::RouteHost),
+    auth: &'static str,
+    launch: Value,
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub struct Directory {
-    saved: Groups,
+    saved: HashMap<String, Saved>,
     saved_loaded: bool,
-    config_routes: Option<std::collections::HashMap<String, config::EntryRoute>>,
-    pin_edits: std::collections::HashMap<String, u64>,
-    persistent: std::collections::HashSet<String>,
-    agents: std::collections::HashSet<String>,
+    networks: Option<Vec<moke_domain::RouteNetwork>>,
+    epochs: HashMap<String, u64>,
+    keys: Option<Vec<moke_domain::RouteKey>>,
+    config_routes: Option<HashMap<String, config::EntryRoute>>,
+    pin_edits: HashMap<String, u64>,
     configured: Groups,
 }
-type Groups = std::collections::HashMap<String, (String, moke_domain::RouteHost)>;
+type Groups = HashMap<String, (String, moke_domain::RouteHost)>;
 
 impl Directory {
     fn remember(&mut self, row: &Row) {
         let h = &row.record;
-        if auth(row) == "agent" {
-            self.agents.insert(h.id.clone());
-        } else {
-            self.agents.remove(&h.id);
-        }
         let label = if h.label.is_empty() {
             &h.host
         } else {
             &h.label
         };
-        if supported(h) && h.persistence == RestoreSessionPersistence::Tmux {
-            self.persistent.insert(h.id.clone());
-        } else {
-            self.persistent.remove(&h.id);
-        }
-        self.saved
-            .insert(h.id.clone(), (label.clone(), route_host(h)));
-    }
-    pub fn changed(&self, host: &Host) -> bool {
-        let changed = |h: &moke_domain::RouteHost, fields: &Value| {
-            self.group(h).1 || self.agents.contains(&h.id) != (fields["auth"] == "agent")
-        };
-        changed(&host.target.host, &host.card)
-            || host
-                .target
-                .jump
-                .as_ref()
-                .is_some_and(|j| changed(j, &host.card["jump"]))
+        let mut launch = json!({});
+        launch_fields(&mut launch, h);
+        self.saved.insert(
+            h.id.clone(),
+            Saved {
+                group: (label.clone(), route_host(h)),
+                auth: auth(row),
+                launch,
+            },
+        );
     }
     fn known(&self, id: &str) -> Option<&(String, moke_domain::RouteHost)> {
-        self.saved.get(id).or_else(|| self.configured.get(id))
+        self.saved
+            .get(id)
+            .map(|s| &s.group)
+            .or_else(|| self.configured.get(id))
     }
     pub fn label(&self, id: &str) -> Option<&str> {
         self.known(id).map(|(label, _)| label.as_str())
@@ -295,17 +294,11 @@ impl Catalog {
             directory.remember(row)
         }
         self.directory.send_if_modified(|known| {
-            if known.saved_loaded
-                && known.saved == directory.saved
-                && known.persistent == directory.persistent
-                && known.agents == directory.agents
-            {
+            if known.saved_loaded && known.saved == directory.saved {
                 return false;
             }
             known.saved_loaded = true;
             known.saved = directory.saved;
-            known.agents = directory.agents;
-            known.persistent = directory.persistent;
             true
         });
         Ok((records, lineage))
@@ -442,14 +435,7 @@ impl Catalog {
     /// An explicit restart must still match the commands the user saw.
     pub async fn reconnect(&self, previous: &Host) -> Result<Host> {
         let host = self.revalidate(previous).await?;
-        if ["tmux", "loginCommand", "forwardPorts"]
-            .iter()
-            .any(|key| host.card[*key] != previous.card[*key])
-            || (host.card["tmux"] != true
-                && host.card["startupCommand"] != previous.card["startupCommand"])
-        {
-            return Err("conflict");
-        }
+        previous.check_launch(&host.card)?;
         Ok(host)
     }
 
@@ -611,8 +597,6 @@ impl Catalog {
         .await?;
         self.directory.send_modify(|d| {
             d.saved.remove(&row.record.id);
-            d.persistent.remove(&row.record.id);
-            d.agents.remove(&row.record.id);
         });
         Ok(())
     }

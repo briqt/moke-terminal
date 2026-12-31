@@ -196,6 +196,18 @@ impl Catalog {
             .map_err(|_| "read")?,
             _ => return Err("read"),
         };
+        let routes = entries
+            .iter()
+            .map(|n| route_network(&n.record))
+            .collect::<Vec<_>>();
+        self.directory.send_if_modified(|d| {
+            if d.networks.as_ref() == Some(&routes) && d.epochs == view.epochs {
+                return false;
+            }
+            d.networks = Some(routes);
+            d.epochs.clone_from(&view.epochs);
+            true
+        });
         Ok((entries, view.epochs))
     }
     /// The networks as they lead somewhere. Without them, a password saved for
@@ -300,6 +312,7 @@ impl Catalog {
             self.network_edit(&mut guard, StoreEdit::NetworkPut { entry, editing })
                 .await?
         };
+        let _ = self.networks().await;
         outcome(result, &draft.record.id)
     }
     pub async fn retire_network(
@@ -332,7 +345,9 @@ impl Catalog {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");
         }
-        let mut result = outcome(self.network_edit(&mut guard, edit).await?, &row.record.id)?;
+        let result = self.network_edit(&mut guard, edit).await?;
+        let _ = self.networks().await;
+        let mut result = outcome(result, &row.record.id)?;
         if uploads.interrupted {
             result["uploadStopped"] = true.into();
         }

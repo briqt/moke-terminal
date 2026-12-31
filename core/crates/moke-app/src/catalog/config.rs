@@ -25,8 +25,28 @@ pub trait Source: Send + Sync {
 
 #[derive(Clone, PartialEq)]
 pub struct EntryRoute {
-    pub route: String,
+    revision: String,
+    native: bool,
     pub represented_by: Option<String>,
+}
+
+impl EntryRoute {
+    pub fn from_card(card: &Value, represented_by: Option<String>) -> Result<Self> {
+        Ok(Self {
+            revision: card["revision"].as_str().ok_or("conflict")?.to_owned(),
+            native: card["mode"] == "native",
+            represented_by,
+        })
+    }
+    pub fn check(&self, reference: &Value) -> Result<()> {
+        if reference["revision"] != self.revision {
+            return Err("conflict");
+        }
+        if !self.native {
+            return Err("unsupported");
+        }
+        Ok(())
+    }
 }
 
 pub struct Listing<'a>(pub(super) &'a Catalog);

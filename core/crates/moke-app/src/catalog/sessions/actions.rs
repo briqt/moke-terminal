@@ -183,7 +183,7 @@ impl Sessions {
         if old.changed()
             || host.card["tmux"] != true
             || host.config.is_some()
-            || host.target != old.host.target
+            || !host.same_route(&old.host)
         {
             return Err("conflict");
         }

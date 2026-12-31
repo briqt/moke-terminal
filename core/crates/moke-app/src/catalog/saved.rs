@@ -133,6 +133,13 @@ pub(super) fn hop(row: &Row) -> Value {
         "auth":auth(row),"keyId":h.key_id,"jumpHostId":h.jump_host_id,"networkId":h.network_id})
 }
 
+pub(super) fn launch_fields(fields: &mut Value, h: &RestoreHost) {
+    fields["loginCommand"] = h.login_command.clone().into();
+    fields["forwardPorts"] = h.forward_ports.clone().into();
+    fields["startupCommand"] = h.startup_command.clone().into();
+    fields["tmux"] = (h.persistence == RestoreSessionPersistence::Tmux).into();
+}
+
 pub(super) fn card(row: &Row, rows: &[Row]) -> Value {
     // Only public fields affect the revision. A jump edit must invalidate
     // the frozen reference even when the destination has not changed.
@@ -147,12 +154,9 @@ pub(super) fn card(row: &Row, rows: &[Row]) -> Value {
     fields["source"] = "saved".into();
     fields["name"] = h.label.clone().into();
     fields["group"] = h.group.clone().into();
-    fields["loginCommand"] = h.login_command.clone().into();
-    fields["forwardPorts"] = h.forward_ports.clone().into();
+    launch_fields(&mut fields, h);
     fields["telnetCharset"] = h.telnet_charset.code().into();
     fields["telnetBackspace"] = h.telnet_backspace.code().into();
-    fields["startupCommand"] = h.startup_command.clone().into();
-    fields["tmux"] = (h.persistence == RestoreSessionPersistence::Tmux).into();
     fields["revision"] = format!("{:x}", Sha256::digest(fields.to_string())).into();
     fields["last"] = h.last_connected_at.into();
     fields
@@ -381,11 +385,37 @@ fn check_jump(row: &Row, rows: &[Row]) -> Result<Option<&'static str>> {
 
 impl Host {
     pub fn same_route(&self, other: &Self) -> bool {
+        self.matches_route(
+            &other.target,
+            other.epoch,
+            other.card["auth"].as_str(),
+            other.card["jump"]["auth"].as_str(),
+        )
+    }
+
+    pub(super) fn matches_route(
+        &self,
+        target: &EffectiveTarget,
+        epoch: u64,
+        auth: Option<&str>,
+        jump_auth: Option<&str>,
+    ) -> bool {
         // The agent and a password share the portable password auth type.
-        self.epoch == other.epoch
-            && moke_domain::same_connection_target(&self.target, &other.target)
-            && self.card["auth"] == other.card["auth"]
-            && self.card["jump"]["auth"] == other.card["jump"]["auth"]
+        self.epoch == epoch
+            && moke_domain::same_connection_target(&self.target, target)
+            && self.card["auth"].as_str() == auth
+            && self.card["jump"]["auth"].as_str() == jump_auth
+    }
+
+    pub(super) fn check_launch(&self, fields: &Value) -> Result<()> {
+        if ["tmux", "loginCommand", "forwardPorts"]
+            .iter()
+            .any(|key| fields[*key] != self.card[*key])
+            || (fields["tmux"] != true && fields["startupCommand"] != self.card["startupCommand"])
+        {
+            return Err("conflict");
+        }
+        Ok(())
     }
 }
 

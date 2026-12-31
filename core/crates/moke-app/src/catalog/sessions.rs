@@ -406,7 +406,11 @@ impl Sessions {
                 // A running mosh session keeps its original multiplexing choice.
                 l.enabled
                     && (directory.changed(&l.host)
-                        || !l.host.uses_mosh() && !directory.persistent.contains(&host.id))
+                        || !l.host.uses_mosh()
+                            && directory
+                                .saved
+                                .get(&host.id)
+                                .is_none_or(|s| s.launch["tmux"] != true))
             })
             .cloned()
             .collect::<Vec<_>>();

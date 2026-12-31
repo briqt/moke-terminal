@@ -9,46 +9,103 @@ impl Directory {
         self.pin_edits.get(key).copied().unwrap_or_default()
     }
 
-    /// Only a successful listing can establish absence. An edit to a
-    /// label or credential alone does not move the destination.
+    // Resolve the effective hops just as a fresh read does. No credentials
+    // are needed to compare a connection against the last successful listing.
+    fn saved_route(&self, host: &Host) -> Result<Option<&Saved>> {
+        use moke_domain::{
+            CatalogState::{Loading, Ready},
+            RouteDecision, resolve_host_route,
+        };
+        let id = &host.target.host.id;
+        let Some(saved) = self.saved.get(id) else {
+            return if self.saved_loaded {
+                Err("missing")
+            } else {
+                Ok(None)
+            };
+        };
+        let mut profiles = vec![saved.group.1.clone()];
+        let jump = self.saved.get(&profiles[0].jump_id);
+        if let Some(jump) = jump {
+            profiles.push(jump.group.1.clone());
+        }
+        let target = match resolve_host_route(
+            id,
+            Ready,
+            &profiles,
+            if self.networks.is_some() {
+                Ready
+            } else {
+                Loading
+            },
+            self.networks.as_deref().unwrap_or_default(),
+            if self.keys.is_some() { Ready } else { Loading },
+            self.keys.as_deref().unwrap_or_default(),
+        ) {
+            RouteDecision::Ready { target } => target,
+            RouteDecision::Loading | RouteDecision::Unreadable { .. } => return Ok(None),
+            _ => return Err("conflict"),
+        };
+        let epoch = target
+            .network
+            .as_ref()
+            .and_then(|n| self.epochs.get(&n.id))
+            .copied()
+            .unwrap_or_default();
+        if !host.matches_route(&target, epoch, Some(saved.auth), jump.map(|j| j.auth)) {
+            return Err("conflict");
+        }
+        Ok(Some(saved))
+    }
+
+    pub fn changed(&self, host: &Host) -> bool {
+        if host.config.is_some() {
+            return self.group(&host.target.host).1
+                || host.target.jump.as_ref().is_some_and(|j| self.group(j).1);
+        }
+        self.saved_route(host).is_err()
+    }
+
     pub(super) fn problem(&self, host: &Host) -> Option<&'static str> {
-        let target = &host.target.host;
-        let imported = if host.config.is_some() {
+        if host.config.is_some() {
             let routes = self.config_routes.as_ref()?;
-            let Some(entry) = routes.get(&target.id) else {
+            let Some(entry) = routes.get(&host.target.host.id) else {
                 return Some("missing");
             };
-            if host.card["route"] != entry.route.as_str() {
-                return Some("conflict");
-            }
-            // An imported entry can still be opened by its original identity.
-            // Its saved representative and its jump have their own identifiers.
-            Some(entry.represented_by.as_ref()?)
-        } else {
-            None
-        };
-        if !self.saved_loaded {
-            return None;
+            return entry.check(&host.card).err().map(|_| "conflict");
         }
-        let Some((_, saved)) = self.saved.get(imported.unwrap_or(&target.id)) else {
-            return imported.is_none().then_some("missing");
-        };
-        let differs = |a: &moke_domain::RouteHost, b: &moke_domain::RouteHost| {
-            a.endpoint != b.endpoint || a.network_id != b.network_id || a.telnet != b.telnet
-        };
-        let other_jump = match &host.target.jump {
-            None => !saved.jump_id.is_empty(),
-            Some(old) => {
-                (imported.is_none() && old.id != saved.jump_id)
-                    || self
-                        .saved
-                        .get(&saved.jump_id)
-                        .is_none_or(|(_, live)| differs(live, old))
+        self.saved_route(host)
+            .and_then(|saved| match saved {
+                Some(s) => host.check_launch(&s.launch),
+                None => Ok(()),
+            })
+            .err()
+    }
+
+    // A saved representative supplies the sidebar label, but cannot redirect
+    // a connection made through a configuration entry.
+    fn show_endpoint(&self, host: &Host) -> bool {
+        let original = &host.target.host;
+        let current = if host.config.is_some() {
+            let Some(routes) = &self.config_routes else {
+                return false;
+            };
+            let Some(entry) = routes.get(&original.id) else {
+                return true;
+            };
+            entry
+                .represented_by
+                .as_ref()
+                .and_then(|id| self.saved.get(id))
+                .map(|s| &s.group)
+                .or_else(|| self.configured.get(&original.id))
+        } else {
+            if !self.saved_loaded {
+                return false;
             }
+            self.saved.get(&original.id).map(|s| &s.group)
         };
-        // Only the last hop can use mosh. Its jump is passed over SSH either way.
-        (differs(saved, target) || saved.use_mosh != target.use_mosh || other_jump)
-            .then_some("conflict")
+        current.is_none_or(|(_, h)| h.endpoint != original.endpoint)
     }
 }
 
@@ -92,10 +149,12 @@ impl Login {
     }
 
     pub fn describe_connection(&self, row: &mut Value, link: Option<&sessions::Link>, ended: bool) {
-        let problem = self.catalog.directory.borrow().problem(&self.host);
-        if let Some(reason) = problem {
-            row["endpoint"] = self.host.endpoint_label().into();
-            if ended {
+        {
+            let directory = self.catalog.directory.borrow();
+            if directory.show_endpoint(&self.host) {
+                row["endpoint"] = self.host.endpoint_label().into();
+            }
+            if ended && let Some(reason) = directory.problem(&self.host) {
                 row["reason"] = reason.into();
                 row["jump"] = false.into();
                 row["failureDetail"] = Value::Null;

@@ -559,6 +559,22 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             let list = catalog.list().await.unwrap();
             let card = list["config"][0].clone();
             let direct = catalog.resolve(&card).await.unwrap();
+            let login = crate::remote::Login::new(desktop.port.clone(), direct.clone(), 1, catalog.clone(), Default::default(), |_, _| {});
+            let check = async |refused: bool, original: bool| {
+                catalog.list().await.unwrap();
+                let mut ended = json!({"reason":"disconnected"});
+                login.describe_connection(&mut ended, None, true);
+                let withdrawn = matches!(ended["reason"].as_str(), Some("conflict" | "missing"));
+                let rejected = catalog.reconnect(&direct).await.is_err();
+                assert_eq!(rejected, refused, "{ended}");
+                assert_eq!(withdrawn, rejected, "{ended}");
+                assert_eq!(ended["endpoint"].is_string(), original, "{ended}");
+            };
+            check(false, false).await;
+            fs::write(p.ssh.join("config"), format!("{config}\n# note\n")).unwrap();
+            check(true, false).await;
+            fs::write(p.ssh.join("config"), config).unwrap();
+            check(false, false).await;
             let run: &AtomicBool = &run;
             let preview = catalog.preview_import(&json!({})).await.unwrap();
             assert_eq!(preview["groups"][0]["rows"][0]["user"], "ops");
@@ -599,7 +615,7 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             // A session opened from the card keeps its name and can connect again.
             let known = catalog.directory().borrow().clone();
             assert_eq!(known.group(&direct.target.host), (Some("web"), false));
-            let login = crate::remote::Login::new(desktop.port.clone(), direct.clone(), 1, catalog.clone(), Default::default(), |_, _| {});
+            check(false, false).await;
             let mut row = json!({});
             login.describe_connection(&mut row, None, false);
             assert!(row["endpoint"].is_null(), "import preserved the endpoint");
@@ -620,8 +636,13 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             login.describe_connection(&mut row, None, false);
             assert_eq!(row["endpoint"], format!("{}@{}:{}", place.username, place.address, place.port));
 
+            check(false, true).await;
+            fs::write(p.ssh.join("config"), "").unwrap();
+            check(true, true).await;
+
             // Once the file says something else, both are listed and the import offers the change.
             fs::write(p.ssh.join("config"), config.replace("10.0.0.1", "10.0.0.7")).unwrap();
+            check(true, true).await;
             let list = catalog.list().await.unwrap();
             assert!(list["config"].as_array().unwrap().iter().any(|c| c["name"] == "web"));
             let preview = catalog.preview_import(&json!({})).await.unwrap();

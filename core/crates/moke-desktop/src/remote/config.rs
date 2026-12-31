@@ -340,10 +340,7 @@ impl source::Source for Source {
                     .filter_map(|(card, represented_by)| {
                         Some((
                             card["id"].as_str()?.to_owned(),
-                            source::EntryRoute {
-                                route: card["route"].as_str()?.to_owned(),
-                                represented_by,
-                            },
+                            source::EntryRoute::from_card(card, represented_by).ok()?,
                         ))
                     })
                     .collect()
@@ -423,12 +420,7 @@ fn select_card(
         hidden,
         &mut Groups::new(),
     )?;
-    if reference["revision"] != card["revision"] {
-        return Err("conflict");
-    }
-    if card["mode"] != "native" {
-        return Err("unsupported");
-    }
+    source::EntryRoute::from_card(&card, None)?.check(reference)?;
     let (host, jump) = settings(&snapshot.roots, row).map_err(|_| "unsupported")?;
     Ok((card, way(id, row), host, jump))
 }

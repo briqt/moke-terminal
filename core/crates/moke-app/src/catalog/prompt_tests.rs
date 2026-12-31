@@ -483,7 +483,10 @@ fn deleting_a_key_rechecks_users_including_hosts_behind_a_jump() {
             let mut stale = key.clone();
             stale["fingerprint"] = "another".into();
             assert_eq!(cat.delete_key(&stale, &flag).await, Err("keyChanged"));
+            let old = cat.resolve(&replacement).await.unwrap();
             assert_eq!(cat.delete_key(&key, &flag).await.unwrap()["deleted"], true);
+            assert_eq!(cat.directory.borrow().problem(&old), Some("conflict"));
+            assert!(matches!(cat.reconnect(&old).await, Err("jumpKeyMissing")));
             assert_eq!(cat.list_keys().await.unwrap()["keys"], json!([]));
             assert!(matches!(cat.resolve(&jump).await, Err("keyMissing")));
             assert!(matches!(
@@ -1150,54 +1153,89 @@ fn a_plain_shell_requires_the_explicit_choice_and_the_original_connection() {
 
 #[test]
 fn a_connection_is_called_outdated_only_if_a_reconnect_would_refuse_it() {
-    let d = desktop(json!({}));
+    let d = trust::routed_desktop(json!({}));
     d.handle().block_on(async {
-        let cat = &d.catalog;
-        let flag = AtomicBool::new(false);
-        for (jump, change, outdated) in [
-            (true, json!({"name":"renamed"}), false),
-            (true, json!({"protocol":"mosh"}), false),
-            (true, json!({"port":2222}), true),
-            (false, json!({"name":"renamed"}), false),
-            (false, json!({"protocol":"mosh"}), true),
-            (false, json!({"port":2222}), true),
-        ] {
-            let mut outer = json!({"user":"outer","address":"jump"});
-            let first = cat.save(&outer, &flag).await.unwrap();
-            let mut inner = json!({"user":"inner","address":"node","jumpHostId":first["id"]});
-            let card = cat.save(&inner, &flag).await.unwrap();
-            let host = cat.resolve(&card).await.unwrap();
-            let (edit, old) = if jump {
-                (&mut outer, &first)
-            } else {
-                (&mut inner, &card)
-            };
-            for key in ["id", "source", "revision"] {
-                edit[key] = old[key].clone();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let cat = &d.catalog;
+            let flag = AtomicBool::new(false);
+            #[derive(Debug)]
+            enum Edit {
+                Direct,
+                Target,
+                Jump,
             }
-            edit.as_object_mut()
-                .unwrap()
-                .extend(change.as_object().unwrap().clone());
-            cat.save(edit, &flag).await.unwrap();
-            cat.list().await.unwrap();
-            let login = Login::new(
-                d.port.clone(),
-                host.clone(),
-                1,
-                cat.clone(),
-                Default::default(),
-                |_, _| panic!("unexpected prompt"),
-            );
-            let mut row = json!({"reason":"disconnected"});
-            login.describe_connection(&mut row, None, true);
-            assert_eq!(row["reason"] == "conflict", outdated, "{jump} {change}");
-            assert_eq!(row["endpoint"].is_string(), outdated, "{jump} {change}");
-            assert_eq!(
-                cat.reconnect(&host).await.is_err(),
-                outdated,
-                "{jump} {change}"
-            );
-        }
-        cat.finish().await;
+            use Edit::*;
+            let mut mismatches = Vec::new();
+            for (edit_at, change, rejected, endpoint) in [
+                (Direct, json!({"name":"renamed"}), false, false),
+                (Direct, json!({"address":"elsewhere"}), true, true),
+                (Direct, json!({"port":2222}), true, true),
+                (Direct, json!({"user":"another"}), true, true),
+                (Direct, json!({"protocol":"mosh"}), true, false),
+                (Direct, json!({"networkId":"first"}), true, false),
+                (Direct, json!({"jumpHostId":"one"}), true, false),
+                (Direct, json!({"auth":"agent"}), true, false),
+                (Direct, json!({"tmux":true}), true, false),
+                (Direct, json!({"startupCommand":"pwd"}), true, false),
+                (Direct, json!({"loginCommand":"pwd"}), true, false),
+                (Direct, json!({"forwardPorts":"8080"}), true, false),
+                (Direct, Value::Null, true, true),
+                (Target, json!({"jumpHostId":""}), true, false),
+                (Target, json!({"networkId":"second"}), false, false),
+                (Jump, json!({"name":"renamed"}), false, false),
+                (Jump, json!({"protocol":"mosh"}), false, false),
+                (Jump, json!({"protocol":"telnet"}), true, false),
+                (Jump, json!({"port":2222}), true, false),
+                (Jump, json!({"networkId":"first"}), true, false),
+                (Jump, json!({"auth":"agent"}), true, false),
+                (Jump, Value::Null, true, false),
+            ] {
+                let mut outer = json!({"user":"outer","address":"jump"});
+                let first = cat.save(&outer, &flag).await.unwrap();
+                let mut inner = json!({"user":"inner","address":"node"});
+                if !matches!(edit_at, Direct) {
+                    inner["jumpHostId"] = first["id"].clone();
+                }
+                let card = cat.save(&inner, &flag).await.unwrap();
+                let host = cat.resolve(&card).await.unwrap();
+                let (edit, old) = if matches!(edit_at, Jump) {
+                    (&mut outer, &first)
+                } else {
+                    (&mut inner, &card)
+                };
+                if let Some(fields) = change.as_object() {
+                    for key in ["id", "source", "revision"] {
+                        edit[key] = old[key].clone();
+                    }
+                    edit.as_object_mut().unwrap().extend(fields.clone());
+                    cat.save(edit, &flag).await.unwrap();
+                } else {
+                    cat.delete(old, &flag).await.unwrap();
+                }
+                cat.list().await.unwrap();
+                let login = Login::new(
+                    d.port.clone(),
+                    host.clone(),
+                    1,
+                    cat.clone(),
+                    Default::default(),
+                    |_, _| panic!("unexpected prompt"),
+                );
+                let mut row = json!({"reason":"disconnected"});
+                login.describe_connection(&mut row, None, true);
+                let refused = cat.reconnect(&host).await.is_err();
+                let withdrawn = matches!(row["reason"].as_str(), Some("missing" | "conflict"));
+                if refused != rejected
+                    || withdrawn != refused
+                    || row["endpoint"].is_string() != endpoint
+                {
+                    mismatches.push(format!("{edit_at:?} {change} refused={refused} {row}"));
+                }
+            }
+            assert!(mismatches.is_empty(), "{mismatches:#?}");
+            cat.finish().await;
+        })
+        .await
+        .unwrap();
     });
 }

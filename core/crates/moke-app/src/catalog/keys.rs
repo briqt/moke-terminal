@@ -103,7 +103,23 @@ impl Catalog {
         _guard: &MutexGuard<'_, u64>,
     ) -> Result<Vec<Stored<RestoreKey>>> {
         let (raw, _) = self.read(Block::Keys).await.map_err(|_| "keyRead")?;
-        moke_domain::store::keys(raw.as_ref(), storage_id, invalid_id).map_err(|_| "keyRead")
+        let keys = moke_domain::store::keys(raw.as_ref(), storage_id, invalid_id)
+            .map_err(|_| "keyRead")?;
+        let ids = keys
+            .iter()
+            .map(|k| moke_domain::RouteKey {
+                id: k.record.id.clone(),
+                available: true,
+            })
+            .collect::<Vec<_>>();
+        self.directory.send_if_modified(|d| {
+            if d.keys.as_ref() == Some(&ids) {
+                return false;
+            }
+            d.keys = Some(ids);
+            true
+        });
+        Ok(keys)
     }
     pub async fn list_keys(&self) -> Result<Value> {
         let guard = self.writes.lock().await;
@@ -174,7 +190,10 @@ impl Catalog {
             .submit(&mut guard, StoreEdit::KeyRemove { id }, cancel)
             .await
         {
-            Ok(()) => Ok(json!({"deleted":true,"users":[]})),
+            Ok(()) => {
+                let _ = self.stored_keys(&guard).await;
+                Ok(json!({"deleted":true,"users":[]}))
+            }
             // Another process changed the records before the disk lock.
             // Show a fresh preview without repeating the write.
             Err("conflict") => self
