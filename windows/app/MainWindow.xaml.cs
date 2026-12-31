@@ -348,8 +348,12 @@ public sealed partial class MainWindow : Window
     // the sender waits until this window can accept it or the process exits.
     private nint ReceiveActivation(string? path)
     {
-        if (restartRequested || (host.Phase == ClosePhase.Removing && closeTarget == null)) return -1;
-        if (host.Closing || endingSession || (host.Phase == ClosePhase.Checking && closeTarget == null)) return 0;
+        // Show the update confirmation, but never queue a folder for the updater.
+        if (restartRequested) return path == null && host.Phase == ClosePhase.Confirming && !endingSession ? 1 : -1;
+        if (host.Closing || endingSession) return 0;
+        if (host.Phase is ClosePhase.Checking or ClosePhase.Removing &&
+            (closeTarget == null || WindowLayout.CloseOnExit(
+                sessions.All(row => row.Hidden || row == closeTarget), settings, browsing, editingHost))) return 0;
         if (path != null)
         {
             pendingDirectories.Enqueue(path);

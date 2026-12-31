@@ -124,11 +124,15 @@ function Show-WindowState($Process) {
     } catch { Write-Warning "Window diagnostics failed: $_" }
 }
 
-function Send-ShellCommand($Process, $Shell, $Command) {
+function Get-TerminalFocus($Process) {
     if ([Windows.Automation.AutomationElement]::FocusedElement.Current.ProcessId -ne $Process.Id) {
         [void](New-Object -ComObject WScript.Shell).AppActivate($Process.Id)
     }
-    $focused = [Windows.Automation.AutomationElement]::FocusedElement
+    return [Windows.Automation.AutomationElement]::FocusedElement
+}
+
+function Send-ShellCommand($Process, $Shell, $Command) {
+    $focused = Get-TerminalFocus $Process
     if ($focused.Current.ProcessId -eq $Process.Id) {
         Write-Host 'Typing in the active terminal window'
         [Windows.Forms.SendKeys]::SendWait("$Command{ENTER}")
@@ -224,17 +228,24 @@ function Test-OpenDirectory {
     try {
         # Start the replacement without waiting for the old process to exit.
         # A fresh prompt in the first replacement proves it can accept input.
-        foreach ($target in @('', $folder)) {
+        # The last-tab shortcut needs a desktop that gives this window keyboard focus.
+        $requests = if ($Arch -eq 'x64') { 'last tab', 'window', 'folder' } else { 'window', 'folder' }
+        foreach ($request in $requests) {
             $session = Wait-ShellPrompt $process ([Diagnostics.Stopwatch]::StartNew()) 45
+            Test-SingleWindow $process
             $start = @{ FilePath = $app; PassThru = $true }
-            if ($target) {
-                Test-SingleWindow $process
-                $start.ArgumentList = '"' + $target + '\."'
+            if ($request -eq 'folder') {
+                $start.ArgumentList = '"' + $folder + '\."'
             }
-            Request-WindowClose $process $session.Window
+            if ($request -eq 'last tab') {
+                if ((Get-TerminalFocus $process).Current.ProcessId -ne $process.Id) { throw 'Expected focus for the last tab' }
+                [Windows.Forms.SendKeys]::SendWait('^+w')
+            } else {
+                Request-WindowClose $process $session.Window
+            }
             $next = Start-Process @start
             if (!$process.WaitForExit(30000) -or $process.ExitCode) { throw 'Old window did not close' }
-            Write-Host "Restarted during close: $($process.Id) -> $($next.Id)"
+            Write-Host "Restarted during close ($request): $($process.Id) -> $($next.Id)"
             $process.Dispose()
             $process = $next
             $next = $null
