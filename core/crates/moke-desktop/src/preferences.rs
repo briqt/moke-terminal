@@ -109,7 +109,7 @@ pub fn read(s: &Settings) -> Value {
     #[cfg(windows)]
     {
         data["window"] = Value::Null;
-        data["drawingSurface"] = cfg!(debug_assertions).into();
+        data["drawingSurface"] = true.into();
     }
     data["schemeDark"] = "default".into();
     data["schemeLight"] = "default_light".into();

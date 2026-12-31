@@ -67,10 +67,16 @@ public sealed partial class MainWindow
             Resize(true);
         };
         UpdateMaterialControls();
+    }
+
+    private void WatchPower(bool watch)
+    {
+        if (watchingPower == watch) return;
         try
         {
-            PowerManager.EnergySaverStatusChanged += PowerChanged;
-            watchingPower = true;
+            if (watch) PowerManager.EnergySaverStatusChanged += PowerChanged;
+            else PowerManager.EnergySaverStatusChanged -= PowerChanged;
+            watchingPower = watch;
         }
         catch (Exception ex) { Native.OutputDebugString($"Power events unavailable {ex.HResult}"); }
     }
@@ -85,6 +91,7 @@ public sealed partial class MainWindow
     private void UpdateMaterialControls()
     {
         if (opacityRow == null) return;
+        WatchPower(transparent.IsOn && terminalTransparent.IsOn);
         terminalTransparent.IsEnabled = transparent.IsOn;
         opacityRow.Visibility = terminalTransparent.IsOn ? Visibility.Visible : Visibility.Collapsed;
         terminalOpacity.IsEnabled = transparent.IsOn;
@@ -104,11 +111,7 @@ public sealed partial class MainWindow
     {
         system.AdvancedEffectsEnabledChanged -= EffectsChanged;
         if (!materialAvailable) return;
-        if (watchingPower)
-        {
-            try { PowerManager.EnergySaverStatusChanged -= PowerChanged; }
-            catch (Exception ex) { Native.OutputDebugString($"Power events unavailable {ex.HResult}"); }
-        }
+        WatchPower(false);
         if (flush) SaveOpacity();
         else opacityDelay.Stop();
         RetirePaper();
@@ -126,9 +129,18 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(() =>
         {
             if (host.Closing || !ReferenceEquals(sender, paperDevice)) return;
-            materialFailed = true;
-            Resize(true);
+            RecoverPaper();
         });
+
+    private void RecoverPaper()
+    {
+        // Retry a working surface once. A failure before the first frame
+        // stays on the opaque path until activation or a settings change.
+        materialFailed = paperSurface is { Shown: false };
+        RetirePaper();
+        ForgetDevice();
+        Resize(true);
+    }
 
     private void ForgetDevice()
     {
@@ -186,8 +198,7 @@ public sealed partial class MainWindow
             }
             catch (Exception ex) { Native.OutputDebugString($"Material attachment failed {ex.HResult}"); }
         }
-        materialFailed = true;
-        Resize(true);
+        RecoverPaper();
     }
 
     private int DrawSurface(Native.Size target)
@@ -242,7 +253,7 @@ internal sealed class PaperSurface
     internal CompositionGraphicsDevice Device { get; }
     internal ulong Token { get; }
     internal bool Submitted;
-    private bool shown;
+    internal bool Shown { get; private set; }
 
     internal static unsafe CompositionGraphicsDevice CreateDevice(Compositor compositor)
     {
@@ -300,14 +311,14 @@ internal sealed class PaperSurface
 
     internal void Show()
     {
-        if (shown) return;
+        if (Shown) return;
         ElementCompositionPreview.SetElementChildVisual(plane, sprite);
-        shown = true;
+        Shown = true;
     }
 
     internal void Detach()
     {
-        if (shown) ElementCompositionPreview.SetElementChildVisual(plane, null);
+        if (Shown) ElementCompositionPreview.SetElementChildVisual(plane, null);
         sprite.Dispose();
         brush.Dispose();
         clip.Dispose();

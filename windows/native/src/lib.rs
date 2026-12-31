@@ -861,9 +861,6 @@ pub unsafe extern "C" fn moke_material_device(out: *mut *mut c_void) -> i32 {
             return INVALID;
         };
         *out = ptr::null_mut();
-        if !cfg!(debug_assertions) {
-            return PASS;
-        }
         let Ok(device) = graphics::material::make_device() else {
             return FAILED;
         };
@@ -881,8 +878,7 @@ pub unsafe extern "C" fn moke_material_resize(
     opacity: u32,
     token: u64,
 ) -> i32 {
-    if surface.is_null() || token == 0 || !(10..=100).contains(&opacity) || !cfg!(debug_assertions)
-    {
+    if surface.is_null() || token == 0 || !(10..=100).contains(&opacity) {
         return INVALID;
     }
     unsafe { resize(h, view, size, surface, opacity, token) }
