@@ -2,22 +2,49 @@
 
 # Moke Terminal
 
-**A cross-platform native terminal for local shells, SSH, mosh and Telnet, with built-in Tailscale.**
+**An open-source, cross-platform native terminal for local shells, SSH, mosh and Telnet, with built-in Tailscale.**
 
-Shared Rust core, platform-native UI.
+Native interfaces developed separately for Android, Windows, macOS and Linux, on a shared high-performance Rust core.
 
 [![CI](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml)
 [![Stable release](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver&label=stable)](https://github.com/briqt/moke-terminal/releases/latest)
 [![Preview](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&sort=semver&label=preview)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-[Download](#download) · [Features](#features) · [Architecture](#architecture) · [Documentation](#documentation)
+[Features](#features) · [Download](#download) · [Architecture](#architecture) · [Privacy and security](#privacy-and-security) · [Documentation](#documentation)
 
 **English** · [简体中文](README.zh-CN.md)
 
-<img src="docs/screenshot-connections.png" alt="Android: Hosts" width="18%"> <img src="docs/screenshot-terminal.png" alt="Android: Terminal" width="18%"> <img src="docs/screenshot-tmux.png" alt="Android: Remote sessions" width="18%"> <img src="docs/screenshot-files.png" alt="Android: Remote files" width="18%"> <img src="docs/screenshot-appearance.png" alt="Android: Appearance" width="18%">
+<img src="docs/screenshot-terminal.png" alt="Android: Terminal" width="21.6%"> <img src="docs/screenshot-windows.en.png" alt="Windows: sessions on local and remote hosts" width="75%">
 
 </div>
+
+## Features
+
+- **Native interfaces**: each app is developed with the native framework of its platform and follows its conventions for windows, menus and input. Android is designed for touch and tablets, the desktop apps for the keyboard and many sessions.
+- **SSH**: password and key authentication, jump hosts, port forwarding and import of SSH configurations.
+- **mosh**: an independent client written in Rust, with predictive local echo and roaming between networks.
+- **Remote sessions**: with tmux on the server, programs keep running after you disconnect and can be reattached from another device.
+- **Networking**: built-in Tailscale without a separate client, and HTTP and SOCKS proxies per host.
+- **Terminal**: scrollback search, link detection, multiple color schemes and <a id="know-when-a-program-is-waiting"></a>[session alerts](docs/android.md#session-alerts).
+- **Files**: upload images and files from a session. On Android, also browse, download, preview and edit remote files.
+
+### Platform support
+
+<img src="docs/screenshot-macos.en.png" alt="macOS: sessions on local and remote hosts" width="49%"> <img src="docs/screenshot-linux.en.png" alt="Linux: sessions on local and remote hosts" width="49%">
+
+| | Android | Windows | macOS | Linux |
+|---|:---:|:---:|:---:|:---:|
+| Status | Stable | Preview | Preview | Preview |
+| Native framework | Jetpack Compose | WinUI 3 | AppKit | GTK 4, libadwaita |
+| Local shells | — | ✓ | ✓ | ✓ |
+| SSH, mosh, Telnet | ✓ | ✓ | ✓ | ✓ |
+| tmux remote sessions | ✓ | ✓ | ✓ | ✓ |
+| Tailscale, proxies, port forwarding | ✓ | ✓ | ✓ | ✓ |
+| Remote file management | ✓ | — | — | — |
+| Encrypted configuration backup | ✓ | — | — | — |
+
+Support for iOS, iPadOS and HarmonyOS is planned. The table describes the preview. See the [changelog](CHANGELOG.md) for what the stable release includes.
 
 ## Download
 
@@ -28,44 +55,9 @@ Shared Rust core, platform-native UI.
 | macOS | — | [Download][pre] | arm64 | macOS 15 or later on Apple silicon |
 | Linux | — | [Download][pre] | x64, arm64 | GTK 4.14 and libadwaita 1.5 or later |
 
-iOS, iPadOS and HarmonyOS are planned.
+Installation: [Android](docs/android.md) · [Windows](docs/windows.md#install-and-update) (unsigned installer) · [macOS](docs/macos.md#first-launch) (not notarized) · [Linux](docs/linux.md#installation) (deb, rpm) · [Verify a download](SECURITY.md#verifying-a-download)
 
-- To upgrade the Android app from 0.3.0 or earlier, read [Moving from the old app](docs/android.md#moving-from-the-old-app) first.
-- The Windows installer is unsigned. Choose the [Windows installer for your architecture](docs/windows.md#install-and-update).
-- The macOS preview hasn’t been notarized. See [First launch](docs/macos.md#first-launch) if macOS can’t verify the app.
-- Linux packages are available in deb and rpm formats. See [Linux installation](docs/linux.md#installation).
-- To verify a download, see the [security policy](SECURITY.md#verifying-a-download).
-
-## Features
-
-- **Connections**: local shells, SSH, mosh and Telnet, with password and SSH key authentication and a single jump host.
-- **Remote sessions**: with tmux, programs keep running after you disconnect, and you can reconnect at any time.
-- **Network**: built-in Tailscale without a separate client, HTTP and SOCKS proxies, and port forwarding.
-- **Files**: browse, transfer with resume, preview and edit remote files over SFTP. Upload images or files and paste their remote paths.
-- **Terminal**: find in scrollback, open links and paths, and get alerts when a background session needs attention.
-- **Data**: credentials are encrypted, and configuration can be backed up in encrypted form to WebDAV or a local file.
-
-<a id="know-when-a-program-is-waiting"></a>
-
-| | Android | Windows | macOS | Linux |
-|---|:---:|:---:|:---:|:---:|
-| Local shells | — | ✓ | ✓ | ✓ |
-| SSH and tmux remote sessions | ✓ | ✓ | ✓ | ✓ |
-| mosh, Telnet | ✓ | ✓ | ✓ | ✓ |
-| Tailscale, proxies, port forwarding | ✓ | ✓ | ✓ | ✓ |
-| Remote files | ✓ | Upload by pasting or dropping into a terminal | Upload by pasting or dropping into a terminal | Upload by pasting or dropping into a terminal |
-| Find in scrollback | ✓ | ✓ | ✓ | ✓ |
-| [Session alerts](docs/android.md#session-alerts) | ✓ | ✓ | ✓ | ✓ |
-| Encrypted backup | ✓ | — | — | — |
-| In-app updates | ✓ | ✓ | Only checks for new versions | Only checks for new versions |
-
-This section describes the preview. For what each stable release includes, see the [changelog](CHANGELOG.md).
-
-## Privacy and security
-
-- Saved credentials and private keys are encrypted. Key protection uses Android Keystore, Windows DPAPI, the macOS login keychain or the Linux desktop keyring.
-- No account is required, and no usage data is collected.
-- Crash reports stay on the device. On Android you can choose to send one.
+To upgrade the Android app from 0.3.0 or earlier, read [Moving from the old app](docs/android.md#moving-from-the-old-app) first.
 
 ## Architecture
 
@@ -74,9 +66,18 @@ This section describes the preview. For what each stable release includes, see t
   <img src="docs/architecture.en-light.svg" alt="Architecture: Android uses the shared core directly; Windows, macOS and Linux use it through the desktop layer; the core calls the built-in network" width="100%">
 </picture>
 
-The shared core implements the protocols, terminal emulation, file transfer and session management. Each interface is built with the platform's own framework, not a web wrapper or a cross-platform toolkit.
+The Rust core handles connections, session management, terminal emulation and file transfer. Each platform adds its interface and system integration. Terminal emulation is based on libghostty-vt, SSH and SFTP on russh, and the built-in network on Tailscale tsnet.
 
-SSH and SFTP use russh, terminal emulation uses libghostty-vt, the built-in network uses Tailscale tsnet, and the mosh client is an independent implementation. See [CONTRIBUTING](CONTRIBUTING.md#repository-layout) for the source layout and build instructions.
+On an Apple M5, the core parses terminal output on a single thread at about 280 MB/s (colored) and 530 MB/s (plain text), excluding rendering. See [how it is measured](CONTRIBUTING.md#tests-and-checks).
+
+For the repository layout and build instructions, see [CONTRIBUTING](CONTRIBUTING.md#repository-layout).
+
+## Privacy and security
+
+- Saved credentials and private keys are encrypted on your device. The encryption keys are protected by Android Keystore, Windows DPAPI, the macOS login keychain or the Linux desktop keyring.
+- By default, you are asked to confirm the fingerprint of an unknown SSH or mosh host. If it differs from the saved one, the connection is refused.
+- No account is required and no usage data is collected. Crash reports stay on your device unless you choose to send one on Android.
+- Installers come with build provenance and checksums. The [security policy](SECURITY.md#verifying-a-download) lists the versions covered and explains how to verify them.
 
 ## Documentation
 

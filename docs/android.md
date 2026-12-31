@@ -4,6 +4,8 @@
 
 For what the app does, see the [feature table](../README.md#features). This page covers the parts that need some setup.
 
+<img src="screenshot-connections.png" alt="Hosts" width="24%"> <img src="screenshot-tmux.png" alt="Remote sessions" width="24%"> <img src="screenshot-files.png" alt="Remote files" width="24%"> <img src="screenshot-appearance.png" alt="Appearance" width="24%">
+
 ## Install and update
 
 Requires **Android 11 or newer** and an **arm64-v8a** device. Download `moke-terminal-<tag>.apk` from [Releases](https://github.com/briqt/moke-terminal/releases/latest) and follow the installation prompts.
