@@ -1,7 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Common fields of moke-crash-report/v1. Platforms supply sanitized values.
+//! Common fields of a crash report. Platforms supply sanitized values.
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -25,7 +25,7 @@ pub struct Report<'a> {
 }
 
 impl Report<'_> {
-    pub fn wire(&self, class: &str, normalized_frames: &str) -> Option<Value> {
+    pub fn json(&self, class: &str, normalized_frames: &str) -> Option<Value> {
         if self.stack_trace.len() > MAX_TRACE_BYTES
             || self.breadcrumbs.len() > 16
             || !matches!(

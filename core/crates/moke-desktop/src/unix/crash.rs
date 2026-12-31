@@ -121,7 +121,7 @@ impl Capture {
             breadcrumbs: &[],
             stack_trace: &trace,
         }
-        .wire(&class, &frames)
+        .json(&class, &frames)
         .ok_or_else(invalid)
     }
 }

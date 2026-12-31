@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,11 +35,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,13 +46,9 @@ import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
 import com.briqt.moke.diag.CrashKind
 import com.briqt.moke.diag.CrashReport
-import com.briqt.moke.diag.CrashUploader
 import com.briqt.moke.ui.theme.MokeDimens
 import com.briqt.moke.ui.theme.MokeIcons
 import com.briqt.moke.ui.theme.MokeMono
-import com.briqt.moke.ui.theme.MokeShapes
-import com.briqt.moke.ui.theme.extra
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,17 +56,13 @@ fun DiagnosticsScreen(
     reports: List<CrashReport>,
     initialReportId: String? = null,
     onRefresh: () -> Unit,
-    onUpload: suspend (String) -> CrashUploader.UploadResult,
     onClearAll: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var selectedId by remember(initialReportId) { mutableStateOf(initialReportId) }
     var directEntry by remember(initialReportId) { mutableStateOf(initialReportId != null) }
     var confirmClear by remember { mutableStateOf(false) }
-    var uploadingReportId by remember { mutableStateOf<String?>(null) }
-    var uploadResult by remember(selectedId) { mutableStateOf<CrashUploader.UploadResult?>(null) }
 
     LaunchedEffect(Unit) { onRefresh() }
 
@@ -127,15 +114,12 @@ fun DiagnosticsScreen(
             contentPadding = padding,
             verticalArrangement = if (selected != null) Arrangement.spacedBy(12.dp) else Arrangement.Top,
         ) {
-            val uploaderConfigured = remember { CrashUploader.isConfigured() }
             if (selected != null) {
                 val prettyJson = remember(selected.reportId, selected.timestampMs) {
-                    selected.toWireJson(pretty = true)
+                    selected.toJson(pretty = true)
                 }
-                val effectiveUploadedId = (uploadResult as? CrashUploader.UploadResult.Success)?.eventId
-                    ?: selected.uploadedId
                 Text(
-                    stringResource(if (uploaderConfigured) R.string.diag_privacy_note else R.string.diag_privacy_note_offline),
+                    stringResource(R.string.diag_privacy_note),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = RowPad),
@@ -150,114 +134,10 @@ fun DiagnosticsScreen(
                         text = crashKindLabel(selected.kind),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (selected.uploaded) {
-                        MokeBadge(
-                            text = stringResource(R.string.diag_sent),
-                            color = MaterialTheme.extra.ok,
-                        )
-                    }
                     Text(
                         selected.createdAt,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                val feedbackText = when (val res = uploadResult) {
-                    CrashUploader.UploadResult.RateLimited -> stringResource(R.string.diag_send_rate_limited)
-                    is CrashUploader.UploadResult.ServerError -> stringResource(R.string.diag_send_failed, stringResource(R.string.sync_err_server, res.code))
-                    is CrashUploader.UploadResult.NetworkError -> stringResource(R.string.diag_send_failed, stringResource(res.reason))
-                    is CrashUploader.UploadResult.Success, CrashUploader.UploadResult.NotConfigured, null -> null
-                }
-                if (uploaderConfigured) {
-                    val isUploadingThis = uploadingReportId == selected.reportId
-                    MokeButton(onClick = {
-                            if (uploadingReportId != null) return@MokeButton
-                            val targetId = selected.reportId
-                            uploadingReportId = targetId
-                            uploadResult = null
-                            scope.launch {
-                                val result = try {
-                                    onUpload(targetId)
-                                } finally {
-                                    if (uploadingReportId == targetId) uploadingReportId = null
-                                }
-                                if (selectedId == targetId) {
-                                    uploadResult = result
-                                }
-                            }
-                        },
-                        enabled = uploadingReportId == null && !selected.uploaded,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-                    ) {
-                        if (isUploadingThis) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.diag_sending))
-                        } else {
-                            Icon(
-                                if (selected.uploaded) MokeIcons.CheckCircle else MokeIcons.Send,
-                                contentDescription = null,
-                                modifier = Modifier.size(ButtonDefaults.IconSize),
-                            )
-                            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-                            Text(stringResource(when {
-                                selected.uploaded -> R.string.diag_sent
-                                feedbackText != null -> R.string.diag_send_retry
-                                else -> R.string.diag_send_report
-                            }))
-                        }
-                    }
-                }
-
-                if (!effectiveUploadedId.isNullOrBlank()) {
-                    Surface(
-                        shape = MokeShapes.card,
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp)
-                            .clip(MokeShapes.card)
-                            .clickable {
-                                try {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("moke-crash-id", effectiveUploadedId))
-                                    Toast.makeText(context, R.string.diag_id_copied, Toast.LENGTH_SHORT).show()
-                                } catch (_: Throwable) {
-                                }
-                            }
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            Icon(
-                                MokeIcons.ContentCopy,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Text(
-                                stringResource(R.string.diag_report_id_card, effectiveUploadedId),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                }
-
-                feedbackText?.let { msg ->
-                    Text(
-                        msg,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = RowPad),
                     )
                 }
 
@@ -283,7 +163,7 @@ fun DiagnosticsScreen(
                     }
                     MokeButton(tonal = true, onClick = {
                             try {
-                                val url = selected.toGitHubIssueUrl(overrideUploadedId = effectiveUploadedId)
+                                val url = selected.toGitHubIssueUrl()
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                             } catch (_: Throwable) {
                             }
@@ -342,20 +222,11 @@ fun DiagnosticsScreen(
                             title = crashKindLabel(report.kind),
                             subtitle = "${report.createdAt} · ${report.appVersion}",
                             onClick = { selectedId = report.reportId },
-                            trailing = {
-                                if (report.uploaded) {
-                                    MokeBadge(
-                                        text = stringResource(R.string.diag_sent),
-                                        color = MaterialTheme.extra.ok,
-                                        modifier = Modifier.padding(end = 12.dp),
-                                    )
-                                }
-                            },
                         )
                     }
                 }
                 RowsNote(
-                    stringResource(if (uploaderConfigured) R.string.diag_privacy_note else R.string.diag_privacy_note_offline),
+                    stringResource(R.string.diag_privacy_note),
                     Modifier.padding(top = 8.dp),
                 )
             }

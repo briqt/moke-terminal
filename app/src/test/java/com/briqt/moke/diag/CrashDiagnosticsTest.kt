@@ -9,10 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
-import java.net.InetAddress
-import java.net.ServerSocket
 import java.nio.file.Files
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
@@ -117,7 +114,7 @@ class CrashDiagnosticsTest {
     }
 
     @Test
-    fun `toGitHubIssueUrl targets bug_report yml, pre-fills crash-id, and re-sanitizes untrusted fields`() {
+    fun `toGitHubIssueUrl targets bug_report yml and re-sanitizes untrusted fields`() {
         val report = CrashReport(
             appVersion = "0.2.6-rc.5",
             versionCode = 86,
@@ -133,12 +130,9 @@ class CrashDiagnosticsTest {
             summary = "Failed ssh://alice:pass123@secret.internal.example:22",
             breadcrumbs = listOf("AppCreate", "INJECTED_BAD", "Terminal"),
             stackTrace = "token=ghp_secret999 at root@prod.internal.example",
-            uploaded = true,
-            uploadedId = "01234567_rep999",
         )
         val url = report.toGitHubIssueUrl()
         assertTrue(url.contains("template=bug_report.yml"))
-        assertTrue(url.contains("crash-id=01234567_rep999"))
         assertTrue(url.contains("what-happened="))
         assertTrue(url.contains("version="))
         assertTrue(url.contains("device="))
@@ -149,10 +143,6 @@ class CrashDiagnosticsTest {
         assertFalse(url.contains("secret.internal.example"))
         assertFalse(url.contains("ghp_secret999"))
         assertFalse(url.contains("198.51.100.7"))
-
-        // 未上传报告不携带空的 crash-id 参数
-        val unuploadedUrl = report.copy(uploaded = false, uploadedId = null).toGitHubIssueUrl()
-        assertFalse(unuploadedUrl.contains("crash-id="))
     }
 
     @Test
@@ -184,7 +174,7 @@ class CrashDiagnosticsTest {
     }
 
     @Test
-    fun `wire JSON enforces 48 KiB ceiling and strips local-only metadata`() {
+    fun `report JSON enforces 48 KiB ceiling and strips local-only metadata`() {
         val hugeStack = buildString {
             repeat(2000) { i ->
                 appendLine("    at com.briqt.moke.ui.Sample.step$i(Sample.kt:$i) 非常长的调试帧信息")
@@ -205,19 +195,15 @@ class CrashDiagnosticsTest {
             summary = "Boom",
             breadcrumbs = listOf("Home:Connections", "INJECTED_SECRET_HOST", "Terminal"),
             stackTrace = hugeStack,
-            uploaded = true,
-            uploadedId = "01234567_abc123",
             prompted = true,
         )
 
-        val wire = report.toWireJson(pretty = false)
+        val shown = report.toJson(pretty = false)
         assertTrue(
-            "Wire JSON exceeded 48 KiB: ${wire.toByteArray(Charsets.UTF_8).size}",
-            wire.toByteArray(Charsets.UTF_8).size <= CrashReport.MAX_WIRE_BYTES,
+            "Report JSON exceeded 48 KiB: ${shown.toByteArray(Charsets.UTF_8).size}",
+            shown.toByteArray(Charsets.UTF_8).size <= CrashReport.MAX_BYTES,
         )
-        val parsed = JSONObject(wire)
-        assertFalse(parsed.has("_uploaded"))
-        assertFalse(parsed.has("_uploadedId"))
+        val parsed = JSONObject(shown)
         assertFalse(parsed.has("_prompted"))
         assertFalse(parsed.has("_timestampMs"))
         val crumbs = parsed.getJSONArray("breadcrumbs")
@@ -227,9 +213,7 @@ class CrashDiagnosticsTest {
 
         val restored = CrashReport.fromDiskJson(report.toDiskJson())
         assertNotNull(restored)
-        assertEquals(true, restored!!.uploaded)
-        assertEquals("01234567_abc123", restored.uploadedId)
-        assertEquals(true, restored.prompted)
+        assertEquals(true, restored!!.prompted)
         assertEquals(report.timestampMs, restored.timestampMs)
     }
 
@@ -267,9 +251,7 @@ class CrashDiagnosticsTest {
             assertTrue(storage.hasRecentUncaughtNear(70_500L, windowMs = 5_000L))
             assertFalse(storage.hasRecentUncaughtNear(90_000L, windowMs = 5_000L))
 
-            storage.markUploaded("rep7", "fp700000_rep7")
-            assertTrue(storage.get("rep7")!!.uploaded)
-            assertEquals("fp700000_rep7", storage.get("rep7")!!.uploadedId)
+            storage.markPrompted("rep7")
             assertTrue(storage.get("rep7")!!.prompted)
 
             storage.clearAll()
@@ -366,7 +348,7 @@ class CrashDiagnosticsTest {
 
     @Test
     fun `breadcrumbs enforce whitelist and 128-byte process state summary cap`() {
-        val raw = List(30) { if (it % 2 == 0) Breadcrumb.TERMINAL.wire else Breadcrumb.HOME_SETTINGS.wire } +
+        val raw = List(30) { if (it % 2 == 0) Breadcrumb.TERMINAL.id else Breadcrumb.HOME_SETTINGS.id } +
             listOf("user-host.example.com", "secret-path")
         val encoded = CrashBreadcrumbs.encodeProcessStateSummary(raw)
         assertTrue(encoded.size <= 128)
@@ -376,115 +358,6 @@ class CrashDiagnosticsTest {
         assertFalse("user-host.example.com" in decoded)
     }
 
-    @Test
-    fun `uploader rejects non-https in production, sends Bearer JSON, handles 201, 429, 500, and does not follow redirects`() {
-        val report = CrashReport(
-            reportId = "abc123",
-            appVersion = "0.2.6-rc.5",
-            versionCode = 86,
-            buildType = "release",
-            osVersion = "16",
-            androidSdk = 36,
-            deviceModel = "TestDevice",
-            abi = "arm64-v8a",
-            kind = CrashKind.UNCAUGHT,
-            createdAt = "2026-12-08T04:00:00Z",
-            timestampMs = 1_765_166_400_000L,
-            fingerprint = "0123456789abcdef",
-            summary = "Test crash",
-            breadcrumbs = listOf(Breadcrumb.HOME_CONNECTIONS.wire),
-            stackTrace = "java.lang.RuntimeException: test",
-        )
-
-        // 生产校验拒绝非 HTTPS、畸形 URL 与带内嵌凭据的 URL
-        assertFalse(CrashUploader.isConfigured(""))
-        assertFalse(CrashUploader.isConfigured("http://example.com/v1/crash"))
-        assertFalse(CrashUploader.isConfigured("https://user:pass@example.com/v1/crash"))
-        assertFalse(CrashUploader.isConfigured("https://not a valid host/v1/crash"))
-        assertTrue(CrashUploader.isConfigured("https://crash.example.com/v1/crash"))
-        assertEquals(
-            CrashUploader.UploadResult.NotConfigured,
-            CrashUploader.upload(report, endpointUrl = "http://127.0.0.1:1/v1/crash", allowLocalHttp = false),
-        )
-
-        // 201 成功 + 校验 Authorization 与 JSON 载荷
-        withMockHttpServer(201, """{"ok":true,"id":"evt_999"}""") { url, captured ->
-            val res = CrashUploader.upload(report, endpointUrl = url, token = "tok_secret", allowLocalHttp = true)
-            assertEquals(CrashUploader.UploadResult.Success("evt_999"), res)
-            val req = captured.get()
-            assertTrue(req.contains("POST /v1/crash"))
-            assertTrue(req.contains("Authorization: Bearer tok_secret"))
-            assertTrue(req.contains("\"fingerprint\":\"0123456789abcdef\""))
-        }
-
-        // 429 限流
-        withMockHttpServer(429, """{"error":"rate_limited"}""") { url, _ ->
-            assertEquals(
-                CrashUploader.UploadResult.RateLimited,
-                CrashUploader.upload(report, endpointUrl = url, allowLocalHttp = true),
-            )
-        }
-
-        // 302 重定向不跟随（防止泄露 Bearer token）
-        withMockHttpServer(302, "", extraHeader = "Location: https://evil.example/steal\r\n") { url, _ ->
-            assertEquals(
-                CrashUploader.UploadResult.ServerError(302),
-                CrashUploader.upload(report, endpointUrl = url, token = "tok_secret", allowLocalHttp = true),
-            )
-        }
-    }
-
-    private fun withMockHttpServer(
-        status: Int,
-        body: String,
-        extraHeader: String = "",
-        block: (url: String, capturedRequest: AtomicReference<String>) -> Unit,
-    ) {
-        val captured = AtomicReference("")
-        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
-            val worker = thread(isDaemon = true) {
-                try {
-                    server.accept().use { sock ->
-                        sock.soTimeout = 3000
-                        val input = sock.getInputStream()
-                        val buf = ByteArray(16384)
-                        val sb = StringBuilder()
-                        var contentLen = 0
-                        var headerEnd = -1
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            sb.append(String(buf, 0, n, Charsets.UTF_8))
-                            if (headerEnd < 0) {
-                                headerEnd = sb.indexOf("\r\n\r\n")
-                                if (headerEnd >= 0) {
-                                    val headers = sb.substring(0, headerEnd)
-                                    val match = Regex("""(?i)Content-Length:\s*(\d+)""").find(headers)
-                                    contentLen = match?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                                }
-                            }
-                            if (headerEnd >= 0 && sb.length - (headerEnd + 4) >= contentLen) break
-                        }
-                        captured.set(sb.toString())
-                        val bodyBytes = body.toByteArray(Charsets.UTF_8)
-                        val resp = "HTTP/1.1 $status OK\r\n" +
-                            "Content-Type: application/json\r\n" +
-                            "Content-Length: ${bodyBytes.size}\r\n" +
-                            extraHeader +
-                            "Connection: close\r\n\r\n"
-                        sock.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
-                        sock.getOutputStream().write(bodyBytes)
-                        sock.getOutputStream().flush()
-                    }
-                } catch (_: Throwable) {
-                }
-            }
-            block("http://127.0.0.1:${server.localPort}/v1/crash", captured)
-            worker.join(3000)
-        }
-    }
-
-    // 构造真实 AOSP tombstone.proto 二进制样本（含高 ASCII 头字段、大体积 memory_dump 与多于 128 个线程）
     private fun buildRealisticAospTombstoneProto(
         tid: Int,
         signalName: String,
@@ -587,7 +460,7 @@ class CrashDiagnosticsTest {
     )
 
     @Test
-    fun `independent markers preserve immutable bodies and legacy inline flags`() {
+    fun `a marker leaves the report as it is, and an inline flag still counts`() {
         val dir = Files.createTempDirectory("reports").toFile()
         try {
             val main = CrashStorage(dir)
@@ -597,19 +470,14 @@ class CrashDiagnosticsTest {
             val original = body.readBytes()
             val timestamp = body.lastModified()
             main.markPrompted(report.reportId)
-            rescue.markUploaded(report.reportId, "receipt")
-            main.markUploaded(report.reportId)
             rescue.save(report.copy(summary = "changed"))
             assertTrue(original.contentEquals(body.readBytes()))
             assertEquals(timestamp, body.lastModified())
             assertTrue(dir.resolve("report_1_r1.prompted").isFile)
-            assertTrue(dir.resolve("report_1_r1.uploaded").isFile)
-            assertEquals("receipt", main.get(report.reportId)!!.uploadedId)
             assertTrue(rescue.list().single().prompted)
 
-            val legacy = storedReport(2).copy(uploaded = true, uploadedId = "previous", prompted = true)
+            val legacy = storedReport(2).copy(prompted = true)
             dir.resolve("report_2_r2.json").writeText(legacy.toDiskJson())
-            assertEquals("previous", main.get("r2")!!.uploadedId)
             assertTrue(main.get("r2")!!.prompted)
         } finally {
             dir.deleteRecursively()
@@ -617,43 +485,15 @@ class CrashDiagnosticsTest {
     }
 
     @Test
-    fun `corrupt markers do not hide the report or the other valid marker`() {
+    fun `a corrupt marker does not hide the report`() {
         val dir = Files.createTempDirectory("reports").toFile()
         try {
             val storage = CrashStorage(dir)
             val report = storedReport(1).copy(kind = CrashKind.LMK, prompted = true)
             requireNotNull(storage.save(report))
             assertTrue(dir.resolve("report_1_r1.prompted").isFile)
-            dir.resolve("report_1_r1.uploaded").writeText("{")
-            assertTrue(storage.list().single().prompted)
             dir.resolve("report_1_r1.prompted").writeText("{")
             assertEquals(report.reportId, storage.list().single().reportId)
-            assertFalse(storage.get(report.reportId)!!.uploaded)
-        } finally {
-            dir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `receipt ids are filtered and bounded at save update and read`() {
-        val dir = Files.createTempDirectory("reports").toFile()
-        try {
-            val storage = CrashStorage(dir)
-            val report = storedReport(1).copy(uploaded = true, uploadedId = "!saved/id")
-            requireNotNull(storage.save(report))
-            val marker = dir.resolve("report_1_r1.uploaded")
-            assertEquals("savedid", JSONObject(marker.readText()).getString("uploadedId"))
-            storage.markUploaded("r1", "%new+id")
-            assertEquals("newid", JSONObject(marker.readText()).getString("uploadedId"))
-            val damaged = "!H_-" + "x:".repeat(80)
-            marker.writeText(JSONObject().put("uploaded", true).put("uploadedId", damaged).toString())
-            val expected = "H_-" + "x".repeat(61)
-            assertEquals(expected, storage.get("r1")!!.uploadedId)
-            assertEquals(expected, storage.list().single().uploadedId)
-            storage.markUploaded("r1", "!!!")
-            assertEquals(expected, JSONObject(marker.readText()).getString("uploadedId"))
-            marker.writeText(JSONObject().put("uploaded", true).put("uploadedId", "!!!").toString())
-            assertNull(storage.get("r1")!!.uploadedId)
         } finally {
             dir.deleteRecursively()
         }
@@ -678,13 +518,17 @@ class CrashDiagnosticsTest {
             storage.writeExitCursor(123)
             dir.resolve("loop_guard.txt").writeText("guard")
             for (i in 1..6) {
-                requireNotNull(storage.save(storedReport(i).copy(uploaded = true, uploadedId = "receipt", prompted = true)))
+                requireNotNull(storage.save(storedReport(i).copy(prompted = true)))
             }
             assertTrue(dir.list().orEmpty().none { it.startsWith("report_1_") })
-            dir.resolve("report_0_orphan.uploaded").writeText("{}")
+            // Beside a report there can be files of an earlier version.
+            val orphans = listOf("prompted", "other").map { dir.resolve("report_0_orphan.$it") }
+            orphans.forEach { it.writeText("{}") }
             storage.save(storedReport(7))
-            assertFalse(dir.resolve("report_0_orphan.uploaded").exists())
-            dir.resolve("report_0_orphan.prompted").writeText("{}")
+            assertTrue(orphans.none { it.exists() })
+            val kept = dir.resolve(dir.list().orEmpty().first { it.startsWith("report_7_") }.removeSuffix("json") + "other")
+            kept.writeText("{}")
+            assertEquals(5, storage.list().size)
             dir.resolve(".report_stale.tmp").writeText("partial")
             storage.clearAll()
             assertTrue(dir.list().orEmpty().none { it.startsWith("report_") || it.startsWith(".report_") })

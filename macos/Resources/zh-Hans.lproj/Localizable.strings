@@ -194,7 +194,7 @@
 "prefs.reports" = "崩溃记录";
 "prefs.notice" = "上次运行时意外退出。";
 "prefs.viewReport" = "查看记录";
-"prefs.localReports" = "此 Mac 最多保留五条记录。应用不会上传这些记录。";
+"prefs.localReports" = "最多保留五条记录，仅保存在本机。";
 "prefs.empty" = "暂无记录";
 "prefs.reportsError" = "无法读取崩溃记录。";
 "prefs.damaged" = "无法读取此记录。";

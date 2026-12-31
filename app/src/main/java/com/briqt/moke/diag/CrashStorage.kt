@@ -10,7 +10,7 @@ import java.util.UUID
 import kotlin.math.abs
 import org.json.JSONObject
 
-/** Immutable report bodies with independent monotonic upload and prompt markers. */
+/** Immutable report bodies. A marker beside each one tells whether the user was told about it. */
 class CrashStorage(private val dir: File) {
 
     // Serialize publication and cleanup so an in-flight marker cannot be mistaken for an orphan.
@@ -26,7 +26,6 @@ class CrashStorage(private val dir: File) {
             val safeId = report.reportId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifBlank { CrashReport.newReportId() }
             val target = File(dir, "$REPORT_PREFIX${report.timestampMs.coerceAtLeast(0L)}_$safeId$REPORT_SUFFIX")
             if (!target.exists()) {
-                if (report.uploaded) writeUploaded(target, report.uploadedId)
                 if (report.prompted) writePrompted(target)
                 writeAtomic(target, report.immutableDiskJson())
             }
@@ -42,36 +41,17 @@ class CrashStorage(private val dir: File) {
 
     private fun readReport(file: File): CrashReport? {
         val base = runCatching { CrashReport.fromDiskJson(file.readText(Charsets.UTF_8)) }.getOrNull() ?: return null
-        val upload = readMarker(sidecar(file, UPLOADED))?.takeIf { it.optBoolean("uploaded") }
-        val uploaded = base.uploaded || upload != null
-        val prompted = base.prompted || uploaded || readMarker(sidecar(file, PROMPTED))?.optBoolean("prompted") == true
-        val uploadedId = sanitizeUploadedId(upload?.opt("uploadedId") as? String) ?: base.uploadedId
-        return base.copy(uploaded = uploaded, uploadedId = uploadedId, prompted = prompted)
+        val prompted = base.prompted || readMarker(sidecar(file, PROMPTED))?.optBoolean("prompted") == true
+        return base.copy(prompted = prompted)
     }
 
     fun list(): List<CrashReport> = reportFiles().mapNotNull(::readReport)
 
     fun get(reportId: String): CrashReport? = findFileById(reportId)?.let(::readReport)
 
-    private fun writeUploaded(body: File, uploadedId: String?) {
-        val marker = JSONObject().put("uploaded", true)
-        sanitizeUploadedId(uploadedId)?.let { marker.put("uploadedId", it) }
-        writeAtomic(sidecar(body, UPLOADED), marker.toString())
-    }
-
     private fun writePrompted(body: File) {
         writeAtomic(sidecar(body, PROMPTED), JSONObject().put("prompted", true).toString())
     }
-
-    fun markUploaded(reportId: String, uploadedId: String? = null): CrashReport? = runCatching {
-        edit {
-            val body = findFileById(reportId) ?: return@edit null
-            val current = readReport(body) ?: return@edit null
-            val id = sanitizeUploadedId(uploadedId)
-            writeUploaded(body, id ?: current.uploadedId)
-            readReport(body)
-        }
-    }.getOrNull()
 
     fun markPrompted(reportId: String): CrashReport? = runCatching {
         edit {
@@ -84,8 +64,7 @@ class CrashStorage(private val dir: File) {
     fun clearAll(): Unit = runCatching {
         edit {
             dir.listFiles().orEmpty().filter { file ->
-                file.name.startsWith(REPORT_PREFIX) &&
-                    (file.name.endsWith(REPORT_SUFFIX) || isMarker(file)) ||
+                file.name.startsWith(REPORT_PREFIX) ||
                     file.name.startsWith(".$REPORT_PREFIX") && file.name.endsWith(".tmp")
             }.forEach { it.delete() }
         }
@@ -127,13 +106,10 @@ class CrashStorage(private val dir: File) {
 
     private fun pruneOldReports() {
         reportFiles().drop(MAX_REPORTS).forEach { it.delete() }
-        dir.listFiles().orEmpty().filter(::isMarker).forEach { marker ->
-            if (!File(dir, marker.nameWithoutExtension + REPORT_SUFFIX).exists()) marker.delete()
+        dir.listFiles().orEmpty().filter { it.name.startsWith(REPORT_PREFIX) }.forEach { file ->
+            if (!File(dir, file.nameWithoutExtension + REPORT_SUFFIX).exists()) file.delete()
         }
     }
-
-    private fun isMarker(file: File): Boolean = file.name.startsWith(REPORT_PREFIX) &&
-        (file.name.endsWith(UPLOADED) || file.name.endsWith(PROMPTED))
 
     private fun parseTimestamp(name: String): Long =
         name.removePrefix(REPORT_PREFIX).substringBefore('_').toLongOrNull() ?: 0L
@@ -158,7 +134,6 @@ class CrashStorage(private val dir: File) {
 
     companion object {
         private val processLock = Any()
-        private const val UPLOADED = ".uploaded"
         private const val PROMPTED = ".prompted"
         const val DIR_NAME = "crashes"
         const val MAX_REPORTS = 5

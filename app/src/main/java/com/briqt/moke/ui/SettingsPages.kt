@@ -229,7 +229,6 @@ internal fun SettingsPage(app: AppPages, page: Screen, onBack: () -> Unit) {
                 reports = crashReports,
                 initialReportId = page.initialReportId,
                 onRefresh = { vm.refreshCrashReports() },
-                onUpload = { id -> vm.uploadCrashReport(id) },
                 onClearAll = { vm.clearCrashReports() },
                 onBack = onBack,
             )

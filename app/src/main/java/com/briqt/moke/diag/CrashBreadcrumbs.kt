@@ -22,12 +22,12 @@ object CrashBreadcrumbs {
     }
 
     fun record(crumb: Breadcrumb, context: Context? = null) {
-        val wire = crumb.wire
+        val id = crumb.id
         var changed = false
         val snapshot = synchronized(lock) {
-            if (ring.lastOrNull() != wire) {
+            if (ring.lastOrNull() != id) {
                 if (ring.size >= MAX_ITEMS) ring.removeFirst()
-                ring.addLast(wire)
+                ring.addLast(id)
                 changed = true
             }
             ring.toList()

@@ -76,7 +76,7 @@ For the repository layout and build instructions, see [CONTRIBUTING](CONTRIBUTIN
 
 - Saved credentials and private keys are encrypted on your device. The encryption keys are protected by Android Keystore, Windows DPAPI, the macOS login keychain or the Linux desktop keyring.
 - By default, you are asked to confirm the fingerprint of an unknown SSH or mosh host. If it differs from the saved one, the connection is refused.
-- No account is required and no usage data is collected. Crash reports stay on your device unless you choose to send one on Android.
+- No account is required and no usage data is collected. Crash reports stay on your device.
 - Installers come with build provenance and checksums. The [security policy](SECURITY.md#verifying-a-download) lists the versions covered and explains how to verify them.
 
 ## Documentation

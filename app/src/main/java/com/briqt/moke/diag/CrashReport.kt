@@ -9,8 +9,8 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 
-/** 崩溃或异常退出类别（跨平台协议固定枚举）。 */
-enum class CrashKind(val wire: String) {
+/** 崩溃或异常退出类别（各平台共用的固定取值）。 */
+enum class CrashKind(val id: String) {
     UNCAUGHT("uncaught"),
     OOM("oom"),
     NATIVE_CRASH("native_crash"),
@@ -18,12 +18,12 @@ enum class CrashKind(val wire: String) {
     LMK("lmk");
 
     companion object {
-        fun fromWire(value: String?): CrashKind? = entries.firstOrNull { it.wire == value }
+        fun of(value: String?): CrashKind? = entries.firstOrNull { it.id == value }
     }
 }
 
 /** 白名单页面/阶段面包屑枚举：绝不携带主机名、路径或用户输入。 */
-enum class Breadcrumb(val wire: String) {
+enum class Breadcrumb(val id: String) {
     APP_CREATE("AppCreate"),
     HOME_CONNECTIONS("Home:Connections"),
     HOME_SESSIONS("Home:Sessions"),
@@ -56,9 +56,7 @@ data class ExitMetadata(
 )
 
 /**
- * 脱敏后的崩溃诊断报告（`moke-crash-report/v1`）。
- *
- * [uploaded]、[uploadedId] 与 [prompted] 仅用于本机状态管理，绝不进入 [toWireJson] 外发载荷。
+ * 脱敏后的崩溃诊断报告，只保存在本机。[prompted] 是本机状态，不进入展示给用户的 [toJson]。
  */
 data class CrashReport(
     val schemaVersion: Int = SCHEMA_VERSION,
@@ -79,67 +77,52 @@ data class CrashReport(
     val breadcrumbs: List<String>,
     val exitInfo: ExitMetadata? = null,
     val stackTrace: String,
-    val uploaded: Boolean = false,
-    val uploadedId: String? = null,
     val prompted: Boolean = false,
 ) {
-    /** 生成外发与展示完全一致的脱敏 JSON（硬限制 <= 48 KiB UTF-8；pretty 与 compact 基于同一截断结果）。 */
-    fun toWireJson(pretty: Boolean = false): String {
+    /** 脱敏后的报告原文（<= 48 KiB UTF-8；pretty 与 compact 截断在同一处）。 */
+    fun toJson(pretty: Boolean = false): String {
         val cleanSummary = CrashSanitizer.sanitizeSummary(summary)
         val cleanCrumbs = CrashSanitizer.sanitizeBreadcrumbs(breadcrumbs)
         var cleanTrace = CrashSanitizer.sanitize(stackTrace, maxChars = MAX_STACK_CHARS)
-        var wireObj = buildWireObject(cleanSummary, cleanCrumbs, cleanTrace)
-        // 按紧凑外发载荷计算字节上限，保证展示与外发的截断边界完全一致
-        while (wireObj.toString().toByteArray(Charsets.UTF_8).size > MAX_WIRE_BYTES && cleanTrace.length > 256) {
+        var json = buildJson(cleanSummary, cleanCrumbs, cleanTrace)
+        while (json.toString().toByteArray(Charsets.UTF_8).size > MAX_BYTES && cleanTrace.length > 256) {
             val nextLen = (cleanTrace.length * 3) / 4
             cleanTrace = cleanTrace.take(nextLen) + "\n...(truncated)"
-            wireObj = buildWireObject(cleanSummary, cleanCrumbs, cleanTrace)
+            json = buildJson(cleanSummary, cleanCrumbs, cleanTrace)
         }
-        return if (pretty) wireObj.toString(2) else wireObj.toString()
+        return if (pretty) json.toString(2) else json.toString()
     }
 
-    internal fun immutableDiskJson(): String = JSONObject(toWireJson(pretty = false))
+    internal fun immutableDiskJson(): String = JSONObject(toJson(pretty = false))
         .put("_timestampMs", timestampMs)
         .toString()
 
-    /** 本机持久化 JSON（在协议字段外附加本地状态字段）。 */
+    /** 本机持久化 JSON（附加本地状态字段）。 */
     fun toDiskJson(): String {
         val root = JSONObject(immutableDiskJson())
-        root.put("_uploaded", uploaded)
-        if (!uploadedId.isNullOrBlank()) {
-            root.put("_uploadedId", uploadedId)
-        }
         root.put("_prompted", prompted)
         return root.toString()
     }
 
     /**
-     * 构造预填仓库 `.github/ISSUE_TEMPLATE/bug_report.yml` 结构化表单的安全链接。
-     *
-     * 若报告已上传并获得服务端编号（[uploadedId] 或 [overrideUploadedId]），自动填入 `crash-id` 字段并仅附精简顶帧摘要；
-     * 未上传时附前段脱敏堆栈，确保所有预填字段均经二次脱敏。
+     * 构造预填仓库 `.github/ISSUE_TEMPLATE/bug_report.yml` 结构化表单的链接，附前段脱敏堆栈，所有字段均经二次脱敏。
+     * 只在用户点按后于浏览器打开，由用户自行提交。
      */
-    fun toGitHubIssueUrl(
-        repoUrl: String = DEFAULT_REPO_URL,
-        overrideUploadedId: String? = null,
-    ): String {
+    fun toGitHubIssueUrl(): String {
         val cleanSummary = CrashSanitizer.sanitizeSummary(summary)
         val cleanDevice = CrashSanitizer.sanitizeSummary(deviceModel).take(80)
         val cleanOs = CrashSanitizer.sanitizeSummary(osVersion).take(64)
         val cleanTrace = CrashSanitizer.sanitize(stackTrace, maxChars = 4096)
         val cleanCrumbs = CrashSanitizer.sanitizeBreadcrumbs(breadcrumbs)
         val cleanFp = fingerprint.filter { it.isLetterOrDigit() }.take(32)
-        val effectiveId = sanitizeUploadedId(overrideUploadedId ?: uploadedId).orEmpty()
 
-        val title = "[bug] Crash (${kind.wire}): ${cleanSummary.take(72)}"
-        val whatHappened = "Crash (${kind.wire}, fingerprint `$cleanFp`): $cleanSummary"
+        val title = "[bug] Crash (${kind.id}): ${cleanSummary.take(72)}"
+        val whatHappened = "Crash (${kind.id}, fingerprint `$cleanFp`): $cleanSummary"
         val versionStr = "v${appVersion.take(64)} ($versionCode / ${buildType.take(32)})"
         val deviceStr = listOf(cleanDevice, "Android $cleanOs", abi.take(32))
             .filter { it.isNotBlank() }
             .joinToString(" · ")
-        val maxLines = if (effectiveId.isNotEmpty()) 6 else 18
-        val maxChars = if (effectiveId.isNotEmpty()) 450 else 900
-        val snippet = cleanTrace.lineSequence().take(maxLines).joinToString("\n").take(maxChars)
+        val snippet = cleanTrace.lineSequence().take(18).joinToString("\n").take(900)
         val logsBlock = "```text\n$snippet\n```"
 
         val params = buildList {
@@ -151,18 +134,15 @@ data class CrashReport(
             }
             add("version" to versionStr)
             add("device" to deviceStr)
-            if (effectiveId.isNotEmpty()) {
-                add("crash-id" to effectiveId)
-            }
             add("logs" to logsBlock)
         }
         val query = params.joinToString("&") { (k, v) ->
             "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
         }
-        return "$repoUrl/issues/new?$query"
+        return "$REPO_URL/issues/new?$query"
     }
 
-    private fun buildWireObject(
+    private fun buildJson(
         cleanSummary: String,
         cleanCrumbs: List<String>,
         cleanTrace: String,
@@ -177,7 +157,7 @@ data class CrashReport(
         put("androidSdk", androidSdk)
         put("deviceModel", CrashSanitizer.sanitizeSummary(deviceModel).take(80))
         put("abi", abi.take(32))
-        put("kind", kind.wire)
+        put("kind", kind.id)
         put("createdAt", createdAt.take(40))
         put("fingerprint", fingerprint.filter { it.isLetterOrDigit() }.take(32))
         put("summary", cleanSummary)
@@ -199,8 +179,8 @@ data class CrashReport(
     companion object {
         const val SCHEMA_VERSION = 1
         const val MAX_STACK_CHARS = 32 * 1024
-        const val MAX_WIRE_BYTES = 48 * 1024
-        private const val DEFAULT_REPO_URL = "https://github.com/briqt/moke-terminal"
+        const val MAX_BYTES = 48 * 1024
+        private const val REPO_URL = "https://github.com/briqt/moke-terminal"
 
         fun newReportId(): String = UUID.randomUUID().toString().replace("-", "").take(20)
 
@@ -262,7 +242,7 @@ data class CrashReport(
 
         fun fromDiskJson(raw: String): CrashReport? = runCatching {
             val o = JSONObject(raw)
-            val kind = CrashKind.fromWire(o.optString("kind")) ?: return null
+            val kind = CrashKind.of(o.optString("kind")) ?: return null
             val crumbsArr = o.optJSONArray("breadcrumbs")
             val crumbs = buildList {
                 if (crumbsArr != null) {
@@ -302,8 +282,6 @@ data class CrashReport(
                 breadcrumbs = CrashSanitizer.sanitizeBreadcrumbs(crumbs),
                 exitInfo = exitInfo,
                 stackTrace = o.optString("stackTrace", ""),
-                uploaded = o.optBoolean("_uploaded", false),
-                uploadedId = sanitizeUploadedId(o.opt("_uploadedId") as? String),
                 prompted = o.optBoolean("_prompted", false),
             )
         }.getOrNull()
@@ -320,6 +298,3 @@ data class CrashReport(
         }
     }
 }
-
-internal fun sanitizeUploadedId(raw: String?): String? =
-    raw?.filter { it.isLetterOrDigit() || it == '_' || it == '-' }?.take(64)?.ifBlank { null }

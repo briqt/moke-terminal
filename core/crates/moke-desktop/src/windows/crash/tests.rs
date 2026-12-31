@@ -45,16 +45,16 @@ fn only_numeric_evidence_can_cross_both_boundaries() {
         ),
     ] {
         let bytes = capture(fault).encode(ID, UTC).unwrap();
-        let wire = Capture::read(&bytes, ID, UTC).unwrap();
-        assert_eq!(wire["kind"], kind);
-        assert_eq!(wire["appVersion"], "1.2.3.4");
-        assert_eq!(wire["abi"], "x64");
-        assert!(!wire.to_string().contains("private"));
-        assert!(wire.get("_capture").is_none());
+        let report = Capture::read(&bytes, ID, UTC).unwrap();
+        assert_eq!(report["kind"], kind);
+        assert_eq!(report["appVersion"], "1.2.3.4");
+        assert_eq!(report["abi"], "x64");
+        assert!(!report.to_string().contains("private"));
+        assert!(report.get("_capture").is_none());
         assert!(
-            bytes.len() <= MAX_BYTES && wire["stackTrace"].as_str().unwrap().len() <= 32 * 1024
+            bytes.len() <= MAX_BYTES && report["stackTrace"].as_str().unwrap().len() <= 32 * 1024
         );
-        fingerprints.push(wire["fingerprint"].clone());
+        fingerprints.push(report["fingerprint"].clone());
         let mut disk: Value = serde_json::from_slice(&bytes).unwrap();
         for key in [
             "stackTrace",
@@ -85,7 +85,7 @@ fn only_numeric_evidence_can_cross_both_boundaries() {
 }
 
 #[test]
-fn v1_matches_the_shared_wire_example() {
+fn v1_matches_the_shared_example() {
     let example: Value = serde_json::from_str(include_str!(
         "../../../../../../app/src/test/resources/diag/crash-v1.json"
     ))

@@ -120,7 +120,7 @@ class HostSecretFlowTest : PreferencesStoreFixture() {
             val crash = CrashReport.fromThrowable(RouteUnavailable(host.id), "main", "1", 1, "debug",
                 "platform", 36, "test", "arm64", emptyList())
             safe(crash.toDiskJson())
-            safe(crash.toWireJson())
+            safe(crash.toJson())
             safe(ShadowLog.getLogs().joinToString { it.msg.orEmpty() })
         } finally {
             TerminalAlerts.cancel(app, session.id)

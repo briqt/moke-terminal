@@ -16,7 +16,6 @@ import android.os.Process
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.Button
@@ -29,7 +28,6 @@ import com.briqt.moke.LocaleManager
 import com.briqt.moke.MainActivity
 import com.briqt.moke.R
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 独立进程（`android:process=":crash"`）的极简崩溃救援页。
@@ -37,14 +35,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 设计约束：
  * - 直接继承 [Activity]，零 Compose、零 ViewModel、零 DataStore、零 Rust/Go 原生库依赖，
  *   确保即便主进程在冷启动、OOM 或 Compose/FFI 层异常退出，本页依然秒开且永不连环崩溃；
- * - 遵循墨客「墨分五色」明暗色板与透明隐私原则：完整展示即将发送的脱敏 JSON 原文，
- *   仅在用户主动点击「发送崩溃报告」后才发起网络请求。
+ * - 遵循墨客「墨分五色」明暗色板；完整展示脱敏后的报告原文。报告只保存在本机，本页不访问网络。
  */
 class CrashActivity : Activity() {
-
-    private val uploading = AtomicBoolean(false)
-    @Volatile
-    private var currentReport: CrashReport? = null
 
     override fun attachBaseContext(newBase: Context) {
         val wrapped = runCatching { LocaleManager.wrap(newBase) }.getOrDefault(newBase)
@@ -58,10 +51,8 @@ class CrashActivity : Activity() {
         val reportId = intent?.getStringExtra(EXTRA_REPORT_ID).orEmpty()
         // 仅当未指定 reportId 时才回退最新报告；指定了 reportId 却落盘缺失时明确提示缺失，不张冠李戴
         val report = if (reportId.isNotBlank()) storage.get(reportId) else storage.list().firstOrNull()
-        currentReport = report
-        val prettyJson = report?.toWireJson(pretty = true)
+        val prettyJson = report?.toJson(pretty = true)
             ?: getString(R.string.diag_report_missing)
-        val uploaderConfigured = CrashUploader.isConfigured()
 
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val bgColor = if (dark) Color.parseColor("#0D0D0D") else Color.parseColor("#F2F2F2")
@@ -69,9 +60,6 @@ class CrashActivity : Activity() {
         val hairlineColor = if (dark) Color.parseColor("#272727") else Color.parseColor("#E4E4E4")
         val textColor = if (dark) Color.parseColor("#EAEAEA") else Color.parseColor("#1A1A1A")
         val mutedColor = if (dark) Color.parseColor("#A0A0A0") else Color.parseColor("#535353")
-        val errorColor = if (dark) Color.parseColor("#EB7697") else Color.parseColor("#A6244A")
-        val primaryBtnBg = textColor
-        val primaryBtnFg = bgColor
         val secondaryBtnBg = if (dark) Color.parseColor("#262626") else Color.parseColor("#EBEBEB")
 
         // Large text or a low window leaves no room for a scrolling report between the text and the buttons:
@@ -123,9 +111,7 @@ class CrashActivity : Activity() {
             setTextColor(textColor)
         }
         val subtitleView = TextView(this).apply {
-            text = getString(
-                if (uploaderConfigured) R.string.diag_crash_subtitle else R.string.diag_crash_subtitle_offline,
-            )
+            text = getString(R.string.diag_crash_subtitle)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             setTextColor(mutedColor)
             setLineSpacing(dp(2).toFloat(), 1f)
@@ -137,53 +123,7 @@ class CrashActivity : Activity() {
         root.addView(titleView)
         root.addView(subtitleView)
 
-        val idCardView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.MONOSPACE
-            setTextColor(textColor)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                setColor(surfaceColor)
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), hairlineColor)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(10) }
-            val existingId = report?.uploadedId
-            if (!existingId.isNullOrBlank()) {
-                text = getString(R.string.diag_report_id_card, existingId)
-                visibility = View.VISIBLE
-            } else {
-                visibility = View.GONE
-            }
-            setOnClickListener {
-                val idToCopy = currentReport?.uploadedId
-                if (!idToCopy.isNullOrBlank()) {
-                    try {
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("moke-crash-id", idToCopy))
-                        Toast.makeText(this@CrashActivity, R.string.diag_id_copied, Toast.LENGTH_SHORT).show()
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
-        }
-        root.addView(idCardView)
-
-        val statusView = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setTextColor(errorColor)
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        }
-        root.addView(statusView)
-
-        // 可滚动完整脱敏 JSON 原文卡片（用户发送前肉眼可见全部字段）
+        // 可滚动完整脱敏 JSON 原文卡片
         val codeText = TextView(this).apply {
             text = prettyJson
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
@@ -212,91 +152,13 @@ class CrashActivity : Activity() {
         }
         if (!scrollsWhole) root.addView(reportView)
 
-        // 主操作：仅当官方构建配置了远端端点时显示「发送崩溃报告」
-        val sends = report != null && uploaderConfigured
-        if (sends) {
-            val sendBtn = makeButton(
-                label = if (report.uploaded) getString(R.string.diag_sent) else getString(R.string.diag_send_report),
-                bgColor = primaryBtnBg,
-                fgColor = primaryBtnFg,
-            ).apply {
-                isEnabled = !report.uploaded
-                alpha = if (isEnabled) 1f else 0.48f
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    if (scrollsWhole) topMargin = dp(12)
-                    bottomMargin = dp(8)
-                }
-                setOnClickListener {
-                    val activeReport = currentReport ?: report
-                    if (!uploading.compareAndSet(false, true)) return@setOnClickListener
-                    isEnabled = false
-                    alpha = 0.48f
-                    text = getString(R.string.diag_sending)
-                    statusView.visibility = View.GONE
-                    Thread {
-                        val result = CrashUploader.upload(activeReport)
-                        if (result is CrashUploader.UploadResult.Success) {
-                            val saved = storage.markUploaded(activeReport.reportId, result.eventId)
-                            currentReport = saved ?: activeReport.copy(
-                                uploaded = true,
-                                uploadedId = result.eventId,
-                                prompted = true,
-                            )
-                        }
-                        runOnUiThread {
-                            uploading.set(false)
-                            if (isFinishing || isDestroyed) return@runOnUiThread
-                            when (result) {
-                                is CrashUploader.UploadResult.Success -> {
-                                    text = getString(R.string.diag_sent)
-                                    isEnabled = false
-                                    alpha = 0.48f
-                                    idCardView.text = getString(R.string.diag_report_id_card, result.eventId)
-                                    idCardView.visibility = View.VISIBLE
-                                    statusView.visibility = View.GONE
-                                }
-                                CrashUploader.UploadResult.RateLimited -> {
-                                    text = getString(R.string.diag_send_retry)
-                                    isEnabled = true
-                                    alpha = 1f
-                                    statusView.text = getString(R.string.diag_send_rate_limited)
-                                    statusView.visibility = View.VISIBLE
-                                }
-                                is CrashUploader.UploadResult.ServerError -> {
-                                    text = getString(R.string.diag_send_retry)
-                                    isEnabled = true
-                                    alpha = 1f
-                                    statusView.text = getString(R.string.diag_send_failed, getString(R.string.sync_err_server, result.code))
-                                    statusView.visibility = View.VISIBLE
-                                }
-                                is CrashUploader.UploadResult.NetworkError -> {
-                                    text = getString(R.string.diag_send_retry)
-                                    isEnabled = true
-                                    alpha = 1f
-                                    statusView.text = getString(R.string.diag_send_failed, getString(result.reason))
-                                    statusView.visibility = View.VISIBLE
-                                }
-                                CrashUploader.UploadResult.NotConfigured -> {
-                                    visibility = View.GONE
-                                }
-                            }
-                        }
-                    }.start()
-                }
-            }
-            root.addView(sendBtn)
-        }
-
-        // 次级操作行：复制 / GitHub 反馈 / 重启应用
+        // 操作行：复制 / GitHub 反馈 / 重启应用
         val actionRow = LinearLayout(this).apply {
             orientation = if (largeText) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { if (scrollsWhole && !sends) topMargin = dp(12) }
+            ).apply { if (scrollsWhole) topMargin = dp(12) }
         }
         fun share(last: Boolean = false) = if (largeText) {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -318,7 +180,7 @@ class CrashActivity : Activity() {
         val githubBtn = makeButton(getString(R.string.diag_github_issue), secondaryBtnBg, textColor).apply {
             layoutParams = share()
             setOnClickListener {
-                val url = currentReport?.toGitHubIssueUrl() ?: "https://github.com/briqt/moke-terminal/issues/new/choose"
+                val url = report?.toGitHubIssueUrl() ?: "https://github.com/briqt/moke-terminal/issues/new/choose"
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 } catch (_: Throwable) {

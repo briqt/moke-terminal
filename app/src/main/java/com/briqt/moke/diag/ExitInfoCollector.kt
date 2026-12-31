@@ -177,7 +177,6 @@ object ExitInfoCollector {
                 rssKb = exit.rss,
             ),
             stackTrace = stackTrace,
-            uploaded = false,
             prompted = !shouldPrompt,
         )
     }

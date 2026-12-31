@@ -173,7 +173,7 @@ impl Capture {
             breadcrumbs: &[],
             stack_trace: &trace,
         }
-        .wire(&class, &normalized)
+        .json(&class, &normalized)
     }
 
     pub fn encode(&self, id: &str, utc: &str) -> Option<Vec<u8>> {
@@ -192,8 +192,8 @@ impl Capture {
         let mut disk: Value = serde_json::from_slice(bytes).ok()?;
         let capture: Capture =
             serde_json::from_value(disk.as_object_mut()?.remove("_capture")?).ok()?;
-        let wire = capture.render(id, utc)?;
-        (disk == wire).then_some(wire)
+        let report = capture.render(id, utc)?;
+        (disk == report).then_some(report)
     }
 }
 

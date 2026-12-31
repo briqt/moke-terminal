@@ -993,8 +993,8 @@ All three JSON commands omit view and use the normal asynchronous result path.
 Shutdown drains accepted deletions with settings writes under the same
 deadline. A null report indicates an unreadable body. A list failure returns read,
 never a successful empty list. Only display, copy or save the validated
-report object. The private numeric capture fields stay on disk. Reports use
-`moke-crash-report/v1` with platform windows and no Android device fields.
+report object. The private numeric capture fields stay on disk. Reports have the
+common fields of every platform, with platform windows and no Android device fields.
 Native failures use native_crash, Rust panics use uncaught, and managed
 failures use uncaught or oom. Retain five reports. Suppress the startup
 notice from the third consecutive failure with gaps of at most ten seconds.

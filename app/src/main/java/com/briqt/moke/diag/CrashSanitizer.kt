@@ -6,7 +6,7 @@ import java.util.Locale
 /**
  * 崩溃文本与诊断字段的确定性脱敏器（零 Android / 外部库依赖，可在主进程与 `:crash` 进程直接安全调用）。
  *
- * 目标：在任何堆栈、异常消息、Native Tombstone 或 ANR 文本落盘/展示/上传之前，自动剥离私钥块、URL、
+ * 目标：在任何堆栈、异常消息、Native Tombstone 或 ANR 文本落盘或展示之前，自动剥离私钥块、URL、
  * 凭据键值、Cookie/Mosh/Tailscale 密钥、邮箱或 `user@host`、主机名、IPv4/IPv6 地址、用户/存储目录路径
  * 与不可见/双向控制字符；全部路径为线性时间，防恶意超长输入触发正则回溯。
  */
@@ -82,7 +82,7 @@ object CrashSanitizer {
     private val HEX_OFFSET = Regex("""0x[0-9a-fA-F]+""")
     private val NATIVE_PC = Regex("""\bpc\s+[0-9a-fA-F]{6,16}\b""")
 
-    val ALLOWED_BREADCRUMBS: Set<String> = Breadcrumb.entries.map { it.wire }.toSet()
+    val ALLOWED_BREADCRUMBS: Set<String> = Breadcrumb.entries.map { it.id }.toSet()
 
     fun sanitize(input: String, maxChars: Int = Int.MAX_VALUE): String {
         if (input.isEmpty()) return ""
@@ -145,7 +145,7 @@ object CrashSanitizer {
 
     /**
      * 计算稳定聚合指纹（16 位十六进制 SHA-256）：
-     * 同类异常在不同行号或内存偏移下归入同一分组，便于服务端去重统计。
+     * 同一处崩溃在不同行号或内存偏移下得到同一个值。
      */
     fun computeFingerprint(kind: CrashKind, primaryClass: String, stackTrace: String): String {
         val frames = stackTrace.lineSequence()
@@ -158,7 +158,7 @@ object CrashSanitizer {
         }
         val selected = (if (appFrames.isNotEmpty()) appFrames else frames).take(5)
         val payload = buildString {
-            append(kind.wire)
+            append(kind.id)
             append('|')
             append(primaryClass.trim().take(128))
             for (frame in selected) {

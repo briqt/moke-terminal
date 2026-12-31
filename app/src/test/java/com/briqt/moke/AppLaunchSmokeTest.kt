@@ -152,7 +152,7 @@ class AppLaunchSmokeTest {
             timestampMs = 1_765_166_400_000L,
             fingerprint = "deadbeef01234567",
             summary = "Simulated startup crash",
-            breadcrumbs = listOf(Breadcrumb.APP_CREATE.wire),
+            breadcrumbs = listOf(Breadcrumb.APP_CREATE.id),
             stackTrace = "java.lang.IllegalStateException: simulated",
         )
         storage.save(report)

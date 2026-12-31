@@ -62,7 +62,6 @@ class MokeIconsTest {
             "NoteAdd",
             "OpenInNew",
             "Redo",
-            "Send",
             "ShortText",
             "Sort",
             "Undo",

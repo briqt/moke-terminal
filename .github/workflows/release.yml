@@ -277,8 +277,6 @@ jobs:
           MOKE_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           MOKE_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           MOKE_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-          MOKE_CRASH_REPORT_URL: ${{ secrets.MOKE_CRASH_REPORT_URL }}
-          MOKE_CRASH_REPORT_TOKEN: ${{ secrets.MOKE_CRASH_REPORT_TOKEN }}
         run: ./gradlew --no-build-cache assembleRelease --stacktrace
 
       # 守卫：确保全部原生库已打进 APK 且满足 16 KB (0x4000) 页对齐。

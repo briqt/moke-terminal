@@ -194,7 +194,7 @@
 "prefs.reports" = "Crash Reports";
 "prefs.notice" = "The app quit unexpectedly last time.";
 "prefs.viewReport" = "View Report";
-"prefs.localReports" = "Up to five reports are kept on this Mac. The app doesn’t upload them.";
+"prefs.localReports" = "Up to five reports are kept, only on this Mac.";
 "prefs.empty" = "No reports";
 "prefs.reportsError" = "Couldn’t read crash reports.";
 "prefs.damaged" = "Couldn’t read this report.";

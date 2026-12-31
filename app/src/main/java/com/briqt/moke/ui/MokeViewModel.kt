@@ -76,7 +76,6 @@ import com.briqt.moke.terminal.FontSpec
 import com.briqt.moke.terminal.TerminalColorChoice
 import com.briqt.moke.diag.CrashReport
 import com.briqt.moke.diag.CrashStorage
-import com.briqt.moke.diag.CrashUploader
 import com.briqt.moke.diag.ExitInfoCollector
 import com.briqt.moke.update.UpdateChecker
 import com.briqt.moke.update.UpdateInfo
@@ -157,20 +156,6 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
             }
             _crashReports.value = updated
         }
-    }
-
-    suspend fun uploadCrashReport(reportId: String): CrashUploader.UploadResult = withContext(Dispatchers.IO) {
-        val report = crashStorageMutex.withLock { crashStorage.get(reportId) }
-            ?: return@withContext CrashUploader.UploadResult.NetworkError(R.string.diag_report_missing)
-        val result = CrashUploader.upload(report)
-        if (result is CrashUploader.UploadResult.Success) {
-            val updated = crashStorageMutex.withLock {
-                crashStorage.markUploaded(reportId, result.eventId)
-                crashStorage.list()
-            }
-            _crashReports.value = updated
-        }
-        result
     }
 
     fun clearCrashReports() = launchStartupTask {

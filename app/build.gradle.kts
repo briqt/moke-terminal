@@ -55,17 +55,7 @@ android {
         // 原生库只提供 arm64-v8a。
         ndk { abiFilters += "arm64-v8a" }
 
-        // 可选崩溃上报端点：默认留空（源码自编译零外联），仅由官方构建期环境变量注入。
-        fun escapedBuildConfig(name: String): String =
-            (System.getenv(name) ?: "")
-                .replace("\r", "")
-                .replace("\n", "")
-                .trim()
-                .replace("\\", "\\\\")
-                .replace("\"", "\\\"")
         buildConfigField("String", "LAST_LEGACY_VERSION", "\"$lastLegacyVersion\"")
-        buildConfigField("String", "CRASH_REPORT_URL", "\"${escapedBuildConfig("MOKE_CRASH_REPORT_URL")}\"")
-        buildConfigField("String", "CRASH_REPORT_TOKEN", "\"${escapedBuildConfig("MOKE_CRASH_REPORT_TOKEN")}\"")
     }
 
     signingConfigs {
