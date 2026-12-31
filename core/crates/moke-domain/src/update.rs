@@ -56,21 +56,31 @@ pub enum UpdateCheck {
 }
 
 impl Release {
-    /// The release that has `page`, if that is a page of the repository and its tag a version.
+    /// The release that has `page`, if that is the page of a release and its tag a version.
     fn at(page: &str) -> Option<Self> {
-        let tag = page
-            .strip_prefix(REPOSITORY)?
-            .strip_prefix("/releases/tag/")?;
+        let tag = in_releases(page)?.strip_prefix("tag/")?;
         version::of_tag(tag)?;
         Some(Self {
             tag: tag.into(),
-            page: page.into(),
+            page: format!("{REPOSITORY}/releases/tag/{tag}"),
         })
     }
 
     fn is_preview(&self) -> bool {
         version::of_tag(&self.tag).is_some_and(|version| version.is_preview())
     }
+}
+
+/// What comes after `/releases/` in the address of a repository. Its owner and name are left open: a
+/// repository that has moved answers under its old address too, but with its new one in the text.
+fn in_releases(address: &str) -> Option<&str> {
+    let mut parts = address.strip_prefix("https://github.com/")?.splitn(4, '/');
+    let valid = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    let mut named =
+        || Some(parts.next()?).filter(|name| !name.is_empty() && name.chars().all(valid));
+    named()?;
+    named()?;
+    (parts.next()? == "releases").then(|| parts.next())?
 }
 
 /// Finds the release to offer to someone running `current`: the highest version whatever the order,

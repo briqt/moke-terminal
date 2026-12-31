@@ -110,7 +110,7 @@ fn either_the_flag_or_the_version_makes_a_preview() {
 }
 
 #[test]
-fn only_versions_of_this_repository_are_read() {
+fn only_pages_of_versions_are_read() {
     let strange = [
         entry("nightly"),
         entry("v2.0"),
@@ -168,7 +168,11 @@ fn a_redirect_names_the_latest_stable_release() {
         &page("v1.1.0?other"),
         &page("v1.1.0#other"),
         &page("v1.1.0/"),
-        "https://github.com/briqt/moke-terminal.invalid/releases/tag/v1.1.0",
+        "https://github.com.invalid/briqt/moke-terminal/releases/tag/v1.1.0",
+        "https://github.com/moke-terminal/releases/tag/v1.1.0",
+        "https://github.com/briqt//releases/tag/v1.1.0",
+        "https://github.com/briqt/moke-terminal/tree/releases/tag/v1.1.0",
+        "https://github.com/briqt/moke?/releases/tag/v1.1.0",
         "http://github.com/briqt/moke-terminal/releases/tag/v1.1.0",
         RELEASES,
         "",
@@ -548,6 +552,35 @@ fn only_a_refusal_goes_on_to_the_website() {
                 "{second:?}"
             );
         }
+    }
+}
+
+#[test]
+fn a_repository_that_has_moved_is_still_read() {
+    let moved = |text: String| text.replace("/briqt/moke-terminal/", "/example-org/moke.next_1/");
+    let release = moved(entry("v1.1.0").to_string());
+    assert!(release.contains("example-org"));
+    // What is offered keeps the address that this app knows, which leads to the new one.
+    assert_eq!(outcome(false, &[answer(200, release)]), offered("v1.1.0"));
+    let xml = moved(atom(&atom_entry("v1.1.0", "Moke Terminal v1.1.0")));
+    let refused = answer(403, "");
+    assert_eq!(
+        outcome(true, &[refused.clone(), answer(200, xml)]),
+        offered("v1.1.0")
+    );
+    // The page of the latest release leads to its new address first, and only then to a version.
+    let latest = moved(format!("{RELEASES}/latest"));
+    let hop = [refused, answer(301, latest.clone())];
+    let again = asks(false, &hop);
+    assert_eq!((again.url, again.follow), (latest.clone(), false));
+    let then = |status, text| [&hop[..], &[answer(status, text)]].concat();
+    assert_eq!(
+        outcome(false, &then(302, moved(page("v1.1.0")))),
+        offered("v1.1.0")
+    );
+    for next in [then(301, latest), then(503, String::new())] {
+        let refusal = failed(CheckFailure::Server { status: 403 });
+        assert_eq!(outcome(false, &next), refusal);
     }
 }
 

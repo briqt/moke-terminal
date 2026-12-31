@@ -156,7 +156,7 @@ class UpdateFallbackTest {
 
     @Test fun stableRejectsUnrelatedOrInvalidRedirects() {
         val invalid = listOf(
-            "$releases/latest", "$releases/tag/nightly", "$releases/tag/v1.2.0/files",
+            releases, "$releases/tag/nightly", "$releases/tag/v1.2.0/files",
             "$releases/tag/v1.2.0-rc.1", "https://example.invalid/releases/tag/v1.2.0",
             "//example.invalid/releases/tag/v1.2.0", "tag/v1.2.0?other", "../other/tag/v1.2.0",
         )

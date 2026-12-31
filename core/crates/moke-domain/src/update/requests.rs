@@ -96,9 +96,18 @@ pub fn check_step(current: &str, previews: bool, replies: &[UpdateReply]) -> Che
             404 => failed(CheckFailure::NoReleases),
             // The interface counts the requests of everyone behind one address. The website stands
             // in for it. When that does not help either, the refusal is what there is to say.
-            status @ (403 | 429) => match replies.get(1) {
-                None => return ask(website(previews)),
-                Some(reply) => found(
+            status @ (403 | 429) => match &replies[1..] {
+                [] => return ask(website(previews)),
+                // A repository that has moved first leads to the same page under its new address.
+                [
+                    UpdateReply::Answer {
+                        status: 300..=399,
+                        text,
+                    },
+                ] if !previews && in_releases(text) == Some("latest") => {
+                    return ask(request(text.clone(), None, LIMIT, false));
+                }
+                [.., reply] => found(
                     from_website(reply, current, previews),
                     CheckFailure::Server { status },
                 ),
