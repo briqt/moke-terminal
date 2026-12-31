@@ -936,6 +936,29 @@ fn multiplex_session() {
         state()["remoteName"] == "renamed" && ui.screen.context().is_some()
     });
     let attached = ui.focus.get().view;
+    ui.split.set_show_sidebar(false);
+    let terminal = || ui.terminal_menu(ui.focus.get(), (0., 0.), &Value::Null);
+    terminal().actions.activate_action("remote", None);
+    until("remote list without sidebar", || {
+        r.others.borrow().as_ref().is_some_and(|o| {
+            let body = &o.browser.body;
+            body.is_mapped() && body.width() > 0 && body.height() > 0
+        }) && line("renamed").is_some() && r.idle()
+    });
+    let body = r.others.borrow().as_ref().unwrap().browser.body.clone();
+    capture_part(&ui, &body, &dir, "terminal-remotes.png");
+    ui.close_remotes();
+    until("return to terminal", || ui.screen.context().is_some());
+    terminal().actions.activate_action("rename", None);
+    until("rename without sidebar", || asked().is_some());
+    let dialog = asked().unwrap();
+    reachable(&ui, &dialog);
+    capture(&ui, &dir, "terminal-rename.png");
+    respond(&ui, &dialog, "cancel");
+    ui.split.set_show_sidebar(true);
+    until("return to sidebar", || {
+        asked().is_none() && ui.screen.context().is_some()
+    });
     // The menu of its row opens the same list, and it stays open.
     let at = |p: &Pane| (p.view == attached).then(|| p.row.clone());
     let row = ui.panes.borrow().iter().find_map(at).unwrap();

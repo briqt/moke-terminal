@@ -176,6 +176,11 @@ impl Window {
             .child(&scroll)
             .position(gtk::PositionType::Right)
             .build();
+        // A full-width terminal leaves no room on either side of its bounds.
+        if anchor.is::<Terminal>() {
+            popup.set_pointing_to(Some(&gdk::Rectangle::new(anchor.width() / 2, 0, 1, 1)));
+            popup.set_position(gtk::PositionType::Bottom);
+        }
         popup.set_parent(anchor);
         popup.connect_closed(glib::clone!(
             #[weak(rename_to=ui)]
