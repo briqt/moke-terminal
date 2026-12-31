@@ -112,10 +112,15 @@ case "$1" in
         timeout 10 bash -c 'until swaymsg -t get_inputs -r | grep -q keyboard; do sleep 0.1; done'
         # Only this test account is used. Bash reports when it can accept a
         # command, separately from the creation of the PTY or the window.
+        timeout 12 /usr/bin/moke-terminal --help | grep -F -- '--help'
+        timeout 12 /usr/bin/moke-terminal --version | grep -F 'Moke Terminal '
+        if timeout 12 /usr/bin/moke-terminal $'bad-\xff' 2>"$XDG_RUNTIME_DIR/error"; then exit 1; fi
+        grep -F 'UTF-8' "$XDG_RUNTIME_DIR/error"
         cold="$XDG_RUNTIME_DIR/-folder ' with spaces"
         warm="$XDG_RUNTIME_DIR/second folder"
         mkdir -- "$cold" "$warm"
-        PROMPT_COMMAND="pwd > $XDG_RUNTIME_DIR/prompt" /usr/bin/moke-terminal "$cold" &
+        cd "$XDG_RUNTIME_DIR"
+        PROMPT_COMMAND="pwd > $XDG_RUNTIME_DIR/prompt" /usr/bin/moke-terminal "${cold##*/}" &
         pid=$!
         export pid
         timeout 15 bash -c 'until pgrep -P "$pid" -x bash >/dev/null; do sleep 0.1; done'

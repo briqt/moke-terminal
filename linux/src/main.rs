@@ -52,12 +52,17 @@ fn main() -> glib::ExitCode {
     let activate = show.clone();
     app.connect_activate(move |app| activate(app, None));
     app.connect_open(move |app, files, _| {
-        if let [file] = files
-            && let Some(path) = file
-                .path()
-                .and_then(|p| p.into_os_string().into_string().ok())
-        {
-            show(app, Some(path));
+        let [file] = files else {
+            eprintln!("Expected one folder.");
+            return;
+        };
+        let Some(path) = file.path() else {
+            eprintln!("The folder has no local path.");
+            return;
+        };
+        match path.into_os_string().into_string() {
+            Ok(path) => show(app, Some(path)),
+            Err(_) => eprintln!("The folder path is not valid UTF-8."),
         }
     });
     // A relative directory belongs to the invoking process, including one
@@ -69,10 +74,22 @@ fn main() -> glib::ExitCode {
             eprintln!("Usage: moke-terminal [directory]");
             return glib::ExitCode::FAILURE;
         }
-        let Ok(path) = std::path::absolute(path) else {
-            return glib::ExitCode::FAILURE;
+        if path == "--help" {
+            return app.run_with_args(&["moke-terminal", "--help"]);
+        }
+        if path == "--version" {
+            println!("Moke Terminal {}", env!("MOKE_VERSION"));
+            return glib::ExitCode::SUCCESS;
+        }
+        let path = match std::path::absolute(path) {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("Cannot resolve the folder path: {error}");
+                return glib::ExitCode::FAILURE;
+            }
         };
         let Ok(path) = path.into_os_string().into_string() else {
+            eprintln!("The folder path is not valid UTF-8.");
             return glib::ExitCode::FAILURE;
         };
         launch.push(path);
