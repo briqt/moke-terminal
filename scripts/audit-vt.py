@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import time
 import xml.etree.ElementTree as ET
 
 # Pass the API credential on stdin only for the advisory endpoint.
@@ -31,6 +33,31 @@ def get(url):
         return subprocess.check_output([*args, "--header", "@-", url],
                                        input=f"Authorization: Bearer {TOKEN}\n".encode())
     return subprocess.check_output([*args, "-L", url])
+
+
+def git(*args):
+    # As for curl above: HTTPS only, no credentials, and a pause before another try.
+    env = {**os.environ, "GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"}
+    for last in (False, False, True):
+        try:
+            return subprocess.run(["git", "-c", "credential.helper=", *args], stdout=subprocess.PIPE, env=env,
+                                  timeout=60, check=True).stdout.decode("utf-8", "replace")
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if last:
+                raise
+            time.sleep(4)
+
+
+def tags(url):
+    """Names and messages of all tags, read over git: the API of the site is closed to programs."""
+    if not git("ls-remote", "--tags", url):
+        return []  # A fetch of no tags at all would fail.
+    with tempfile.TemporaryDirectory() as folder:
+        git("init", "-q", "--bare", folder)
+        git("-C", folder, "fetch", "-q", "--depth=1", "--filter=tree:0", url, "refs/tags/*:refs/tags/*")
+        rows = git("-C", folder, "for-each-ref", "--format=%(refname:lstrip=2)%00%(contents)%00", "refs/tags")
+    fields = rows.split("\0")[:-1]
+    return [(name.strip(), message) for name, message in zip(fields[::2], fields[1::2], strict=True)]
 
 
 pending = []
@@ -63,13 +90,9 @@ for item in news:
     pending.append(item.findtext("link"))
 
 for repo in ("arocc", "translate-c"):
-    tags = json.loads(get(f"https://codeberg.org/api/v1/repos/ziglang/{repo}/tags?limit=50"))
-    if not isinstance(tags, list):
-        sys.exit(f"Unexpected tag response for {repo}")
-    for tag in tags:
-        message = (tag["message"] or "").lower()
-        if any(word in message for word in ("security", "vulnerability", "cve-", "ghsa-")):
-            pending.append(f"https://codeberg.org/ziglang/{repo}/src/tag/{tag['name']}")
+    for name, message in tags(f"https://codeberg.org/ziglang/{repo}"):
+        if any(word in message.lower() for word in ("security", "vulnerability", "cve-", "ghsa-")):
+            pending.append(f"https://codeberg.org/ziglang/{repo}/src/tag/{name}")
 
 if pending:
     sys.exit("Native advisory review required\n" + "\n".join(pending))
