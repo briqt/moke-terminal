@@ -543,9 +543,10 @@ mod surface {
         fn set_swap_chain(&self, chain: *mut c_void) -> HRESULT;
     }
     #[implement(IPanel)]
-    struct Panel(Rc<Cell<bool>>, Rc<Cell<bool>>);
+    struct Panel(Rc<Cell<bool>>, Rc<Cell<bool>>, Rc<Cell<u32>>);
     impl IPanel_Impl for Panel_Impl {
         unsafe fn set_swap_chain(&self, chain: *mut c_void) -> HRESULT {
+            self.2.set(self.2.get() + 1);
             if !chain.is_null() && self.1.replace(false) {
                 return HRESULT(0x80004005u32 as i32);
             }
@@ -565,7 +566,8 @@ mod surface {
         UI_HOST.set(h);
         let attached = Rc::new(Cell::new(false));
         let reject = Rc::new(Cell::new(false));
-        let panel: IPanel = Panel(attached.clone(), reject.clone()).into();
+        let sets = Rc::new(Cell::new(0));
+        let panel: IPanel = Panel(attached.clone(), reject.clone(), sets.clone()).into();
         let size = Size {
             width: 640,
             height: 390,
@@ -636,6 +638,61 @@ mod surface {
                 send(view, json!({"op":"open","shell":"cmd","view":view}));
                 wait(&|_| attached.get());
             }
+            // Keep the physical panel for the next view. Neither a detach
+            // nor an extra SetSwapChain may occur, even with a poll between
+            // the surface and size reports.
+            wait(&|_| moke_strip(h, 2, 48, -1, 0) >= 0);
+            let calls = sets.get();
+            for (old, view) in [(2, 1), (1, 2)] {
+                let previous_surface = (&*h).panels[&old].surface.clone();
+                let old_picture = previous_surface.scene();
+                assert_eq!(moke_surface(h, view, hwnd.0, panel.as_raw()), OK);
+                poll();
+                let next = (&*h).panels[&view].surface.clone();
+                assert_eq!(previous_surface.panel, next.panel);
+                assert_ne!(previous_surface.binding, next.binding);
+                assert!(previous_surface.retired.load(Ordering::Acquire));
+                assert_eq!(moke_strip(h, view, 48, -1, 1), BUSY);
+                assert_eq!(moke_menu_point(h, view, &mut 0, &mut 0), EMPTY);
+                assert!(!next.has_picture(next.binding));
+                let down = Pointer {
+                    x: 20,
+                    y: 13,
+                    action: 1,
+                    button: 1,
+                    clicks: 2,
+                    delta: 0,
+                    modifiers: 0,
+                };
+                assert_eq!(moke_pointer(h, old, &down), INVALID);
+                assert_eq!(moke_pointer(h, view, &down), OK);
+                let middle = Pointer { button: 2, ..down };
+                assert_eq!(moke_pointer(h, view, &middle), OK);
+                assert!(attached.get());
+                assert_eq!(moke_resize(h, view, &size), OK);
+                wait(&|_| moke_strip(h, view, 48, -1, 0) >= 0);
+                assert!(next.has_picture(next.binding));
+                assert_eq!(moke_pointer(h, view, &middle), PASS);
+                assert!(!next.selected.load(Ordering::Acquire));
+                let (serial, _) = next.latest(0).unwrap();
+                assert!(!next.confirm(&host.shared, serial, &old_picture));
+                assert!(!next.presented().matches(
+                    &old_picture.frame,
+                    old_picture.crop,
+                    size,
+                    next.binding
+                ));
+                assert_eq!(sets.get(), calls);
+                assert!(attached.get());
+            }
+            // A genuinely empty view has no old grid to hit or to search.
+            assert_eq!(moke_surface(h, 3, hwnd.0, panel.as_raw()), OK);
+            assert_eq!(moke_resize(h, 3, &size), OK);
+            wait(&|_| moke_strip(h, 3, 48, -1, 1) == 1);
+            assert_eq!(moke_strip(h, 3, 48, -1, 0), BUSY);
+            assert_eq!(moke_menu_point(h, 3, &mut 0, &mut 0), EMPTY);
+            assert_eq!(sets.get(), calls);
+            previous.set(3);
             bind(1);
             reject.set(true);
             assert_eq!(moke_resize(h, 1, &size), OK);
@@ -661,7 +718,8 @@ mod surface {
             // Both panels must receive a live chain and retain it across
             // current-view changes. No keyboard window is needed for this.
             let second = Rc::new(Cell::new(false));
-            let other: IPanel = Panel(second.clone(), Default::default()).into();
+            let other: IPanel =
+                Panel(second.clone(), Default::default(), Default::default()).into();
             assert_eq!(moke_focus(h, 1, ptr::null_mut()), OK);
             assert_eq!(moke_surface(h, 2, hwnd.0, other.as_raw()), OK);
             let smaller = Size { width: 480, ..size };

@@ -266,6 +266,7 @@ pub struct Host {
     worker: Option<std::thread::JoinHandle<()>>,
     tx: Sender,
     panels: std::collections::HashMap<u64, Panel>,
+    outputs: tokio::sync::watch::Sender<Vec<Arc<Surface>>>,
     generation: u64,
     current: u64,
     text: Option<[f32; 3]>,
@@ -281,10 +282,12 @@ impl Host {
         let shared = Shared::new(wake);
         let (tx, rx) = mpsc::unbounded_channel();
         let state = shared.clone();
+        let (outputs, roster) = tokio::sync::watch::channel(Vec::new());
         let worker = std::thread::Builder::new()
             .name("terminal".into())
             .spawn(move || {
-                let result = catch_unwind(AssertUnwindSafe(|| worker::run(state.clone(), rx)));
+                let result =
+                    catch_unwind(AssertUnwindSafe(|| worker::run(state.clone(), rx, roster)));
                 state.events.stop(result.is_err());
             })
             .map_err(|_| FAILED)?;
@@ -293,6 +296,7 @@ impl Host {
             worker: Some(worker),
             tx,
             panels: Default::default(),
+            outputs,
             generation: 0,
             current: 0,
             text: None,
@@ -337,6 +341,20 @@ impl Host {
         self.blur();
         self.current = 0;
     }
+    // Physical panels live on the UI thread. A view can end before the
+    // window has chosen the next occupant of its panel.
+    fn publish_panels(&self) {
+        let mut outputs = Vec::with_capacity(self.panels.len());
+        for (&view, panel) in &self.panels {
+            outputs.push(panel.surface.clone());
+            if view == self.current {
+                let index = outputs.len() - 1;
+                outputs.swap(0, index);
+            }
+        }
+        self.outputs.send_replace(outputs);
+    }
+
     fn detach(&mut self, view: u64) {
         if self.current == view {
             self.leave();
@@ -349,6 +367,7 @@ impl Host {
         if self.current != view {
             self.leave();
             self.current = view;
+            self.publish_panels();
             self.departed = Default::default();
             let result = self.send(view, Message::Current(self.departed.clone()));
             if result != OK {
@@ -581,30 +600,36 @@ pub unsafe extern "C" fn moke_surface(
                     return OK;
                 }
                 h.detach(view);
+                h.publish_panels();
                 return h.post(Message::Detach(view));
             }
             let panel = IUnknown::from_raw_borrowed(&panel).unwrap().clone();
-            if h.panels
-                .iter()
-                .any(|(&id, p)| id != view && p.panel == panel)
-            {
-                return INVALID;
-            }
-            h.detach(view);
-            h.generation += 1;
-            let surface = Surface::new(h.generation);
             let window = window as usize;
-            h.panels.insert(
-                view,
-                Panel {
-                    panel,
-                    window,
-                    generation: h.generation,
-                    size: Size::default(),
-                    surface: surface.clone(),
-                    failed_binding: None,
-                },
-            );
+            let occupant = h
+                .panels
+                .iter()
+                .find(|(_, p)| p.panel == panel)
+                .map(|(&id, _)| id);
+            if occupant != Some(view) {
+                h.detach(view);
+            }
+            h.generation += 1;
+            let replacement = if let Some(old) = occupant {
+                if h.current == old {
+                    h.leave();
+                }
+                let mut previous = h.panels.remove(&old).unwrap();
+                previous.replace(h.generation, window);
+                if old != view {
+                    let _ = h.post(Message::Detach(old));
+                }
+                previous
+            } else {
+                Panel::new(window, panel, h.generation)
+            };
+            let surface = replacement.surface.clone();
+            h.panels.insert(view, replacement);
+            h.publish_panels();
             h.post(Message::Surface {
                 surface,
                 window,
@@ -936,10 +961,7 @@ unsafe fn resize(
                 h.revoked.store(true, Ordering::Release);
             }
             if changed || hidden {
-                if drawing.is_some()
-                    && previous.is_none()
-                    && graphics::bind(&p.panel, None).is_err()
-                {
+                if drawing.is_some() && previous.is_none() && p.unbind().is_err() {
                     return FAILED;
                 }
                 h.generation += 1;
@@ -947,7 +969,7 @@ unsafe fn resize(
                 p.surface.reset(p.generation);
                 p.surface.set_drawing(drawing.map(|d| (p.generation, d)));
                 if hidden && !changed {
-                    let _ = graphics::bind(&p.panel, None);
+                    let _ = p.unbind();
                 }
             }
             // The app calls this after a system setting changes too. Reading the text
@@ -1146,6 +1168,11 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
             let Some(panel) = h.panels.get(&view) else {
                 return INVALID;
             };
+            // During a handoff the panel can still contain the previous
+            // picture. It cannot supply coordinates to the new view.
+            if !panel.surface.has_picture(panel.generation) {
+                return OK;
+            }
             let mouse = panel.surface.mouse.load(Ordering::Acquire);
             if p.button == 3
                 && mouse == 0
@@ -1219,8 +1246,11 @@ pub unsafe extern "C" fn moke_poll(
                 return INVALID;
             }
             let retired = std::mem::take(&mut *h.shared.retired());
-            for view in retired {
-                h.detach(view);
+            if !retired.is_empty() {
+                for view in retired {
+                    h.detach(view);
+                }
+                h.publish_panels();
             }
             for (&view, panel) in &mut h.panels {
                 panel.poll(view, &h.shared);

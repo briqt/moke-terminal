@@ -7,6 +7,7 @@ mod fault;
 pub(super) mod material;
 pub(super) mod text;
 use super::*;
+use crate::surface::Picture;
 use moke_vt::{Frame, Point, Width};
 use std::{collections::HashMap, time::Duration};
 use text::{Layouts, Room};
@@ -147,6 +148,37 @@ struct Output {
 }
 
 impl Output {
+    // An empty or failed session has no first frame. Erase the old
+    // contents on the panel itself without handing the old grid to it.
+    fn clear(
+        &mut self,
+        shared: &Shared,
+        surface: &Surface,
+        view: u64,
+        generation: u64,
+        paper: Rgb,
+    ) {
+        if let Some((id, target)) = surface.drawing() {
+            if id != generation {
+                return;
+            }
+            self.opaque = None;
+            if self.canvas.clear(&target, paper).is_err() && self.canvas.fail(target.token) {
+                shared
+                    .events
+                    .notify(view, "surfaceFallback", serde_json::json!(target.token));
+            }
+        } else if self
+            .opaque
+            .as_mut()
+            .is_none_or(|output| output.clear(paper).is_err())
+        {
+            self.opaque = None;
+            *surface.chain.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, None));
+            shared.events.wake.signal();
+        }
+    }
+
     fn draw(
         &mut self,
         shared: &Shared,
@@ -155,20 +187,33 @@ impl Output {
         fonts: &mut Fonts,
         count: usize,
     ) {
-        let Some((serial, scene)) = surface.latest(self.serial) else {
-            return;
-        };
-        let Some(next) = scene else {
-            *self = Self {
-                serial,
-                ..Default::default()
-            };
+        let Some((serial, picture)) = surface.latest(self.serial) else {
             return;
         };
         if surface.retired.load(Ordering::Acquire) {
             self.retry = None;
             return;
         }
+        let next = match picture {
+            Picture::Hidden => {
+                *self = Self {
+                    serial,
+                    ..Default::default()
+                };
+                return;
+            }
+            Picture::Blank {
+                view,
+                generation,
+                paper,
+            } => {
+                self.serial = serial;
+                self.retry = None;
+                self.clear(shared, surface, view, generation, paper);
+                return;
+            }
+            Picture::Content(next) => next,
+        };
         if let Some((generation, target)) = surface.drawing() {
             if generation != next.generation {
                 self.retry = None;
@@ -218,18 +263,19 @@ impl Output {
                 }
                 let device = gpu.as_mut().unwrap();
                 device.latency(count)?;
-                let new = self
+                let publish = self
                     .opaque
                     .as_ref()
                     .is_none_or(|d| d.generation != next.generation);
-                if new {
+                if self.opaque.is_none() {
                     self.opaque = Some(Target::new(device, &next)?);
                 }
                 let output = self.opaque.as_mut().unwrap();
                 output.present(device, fonts, &next)?;
-                if new && !surface.retired.load(Ordering::Acquire) {
+                output.generation = next.generation;
+                if publish && !surface.retired.load(Ordering::Acquire) {
                     *surface.chain.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some((next.generation, output.chain.clone()));
+                        Some((next.generation, Some(output.chain.clone())));
                     shared.events.wake.signal();
                     #[cfg(debug_assertions)]
                     shared
@@ -276,12 +322,21 @@ pub async fn render(
             biased;
             changed = roster.changed() => {
                 if changed.is_err() { return; }
-                // The worker lists the current terminal first. Keep the other
-                // swap chains and their damage history across focus changes.
+                // The window lists the current view first. A panel change
+                // releases the target, a binding change only resets delivery.
                 let visible = roster.borrow_and_update().clone();
                 outputs = visible.into_iter().map(|surface| {
-                    let output = outputs.iter().position(|(s, _)| Arc::ptr_eq(s, &surface))
-                        .map(|i| outputs.swap_remove(i).1).unwrap_or_default();
+                    let output = outputs.iter().position(|(s, _)| s.panel == surface.panel)
+                        .map(|i| {
+                            let (old, mut output) = outputs.swap_remove(i);
+                            if old.binding != surface.binding {
+                                output.serial = 0;
+                                output.retry = None;
+                                output.delay = 0;
+                                output.warned = false;
+                            }
+                            output
+                        }).unwrap_or_default();
                     (surface, output)
                 }).collect();
             }
@@ -564,6 +619,21 @@ impl Target {
             })
         }
     }
+    fn clear(&mut self, paper: Rgb) -> Result<()> {
+        let Some(target) = &self.target else {
+            return Ok(());
+        };
+        self.last = None;
+        unsafe {
+            target.BeginDraw();
+            target.Clear(Some(&color(paper, 1.)));
+            target.EndDraw(None, None)?;
+            self.chain
+                .Present1(0, DXGI_PRESENT(0), &DXGI_PRESENT_PARAMETERS::default())
+                .ok()
+        }
+    }
+
     fn configure(&mut self, device: &Device, layouts: &Layouts, scene: &Scene) -> Result<()> {
         let s = scene.size;
         let text = self.last.as_ref().is_some_and(|old| old.text != scene.text);
@@ -612,7 +682,8 @@ impl Target {
         self.configure(device, layouts, scene)?;
         let f = &scene.frame;
         let full = self.last.as_ref().is_none_or(|old| {
-            old.size != scene.size
+            old.generation != scene.generation
+                || old.size != scene.size
                 || old.text != scene.text
                 || old.crop != scene.crop
                 || old.colors != scene.colors

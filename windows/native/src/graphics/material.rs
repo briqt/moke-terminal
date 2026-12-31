@@ -159,6 +159,24 @@ impl Renderer {
         self.last = None;
         self.failed.replace(token) != Some(token)
     }
+    fn initialize(&mut self) -> Result<()> {
+        if self.apartment.is_none() {
+            unsafe {
+                CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+            }
+            self.apartment = Some(Apartment);
+        }
+        Ok(())
+    }
+    pub(super) fn clear(&mut self, target: &Drawing, paper: Rgb) -> Result<()> {
+        self.initialize()?;
+        self.last = None;
+        target.draw(None, |ctx| unsafe {
+            ctx.Clear(Some(&color(paper, target.opacity as f32 / 100.)));
+            Ok(())
+        })
+    }
+
     pub(super) fn present(
         &mut self,
         scene: &Arc<Scene>,
@@ -176,12 +194,7 @@ impl Renderer {
         if self.failed == Some(target.token) {
             return Err(DXGI_ERROR_DEVICE_REMOVED.into());
         }
-        if self.apartment.is_none() {
-            unsafe {
-                CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-            }
-            self.apartment = Some(Apartment);
-        }
+        self.initialize()?;
         let size = scene.size;
         let frame = &scene.frame;
         let cell = i32::from(frame.size.cell_height);

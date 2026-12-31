@@ -40,23 +40,32 @@ use transfer::{Action, End};
 /// For a clipboard access that is about text alone.
 const TEXT: moke_desktop::paste::Target = moke_desktop::paste::Target::Text("no_text");
 
-pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
+pub fn run(
+    shared: Arc<Shared>,
+    rx: mpsc::UnboundedReceiver<Message>,
+    roster: watch::Receiver<Vec<Arc<Surface>>>,
+) {
     let _ = std::thread::Builder::new()
         .name("image cleanup".into())
         .spawn(moke_desktop::windows::storage::images::cleanup);
     let kernel = Kernel::new();
-    let (visible, roster) = watch::channel(Vec::new());
     let runtime = kernel.handle().clone();
     let renderer = shared.clone();
     let (failed, fault) = tokio::sync::oneshot::channel();
-    // Drop the roster sender before the scope joins the renderer, including
-    // when constructing or closing the hub panics.
     std::thread::scope(|scope| {
+        // The window outlives the worker. Stop its renderer before joining,
+        // including when constructing or closing the hub panics.
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let thread = std::thread::Builder::new()
             .name("screen".into())
             .spawn_scoped(scope, move || {
                 let result = catch_unwind(AssertUnwindSafe(|| {
-                    runtime.block_on(graphics::render(renderer, roster))
+                    runtime.block_on(async {
+                        tokio::select! {
+                            _ = stopped => (),
+                            _ = graphics::render(renderer, roster) => (),
+                        }
+                    })
                 }));
                 if let Err(payload) = result {
                     let _ = failed.send(());
@@ -64,7 +73,7 @@ pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
                 }
             })
             .expect("renderer");
-        let mut hub = hub::Hub::new(shared.clone(), visible);
+        let mut hub = hub::Hub::new(shared.clone());
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             kernel.handle().block_on(async {
                 tokio::select! {
@@ -84,6 +93,7 @@ pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
             kernel.handle().block_on(hub.close(&kernel))
         }
         drop(hub);
+        drop(stop);
         if let Err(panic) = thread.join() {
             std::panic::resume_unwind(panic);
         }
@@ -1038,8 +1048,13 @@ impl View {
             return;
         }
         if !self.size.visible() || self.frame.is_none() {
-            self.surface
-                .submit(&self.shared, self.generation, self.size, None);
+            self.surface.clear(
+                &self.shared,
+                self.id,
+                self.generation,
+                self.size,
+                self.colors.table[257],
+            );
             return;
         }
         if !self.visible() {
@@ -1052,9 +1067,7 @@ impl View {
         }
         self.surface.submit(
             &self.shared,
-            self.generation,
-            self.size,
-            Some(Scene {
+            Scene {
                 table: self.colors.draw(&frame.colors, &self.taken),
                 colors: self.colors.clone(),
                 crop: self.crop_pixels(&frame),
@@ -1070,7 +1083,7 @@ impl View {
                 preedit: self.preedit.clone(),
                 focus: self.focus,
                 view: self.id,
-            }),
+            },
         );
     }
     async fn write(&mut self, input: Input) -> Result<()> {

@@ -13,13 +13,47 @@ pub(super) struct Panel {
     pub generation: u64,
     pub size: Size,
     pub surface: Arc<Surface>,
-    pub failed_binding: Option<u64>,
+    failed_binding: Option<u64>,
+    attached: Option<IDXGISwapChain1>,
 }
 
 impl Panel {
-    pub fn detach(self) {
+    pub fn new(window: usize, panel: IUnknown, generation: u64) -> Self {
+        Self {
+            window,
+            panel,
+            generation,
+            size: Size::default(),
+            surface: Surface::new(generation),
+            failed_binding: None,
+            attached: None,
+        }
+    }
+
+    pub fn replace(&mut self, generation: u64, window: usize) {
+        let next = Surface::for_panel(self.surface.panel, generation);
         self.surface.retire();
-        let _ = graphics::bind(&self.panel, None);
+        if let Some((_, drawing)) = self.surface.drawing() {
+            next.set_drawing(Some((generation, drawing)));
+            self.surface.set_drawing(None);
+        }
+        self.surface = next;
+        self.generation = generation;
+        self.window = window;
+        self.failed_binding = None;
+        self.size = Size::default();
+    }
+
+    pub fn unbind(&mut self) -> windows_core::Result<()> {
+        graphics::bind(&self.panel, None)?;
+        self.attached = None;
+        Ok(())
+    }
+
+    pub fn detach(mut self) {
+        self.surface.retire();
+        self.surface.set_drawing(None);
+        let _ = self.unbind();
     }
 
     pub fn poll(&mut self, view: u64, shared: &Shared) {
@@ -38,7 +72,8 @@ impl Panel {
         else {
             return;
         };
-        if graphics::bind(&self.panel, Some(&chain)).is_ok() {
+        if self.attached == chain || graphics::bind(&self.panel, chain.as_ref()).is_ok() {
+            self.attached = chain.clone();
             if self.failed_binding.take() == Some(self.generation) {
                 shared
                     .events
@@ -58,21 +93,34 @@ impl Panel {
     }
 }
 
+#[derive(Clone, Default)]
+pub(super) enum Picture {
+    #[default]
+    Hidden,
+    Blank {
+        view: u64,
+        generation: u64,
+        paper: Rgb,
+    },
+    Content(Arc<Scene>),
+}
+
 #[derive(Default)]
 struct Frames {
     generation: u64,
     serial: u64,
-    scene: Option<Arc<Scene>>,
+    picture: Picture,
     confirmed: u64,
     shown: Presented,
 }
 
 #[derive(Default)]
 pub(super) struct Surface {
+    pub panel: u64,
     pub binding: u64,
     pub retired: AtomicBool,
     frames: Mutex<Frames>,
-    pub chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
+    pub chain: Mutex<Option<(u64, Option<IDXGISwapChain1>)>>,
     drawing: Mutex<Option<(u64, Arc<graphics::material::Drawing>)>>,
     pub cursor: AtomicU32,
     pub mouse: AtomicU32,
@@ -85,7 +133,11 @@ pub(super) struct Surface {
 
 impl Surface {
     pub fn new(binding: u64) -> Arc<Self> {
+        Self::for_panel(binding, binding)
+    }
+    pub fn for_panel(panel: u64, binding: u64) -> Arc<Self> {
         Arc::new(Self {
+            panel,
             binding,
             frames: Mutex::new(Frames {
                 generation: binding,
@@ -113,43 +165,61 @@ impl Surface {
     pub fn retire(&self) {
         self.retired.store(true, Ordering::Release);
         self.reset(0);
-        self.set_drawing(None);
     }
 
-    pub fn submit(&self, shared: &Shared, generation: u64, size: Size, scene: Option<Scene>) {
+    pub fn clear(&self, shared: &Shared, view: u64, generation: u64, size: Size, paper: Rgb) {
         let mut frames = self.frames();
         if frames.generation != generation || self.retired.load(Ordering::Acquire) {
             return;
         }
         frames.serial += 1;
-        let empty = scene.is_none();
-        if empty {
-            // An ended session with no saved rows has no presentation to wait for.
-            frames.shown = Presented::blank(generation, size);
-            frames.confirmed = frames.serial;
-        } else {
-            if frames.shown.cell == 0 {
-                frames.shown = Presented::default();
+        frames.picture = if size.visible() {
+            Picture::Blank {
+                view,
+                generation,
+                paper,
             }
-            #[cfg(test)]
-            self.submissions.fetch_add(1, Ordering::Relaxed);
-        }
-        frames.scene = scene.map(Arc::new);
+        } else {
+            Picture::Hidden
+        };
+        frames.shown = Presented::blank(generation, size);
+        frames.confirmed = frames.serial;
         drop(frames);
         shared.repaint.notify_one();
-        if empty && size.visible() {
+        if size.visible() {
             shared.events.wake.signal();
         }
     }
 
-    pub fn latest(&self, after: u64) -> Option<(u64, Option<Arc<Scene>>)> {
+    pub fn submit(&self, shared: &Shared, scene: Scene) {
+        let mut frames = self.frames();
+        if frames.generation != scene.generation || self.retired.load(Ordering::Acquire) {
+            return;
+        }
+        frames.serial += 1;
+        if frames.shown.cell == 0 {
+            frames.shown = Presented::default();
+        }
+        #[cfg(test)]
+        self.submissions.fetch_add(1, Ordering::Relaxed);
+        frames.picture = Picture::Content(Arc::new(scene));
+        drop(frames);
+        shared.repaint.notify_one();
+    }
+
+    pub fn latest(&self, after: u64) -> Option<(u64, Picture)> {
         let frames = self.frames();
-        (frames.serial != after).then(|| (frames.serial, frames.scene.clone()))
+        (frames.serial != after).then(|| (frames.serial, frames.picture.clone()))
     }
 
     pub fn waiting(&self) -> bool {
         let frames = self.frames();
-        frames.scene.is_some() && frames.confirmed != frames.serial
+        matches!(frames.picture, Picture::Content(_)) && frames.confirmed != frames.serial
+    }
+
+    pub fn has_picture(&self, generation: u64) -> bool {
+        let frames = self.frames();
+        frames.shown.generation == generation && frames.shown.cell != 0
     }
 
     pub fn presented(&self) -> Presented {
@@ -162,10 +232,7 @@ impl Surface {
         if frames.generation != scene.generation
             || serial == frames.confirmed
             || serial != frames.serial
-            || !frames
-                .scene
-                .as_ref()
-                .is_some_and(|s| std::ptr::eq(s.as_ref(), scene))
+            || !matches!(&frames.picture, Picture::Content(s) if std::ptr::eq(s.as_ref(), scene))
             || self.retired.load(Ordering::Acquire)
         {
             return false;
@@ -230,11 +297,16 @@ impl Surface {
 #[cfg(test)]
 impl Surface {
     pub fn scene(&self) -> Arc<Scene> {
-        self.frames().scene.clone().expect("queued scene")
+        let Picture::Content(scene) = self.frames().picture.clone() else {
+            panic!("missing scene")
+        };
+        scene
     }
 
     pub fn show(&self, shared: &Shared) {
-        let (serial, scene) = self.latest(0).unwrap();
-        assert!(self.confirm(shared, serial, &scene.unwrap()));
+        let (serial, Picture::Content(scene)) = self.latest(0).unwrap() else {
+            panic!("missing scene")
+        };
+        assert!(self.confirm(shared, serial, &scene));
     }
 }

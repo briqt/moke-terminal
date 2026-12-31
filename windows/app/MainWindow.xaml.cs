@@ -554,7 +554,10 @@ public sealed partial class MainWindow : Window
         ClearPaste();
         CloseFind(false);
         if (bound == 0 && id == 0) return true;
-        if (bound != 0)
+        // Reassign a live panel in one call. Only removing the panel
+        // from the window releases its display resources.
+        var previous = bound == Native.Preview ? preview : Panel;
+        if (bound != 0 && !ReferenceEquals(previous, target))
         {
             if (!host.Check(Native.moke_surface(host.Handle, bound, 0, 0))) return false;
             RetirePaper();

@@ -20,7 +20,6 @@ pub(super) use moke_desktop::remote::sessions::desktop::Attachment;
 pub(super) struct Hub {
     workspace: window::Workspace,
     pub shared: Arc<Shared>,
-    visible: watch::Sender<Vec<Arc<Surface>>>,
     /// Unknown until the window reports it. No session starts before that, as
     /// its program can ask for the colors at once.
     look: Option<Look>,
@@ -99,13 +98,12 @@ impl View {
 }
 
 impl Hub {
-    pub fn new(shared: Arc<Shared>, visible: watch::Sender<Vec<Arc<Surface>>>) -> Self {
+    pub fn new(shared: Arc<Shared>) -> Self {
         let (jobs, answers) = preferences::start();
         let (starts, started) = mpsc::unbounded_channel();
         let (finishes, finished) = mpsc::unbounded_channel();
         Self {
             shared,
-            visible,
             look: None,
             prepared: vec![],
             settings: Value::Null,
@@ -187,24 +185,11 @@ impl Hub {
         self.views.push(v);
         self.views.len() - 1
     }
-    fn surfaces(&self) {
-        let mut visible = Vec::new();
-        for v in self.views.iter().filter(|v| v.window != 0 && !v.removed) {
-            visible.push(v.surface.clone());
-            if v.id == self.current {
-                let index = visible.len() - 1;
-                visible.swap(0, index);
-            }
-        }
-        self.visible.send_replace(visible);
-    }
-
     async fn detach(&mut self, i: usize) {
         if self.views[i].id == self.current {
             self.current = 0;
         }
         self.views[i].detach().await;
-        self.surfaces();
     }
 
     async fn routed(&mut self, kernel: &Kernel, route: Route, message: Message) {
@@ -227,7 +212,6 @@ impl Hub {
                 // Retire clipboard escapes begun while this view was not current.
                 v.window_lease = Arc::default();
                 let _ = v.sync_visibility().await;
-                self.surfaces();
                 return;
             }
             Message::Size(..) => (),
@@ -501,7 +485,6 @@ impl Hub {
             self.retire_picker(kernel, source, &link).await;
         }
         self.cancel_choices(kernel, false).await;
-        let mut redraw = false;
         self.views.retain(|v| {
             if v.removed {
                 self.shared.events.forget(v.id);
@@ -510,14 +493,10 @@ impl Hub {
                 }
                 if v.window != 0 {
                     v.surface.retire();
-                    redraw = true;
                 }
             }
             !v.removed
         });
-        if redraw {
-            self.surfaces();
-        }
         if changed {
             let ids = self
                 .views
@@ -563,7 +542,6 @@ impl Hub {
                 {
                     v.error(e);
                 }
-                self.surfaces();
             }
             Message::Detach(view) => {
                 if let Some(i) = self.index(view) {
@@ -1368,8 +1346,7 @@ mod tests {
             tokio::time::timeout(Duration::from_secs(15), async {
                 let view = super::super::tests::command_view(&kernel).await;
                 let size = view.size;
-                let (draw, _frames) = watch::channel(Vec::new());
-                let mut hub = Hub::new(view.shared.clone(), draw);
+                let mut hub = Hub::new(view.shared.clone());
                 hub.views.push(view);
                 hub.current = 1;
                 for n in 1..=20 {
@@ -1426,8 +1403,7 @@ mod tests {
                     .unwrap();
                 super::super::tests::wait_for_line(&mut view, "READY").await;
                 let session = view.shell.as_ref().unwrap().session.clone();
-                let (draw, _frames) = watch::channel(Vec::new());
-                let mut hub = Hub::new(view.shared.clone(), draw);
+                let mut hub = Hub::new(view.shared.clone());
                 hub.views.push(view);
                 hub.current = 1;
                 let (tx, mut rx) = mpsc::unbounded_channel();
@@ -1479,8 +1455,7 @@ mod tests {
                 let view =
                     shown(async |size| Shell::sample(&kernel, 1, size, b"ready".to_vec()).await)
                         .await;
-                let (draw, _frames) = watch::channel(Vec::new());
-                let mut hub = Hub::new(view.shared.clone(), draw);
+                let mut hub = Hub::new(view.shared.clone());
                 hub.views.push(view);
                 hub.current = 1;
                 check(&kernel, &mut hub).await;
@@ -1808,8 +1783,7 @@ mod tests {
                 let (site, local, text) = (x(6), x(30), x(1));
                 let drawn = crate::graphics::Presented::from(v.surface.scene().as_ref());
                 let shared = v.shared.clone();
-                let (draw, _frames) = watch::channel(Vec::new());
-                let mut hub = Hub::new(shared.clone(), draw);
+                let mut hub = Hub::new(shared.clone());
                 hub.views.push(v);
                 hub.current = 1;
                 let open = json!({"url":"https://example.org/a","opens":true});
@@ -1858,9 +1832,8 @@ mod tests {
     fn remote_management_requires_the_disconnect_handshake() {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
-            let (draw, _frames) = watch::channel(Vec::new());
             let shared = Shared::new(Wake(0));
-            let mut hub = Hub::new(shared, draw);
+            let mut hub = Hub::new(shared);
             let command = |op, args| Job {
                 id: 1,
                 view: if op == Op::Info { 0 } else { 3 },
@@ -1917,8 +1890,7 @@ mod tests {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
             let shared = Shared::new(Wake(0));
-            let (draw, _frames) = watch::channel(Vec::new());
-            let mut hub = Hub::new(shared.clone(), draw);
+            let mut hub = Hub::new(shared.clone());
             for view in [2, 3] {
                 if view == 2 {
                     hub.ensure(view);
@@ -1959,9 +1931,8 @@ mod tests {
         assert!(std::env::var_os("MOKE_TEST_HOME").is_some());
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
-            let (draw, _) = watch::channel(Vec::new());
             let shared = Shared::new(Wake(0));
-            let mut hub = Hub::new(shared.clone(), draw);
+            let mut hub = Hub::new(shared.clone());
             let i = hub.ensure(1);
             hub.current = 1;
             let v = &mut hub.views[i];
@@ -2052,9 +2023,8 @@ mod tests {
             .unwrap();
         let id = store.crashes().unwrap().remove(0).id;
         let kernel = Kernel::new();
-        let (draw, _frames) = watch::channel(Vec::new());
         let shared = Shared::new(Wake(0));
-        let mut hub = Hub::new(shared.clone(), draw);
+        let mut hub = Hub::new(shared.clone());
         let (tx, rx) = mpsc::unbounded_channel();
         let flag = shared.events.accept(1).unwrap();
         tx.send(Message::Command(
@@ -2079,9 +2049,8 @@ mod tests {
     #[test]
     fn stalled_close_check_keeps_serving_commands_and_times_out_unknown() {
         let kernel = Kernel::new();
-        let (draw, _) = watch::channel(Vec::new());
         let shared = Shared::new(Wake(0));
-        let mut hub = Hub::new(shared.clone(), draw);
+        let mut hub = Hub::new(shared.clone());
         let i = hub.ensure(1);
         hub.views[i].phase = "ready";
         let (tx, rx) = mpsc::unbounded_channel();
@@ -2130,9 +2099,8 @@ mod tests {
     #[test]
     fn storage_warnings_are_once_per_process() {
         let kernel = Kernel::new();
-        let (draw, _) = watch::channel(Vec::new());
         let shared = Shared::new(Wake(0));
-        let mut hub = Hub::new(shared.clone(), draw);
+        let mut hub = Hub::new(shared.clone());
         kernel.handle().block_on(async {
             for id in 1..=3 {
                 hub.answer(
@@ -2160,8 +2128,7 @@ mod tests {
             let scenario = async {
                 let table = |id| moke_domain::colors::palette(id, "").table();
                 let (dark, light) = (table("default"), table("default_light"));
-                let (draw, _) = watch::channel(Vec::new());
-                let mut hub = Hub::new(Shared::new(Wake(0)), draw);
+                let mut hub = Hub::new(Shared::new(Wake(0)));
                 let size = Size {
                     width: 960,
                     height: 580,
@@ -2287,8 +2254,7 @@ mod tests {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
             let scenario = async {
-                let (draw, _scenes) = watch::channel(Vec::new());
-                let mut hub = Hub::new(Shared::new(Wake(0)), draw);
+                let mut hub = Hub::new(Shared::new(Wake(0)));
                 let i = hub.ensure(1);
                 hub.views[i].phase = "starting";
                 hub.views[i].opening = Some((1, Default::default()));
@@ -2345,8 +2311,7 @@ mod tests {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
             let scenario = async {
-                let (draw, _) = watch::channel(Vec::new());
-                let mut hub = Hub::new(Shared::new(Wake(0)), draw);
+                let mut hub = Hub::new(Shared::new(Wake(0)));
                 let i = hub.ensure(1);
                 hub.views[i].phase = "ready";
                 let view = 2;

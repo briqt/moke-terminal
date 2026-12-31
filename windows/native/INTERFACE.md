@@ -21,10 +21,12 @@ Each visible view has its own panel. Attach it with
 `moke_surface(host, view, hwnd, panel)`, report its size with `moke_resize`,
 then use `moke_focus(host, view, input)` to select the current view. Pass a
 null input window when another control has the keyboard. Submit open only
-for a new session, after its first size. Detach a view with
-`moke_surface(host, view, NULL, NULL)` before reusing its panel. Attaching or
-resizing one view leaves other views alone. The host retains a panel IUnknown
-until detach or replacement. Keep its HWND alive until then.
+for a new session, after its first size. To reuse a panel call
+`moke_surface` with the new view and the same panel directly. This retires
+the old binding and keeps the display resources. The next view needs its
+own size and focus reports. Remove a panel with
+`moke_surface(host, view, NULL, NULL)`. Other panels are unaffected.
+Keep the HWND alive while the host retains its panel IUnknown.
 Detached shells keep running without rendering. Only process exit calls shutdown.
 
 The reserved view MOKE_PREVIEW shows sample content through the same renderer.

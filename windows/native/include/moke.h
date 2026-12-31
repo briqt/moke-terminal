@@ -80,7 +80,7 @@ int32_t moke_update(const uint8_t *question, size_t len, uint8_t *out, size_t ca
 
 // All calls on the creating UI thread. See INTERFACE.md for the lifetime protocol.
 int32_t moke_create(uint32_t abi, void *wake_event, Moke **out);
-// Attach or replace this view only. Two null pointers detach it.
+// Reuse a panel by passing it with the new view. Two nulls remove the panel.
 int32_t moke_surface(Moke *, uint64_t view, void *window, void *panel);
 int32_t moke_switched_port(const uint16_t *port, size_t units, int32_t was_telnet, int32_t telnet);
 int32_t moke_measure(uint32_t dpi, uint32_t cols, uint32_t rows, uint32_t font, MokeSize *out);

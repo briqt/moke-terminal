@@ -40,9 +40,8 @@ fn visible_terminals_have_independent_frames_input_and_sizes() {
     let kernel = Kernel::new();
     kernel.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(25), async {
-            let (visible, roster) = watch::channel(Vec::new());
             let shared = Shared::new(Wake(0));
-            let mut hub = Hub::new(shared.clone(), visible);
+            let mut hub = Hub::new(shared.clone());
             let a = Route {
                 view: 1,
                 binding: 11,
@@ -86,11 +85,13 @@ fn visible_terminals_have_independent_frames_input_and_sizes() {
             assert_eq!(hub.current, 1);
             assert_eq!(hub.views[0].shell.as_ref().unwrap().binding(), Some(11));
             assert_eq!(hub.views[1].shell.as_ref().unwrap().binding(), Some(12));
-            assert_eq!(roster.borrow().len(), 2);
+            assert_eq!(hub.views.iter().filter(|v| v.visible()).count(), 2);
             let left = hub.views[0].surface.clone();
             let right = hub.views[1].surface.clone();
             let (serial, scene) = left.latest(0).unwrap();
-            let scene = scene.unwrap();
+            let crate::surface::Picture::Content(scene) = scene else {
+                panic!("missing scene")
+            };
             assert_eq!((scene.view, right.scene().view), (1, 2));
             assert!(!right.confirm(&shared, serial, &scene));
             assert!(left.waiting() && right.waiting());
@@ -148,7 +149,7 @@ fn visible_terminals_have_independent_frames_input_and_sizes() {
             assert!(left.scene().preedit.is_empty() && !left.scene().focus);
             assert!(!hub.views[0].pasting());
             assert_eq!(hub.views[0].decide_paste(token, true).await, Err("stale"));
-            assert_eq!(roster.borrow()[0].binding, b.binding);
+            assert_eq!(hub.current, b.view);
             assert!(!left.confirm(&shared, serial, &scene));
             let stamp = hub.shared.input_epoch.stamp();
             let late = || Message::Text("wrong".to_owned().into(), stamp);
@@ -165,11 +166,14 @@ fn visible_terminals_have_independent_frames_input_and_sizes() {
             echo(&mut hub, &kernel, b, "RIGHT").await;
 
             hub.message(&kernel, Message::Detach(1)).await;
-            assert_eq!(roster.borrow().len(), 1);
+            assert_eq!(hub.views.iter().filter(|v| v.visible()).count(), 1);
             assert!(hub.views[0].shell.as_ref().unwrap().binding().is_none());
             assert_eq!(hub.current, 2);
             assert!(left.retired.load(Ordering::Acquire));
-            assert!(left.latest(0).unwrap().1.is_none());
+            assert!(matches!(
+                left.latest(0).unwrap().1,
+                crate::surface::Picture::Hidden
+            ));
             left.captures.store(0, Ordering::Relaxed);
             left.submissions.store(0, Ordering::Relaxed);
             let hidden = &mut hub.views[0];

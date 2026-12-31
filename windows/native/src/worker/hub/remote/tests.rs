@@ -11,8 +11,7 @@ use moke_desktop::{
 };
 
 fn hub() -> Hub {
-    let (draw, _) = watch::channel(Vec::new());
-    Hub::new(Shared::new(Wake(0)), draw)
+    Hub::new(Shared::new(Wake(0)))
 }
 
 fn titles(hub: &mut Hub) -> Vec<String> {

@@ -986,8 +986,7 @@ fn the_shown_picture_tells_which_rows_somebody_follows() {
             assert_eq!(anchor(&scene), Some((14 + 4 * 8, 10 + 3 * 18)));
             scene.crop = 7;
             assert_eq!(v.surface.presented().crop, 0);
-            v.surface
-                .submit(&v.shared, v.generation, v.size, Some(scene.clone()));
+            v.surface.submit(&v.shared, scene.clone());
             v.surface.show(&v.shared);
             assert_eq!(v.surface.presented().crop, 7);
             assert_eq!(anchor(&scene), Some((46, 57)));

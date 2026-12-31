@@ -905,17 +905,8 @@ mod tests {
             // A zero-sized surface only needs an IUnknown to accept focus.
             let panel: ITextStoreACP =
                 Store(State::new(input.0, host.tx.clone(), Route::default(), host.shared.input_epoch.clone())).into();
-            host.panels.insert(
-                2,
-                crate::Panel {
-                    panel: panel.cast()?,
-                    window: window.0 as usize,
-                    generation: 1,
-                    surface: crate::Surface::new(1),
-                    size: Default::default(),
-                    failed_binding: None,
-                },
-            );
+            host.panels
+                .insert(2, crate::Panel::new(window.0 as usize, panel.cast()?, 1));
             assert_eq!(moke_focus(&mut host, 2, input.0), OK);
             for (stage, question, sample) in [
                 ("asking", 1, 0),
