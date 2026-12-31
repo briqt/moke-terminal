@@ -968,6 +968,19 @@ impl View {
         if self.window == 0 {
             return;
         }
+        // A new binding can be waiting for a saved picture. Only confirm
+        // an empty surface after looking at the view itself, before drawing.
+        let empty = if self.frame.is_none() && self.size.visible() {
+            self.generation
+        } else {
+            0
+        };
+        if self.shared.empty_surface.load(Ordering::Relaxed) != empty {
+            self.shared.empty_surface.store(empty, Ordering::Release);
+            if empty != 0 {
+                self.shared.events.wake.signal();
+            }
+        }
         if !self.size.visible() || self.frame.is_none() {
             self.draw.send_replace(None);
             return;

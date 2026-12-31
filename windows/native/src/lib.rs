@@ -45,7 +45,7 @@ use std::{
     ptr, slice,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
 };
 use tokio::sync::mpsc;
@@ -192,6 +192,8 @@ struct Shared {
     chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
     drawing: Mutex<Option<(u64, Arc<graphics::material::Drawing>)>>,
     presented: Mutex<graphics::Presented>,
+    /// Only the active view knows that it has no picture to present.
+    empty_surface: AtomicU64,
     frame_shown: tokio::sync::Notify,
     inactive: Mutex<Arc<AtomicBool>>,
     cursor: AtomicU32,
@@ -246,6 +248,32 @@ impl Shared {
             .clone()
     }
 
+    fn strip(&self, size: Size, generation: u64, reach: u32, was: i32, prefer_bottom: bool) -> i32 {
+        use moke_desktop::notice::{Rows, below};
+        if !size.visible() {
+            return BUSY;
+        }
+        let shown = if prefer_bottom
+            && generation != 0
+            && self.empty_surface.load(Ordering::Acquire) == generation
+        {
+            graphics::Presented::default()
+        } else {
+            let shown = self.presented();
+            if shown.generation != generation || shown.size != size {
+                return BUSY;
+            }
+            shown
+        };
+        let rows = Rows {
+            height: size.height as i32,
+            top: size.px(10) as i32 - shown.crop,
+            cell: i32::from(shown.cell),
+        };
+        let was = (was >= 0).then_some(was == 1);
+        i32::from(below(shown.watched, rows, reach as i32, was, prefer_bottom))
+    }
+
     fn drawing(&self) -> Option<(u64, Arc<graphics::material::Drawing>)> {
         self.drawing
             .lock()
@@ -267,6 +295,7 @@ impl Shared {
             chain: Mutex::new(None),
             drawing: Mutex::new(None),
             presented: Default::default(),
+            empty_surface: Default::default(),
             frame_shown: Default::default(),
             inactive: Default::default(),
             cursor: AtomicU32::new(0),
@@ -1003,7 +1032,7 @@ pub unsafe extern "C" fn moke_menu_point(h: *mut Host, view: u64, x: *mut i32, y
 }
 
 /// Whether a notice over the panel goes to its bottom, 1, or its top, 0. BUSY
-/// before a picture of this view tells.
+/// until the first presentation or confirmation of an empty end screen.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_strip(
     h: *mut Host,
@@ -1021,24 +1050,8 @@ pub unsafe extern "C" fn moke_strip(
             {
                 return INVALID;
             }
-            use moke_desktop::notice::{Rows, below};
-            let shown = h.shared.presented();
-            if shown.generation != h.generation || shown.size != h.size || !h.size.visible() {
-                return BUSY;
-            }
-            let rows = Rows {
-                height: h.size.height as i32,
-                top: h.size.px(10) as i32 - shown.crop,
-                cell: i32::from(shown.cell),
-            };
-            let was = (was >= 0).then_some(was == 1);
-            i32::from(below(
-                shown.watched,
-                rows,
-                reach as i32,
-                was,
-                prefer_bottom != 0,
-            ))
+            h.shared
+                .strip(h.size, h.generation, reach, was, prefer_bottom != 0)
         })
     }
 }

@@ -371,7 +371,10 @@ only for the persistent notice of an ended or disconnected session. It
 goes below the visible output if it fits without hiding the cursor or the
 last nonempty row, otherwise above. Other notices prefer the top.
 Use -1 for `was` on a new notice, view or page and the current side on
-subsequent wakes. The result is BUSY until a picture has been presented.
+subsequent wakes. The result is BUSY until a picture has been presented,
+except that an end notice can use the empty panel once the current view
+confirms it has no picture. A saved picture still awaiting presentation
+does not count as an empty panel.
 
 ## Files for a remote terminal
 

@@ -908,8 +908,24 @@ fn the_shown_picture_tells_which_rows_somebody_follows() {
             };
             let mut v = shown(open).await;
             let last = wait_for_line(&mut v, "status").await as u16;
+            // A tab that never started has no frame to wait for. A tab
+            // returning to its saved picture must wait for presentation.
+            let mut empty = View::new(v.shared.clone(), v.draw.clone(), Default::default());
+            empty.window = 1;
+            empty.size = v.size;
+            empty.generation = 10;
+            let strip = |generation, ended| v.shared.strip(v.size, generation, 48, -1, ended);
+            assert_eq!(strip(10, true), BUSY);
+            empty.paint();
+            assert_eq!(strip(10, true), 1);
+            assert_eq!(strip(10, false), BUSY);
+            assert_eq!(strip(11, true), BUSY);
+            v.generation = 11;
+            v.paint();
+            assert_eq!(strip(11, true), BUSY);
             let mut scene = v.draw.borrow().clone().unwrap();
             v.shared.show_frame(Some(&scene));
+            assert_eq!(strip(11, true), 0);
             let watched = v.shared.presented().watched;
             assert_eq!((watched.cursor, watched.last), (Some(2), Some(last)));
             let anchor = |scene: &graphics::Scene| {
