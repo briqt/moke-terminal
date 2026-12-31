@@ -24,6 +24,7 @@ impl Link {
             return Err("unsupported");
         }
         let v = self.state().ok_or("stale")?;
+        let observe = !self.plain_shell() || v.has_observer;
         let state = SessionTmuxState {
             snapshot: v.snapshot.clone(),
             presence: v.presence.clone(),
@@ -43,12 +44,12 @@ impl Link {
             token: crate::new_id().map_err(|_| "busy")?,
             changed: state.target_changed,
             presence: state.presence.clone(),
-            decision: session_close_target(&state, true),
+            decision: session_close_target(&state, observe),
             action: session_close_action(
                 &state,
                 confirm_close,
                 RemoteCloseAction::Ask,
-                true,
+                observe,
                 alive,
             ),
         })

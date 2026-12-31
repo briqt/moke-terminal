@@ -469,9 +469,11 @@ impl Display {
         )
     }
 
-    pub(super) fn paint(&mut self, offer: crate::udp::Offer) -> moke_vt::Result<()> {
+    pub(super) fn paint(&mut self, offer: crate::udp::Offer) -> moke_vt::Result<bool> {
+        let mut output = false;
         let target = offer.target;
         let presented = offer.present(self.layout(), self.visible(), |delivery| {
+            output = !delivery.bytes.is_empty();
             // A quiet server still sends states. The host need not hear of them.
             if delivery.bytes.is_empty() && delivery.title.is_none() && delivery.missed.is_none() {
                 return Ok(());
@@ -506,7 +508,7 @@ impl Display {
                 None => self.stop_predicting(),
             }
         }
-        Ok(())
+        Ok(output)
     }
 
     /// Input is leaving for the link and cannot be withdrawn any more.

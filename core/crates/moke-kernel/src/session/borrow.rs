@@ -100,6 +100,10 @@ impl Session {
             .flatten()
             .ok_or(failed)?;
         let script = errand.command(system).ok_or(failed)?;
+        // Output arriving during the read must count towards the next one.
+        if matches!(errand, Errand::Read(_)) {
+            self.output.store(false, Ordering::Release);
+        }
         let route = match lender {
             Lender::Route(route) => route,
             Lender::Pool(pool) => {

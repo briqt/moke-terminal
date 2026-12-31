@@ -137,6 +137,7 @@ impl TmuxAnswer {
 fn unchecked(scope: TmuxScope) -> TmuxView {
     TmuxView {
         scope,
+        has_observer: false,
         phase: TmuxPhase::Error,
         presence: SessionTmuxPresence::Unknown,
         reason: Some(TmuxUnknownReason::Unavailable),

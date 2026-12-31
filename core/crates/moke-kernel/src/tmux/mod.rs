@@ -341,7 +341,17 @@ impl Driver {
         #[cfg(test)]
         self.trip();
         let mut hub = self.hub.lock().unwrap();
-        let b = hub.dispatch(input);
+        let b = hub.dispatch_with_output(input, |scope| {
+            #[cfg(feature = "vt")]
+            return self
+                .native(scope)
+                .is_some_and(|link| link.session.output_since_read());
+            #[cfg(not(feature = "vt"))]
+            {
+                let _ = scope;
+                false
+            }
+        });
         drop(hub);
         let reply = TmuxReceipt {
             accepted: b.accepted,
@@ -448,7 +458,8 @@ impl Driver {
         if let Some((scope, errand)) = ssh::errand(&task.effect)
             && let Some(n) = self.native(&scope)
         {
-            n.run(id, scope, errand, self.observations.subscribe());
+            n.clone()
+                .run(id, scope, errand, self.observations.subscribe());
             return;
         }
         delivery.tasks.push(task);

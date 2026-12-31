@@ -49,6 +49,7 @@ data class TmuxUiState(
     val currentPane: TmuxPaneSnapshot? = null,
     val canManage: Boolean = false,
     val canCreate: Boolean = false,
+    val hasObserver: Boolean = false,
 ) {
     val currentBinding: TmuxBinding? get() = (presence as? TmuxPresence.Attached)?.binding
 

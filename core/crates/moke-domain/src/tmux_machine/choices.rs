@@ -424,6 +424,11 @@ impl TmuxHub {
             || ready.capability.is_some()
             || c.reg.uses_mosh
             || c.reg.intent != TmuxIntent::None;
+        c.view.has_observer = ready.nonce.is_some();
+        if c.plain_shell && !c.view.has_observer {
+            c.polling = false;
+            c.next_poll = None;
+        }
         c.reg.ready = Some(ready);
         if changed {
             c.epoch += 1;
@@ -433,6 +438,10 @@ impl TmuxHub {
         }
         if first {
             let poll = c.polling;
+            let plain = c.plain_shell;
+            if plain && c.view.has_observer {
+                self.publish(&scope);
+            }
             let mut creating = false;
             for j in self.jobs.values_mut() {
                 if j.step.scope == scope
@@ -445,8 +454,8 @@ impl TmuxHub {
                 }
             }
             if poll {
-                self.poll(scope, !creating);
-            } else if observe && !creating {
+                self.poll(scope, !creating && !plain);
+            } else if observe && !creating && !plain {
                 self.start(scope, Action::Refresh, false);
             }
         }
@@ -459,22 +468,27 @@ impl TmuxHub {
         panel: bool,
         unknown: bool,
         plain_shell: bool,
+        output: impl Fn(&TmuxScope) -> bool,
     ) -> bool {
         let Some(c) = self.get_mut(&scope) else {
             return false;
         };
-        // A host may still offer remote sessions after the user chose a shell.
-        // An empty observation alone never establishes that choice.
-        let observe = !plain_shell
-            && (c.reg.uses_mosh || c.reg.persistent || c.reg.intent != TmuxIntent::None);
-        let on = visible && !c.terminated && session_should_poll_tmux(observe, panel, unknown);
+        let observe = c.reg.uses_mosh || c.reg.persistent || c.reg.intent != TmuxIntent::None;
+        // A shell can enter and leave a remote session. Keep the original
+        // choice for this connection even while its row shows that session.
+        c.plain_shell |= plain_shell;
+        let on = visible
+            && !c.terminated
+            && (!c.plain_shell || c.reg.ready.is_none() || c.view.has_observer)
+            && session_should_poll_tmux(observe, panel, unknown);
         let start = on && !c.polling && c.reg.ready.is_some();
         c.polling = on;
         if !on {
             c.next_poll = None;
         }
         if start {
-            self.poll(scope, true);
+            let read = c.needs_refresh(output);
+            self.poll(scope, read);
         }
         true
     }
@@ -491,7 +505,7 @@ impl TmuxHub {
         c.next_poll = Some(at_ns);
         self.out.effects.push(Effect::Schedule { at_ns });
     }
-    pub(super) fn tick(&mut self, now: u64) -> bool {
+    pub(super) fn tick(&mut self, now: u64, output: impl Fn(&TmuxScope) -> bool) -> bool {
         if now < self.now {
             return false;
         }
@@ -521,7 +535,8 @@ impl TmuxHub {
         for id in self.order.clone() {
             let c = &self.connections[&id];
             if c.next_poll.is_some_and(|at| at <= now) {
-                self.poll(c.reg.scope.clone(), true);
+                let read = c.needs_refresh(&output);
+                self.poll(c.reg.scope.clone(), read);
             }
         }
         true

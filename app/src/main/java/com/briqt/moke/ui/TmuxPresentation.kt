@@ -170,6 +170,9 @@ internal fun canRefreshTmuxObservation(state: TmuxUiState): Boolean =
 internal fun observesCurrentTmux(useMosh: Boolean, persistenceTmux: Boolean, intent: TmuxIntent): Boolean =
     useMosh || persistenceTmux || intent != TmuxIntent.None
 
+internal fun TermSession.observesCurrentTmux(state: TmuxUiState): Boolean =
+    if (plainShell) state.hasObserver else observesCurrentTmux(usesMosh, host.tmuxEnabled, tmuxIntent)
+
 /** Captured when a close request is made; live refreshes must not retarget its destructive action. */
 internal data class SessionCloseTarget(
     val title: String,

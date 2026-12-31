@@ -11,6 +11,7 @@ import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.ProgramNeed
 import com.briqt.moke.core.uniffi.ProgramState
 import com.briqt.moke.core.uniffi.ProgramStatus
+import com.briqt.moke.core.uniffi.SessionCloseAction
 import com.briqt.moke.core.uniffi.Stage
 import com.briqt.moke.core.uniffi.TerminalProjection
 import com.briqt.moke.core.uniffi.VtEngineUpdate
@@ -18,6 +19,9 @@ import com.briqt.moke.data.Host
 import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.data.summary
 import com.briqt.moke.ui.finishTerminalApplication
+import com.briqt.moke.ui.freezeSessionCloseTarget
+import com.briqt.moke.ui.observesCurrentTmux
+import com.briqt.moke.ui.sessionCloseAction
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -101,6 +105,20 @@ class SessionAttentionTest {
         assertFalse(command.plainShell)
         val automatic = host.copy(persistence = SessionPersistence.NONE, startupCommand = "exec tmux")
         assertFalse(app.sessions.open(automatic.summary(), networkEpoch = 0, ephemeral = true).plainShell)
+    }
+
+    @Test fun closingAShellOnlyWaitsForAnObserverItActuallyHas() {
+        val host = Host(host = "box", username = "dev", persistence = SessionPersistence.TMUX)
+        val shell = app.sessions.open(host.summary(), networkEpoch = 0, ephemeral = true)
+        for (observed in listOf(false, true)) {
+            val pending = TmuxUiState(hasObserver = observed)
+            val observe = shell.observesCurrentTmux(pending)
+            val target = freezeSessionCloseTarget(pending, "Box", "", observe)
+            assertEquals(observed, target.unknown)
+            assertEquals(if (observed) SessionCloseAction.ASK else SessionCloseAction.CLOSE,
+                sessionCloseAction(pending, confirmClose = false, observeCurrent = observe))
+            assertEquals(SessionCloseAction.ASK, sessionCloseAction(pending, confirmClose = true, observeCurrent = observe))
+        }
     }
 
     @Before fun inFront() {

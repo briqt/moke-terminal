@@ -114,7 +114,7 @@ internal fun TmuxView.ui(context: Context, refusal: String? = null): TmuxUiState
         busy = busy, refreshing = refreshing, message = message, snapshot = frame, presence = presence,
         lastBinding = lastBinding?.binding(), restoreMissing = restoreMissing,
         targetChanged = targetChanged, canStartNewConnection = canOpen,
-        currentPane = pane?.sample(), canManage = canManage, canCreate = canCreate,
+        currentPane = pane?.sample(), canManage = canManage, canCreate = canCreate, hasObserver = hasObserver,
     )
 }
 

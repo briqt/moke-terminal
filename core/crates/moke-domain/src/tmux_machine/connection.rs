@@ -23,6 +23,7 @@ pub(super) struct Connection {
     pub scroll_target: Option<TmuxBinding>,
     pub tracking: Option<u64>,
     pub polling: bool,
+    pub plain_shell: bool,
     pub next_poll: Option<u64>,
     /// The connection whose user's choice opened this one.
     pub origin: Option<TmuxScope>,
@@ -142,6 +143,10 @@ impl Connection {
         Self {
             view: TmuxView {
                 scope: reg.scope.clone(),
+                has_observer: reg
+                    .ready
+                    .as_ref()
+                    .is_some_and(|ready| ready.nonce.is_some()),
                 phase: TmuxPhase::Idle,
                 presence: Presence::Pending,
                 reason: None,
@@ -169,6 +174,7 @@ impl Connection {
             scroll_target: None,
             tracking: None,
             polling: false,
+            plain_shell: false,
             next_poll: None,
             origin: None,
             unfinished: 0,
@@ -187,6 +193,10 @@ impl Connection {
             session: target.clone(),
             expected_client: None,
         })
+    }
+
+    pub fn needs_refresh(&self, output: impl Fn(&TmuxScope) -> bool) -> bool {
+        !self.plain_shell || self.view.current().is_some() || output(&self.reg.scope)
     }
 
     /// How long to wait before the next read that nobody asked for. Each

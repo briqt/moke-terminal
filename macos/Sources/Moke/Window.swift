@@ -1243,7 +1243,8 @@ extension Workspace {
         if let rename { picker.beginEditing(rename) }
         else {
             picker.showFocus()
-            if row.destination == "shell" && row.openID == nil && !row.remote.busy {
+            if row.destination == "shell" && row.openID == nil && !row.remote.busy &&
+                ["idle", "known", "unreadable"].contains(row.remote.state) {
                 chooseRemote(picker, .refresh, row.remote.generation)
             }
         }

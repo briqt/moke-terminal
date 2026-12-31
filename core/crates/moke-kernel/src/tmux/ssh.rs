@@ -113,13 +113,12 @@ impl Driver {
         self.tick();
         self.input(input);
     }
-    pub(super) fn native(&self, scope: &TmuxScope) -> Option<Native> {
+    pub(super) fn native(&self, scope: &TmuxScope) -> Option<&Native> {
         self.links
             .get(&scope.connection_id)?
             .native
             .as_ref()
             .filter(|n| n.scope == *scope)
-            .cloned()
     }
 }
 
@@ -271,7 +270,7 @@ impl Port {
                     let E::Operate { step, plan } = &t.lookup(id)?.task.effect else {
                         return None;
                     };
-                    Some((t.native(&step.scope)?, plan.clone()))
+                    Some((t.native(&step.scope)?.clone(), plan.clone()))
                 })?
             })
             .await?;

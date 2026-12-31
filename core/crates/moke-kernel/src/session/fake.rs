@@ -269,6 +269,37 @@ pub(super) async fn bounded(test: impl Future<Output = ()>) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn only_output_for_an_observed_terminal_counts_towards_its_next_read() {
+    bounded(async {
+        let port = port();
+        for observed in [true, false] {
+            let id = op(if observed { 1 } else { 2 });
+            let fake = Fake::new();
+            let mut live = fake.live();
+            live.tmux = Some(moke_domain::tmux_machine::TmuxReady {
+                nonce: observed.then(|| "a".repeat(32)),
+                require_owner: false,
+                capability: None,
+            });
+            let session = open(&port, id, connector(async move { Ok(live) })).await;
+            until(&port, id, ready(id)).await;
+            fake.chunk(b"", b"reply", false);
+            fake.consumed(1).await;
+            session.turn(|_| ()).await.unwrap();
+            assert!(!session.output_since_read());
+            fake.output(b"login");
+            fake.consumed(2).await;
+            assert!(text(&session).await.contains("login"));
+            assert_eq!(session.output_since_read(), observed);
+            fake.end(Some(0));
+            until(&port, id, terminal(id)).await;
+            finish(&port, id, &session).await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn link_events_reach_the_screen_in_order_and_settle_once() {
     bounded(async {
         let port = port();

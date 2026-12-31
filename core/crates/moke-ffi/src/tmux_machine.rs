@@ -92,6 +92,8 @@ pub struct TmuxPaneSample {
 #[uniffi::remote(Record)]
 pub struct TmuxView {
     pub scope: TmuxScope,
+    /// The connection established an owner witness for this terminal.
+    pub has_observer: bool,
     pub phase: TmuxPhase,
     pub presence: SessionTmuxPresence,
     pub reason: Option<TmuxUnknownReason>,

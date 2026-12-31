@@ -45,7 +45,10 @@ pub use paste::{Paste, PastePreview};
 pub use ssh::{SshOptions, Start};
 pub(crate) use ssh::{address, command};
 pub use status::{ProgramStatus, display_label};
-use std::sync::{Mutex, atomic::Ordering};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{pin::Pin, sync::Arc, time::Duration};
 pub use telnet::{TelnetCoding, TelnetOptions};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -135,6 +138,7 @@ impl Drop for Sound {
 type Server = Arc<std::sync::OnceLock<HostKeys>>;
 #[derive(Clone)]
 pub struct Session {
+    output: Arc<AtomicBool>,
     place: Arc<Mutex<InputPlace>>,
     server: Server,
     tx: mpsc::Sender<Job>,
@@ -148,6 +152,10 @@ pub struct Session {
     pub(crate) forwards: Arc<crate::forward::Registry>,
 }
 impl Session {
+    pub(crate) fn output_since_read(&self) -> bool {
+        self.output.load(Ordering::Acquire)
+    }
+
     pub async fn choose_shell(&self) -> Result<(), Closed> {
         self.turn(|d| {
             if d.stage == Stage::Ready {
@@ -478,6 +486,7 @@ impl Port {
             let (settings, configured) = watch::channel(None);
             let place = Arc::<Mutex<InputPlace>>::default();
             let server = Server::default();
+            let output = Arc::new(AtomicBool::new(false));
             let end = End::default();
             // Ready may follow at once, so the automatic forwards are in place first.
             let forwards =
@@ -485,6 +494,7 @@ impl Port {
             l.sessions.insert(
                 op,
                 Session {
+                    output: output.clone(),
                     place: place.clone(),
                     server: server.clone(),
                     tx,
@@ -513,6 +523,7 @@ impl Port {
                 seed,
                 connector,
                 Inbox {
+                    output,
                     rx,
                     end,
                     cancel,
@@ -598,6 +609,7 @@ async fn run_screen(
 }
 
 struct Inbox {
+    output: Arc<AtomicBool>,
     place: Arc<Mutex<InputPlace>>,
     server: Server,
     rx: mpsc::Receiver<Job>,
@@ -1056,13 +1068,22 @@ async fn serve(
                             end_observation(port, op).await?;
                         }
                     }
-                    Ok(Received::Paint(offer)) => d.paint(offer)?,
+                    Ok(Received::Paint(offer)) => {
+                        if d.paint(offer)? && d.nonce.is_some() {
+                            inbox.output.store(true, Ordering::Release);
+                        }
+                    }
                     Ok(Received::Output(chunk))=>{
                         // The peer has come to the last size, so the next one
                         // does not wait in line there. Negotiation says nothing
                         // of that.
-                        if !chunk.display.is_empty() && std::mem::take(&mut unanswered) {
-                            next_resize = d.now();
+                        if !chunk.display.is_empty() {
+                            if d.nonce.is_some() {
+                                inbox.output.store(true, Ordering::Release);
+                            }
+                            if std::mem::take(&mut unanswered) {
+                                next_resize = d.now();
+                            }
                         }
                         if !absorb(d,live.origin,&mut live.login,chunk)? {break;}
                         tokio::task::yield_now().await;

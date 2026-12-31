@@ -1412,6 +1412,11 @@ fn end_current_only_if_alone_checks_the_last_read_before_killing() {
 
 #[test]
 fn a_shell_reads_on_demand_but_an_unsettled_connection_keeps_polling() {
+    let mut picker = watched();
+    assert_eq!(
+        picker.after(picker.visible(true), 12, 1, Answer::Frame),
+        [0, 5, 10]
+    );
     for mosh in [false, true] {
         let (hub, scope) = ready_session(mosh, true);
         let mut w = Watched {
@@ -1436,16 +1441,67 @@ fn a_shell_reads_on_demand_but_an_unsettled_connection_keeps_polling() {
         }
         assert_eq!(w.after(w.refresh(), 10, 1, Answer::Frame), [0]);
         assert!(w.hub.snapshot(&scope).unwrap().1.verified().is_some());
-        for show in [
-            visible(true, true, false),
-            visible(true, false, true),
-            visible(false, false, false),
-        ] {
-            // No reads were due while idle. Bring the hub up to the visibility event.
-            assert!(w.hub.dispatch(I::Tick { now_ns: w.now }).effects.is_empty());
-            assert_eq!(w.after(show, 12, 1, Answer::Frame), [0, 5, 10]);
-            assert!(w.after(idle(), 60, 1, Answer::Frame).is_empty());
+        for show in [visible(true, true, false), visible(true, false, true)] {
+            assert!(w.after(show, 12, 1, Answer::Frame).is_empty());
             assert!(w.hub.deadline().is_none());
         }
+    }
+}
+
+#[test]
+fn a_shell_uses_the_next_regular_tick_after_output_and_keeps_following_its_client() {
+    const SECOND: u64 = 1_000_000_000;
+    let r = prefix(SCROLL, 2);
+    let scope = r.scopes["a"].clone();
+    let mut hub = r.hub;
+    let visible = |plain_shell| I::Visibility {
+        scope: scope.clone(),
+        visible: true,
+        panel: false,
+        close_unknown: false,
+        plain_shell,
+    };
+    let tick = |second| I::Tick {
+        now_ns: 10 + second * SECOND,
+    };
+    let reads = |b: TmuxBatch| b.effects.iter().any(|e| matches!(e, E::Observe { .. }));
+    let finish = |hub: &mut TmuxHub, batch: TmuxBatch, attached: bool| {
+        let (step, plan) = batch
+            .effects
+            .into_iter()
+            .find_map(|e| match e {
+                E::Observe { step, plan, .. } => Some((step, plan)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(hub.claim(step.clone(), None).accepted);
+        let raw = frame(SCROLL, 6)
+            .replace("r_1_a", &plan.request_id)
+            .split_inclusive('\n')
+            .filter(|l| attached || !l.contains("|CLIENT_PANE|"))
+            .collect::<String>();
+        assert!(complete(hub, step, Some(raw)).accepted);
+        let view = hub.snapshot(&scope).unwrap().1;
+        assert!(view.has_observer && view.verified().is_some());
+        assert_eq!(view.current().is_some(), attached);
+    };
+    let picker = hub.dispatch(visible(false));
+    finish(&mut hub, picker, false);
+    assert!(!reads(hub.dispatch(visible(true))));
+    for second in (5..=60).step_by(5) {
+        assert!(!reads(hub.dispatch(tick(second))));
+    }
+    let output = |key: &TmuxScope| key == &scope;
+    assert!(!reads(hub.dispatch_with_output(tick(64), output)));
+    let first = hub.dispatch_with_output(tick(65), output);
+    finish(&mut hub, first, true);
+    // A row may now display the remote session. A detach returns it to the same shell.
+    hub.dispatch(visible(false));
+    let detached = hub.dispatch(tick(70));
+    finish(&mut hub, detached, false);
+    assert!(!reads(hub.dispatch(tick(75))));
+    for second in [80, 85, 90] {
+        let next = hub.dispatch_with_output(tick(second), output);
+        finish(&mut hub, next, false);
     }
 }

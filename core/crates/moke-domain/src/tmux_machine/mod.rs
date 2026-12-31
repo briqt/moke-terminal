@@ -161,6 +161,16 @@ impl TmuxHub {
         self.dispatch(TmuxInput::Claim { step, route })
     }
     pub fn dispatch(&mut self, input: TmuxInput) -> TmuxBatch {
+        self.dispatch_with_output(input, |_| false)
+    }
+
+    /// Sample only the terminal whose automatic read is due. Explicit
+    /// requests go through the normal validation path regardless of output.
+    pub fn dispatch_with_output(
+        &mut self,
+        input: TmuxInput,
+        output: impl Fn(&TmuxScope) -> bool,
+    ) -> TmuxBatch {
         use TmuxInput::*;
         let accepted = match input {
             Register { connection } => self.register(connection, None),
@@ -181,14 +191,14 @@ impl TmuxHub {
                 true
             }
             Request { scope, action } => self.start(scope, action, true),
-            Tick { now_ns } => self.tick(now_ns),
+            Tick { now_ns } => self.tick(now_ns, output),
             Visibility {
                 scope,
                 visible,
                 panel,
                 close_unknown,
                 plain_shell,
-            } => self.visibility(scope, visible, panel, close_unknown, plain_shell),
+            } => self.visibility(scope, visible, panel, close_unknown, plain_shell, output),
             RouteChanged {
                 scope,
                 stamp,

@@ -89,7 +89,6 @@ import com.briqt.moke.data.HostSummary
 import com.briqt.moke.data.KeySummary
 import com.briqt.moke.core.uniffi.SessionCloseAction
 import com.briqt.moke.data.RemoteCloseAction
-import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.data.ListState
 import com.briqt.moke.data.usesKeyStore
 import com.briqt.moke.data.NetworkSummary
@@ -342,8 +341,6 @@ private fun rememberSessionCloser(
         val active = pending?.first ?: return@LaunchedEffect
         if (active !in sessions) pending = null
     }
-    fun observes(session: TermSession) =
-        observesCurrentTmux(session.usesMosh, session.host.persistence == SessionPersistence.TMUX, session.tmuxIntent)
     pending?.let { request ->
         val (session, target) = request
         if (session in sessions) key(session) {
@@ -352,7 +349,7 @@ private fun rememberSessionCloser(
             val dismiss = { if (pending === request) pending = null }
             SessionCloseDialog(
                 target = target,
-                state = sessionClosePresentationState(state, target, observes(session)),
+                state = sessionClosePresentationState(state, target, session.observesCurrentTmux(state)),
                 onDisconnect = { dismiss(); onClose(session) },
                 onEnd = { selection, onlyIfAlone -> onEndTmux(session, selection, onlyIfAlone) },
                 onDismiss = dismiss,
@@ -364,7 +361,7 @@ private fun rememberSessionCloser(
         val active = pending
         if (session in sessions && (active == null || active.first !in sessions)) {
             val state = session.tmuxState.value
-            val observe = observes(session)
+            val observe = session.observesCurrentTmux(state)
             when (val action = if (session.undecided) SessionCloseAction.CLOSE else sessionCloseAction(state, confirmClose, remoteCloseAction, observe, session.alive.value)) {
                 SessionCloseAction.CLOSE -> onClose(session)
                 SessionCloseAction.ASK, SessionCloseAction.END_REMOTE -> {

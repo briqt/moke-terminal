@@ -578,6 +578,7 @@ fn a_local_close_confirmation_expires_when_the_binding_becomes_unknown() {
         *link.observed.lock().unwrap() = Some(Arc::new(v.clone()));
         assert!(!proof.accepts(token, &link));
         v.target_changed = false;
+        v.has_observer = true;
         v.presence = SessionTmuxPresence::Unknown;
         *link.observed.lock().unwrap() = Some(Arc::new(v));
         assert!(!proof.accepts(token, &link));
@@ -627,7 +628,12 @@ fn a_reopened_shell_keeps_the_group_entry_without_starting_a_read() {
                 .unwrap()
                 .unwrap();
             assert_eq!(snapshot.phase, TmuxPhase::Idle);
-            assert!(!snapshot.refreshing);
+            assert!(!snapshot.has_observer && !snapshot.refreshing);
+            let proof = link.close_proof(true, false).unwrap();
+            let report = proof.report();
+            assert_eq!(report["unknown"], false);
+            assert_eq!(report["action"], "close");
+            assert!(proof.accepts(report["closeToken"].as_str().unwrap(), &link));
             let member = || Member {
                 view: 7,
                 host: "saved".into(),
@@ -642,6 +648,89 @@ fn a_reopened_shell_keeps_the_group_entry_without_starting_a_read() {
             let (lists, groups) = sections.arrange(&[member()], 7, true);
             assert_eq!(lists[0]["state"], "known");
             assert_eq!(groups.unwrap()[0]["remote"]["count"], 1);
+            let mut state = (*link.state().unwrap()).clone();
+            state.presence = SessionTmuxPresence::Unknown;
+            *link.observed.lock().unwrap() = Some(Arc::new(state.clone()));
+            assert_eq!(
+                link.close_proof(true, false).unwrap().report()["unknown"],
+                false
+            );
+            state.last_binding = Some(binding(&link, object()));
+            *link.observed.lock().unwrap() = Some(Arc::new(state));
+            assert_eq!(
+                link.close_proof(true, false).unwrap().report()["unknown"],
+                true
+            );
         }
+    });
+}
+
+#[test]
+fn undo_keeps_the_shell_listing_but_a_new_network_invalidates_it() {
+    use crate::list::{Member, Sections};
+    with_sessions(async |sessions| {
+        let link = sessions.first(host(true)).await.unwrap();
+        let port = &sessions.port;
+        port.tmux_snapshot(link.scope.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let observer = link.options().unwrap().observer.unwrap();
+        link.plain.store(true, Ordering::Release);
+        link.visibility(port, true, false).await;
+        assert!(
+            port.tmux_fact(TmuxInput::Ready {
+                scope: link.scope.clone(),
+                ready: TmuxReady {
+                    nonce: Some(observer),
+                    require_owner: false,
+                    capability: None,
+                },
+            })
+            .await
+            .unwrap()
+            .accepted
+        );
+        while !link.state().is_some_and(|v| v.has_observer) {
+            tokio::task::yield_now().await;
+        }
+        observe(&link, &object(), 7);
+        let list = || {
+            let member = Member {
+                view: 7,
+                host: "saved".into(),
+                projection: Some(link.project(true, true)),
+                ..Default::default()
+            };
+            Sections::default().arrange(&[member], 7, true).0.remove(0)
+        };
+        let before = list();
+        assert_eq!(before["state"], "known");
+        assert_eq!(before["generation"], 7);
+        link.visibility(port, false, false).await;
+        link.visibility(port, true, false).await;
+        let current = port
+            .tmux_snapshot(link.scope.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!current.refreshing && current.phase == TmuxPhase::Idle);
+        assert_eq!(list(), before);
+        assert!(
+            port.tmux_fact(TmuxInput::RouteChanged {
+                scope: link.scope.clone(),
+                stamp: Some(link.scope.target_stamp.clone()),
+                epoch: link.scope.network_epoch + 1,
+            })
+            .await
+            .unwrap()
+            .accepted
+        );
+        while !link.changed() {
+            tokio::task::yield_now().await;
+        }
+        let offline = list();
+        assert_eq!(offline["state"], "offline");
+        assert!(offline["items"].as_array().unwrap().is_empty());
     });
 }

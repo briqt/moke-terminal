@@ -109,7 +109,6 @@ import com.briqt.moke.core.uniffi.TextEntity
 import com.briqt.moke.data.KeyboardMode
 import com.briqt.moke.data.RemoteCloseAction
 import com.briqt.moke.data.ScrollMode
-import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.net.NetworkRecovery
 import com.briqt.moke.net.RecoveryKind
 import com.briqt.moke.terminal.BackgroundKeepalive
@@ -260,7 +259,6 @@ fun TerminalScreen(
     val heldPlacement by ts.controller.heldPlacement.collectAsState()
     // Read only through what the page shows of it, so that nothing here is composed again for the rest.
     val tmuxShown = ts.tmuxShown.collectAsState()
-    val observeCurrent = observesCurrentTmux(ts.usesMosh, ts.host.persistence == SessionPersistence.TMUX, ts.tmuxIntent)
     val endNotice = remember(ts) { derivedStateOf { terminalEndNotice(tmuxShown.value, alive, connectFailed, disconnected) } }.value
     val tmuxRoute = if (ts.jumpHost != null) {
         stringResource(R.string.tmux_via_jump, ts.jumpHost.displayName)
@@ -281,6 +279,7 @@ fun TerminalScreen(
         keyboard?.hide()
         if (closeTarget != null) return
         val now = ts.tmuxState.value
+        val observeCurrent = ts.observesCurrentTmux(now)
         when (val action = if (ts.undecided) SessionCloseAction.CLOSE else sessionCloseAction(now, confirmClose, remoteCloseAction, observeCurrent, alive)) {
             SessionCloseAction.CLOSE -> onClose()
             SessionCloseAction.ASK, SessionCloseAction.END_REMOTE -> closeTarget = freezeSessionCloseTarget(
@@ -1187,7 +1186,7 @@ fun TerminalScreen(
         WithTmuxState(ts) { tmuxState ->
             SessionCloseDialog(
                 target = target,
-                state = sessionClosePresentationState(tmuxState, target, observeCurrent),
+                state = sessionClosePresentationState(tmuxState, target, ts.observesCurrentTmux(tmuxState)),
                 onDisconnect = { closeTarget = null; onClose() },
                 onEnd = onEndTmux,
                 onDismiss = { closeTarget = null },
