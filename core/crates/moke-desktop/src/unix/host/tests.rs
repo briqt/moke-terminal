@@ -708,6 +708,7 @@ struct Probe {
     /// The questions about a paste, and the notices that they are over.
     asked: Vec<Value>,
     copies: Vec<Value>,
+    fallbacks: Vec<Value>,
     /// What went wrong without anyone having asked.
     failed: Vec<Value>,
 }
@@ -751,6 +752,7 @@ impl Probe {
             drawn: (0, false),
             asked: vec![],
             copies: vec![],
+            fallbacks: vec![],
             failed: vec![],
         }
     }
@@ -788,6 +790,8 @@ impl Probe {
                     self.sections = sections.map(line).collect();
                 } else if event["event"] == "error" {
                     self.failed.push(event["code"].take());
+                } else if event["event"] == "fallback" {
+                    self.fallbacks.push(event["value"].take());
                 } else if event["event"] == "programCopy" {
                     self.copies.push(event["value"].take());
                 } else if event["event"] == "pasteConfirm" {
@@ -1578,6 +1582,7 @@ fn a_session_starts_once_the_look_of_the_window_is_known_and_hears_of_changes() 
         drawn: (0, false),
         asked: vec![],
         copies: vec![],
+        fallbacks: vec![],
         failed: vec![],
     };
     let id = p.send(json!({"op":"open","view":1}));
@@ -2194,6 +2199,27 @@ fn an_external_directory_uses_a_local_shell_even_with_a_remote_default() {
         assert!(!p.home.join("unexpected").exists());
     }
     std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o700)).unwrap();
+    p.quit();
+}
+
+#[test]
+fn an_external_directory_reports_a_missing_local_default_only() {
+    let mut p = Probe::with_settings("fallback", || Some(temporary()), true);
+    let local = json!({"shells":{"default":{"local":{"unix":"/bin/absent"}}}});
+    let dir = crate::unix::directory::Directory::open(&p.home.join("settings")).unwrap();
+    dir.write("settings.json", &serde_json::to_vec(&local).unwrap())
+        .unwrap();
+    let open = |view| json!({"op":"open","view":view,"directory":"/"});
+    assert_eq!(p.call(open(1))["status"], "ok");
+    assert_eq!(p.fallbacks.len(), 1);
+    assert_eq!(p.fallbacks[0]["missing"], "absent");
+    assert_eq!(p.fallbacks[0]["remote"], false);
+    assert_eq!(
+        p.call(json!({"op":"set","patch":{"defaultShell":{"host":"absent"}}}))["status"],
+        "ok"
+    );
+    assert_eq!(p.call(open(2))["status"], "ok");
+    assert_eq!(p.fallbacks.len(), 1);
     p.quit();
 }
 

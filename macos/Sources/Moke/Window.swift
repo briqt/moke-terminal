@@ -1110,6 +1110,7 @@ import CMoke
     private func retire() {
         transport.stop()
         closing = true
+        pendingDirectories.removeAll()
         sideWatch = nil
         sidebar.keepTime(false)
         feedback.removeFromSuperview()
@@ -1237,7 +1238,7 @@ extension Workspace {
         popup.behavior = .transient
         popup.contentViewController = controller
         remotePopup = popup
-        let source = anchor.window == nil ? terminal : anchor
+        let source = anchor.window == nil || anchor.isHiddenOrHasHiddenAncestor || anchor.visibleRect.isEmpty ? terminal : anchor
         popup.show(relativeTo: source.bounds, of: source, preferredEdge: .maxX)
         if let rename { picker.beginEditing(rename) }
         else {

@@ -27,7 +27,7 @@ public sealed partial class SessionRow : UserControl
     internal bool Hidden { get; set; }
     internal bool Editing => Editor.Visibility == Visibility.Visible;
     internal bool MenuOpen => actions.IsOpen;
-    internal event Action? Selected, Duplicate, CloseRequested, EditCancelled;
+    internal event Action? Selected, Duplicate, CloseRequested, EditCancelled, EditRequested;
     internal event Action? BrowseRemote;
     internal event Action<RemoteItem>? RenameRemote;
     private MenuFlyoutItem? renameRemote;
@@ -63,7 +63,7 @@ public sealed partial class SessionRow : UserControl
             menu.Items.Add(item);
         }
         menu.Items.Add(new MenuFlyoutSeparator());
-        Add(Strings.Rename, Edit);
+        Add(Strings.Rename, () => EditRequested?.Invoke());
         if (Remote == null) Add(Strings.Duplicate, () => Duplicate?.Invoke());
         if (Remote?.Target.Tmux == true)
         {

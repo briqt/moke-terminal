@@ -211,7 +211,11 @@ function Test-OpenDirectory {
             if ($expected -ne $folder) {
                 $again = Start-Process $app -ArgumentList ('"' + $expected + '\."') -PassThru
                 try {
-                    if (!$again.WaitForExit(15000) -or $again.ExitCode) { throw 'Directory handoff failed' }
+                    if (!$again.WaitForExit(15000)) {
+                        $again.Kill()
+                        throw 'Directory handoff timed out'
+                    }
+                    if ($again.ExitCode) { throw 'Directory handoff failed' }
                 } finally { $again.Dispose() }
             }
             do {
@@ -452,6 +456,29 @@ try {
         Test-Window ($phase -eq 'reinstall')
     }
     if ($env:GITHUB_ACTIONS -eq 'true') {
+        # Simulate an opt-out in the running app. Setup still remembers the initial choice.
+        $verbs = @('Directory', 'Directory\Background', 'Drive', 'DesktopBackground') |
+            ForEach-Object { "HKCU:\Software\Classes\$_\shell\com.mokelabs.terminal" }
+        foreach ($verb in $verbs) { Remove-Item -LiteralPath $verb -Recurse }
+        Invoke-Setup $installer[0].FullName 'after-opt-out'
+        Test-FolderMenu $false
+        $portable = '"C:\Portable\MokeTerminal.exe" "%1\."'
+        try {
+            foreach ($verb in $verbs) {
+                [void](New-Item -Path "$verb\command" -Force)
+                Set-Item -LiteralPath "$verb\command" -Value $portable
+            }
+            Invoke-Setup $installer[0].FullName 'portable-owner'
+            foreach ($verb in $verbs) {
+                if ((Get-Item -LiteralPath "$verb\command").GetValue('') -cne $portable) {
+                    throw 'Setup replaced another application copy'
+                }
+            }
+        } finally {
+            foreach ($verb in $verbs) {
+                if (Test-Path -LiteralPath $verb) { Remove-Item -LiteralPath $verb -Recurse }
+            }
+        }
         Invoke-Setup $installer[0].FullName 'without-menu'
         Test-FolderMenu $false
         Invoke-Setup $installer[0].FullName 'with-menu'

@@ -45,6 +45,11 @@ extension Bundle {
             exit(2)
             #endif
         }
+        guard CommandLine.arguments.count <= 2,
+              CommandLine.arguments.dropFirst().first?.isEmpty != true else {
+            FileHandle.standardError.write(Data("Usage: Moke [directory]\n".utf8))
+            exit(2)
+        }
         let delegate = App()
         if CommandLine.arguments.count == 2, !CommandLine.arguments[1].hasPrefix("-psn_") {
             let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).absoluteURL
@@ -112,11 +117,11 @@ extension Bundle {
         }
     }
     private func receive(_ urls: [URL]) -> Bool {
-        guard !terminating, !finished, urls.count == 1, let url = urls.first,
+        guard !finished, urls.count == 1, let url = urls.first,
               url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
               !url.path.utf8.contains(0), url.path.hasPrefix("/") else { return false }
         guard ready, let workspace else { directories.append(url.path); return true }
-        guard workspace.canOperate else { return false }
+        guard !workspace.closing else { return false }
         workspace.openDirectory(url.path)
         workspace.window.makeKeyAndOrderFront(nil)
         NSApp.activate()

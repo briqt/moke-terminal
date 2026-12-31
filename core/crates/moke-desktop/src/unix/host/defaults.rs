@@ -46,8 +46,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let networks = self.desktop.networks.clone();
         let access = self.data.clone();
         let launch = self.prepare_shell(&c.args);
+        let directory = c.args["directory"].is_string();
         self.settings.push(async move {
-            let data = blocking(move || files.settings()).await.unwrap_or(known);
+            let mut data = blocking(move || files.settings()).await.unwrap_or(known);
+            // A directory on this computer never targets a remote host.
+            // Retain a local default so a missing installation is still reported.
+            if directory && data["defaultShell"].is_object() {
+                data["defaultShell"] = Value::Null;
+            }
             let target = DefaultTarget::from_settings(&data);
             tokio::spawn(async move {
                 let source = target.target.clone();

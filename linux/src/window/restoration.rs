@@ -5,21 +5,46 @@ use super::*;
 
 impl Window {
     pub(crate) fn open_directory(self: &Rc<Self>, path: String) {
-        if !self.starting.get() || self.restore_request.get().is_some() {
-            self.directories.borrow_mut().push(path);
-        } else {
+        if self.closing.get() {
+            return;
+        }
+        let mut pending = self.directories.borrow_mut();
+        pending.push_back(path);
+        if pending.len() > 1 || !self.starting.get() || self.restore_request.get().is_some() {
+            return;
+        }
+        drop(pending);
+        self.open_pending_directories();
+    }
+
+    fn open_pending_directories(self: &Rc<Self>) {
+        // A close decision belongs to the tabs the user saw when it was asked.
+        // Wait for the last modal interaction, including a sheet opened by another request.
+        while !self.closing.get() && !self.directories.borrow().is_empty() {
+            if self.checking.get().is_some()
+                || self.confirming.get()
+                || self.saving.get().is_some()
+                || self.window.visible_dialog().is_some()
+                || self.window.content().is_some_and(|w| !w.can_target())
+            {
+                let weak = Rc::downgrade(self);
+                glib::timeout_add_local_once(std::time::Duration::from_millis(150), move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.open_pending_directories();
+                    }
+                });
+                return;
+            }
+            let path = self.directories.borrow_mut().pop_front().unwrap();
             self.open_from(None, None, None, false, Some(path));
         }
     }
 
     fn finish_launch(self: &Rc<Self>) {
-        let pending = self.directories.take();
-        if pending.is_empty() && self.panes.borrow().is_empty() {
+        if self.directories.borrow().is_empty() && self.panes.borrow().is_empty() {
             self.open_pane(None);
         }
-        for path in pending {
-            self.open_directory(path);
-        }
+        self.open_pending_directories();
     }
 
     pub(super) fn launch_window(self: &Rc<Self>) {

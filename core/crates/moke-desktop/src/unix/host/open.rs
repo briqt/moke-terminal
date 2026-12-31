@@ -99,7 +99,6 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             && reference.is_null()
             && c.args.get("shell").is_none()
             && c.args["local"] != true
-            && c.args.get("directory").is_none()
         {
             self.open_default(&c);
         } else if reference.is_null() {

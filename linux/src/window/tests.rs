@@ -1212,6 +1212,25 @@ fn session_rows() {
     });
     let before = titles();
     capture(&ui, &dir, "six.png");
+    ui.split.set_show_sidebar(false);
+    let actions = ui.terminal_menu(ui.focus.get(), (0., 0.), &Value::Null);
+    actions.actions.activate_action("edit", None);
+    until("title without a sidebar", || {
+        ui.window.visible_dialog().is_some_and(|d| d.is_mapped())
+    });
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert!(dialog.extra_child().unwrap().is::<gtk::Entry>());
+    capture(&ui, &dir, "title-dialog.png");
+    respond(&ui, &dialog, "cancel");
+    ui.split.set_show_sidebar(true);
+    until("back to sessions", || {
+        ui.window.visible_dialog().is_none() && ui.screen.context().is_some()
+    });
 
     let press = |key: gdk::Key, code: u32, state: gdk::ModifierType| {
         ui.window
@@ -1353,9 +1372,19 @@ fn session_rows() {
     assert!(whole(&labelled(question.upcast_ref(), &note).unwrap()));
     let cancel = reachable(&ui, &question);
     capture(&ui, &dir, "confirm.png");
+    ui.open_directory(dir.to_str().unwrap().to_owned());
+    assert_eq!(ui.focus.get().view, view);
+    assert_eq!(ui.panes.borrow().len(), 4);
     cancel.emit_clicked();
-    until("close cancelled", || {
-        !ui.confirming.get() && ui.screen.context().is_some()
+    until("directory after cancelling close", || {
+        !ui.confirming.get()
+            && ui.panes.borrow().len() == 5
+            && ui.focus.get().view != view
+            && ui.screen.context().is_some()
+    });
+    ui.close(ui.focus.get().view);
+    until("previous session", || {
+        ui.panes.borrow().len() == 4 && ui.screen.context().is_some()
     });
     assert_eq!(ui.focus.get().view, view);
     ui.show_form();

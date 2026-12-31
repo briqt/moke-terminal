@@ -5,8 +5,22 @@ import AppKit
 
 extension Workspace {
     func openDirectory(_ path: String) {
-        if loadingWindow { pendingDirectories.append(path) }
-        else { open(nil, directory: path) }
+        guard !closing else { return }
+        pendingDirectories.append(path)
+        if !loadingWindow && pendingDirectories.count == 1 { openPendingDirectories() }
+    }
+
+    private func openPendingDirectories() {
+        while !closing && !pendingDirectories.isEmpty {
+            guard canRequestQuit, !loadingWindow, NSApp.modalWindow == nil,
+                  card == nil || card is RemotePicker, remotePopup?.isShown != true else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    self?.openPendingDirectories()
+                }
+                return
+            }
+            open(nil, directory: pendingDirectories.removeFirst())
+        }
     }
 
     func startWindow(directories: [String] = []) {
@@ -22,9 +36,7 @@ extension Workspace {
             } else if pendingDirectories.isEmpty {
                 newShell()
             }
-            let pending = pendingDirectories
-            pendingDirectories.removeAll()
-            for path in pending { openDirectory(path) }
+            openPendingDirectories()
         }
         if host.send(["op":"restoreWindow"], completion: load) == nil { load([:]) }
     }

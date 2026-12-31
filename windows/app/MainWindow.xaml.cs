@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
     private Native.Size last;
     private readonly MenuFlyout menu = new();
     private readonly MenuFlyoutItem copy = new() { Text = Strings.Copy };
+    private readonly MenuFlyoutItem select = new() { Text = Strings.SelectAll };
     private readonly MenuFlyoutItem paste = new() { Text = Strings.Paste };
     private readonly DispatcherTimer edge = new() { Interval = TimeSpan.FromMilliseconds(45) };
     private Native.Pointer drag;
@@ -77,9 +78,9 @@ public sealed partial class MainWindow : Window
             ShowAppearance();
             Layout(Root.ActualWidth);
             Resize(true);
-        }), EndingSession,
-            // A window that is checking whether it may close can be gone a moment later.
-            () => !host.Closing && !(host.Phase == ClosePhase.Checking && closeTarget == null), ReceiveDirectory);
+        }), EndingSession, ReceiveActivation);
+        if (Program.DirectoryToOpen is { } folder) pendingDirectories.Enqueue(folder);
+        directoryDelay.Tick += (_, _) => OpenPendingDirectories();
         host.Failed += code => Report("window", code);
         host.Received += Receive;
         host.PrepareShutdown = PrepareShutdown;
@@ -122,7 +123,6 @@ public sealed partial class MainWindow : Window
             Resize(e.DidPositionChange);
             if (e.DidSizeChange || e.DidPositionChange || e.DidPresenterChange) RememberBounds();
         };
-        var select = new MenuFlyoutItem { Text = Strings.SelectAll };
         select.Click += (_, _) => menuAction = "selectAll";
         copy.Click += (_, _) => menuAction = "copy";
         paste.Click += (_, _) => menuAction = "paste";
@@ -232,10 +232,8 @@ public sealed partial class MainWindow : Window
                 restoredSelection = null;
                 Switch(selected);
             }
-            else if (Program.DirectoryToOpen == null && pendingDirectories.Count == 0) Open();
-            if (Program.DirectoryToOpen is { } path) Open(directory: path);
-            foreach (var queued in pendingDirectories) Open(directory: queued);
-            pendingDirectories.Clear();
+            else if (pendingDirectories.Count == 0) Open();
+            OpenPendingDirectories();
             RememberBounds();
             CheckCrashNotice();
             SignalUpdateReady();
@@ -332,13 +330,34 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private readonly List<string> pendingDirectories = [];
+    private readonly Queue<string> pendingDirectories = new();
+    private readonly DispatcherTimer directoryDelay = new() { Interval = TimeSpan.FromMilliseconds(150) };
 
-    private bool ReceiveDirectory(string path)
+    // Both the window lookup and the handoff use this admission check.
+    // A confirmation can be cancelled. A committed window close cannot.
+    private bool ReceiveActivation(string? path)
     {
-        if (host.Phase != ClosePhase.Ready || modal) return false;
-        if (!themed) { pendingDirectories.Add(path); return true; }
-        return DispatcherQueue.TryEnqueue(() => Open(directory: path));
+        if (host.Closing || endingSession || (host.Phase == ClosePhase.Removing && closeTarget == null)) return false;
+        if (path == null) return true;
+        pendingDirectories.Enqueue(path);
+        if (themed && !directoryDelay.IsEnabled) directoryDelay.Start();
+        return true;
+    }
+
+    private void OpenPendingDirectories()
+    {
+        while (pendingDirectories.Count > 0)
+        {
+            if (host.Closing) break;
+            if (host.Phase != ClosePhase.Ready || modal || hostWrite || updatePanel != null ||
+                pendingPaste != null || RemoteMenuOpen || VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Count != 0)
+            {
+                directoryDelay.Start();
+                return;
+            }
+            Open(directory: pendingDirectories.Dequeue());
+        }
+        directoryDelay.Stop();
     }
 
     // defaultGone opens the automatic shell in place of a default host that no longer exists.
@@ -394,9 +413,40 @@ public sealed partial class MainWindow : Window
         row.Duplicate += () => Open(duplicate: row);
         row.CloseRequested += () => RequestClose(row);
         row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
-        row.BrowseRemote += () => BrowseRemotes(row.GroupId, row);
-        row.RenameRemote += item => BrowseRemotes(row.GroupId, row, row, item);
+        FrameworkElement Anchor() => compact || folded.Contains(row.GroupId) || !row.IsLoaded ? Toggle : row;
+        row.BrowseRemote += () => BrowseRemotes(row.GroupId, Anchor());
+        row.RenameRemote += item => BrowseRemotes(row.GroupId, Anchor(), row, item);
+        row.EditRequested += () => EditSessionTitle(row);
         return row;
+    }
+
+    private async void EditSessionTitle(SessionRow row)
+    {
+        if (row != current || !Alive(row) || modal || host.Phase != ClosePhase.Ready) return;
+        if (!compact && !folded.Contains(row.GroupId) && row.IsLoaded)
+        {
+            RevealCurrent();
+            row.Edit();
+            return;
+        }
+        var attempt = row.State.Number("attempt");
+        var edit = TitleEdit.Of(row.State);
+        var field = new TextBox { Text = edit.Text, PlaceholderText = edit.Automatic };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme, Title = Strings.Rename,
+            Content = field, PrimaryButtonText = Strings.Save, CloseButtonText = Strings.Cancel,
+            DefaultButton = ContentDialogButton.Primary
+        };
+        dialog.Opened += (_, _) => { field.Focus(FocusState.Programmatic); field.SelectAll(); };
+        try
+        {
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary && row == current && Alive(row) &&
+                host.Phase == ClosePhase.Ready && row.State.Number("attempt") == attempt &&
+                edit.Save(field.Text) is { } title)
+                host.Send("rename", row.Id, new() { ["title"] = title });
+        }
+        catch (Exception e) { Native.OutputDebugString($"Edit title {e.HResult}\\n"); }
     }
 
     private bool Switch(SessionRow row, bool opening = false)
@@ -505,16 +555,22 @@ public sealed partial class MainWindow : Window
     private void ShowMenu(Point point, string link = "", bool opens = false)
     {
         if (!CanType) return;
-        ShowLink(link, opens);
+        bool question = current?.Remote?.ServerQuestion is > 0;
+        ShowLink(question ? "" : link, !question && opens);
+        select.IsEnabled = !question;
+        findItem.IsEnabled = !question;
         menuView = bound;
         menuEpoch = inputEpoch;
         pasteTarget = current?.Remote?.PasteTarget();
         menuAction = "";
-        copy.IsEnabled = current?.HasSelection == true;
+        copy.IsEnabled = !question && current?.HasSelection == true;
         sessionAction = null;
         while (menu.Items.Count > baseMenuItems) menu.Items.RemoveAt(menu.Items.Count - 1);
-        TelnetMenu();
-        current?.AddTerminalActions(menu, action => sessionAction = action);
+        if (!question)
+        {
+            TelnetMenu();
+            current?.AddTerminalActions(menu, action => sessionAction = action);
+        }
         menu.ShowAt(Panel, point);
     }
     private void CaptionColors()
@@ -569,6 +625,8 @@ public sealed partial class MainWindow : Window
         passing.Stop();
         elapsed.Stop();
         placement.Stop();
+        directoryDelay.Stop();
+        pendingDirectories.Clear();
         undoDeadline.Stop();
         updateTimer.Stop();
         networkTimer?.Stop();

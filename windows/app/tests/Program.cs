@@ -940,6 +940,11 @@ internal static unsafe class Program
 
     public static void Main(string[] args)
     {
+        foreach (string path in new[] { @"C:\", @"\\server\share", @"\\wsl$\D\home", @"\\?\C:\src", @"\\?\UNC\server\share" })
+            if (!FolderPath.Accepts(path)) throw new Exception($"Folder rejected: {path}");
+        foreach (string path in new[] { "", "relative", @"\\.\device", @"\\?\GLOBALROOT\Device", "//?/globalroot/path", @"\\??\C:\", "D:\\a\0b" })
+            if (FolderPath.Accepts(path)) throw new Exception($"Invalid folder: {path}");
+
         foreach (var (last, settings, hosts, editing, close) in new[] {
             (true, false, true, false, false), (true, false, false, true, false),
             (true, false, false, false, true), (true, true, false, false, false),

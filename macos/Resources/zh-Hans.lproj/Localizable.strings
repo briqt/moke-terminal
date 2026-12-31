@@ -336,4 +336,4 @@
 "focusSessions" = "移到会话列表";
 "duplicateHost" = "创建副本";
 "copyCommand" = "复制连接命令";
-"openUnconfirmed" = "无法确认是否已打开";
+"openUnconfirmed" = "无法确认是否已打开。";

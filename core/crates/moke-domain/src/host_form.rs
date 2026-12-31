@@ -345,29 +345,28 @@ fn transport_changes_preserve_custom_ports_and_established_sessions() {
 
 /// Only the public endpoint goes into a command that can leave the application.
 pub fn host_connect_command(host: &str, user: &str, port: i32, telnet: bool, mosh: bool) -> String {
-    fn argument(s: &str) -> String {
-        if s.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"@._-:%+".contains(&c))
-        {
-            s.to_owned()
-        } else {
-            format!("'{}'", s.replace('\'', "'\\''"))
-        }
+    // The same text can be pasted into different command interpreters.
+    // Only offer targets that need no shell-specific quoting or escaping.
+    fn plain(s: &str) -> bool {
+        !s.is_empty()
+            && !s.starts_with('-')
+            && s.chars()
+                .all(|c| c.is_alphanumeric() || "._-:+".contains(c))
     }
-    let address = if telnet {
-        host.to_owned()
-    } else {
-        format!("{user}@{host}")
+    let safe_host = match host.split_once('%') {
+        Some((ip, zone)) => ip.parse::<std::net::Ipv6Addr>().is_ok() && plain(zone),
+        None => plain(host),
     };
-    let end = if address.starts_with('-') { "-- " } else { "" };
-    let target = argument(&address);
+    if !safe_host || (!telnet && !plain(user)) {
+        return String::new();
+    }
     match (telnet, mosh, port) {
-        (true, _, 23) => format!("telnet {end}{target}"),
-        (true, _, _) => format!("telnet {end}{target} {port}"),
-        (_, true, 22) => format!("mosh {end}{target}"),
-        (_, true, _) => format!("mosh {end}{target} --ssh=\"ssh -p {port}\""),
-        (_, _, 22) => format!("ssh {end}{target}"),
-        _ => format!("ssh -p {port} {end}{target}"),
+        (true, _, 23) => format!("telnet {host}"),
+        (true, _, _) => format!("telnet {host} {port}"),
+        (_, true, 22) => format!("mosh {user}@{host}"),
+        (_, true, _) => format!("mosh {user}@{host} --ssh=\"ssh -p {port}\""),
+        (_, _, 22) => format!("ssh {user}@{host}"),
+        _ => format!("ssh -p {port} {user}@{host}"),
     }
 }
 
@@ -382,8 +381,57 @@ fn connection_commands_keep_the_target_in_one_argument() {
     );
     assert_eq!(command(23, true, false), "telnet node");
     assert_eq!(command(42, true, false), "telnet node 42");
+    assert_eq!(command(22, false, true), "mosh dev@node");
     assert_eq!(
-        host_connect_command("node", "o'neil;$a", 22, false, false),
-        r"ssh 'o'\''neil;$a@node'"
+        host_connect_command("node", "", 23, true, false),
+        "telnet node"
     );
+    assert_eq!(
+        host_connect_command("fe80::1%en0", "dev", 22, false, false),
+        "ssh dev@fe80::1%en0"
+    );
+    assert_eq!(
+        host_connect_command("fe80::1%4", "dev", 23, true, false),
+        "telnet fe80::1%4"
+    );
+}
+
+#[test]
+fn connection_commands_omit_targets_that_need_shell_specific_quoting() {
+    for part in [
+        "",
+        "two words",
+        "a'b",
+        "a\"b",
+        "a&b",
+        "a;b",
+        "a|b",
+        "a$b",
+        "-v",
+        "%HOME%",
+        "a%b",
+        "fe80::1%a%b",
+        "a\r",
+        "b\n",
+        "a\0",
+        "a^b",
+        "a!b",
+        "a*b",
+        "a`b",
+    ] {
+        assert!(
+            host_connect_command(part, "", 23, true, false).is_empty(),
+            "{part:?}"
+        );
+        for mosh in [false, true] {
+            assert!(
+                host_connect_command("node", part, 2200, false, mosh).is_empty(),
+                "{part:?}"
+            );
+            assert!(
+                host_connect_command(part, "dev", 2200, false, mosh).is_empty(),
+                "{part:?}"
+            );
+        }
+    }
 }

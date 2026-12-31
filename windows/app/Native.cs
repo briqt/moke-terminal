@@ -197,8 +197,6 @@ internal static unsafe partial class Native
     [LibraryImport("user32")] internal static partial int IsZoomed(nint window);
     [LibraryImport("user32")] internal static partial int ShowWindow(nint window, int command);
     [LibraryImport("user32")] internal static partial int IsIconic(nint window);
-    [LibraryImport("user32", EntryPoint = "MessageBoxW", StringMarshalling = StringMarshalling.Utf16)]
-    internal static partial int MessageBox(nint owner, string text, string title, uint flags);
     [LibraryImport("shell32")] internal static partial void SHChangeNotify(int kind, uint flags, nint item, nint other);
     [LibraryImport("user32")] internal static partial int IsWindow(nint window);
     [LibraryImport("user32")] internal static partial int IsWindowVisible(nint window);

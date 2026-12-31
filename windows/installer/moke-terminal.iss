@@ -74,7 +74,7 @@ zh.OnlyOnTheseArchitectures=此安装包适用于 %1。请在 ARM64 设备上使
 
 [CustomMessages]
 en.DirectoryMenu=Add “Open in Moke Terminal” to the File Explorer context menu
-zh.DirectoryMenu=在文件资源管理器右键菜单中添加“在 Moke Terminal 中打开”
+zh.DirectoryMenu=在文件资源管理器右键菜单中添加「在 Moke Terminal 中打开」
 en.OpenDirectory=Open in Moke Terminal
 zh.OpenDirectory=在 Moke Terminal 中打开
 zh.LaunchProgram=启动 %1

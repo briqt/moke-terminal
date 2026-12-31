@@ -1442,7 +1442,11 @@ impl Window {
                 }
             ),
         );
-        if let Some(command) = item["connectCommand"].as_str().map(str::to_owned) {
+        if let Some(command) = item["connectCommand"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+        {
             let clipboard = self.window.clipboard();
             menu.item(
                 &section,

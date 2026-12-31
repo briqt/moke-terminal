@@ -30,6 +30,7 @@ var
   Installed, Incoming: TStringList;
   Prepared, Consent, Ready: Cardinal;
   OwnStage, KeepStage: Boolean;
+  FolderSelectionReady: Boolean;
 
 function OpenEvent(Access: Cardinal; Inherit: Boolean; Name: String): Cardinal;
   external 'OpenEventW@kernel32.dll stdcall';
@@ -158,20 +159,36 @@ end;
 
 // Include a final path component so the backslash of a drive root
 // cannot escape the closing quote in the process command line.
-procedure FolderVerb(Location, Argument: String; Enable: Boolean);
-var Key, ApplicationPath, Command, Current: String;
+function VerbKey(Location: String): String;
 begin
-  Key := 'Software\Classes\' + Location + '\shell\{#Identity}';
+  Result := 'Software\Classes\' + Location + '\shell\{#Identity}';
+end;
+
+function VerbCommand(Argument: String): String;
+begin
+  Result := '"' + ExpandConstant('{app}\{#Binary}') + '" "' + Argument + '\."';
+end;
+
+function OwnsVerb(Location, Argument: String): Boolean;
+var Current: String;
+begin
+  Result := RegQueryStringValue(HKCU, VerbKey(Location) + '\command', '', Current) and
+            (CompareText(Current, VerbCommand(Argument)) = 0);
+end;
+
+procedure FolderVerb(Location, Argument: String; Enable: Boolean);
+var Key, ApplicationPath: String;
+begin
+  Key := VerbKey(Location);
   ApplicationPath := ExpandConstant('{app}\{#Binary}');
-  Command := '"' + ApplicationPath + '" "' + Argument + '\."';
   if Enable then begin
+    if RegKeyExists(HKCU, Key + '\command') and not OwnsVerb(Location, Argument) then exit;
     if not RegWriteStringValue(HKCU, Key, '', CustomMessage('OpenDirectory')) or
        not RegWriteStringValue(HKCU, Key, 'Icon', '"' + ApplicationPath + '"') or
        not RegWriteStringValue(HKCU, Key, 'MultiSelectModel', 'Single') or
-       not RegWriteStringValue(HKCU, Key + '\command', '', Command) then
+       not RegWriteStringValue(HKCU, Key + '\command', '', VerbCommand(Argument)) then
       RaiseException('Unable to register the folder menu.');
-  end else if RegQueryStringValue(HKCU, Key + '\command', '', Current) and
-              (CompareText(Current, Command) = 0) then
+  end else if OwnsVerb(Location, Argument) then
     RegDeleteKeyIncludingSubkeys(HKCU, Key);
 end;
 
@@ -183,14 +200,25 @@ begin
   FolderVerb('DesktopBackground', '%V', Enable);
 end;
 
-procedure InitializeWizard;
-var I: Integer; Previous: String;
+// The task list now includes the previous installation's choices. Only
+// override this task, and only on the first visit, including silent setup.
+procedure CurPageChanged(CurPageID: Integer);
+var I: Integer; Option: String;
 begin
-  if Updating or not RegQueryStringValue(HKCU, Registration, 'InstallLocation', Previous) then exit;
-  for I := 1 to ParamCount do
-    if (Pos('/TASKS=', Uppercase(ParamStr(I))) = 1) or
-       (Pos('/MERGETASKS=', Uppercase(ParamStr(I))) = 1) then exit;
-  if RegKeyExists(HKCU, 'Software\Classes\Directory\shell\{#Identity}\command') then
+  if (CurPageID <> wpSelectTasks) or FolderSelectionReady or Updating then exit;
+  FolderSelectionReady := True;
+  for I := 1 to ParamCount do begin
+    Option := Uppercase(ParamStr(I));
+    if (Pos('/TASKS=', Option) = 1) or
+       ((Pos('/MERGETASKS=', Option) = 1) and (Pos('DIRECTORYMENU', Option) > 0)) then exit;
+  end;
+  if not RegKeyExists(HKCU, Registration) and
+     not RegKeyExists(HKCU, VerbKey('Directory')) and
+     not RegKeyExists(HKCU, VerbKey('Directory\Background')) and
+     not RegKeyExists(HKCU, VerbKey('Drive')) and
+     not RegKeyExists(HKCU, VerbKey('DesktopBackground')) then exit;
+  if OwnsVerb('Directory', '%1') and OwnsVerb('Directory\Background', '%V') and
+     OwnsVerb('Drive', '%1') and OwnsVerb('DesktopBackground', '%V') then
     WizardSelectTasks('directorymenu')
   else WizardSelectTasks('!directorymenu');
 end;

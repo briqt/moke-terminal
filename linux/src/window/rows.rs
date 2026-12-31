@@ -186,7 +186,7 @@ impl Window {
         editor
     }
 
-    pub(super) fn edit_title(&self, view: u64) -> bool {
+    pub(super) fn edit_title(self: &Rc<Self>, view: u64) -> bool {
         let panes = self.panes.borrow();
         let Some(pane) = panes.iter().find(|p| {
             p.view == view
@@ -199,7 +199,6 @@ impl Window {
         let Some(attempt) = pane.session["attempt"].as_u64() else {
             return false;
         };
-        pane.edit_attempt.set(Some(attempt));
         let custom = pane.session["userTitle"]
             .as_str()
             .unwrap_or_default()
@@ -213,7 +212,40 @@ impl Window {
             .to_owned();
         let row = pane.row.clone();
         let editor = pane.editor.clone();
+        let inline = self.split.shows_sidebar() && row.is_mapped();
+        if inline {
+            pane.edit_attempt.set(Some(attempt));
+        }
         drop(panes);
+        if !inline {
+            let dialog = adw::AlertDialog::new(Some(tr("Edit title", "修改标题")), None);
+            let field = gtk::Entry::builder()
+                .text(custom.as_str())
+                .placeholder_text(automatic.as_str())
+                .activates_default(true)
+                .build();
+            dialog.set_extra_child(Some(&field));
+            dialog.add_response("cancel", tr("Cancel", "取消"));
+            dialog.add_response("save", tr("Save", "保存"));
+            dialog.set_default_response(Some("save"));
+            dialog.set_close_response("cancel");
+            dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+            let weak = Rc::downgrade(self);
+            dialog.connect_response(None, move |_, action| {
+                if action == "save"
+                    && let Some(ui) = weak.upgrade()
+                    && !ui.closing.get()
+                    && ui.panes.borrow().iter().any(|p| p.view == view && p.session["attempt"] == attempt)
+                {
+                    ui.request(json!({"op":"rename","view":view,"attempt":attempt,"title":field.text().as_str()}));
+                }
+            });
+            dialog.present(Some(&self.window));
+            if let Some(input) = dialog.extra_child() {
+                input.grab_focus();
+            }
+            return true;
+        }
         editor.set_text(&custom);
         editor.set_placeholder_text(Some(&automatic));
         row.set_title("");

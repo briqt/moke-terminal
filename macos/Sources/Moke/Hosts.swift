@@ -272,9 +272,11 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             ])
         } else if entry != nil {
             let menu = open.menu ?? NSMenu()
-            for (key, action) in [("editHost", #selector(edit)), ("duplicateHost", #selector(duplicateEntry)),
-                                  ("copyCommand", #selector(copyCommand))] {
+            for (key, action) in [("editHost", #selector(edit)), ("duplicateHost", #selector(duplicateEntry))] {
                 menu.addItem(withTitle: label(key), action: action, keyEquivalent: "").target = self
+            }
+            if let entry, !entry.string("connectCommand").isEmpty {
+                menu.addItem(withTitle: label("copyCommand"), action: #selector(copyCommand), keyEquivalent: "").target = self
             }
             menu.addItem(.separator())
             menu.addItem(withTitle: label("deleteHost"), action: #selector(remove), keyEquivalent: "").target = self
@@ -1301,7 +1303,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         send(request) { [weak self] reply in
             guard let self else { return }
             if reply.ok { reload() }
-            else { status.stringValue = hostError(reply.string("code"), defaultKey: "write") }
+            else {
+                status.stringValue = hostError(reply.string("code"), defaultKey: "write")
+                needsLayout = true
+            }
         }
     }
 

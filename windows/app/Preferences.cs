@@ -33,6 +33,8 @@ public sealed partial class MainWindow
     private readonly DispatcherTimer placement = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private static readonly string[] themeIds = ["system", "light", "dark"];
     private bool loading = true;
+    private readonly ToggleSwitch folderMenu = SwitchControl();
+    private bool changingMenu;
     private int font = 21;
 
     private long defaultRevision, savedRevision;
@@ -134,16 +136,12 @@ public sealed partial class MainWindow
         Setting(tabs, folders, Strings.StartAt, "\uE8B7");
         Setting(tabs, restoreWindow, Strings.RestoreWindow, "\uE777");
         Setting(tabs, ask, Strings.Ask, "\uE711");
-        var folderMenu = SwitchControl();
         Setting(tabs, folderMenu, Strings.DirectoryMenu, "\uE8B7", Strings.OpenDirectory);
-        folderMenu.IsOn = FolderMenu.Enabled();
-        bool changingMenu = false;
+        RefreshFolderMenu();
         folderMenu.Toggled += (_, _) =>
         {
             if (changingMenu || FolderMenu.Set(folderMenu.IsOn)) return;
-            changingMenu = true;
-            folderMenu.IsOn = FolderMenu.Enabled();
-            changingMenu = false;
+            RefreshFolderMenu();
             Report("storage", "write");
         };
         foreach (var name in Strings.Themes) themes.Items.Add(name);
@@ -336,10 +334,18 @@ public sealed partial class MainWindow
     private Button CurrentSettingsButton => ReferenceEquals(options.Content, about) ? aboutButton :
         ReferenceEquals(options.Content, input) ? inputButton : appearanceButton;
 
+    private void RefreshFolderMenu()
+    {
+        changingMenu = true;
+        try { folderMenu.IsOn = FolderMenu.Enabled(); }
+        finally { changingMenu = false; }
+    }
+
     private void Settings(StackPanel page, string? reportId = null)
     {
         if (host.Closing || modal) return;
         if (DeferHostLeave(() => Settings(page, reportId))) return;
+        if (ReferenceEquals(page, input)) RefreshFolderMenu();
         bool entering = !settings;
         if (entering)
         {

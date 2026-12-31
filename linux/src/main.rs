@@ -65,15 +65,16 @@ fn main() -> glib::ExitCode {
     let mut args = std::env::args_os().skip(1);
     let mut launch = vec!["moke-terminal".to_owned()];
     if let Some(path) = args.next() {
+        if path.is_empty() || args.next().is_some() {
+            eprintln!("Usage: moke-terminal [directory]");
+            return glib::ExitCode::FAILURE;
+        }
         let Ok(path) = std::path::absolute(path) else {
             return glib::ExitCode::FAILURE;
         };
         let Ok(path) = path.into_os_string().into_string() else {
             return glib::ExitCode::FAILURE;
         };
-        if args.next().is_some() {
-            return glib::ExitCode::FAILURE;
-        }
         launch.push(path);
     }
     app.run_with_args(&launch)

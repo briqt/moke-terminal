@@ -706,16 +706,19 @@ private fun HostCard(
                         leadingIcon = { Icon(MokeIcons.FileCopy, contentDescription = null, modifier = Modifier.size(20.dp)) },
                         onClick = { onMenu(false); onDuplicate() },
                     )
-                    MenuItem(
-                        text = { Text(stringResource(R.string.host_copy_command)) },
-                        leadingIcon = { Icon(MokeIcons.Terminal, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                        onClick = {
-                            onMenu(false)
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Moke Terminal", host.connectCommand))
-                            Toast.makeText(context, resources.getString(R.string.host_copied, host.connectCommand), Toast.LENGTH_SHORT).show()
-                        },
-                    )
+                    val command = host.connectCommand
+                    if (command.isNotEmpty()) {
+                        MenuItem(
+                            text = { Text(stringResource(R.string.host_copy_command)) },
+                            leadingIcon = { Icon(MokeIcons.Terminal, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                            onClick = {
+                                onMenu(false)
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Moke Terminal", command))
+                                Toast.makeText(context, resources.getString(R.string.host_copied, command), Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                    }
                     MenuLine()
                     MenuItem(
                         text = { Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error) },

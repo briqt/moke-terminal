@@ -165,11 +165,19 @@ impl Window {
                 &main,
                 "edit",
                 tr("Edit title", "修改标题"),
-                Box::new(|ui, v, _| {
+                Box::new(move |ui, v, state| {
                     // Let the popover return focus before the editor takes it.
                     let owner = Rc::downgrade(ui);
+                    let attempt = state["attempt"].clone();
                     glib::idle_add_local_once(move || {
-                        if let Some(ui) = owner.upgrade() {
+                        if let Some(ui) = owner.upgrade()
+                            && focus.is_none_or(|origin| ui.focus.get() == origin)
+                            && ui
+                                .panes
+                                .borrow()
+                                .iter()
+                                .any(|p| p.view == v && p.session["attempt"] == attempt)
+                        {
                             ui.edit_title(v);
                         }
                     });

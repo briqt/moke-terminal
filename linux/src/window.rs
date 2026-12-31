@@ -171,7 +171,7 @@ pub struct Window {
     sequence: Cell<u64>,
     starting: Cell<bool>,
     restore_request: Cell<Option<u64>>,
-    directories: RefCell<Vec<String>>,
+    directories: RefCell<std::collections::VecDeque<String>>,
     retired: RefCell<std::collections::HashSet<u64>>,
     saving: Cell<Option<(u64, bool)>>,
     listing: Cell<Option<u64>>,

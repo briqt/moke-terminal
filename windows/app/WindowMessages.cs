@@ -24,3 +24,19 @@ internal struct MinMaxInfo
     public int ReservedX, ReservedY, MaxWidth, MaxHeight, MaxX, MaxY;
     public int MinTrackWidth, MinTrackHeight, MaxTrackWidth, MaxTrackHeight;
 }
+
+// File-system paths only. Preserve ordinary shares, including distribution
+// shares, and extended drive and UNC paths for long names.
+internal static class FolderPath
+{
+    internal static bool Accepts(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.Contains('\0')) return false;
+        string name = path.Replace('/', '\\');
+        if (name.StartsWith(@"\\.\", StringComparison.Ordinal) ||
+            name.StartsWith(@"\\??\", StringComparison.Ordinal)) return false;
+        if (!name.StartsWith(@"\\?\", StringComparison.Ordinal)) return true;
+        return name.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
+            (name.Length >= 7 && char.IsAsciiLetter(name[4]) && name[5] == ':' && name[6] == '\\');
+    }
+}

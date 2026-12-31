@@ -8,7 +8,7 @@ namespace MokeTerminal;
 
 internal static partial class Strings
 {
-    internal static string UnconfirmedDirectory => Zh ? "无法确认是否已打开" : "Couldn’t confirm whether the folder opened.";
+    internal static string UnconfirmedDirectory => Zh ? "无法确认是否已打开。" : "Couldn’t confirm whether the folder opened.";
     internal static string DirectoryMenu => Zh ? "在右键菜单中显示" : "Show in the context menu";
     internal static string OpenDirectory => Zh ? "在 Moke Terminal 中打开" : "Open in Moke Terminal";
     internal static string DuplicateHost => Zh ? "创建副本" : "Duplicate";
