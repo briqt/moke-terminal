@@ -51,7 +51,7 @@ pub(crate) fn record(inputs: &[Input]) {
     }
 }
 
-async fn wait_for_line(view: &mut View, expected: &str) -> i32 {
+pub(super) async fn wait_for_line(view: &mut View, expected: &str) -> i32 {
     loop {
         let shell = view.shell.as_mut().unwrap();
         let snapshot = session::next(Some(shell)).await.unwrap();

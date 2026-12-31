@@ -1317,16 +1317,34 @@ mod tests {
                 assert!(!skip_queued(&stroke(86, 47, 9), &mut queued));
                 assert!(!skip_queued(&stroke(13, 28, 0), &mut queued));
 
-                // A temporary loss of keyboard focus does not revoke
-                // the surface that accepted an earlier paste.
-                v.start_transfer(Action::Text(" ".to_owned().into()), 0, Default::default())
+                // The worker normally applies snapshots between keystrokes.
+                // Catch up with the console modes after the queued presses.
+                v.write(Input::Bytes(b"echo ^READY\r".to_vec()))
                     .await
                     .unwrap();
+                super::super::tests::wait_for_line(&mut v, "READY").await;
+                let revision = session.turn(|d| d.encoding_revision()).await.unwrap();
+                assert_eq!(v.shell.as_ref().unwrap().encoding_revision, revision);
+
+                // A temporary loss of keyboard focus does not revoke
+                // the surface that accepted an earlier paste.
+                v.start_transfer(
+                    Action::Text("echo ^PASTED".to_owned().into()),
+                    0,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
                 v.revoked.store(true, Ordering::Release);
                 v.action(&kernel, Message::Focus(None)).await.unwrap();
                 let delivered = transfer::next(&mut v.transfer).await;
                 assert_eq!(delivered, Ok(moke_desktop::transfer::Delivery::Inline));
                 v.resume_transfer(&kernel, delivered).await;
+                v.action(&kernel, Message::Focus(Some(Default::default())))
+                    .await
+                    .unwrap();
+                v.write(Input::Bytes(vec![13])).await.unwrap();
+                super::super::tests::wait_for_line(&mut v, "PASTED").await;
                 v.close(&kernel).await;
             })
             .await
