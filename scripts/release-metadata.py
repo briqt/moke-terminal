@@ -37,8 +37,8 @@ PLATFORMS = {
               {kind.upper(): {arch: f"-linux-{arch}.{kind}" for arch in ARCHES} for kind in ("deb", "rpm")}),
 }
 PAGE = {
-    "en": ("What's new", ": ", "Download", ("Platform", "Requirements"), "Changelog"),
-    "zh": ("更新内容", "：", "下载", ("平台", "系统要求"), "更新日志"),
+    "en": ("What's new", "Download", ("Platform", "Requirements"), "Changelog"),
+    "zh": ("更新内容", "下载", ("平台", "系统要求"), "更新日志"),
 }
 # The kinds of changes, in the order they are listed.
 TYPES = {
@@ -184,11 +184,12 @@ def release_page(tag, notes):
     """One complete part per language: the summary, the downloads, then the folded changelog."""
     order = [platform for platform in PLATFORMS if platform in notes["en"]]
     parts = []
-    for language, (news, colon, download, columns, changelog) in PAGE.items():
+    for language, (news, download, columns, changelog) in PAGE.items():
         lines = [f"## {news}", ""]
-        lines += [f"- **{platform}**{colon}{render(item, page=True)}" for platform in order
-                  for item in notes[language][platform]["summary"]]
-        lines += ["", f"## {download}", "", f"| {' | '.join(columns + ARCHES)} |", "|---|---|---|---|"]
+        for platform in order:
+            lines += [f"### {platform}", "",
+                      *(f"- {render(item, page=True)}" for item in notes[language][platform]["summary"]), ""]
+        lines += [f"## {download}", "", f"| {' | '.join(columns + ARCHES)} |", "|---|---|---|---|"]
         for platform, (systems, _) in PLATFORMS.items():
             cells = [" · ".join(f"[{file['kind'].upper()}]({REPOSITORY}/releases/download/{tag}/{file['name']})"
                                 for file in files(tag, platform) if file["arch"] == arch) or "—" for arch in ARCHES]

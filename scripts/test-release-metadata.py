@@ -59,12 +59,12 @@ class ReleaseNotesTest(unittest.TestCase):
                     f"| Linux | {systems[3]} | [DEB]({base}-linux-x64.deb) · [RPM]({base}-linux-x64.rpm) | "
                     f"[DEB]({base}-linux-arm64.deb) · [RPM]({base}-linux-arm64.rpm) |\n\n")
         self.assertEqual(self.output(), (
-            "## What's new\n\n- **Android**: First\n- **Android**: Second\n- **Windows**: Preview\n\n## Download\n\n"
+            "## What's new\n\n### Android\n\n- First\n- Second\n\n### Windows\n\n- Preview\n\n## Download\n\n"
             + table("Platform | Requirements", "Android 11 or later", "Windows 10 2004 or later", "macOS 15 or later",
                     "GTK 4.14 and libadwaita 1.5 or later")
             + "<details>\n<summary>Changelog</summary>\n\n### Android\n\n#### Fixed\n\n- Detail\n\n"
             "### Windows\n\n#### Added\n\n- Shell\n\n</details>\n\n---\n\n"
-            "## 更新内容\n\n- **Android**：第一\n- **Android**：第二\n- **Windows**：预览\n\n## 下载\n\n"
+            "## 更新内容\n\n### Android\n\n- 第一\n- 第二\n\n### Windows\n\n- 预览\n\n## 下载\n\n"
             + table("平台 | 系统要求", "Android 11 及以上", "Windows 10 2004 及以上", "macOS 15 及以上",
                     "GTK 4.14、libadwaita 1.5 及以上")
             + "<details>\n<summary>更新日志</summary>\n\n### Android\n\n#### 修复\n\n- 细节\n\n"
@@ -127,7 +127,7 @@ class ReleaseNotesTest(unittest.TestCase):
     def test_a_platform_without_changes_keeps_its_files(self):
         notes = "### Windows\n- A\n#### Fixed\n- B", "### Windows\n- 甲\n#### 修复\n- 乙"
         page = self.output(*notes, "1.2.3-rc.4")
-        self.assertNotIn("**Android**", page)
+        self.assertNotIn("### Android", page)
         self.assertIn("/download/v1.2.3-rc.4/moke-terminal-v1.2.3-rc.4.apk)", page)
         platforms = json.loads(self.output(*notes, options=["--json"]))["platforms"]
         self.assertEqual(list(platforms), ["android", "windows", "macos", "linux"])
