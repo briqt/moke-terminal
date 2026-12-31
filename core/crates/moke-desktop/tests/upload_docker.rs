@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Uploads over the connection of a terminal on a disposable server.
-use moke_desktop::remote::upload::{Batch, Goal, Report, Uploads};
+use moke_desktop::remote::upload::{local_batch, Batch, Goal, Report, Uploads};
 use moke_domain::{EffectiveTarget, RouteAuth, RouteEndpoint, RouteHost};
 use moke_kernel::{
     Kernel,
@@ -231,7 +231,7 @@ impl Rig {
         let path = self.dir.join(name);
         let bytes: Vec<u8> = (0..size).map(|i| ((i * 31) >> 3) as u8).collect();
         std::fs::write(&path, bytes).unwrap();
-        Batch::of(&[path.to_str().unwrap().to_owned()]).unwrap()
+        local_batch(&[path.to_str().unwrap().to_owned()]).unwrap()
     }
     async fn goal(&self, session: &Session) -> Goal {
         Goal {

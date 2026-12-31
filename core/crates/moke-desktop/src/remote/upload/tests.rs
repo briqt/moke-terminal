@@ -4,11 +4,11 @@
 use super::*;
 use moke_kernel::{
     control::{Admission, OperationId},
-    session::Session,
-    session::{Local, Seed, Text},
+    Kernel,
+    session::{Local, Seed, Session, Text},
 };
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 struct Folder(std::path::PathBuf);
@@ -112,7 +112,7 @@ fn files_are_shown_before_anything_is_sent() {
         let paths = [folder.file("a b.txt", b"abc"), folder.file("图.png", b"")];
         let (uploads, mut told) = uploads(kernel);
         let list = paths.to_vec();
-        uploads.ask(move |_| Batch::of(&list)).unwrap();
+        uploads.ask(move |_| local_batch(&list)).unwrap();
         let shown = state(&mut told).await;
         assert_eq!(shown["state"], "asking");
         assert_eq!(shown["total"], 3);
@@ -144,7 +144,7 @@ fn files_are_shown_before_anything_is_sent() {
         let folders = vec![paths[0].clone(), folder.0.to_str().unwrap().to_owned()];
         let lost = vec![paths[0].clone(), format!("{}x", paths[0])];
         for (list, code) in [(folders, "folder"), (lost, "source")] {
-            uploads.ask(move |_| Batch::of(&list)).unwrap();
+            uploads.ask(move |_| local_batch(&list)).unwrap();
             assert_eq!(state(&mut told).await["state"], "closed");
             let Some(Report::Refused(why)) = told.recv().await else {
                 panic!("{code}");
@@ -171,7 +171,7 @@ fn a_failed_batch_waits_to_be_sent_again_and_keeps_its_picture() {
         let read = move |_: &dyn Fn() -> bool| {
             Ok(Batch {
                 keep: Some(picture),
-                ..Batch::of(&[path])?
+                ..local_batch(&[path])?
             })
         };
         uploads.send(read, goal()).unwrap();
@@ -233,23 +233,4 @@ fn a_picture_nobody_waits_for_is_given_up() {
         assert_eq!(state(&mut told).await["state"], "closed");
         assert!(matches!(told.recv().await, Some(Report::Refused("source"))));
     });
-}
-
-#[test]
-fn upload_messages_cover_each_failure() {
-    for code in [
-        "unsafe",
-        "source",
-        "write",
-        "noSftp",
-        "login",
-        "disconnected",
-        "failed",
-    ] {
-        for chinese in [false, true] {
-            let own = crate::message::text(&format!("upload.{code}"), chinese);
-            assert!(own.is_some());
-            assert!(code == "failed" || own != crate::message::text(code, chinese));
-        }
-    }
 }

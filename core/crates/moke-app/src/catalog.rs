@@ -21,9 +21,23 @@ use std::sync::{
 };
 use tokio::sync::{Mutex, MutexGuard, Semaphore, watch};
 
+// Keep the codes used by each classifier and the list for native hosts together.
+macro_rules! failure_codes {
+    ($name:ident, $codes:ident; $($variant:ident => $code:literal,)+) => {
+        #[derive(Clone, Copy)]
+        pub(super) enum $name { $($variant,)+ }
+        impl $name {
+            pub(super) fn code(self) -> &'static str {
+                match self { $(Self::$variant => $code,)+ }
+            }
+        }
+        pub const $codes: &[&str] = &[$($code,)+];
+    };
+}
+
 mod commands;
-pub mod defaults;
 pub mod config;
+pub mod defaults;
 mod import;
 mod keys;
 mod login;
@@ -39,7 +53,7 @@ pub type InputText = zeroize::Zeroizing<String>;
 pub use config::ConfigLogin;
 
 pub use keys::{KeyInput, LIMIT as KEY_LIMIT};
-pub use login::{Login, Prompt};
+pub use login::{LOGIN_FAILURES, Login, Prompt};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 
@@ -188,7 +202,8 @@ impl Catalog {
     pub fn set_chinese(&self, chinese: bool) {
         self.chinese.store(chinese, Ordering::Relaxed);
     }
-    pub fn open(kernel: &Kernel) -> Arc<Self> {
+    #[cfg(test)]
+    pub(crate) fn open(kernel: &Kernel) -> Arc<Self> {
         Self::start(kernel, None, || moke_ssh::Agent::Disabled)
     }
     pub fn config_changes(&self) -> watch::Receiver<u64> {
@@ -635,7 +650,11 @@ mod tests {
         ] {
             let mut fields = fields.clone();
             fields[key] = wrong;
-            assert_eq!(draft(&fields, "id".into(), None).err(), Some(key), "{fields}");
+            assert_eq!(
+                draft(&fields, "id".into(), None).err(),
+                Some(key),
+                "{fields}"
+            );
         }
         let telnet = json!({"protocol":"telnet","address":"node"});
         assert!(draft(&telnet, "id".into(), None).is_ok(), "it has no user");

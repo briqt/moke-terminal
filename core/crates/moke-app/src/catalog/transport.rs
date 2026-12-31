@@ -221,24 +221,24 @@ impl Login {
     }
 
     pub fn open_failure(&self, key: &str, error: Option<&moke_ssh::SshError>) -> &'static str {
-        if key == "RemoteUnsupported" {
-            return "remoteUnsupported";
-        }
-        if self.host.uses_mosh() {
-            if moke_domain::mosh_ssh_retry(key) {
-                return if key == "Unanswered" {
-                    "moshNoReply"
-                } else {
-                    "moshMissing"
-                };
+        use super::login::Failure;
+        let failure = if key == "RemoteUnsupported" {
+            Failure::RemoteUnsupported
+        } else if !self.host.uses_mosh() {
+            return self.failure(error);
+        } else if moke_domain::mosh_ssh_retry(key) {
+            if key == "Unanswered" {
+                Failure::MoshNoReply
+            } else {
+                Failure::MoshMissing
             }
-            if key == "MoshTimeout" {
-                return "moshTimeout";
-            }
-            if key.starts_with("Mosh") {
-                return "moshFailed";
-            }
-        }
-        self.failure(error)
+        } else if key == "MoshTimeout" {
+            Failure::MoshTimeout
+        } else if key.starts_with("Mosh") {
+            Failure::MoshFailed
+        } else {
+            return self.failure(error);
+        };
+        failure.code()
     }
 }

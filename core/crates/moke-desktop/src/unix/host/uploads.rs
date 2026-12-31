@@ -6,7 +6,7 @@
 use super::content::Attachment;
 use super::*;
 use crate::{
-    remote::upload::{Batch, Goal, Report, Uploads},
+    remote::upload::{local_batch, Goal, Report, Uploads},
     unix::images,
 };
 use moke_domain::{EffectiveTarget, same_connection_target};
@@ -71,6 +71,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             let destination = crate::remote::upload::destination(&target.host.endpoint);
             let uploads = Uploads::for_target(
                 desktop,
+                &desktop.catalog,
                 &target,
                 Arc::new(move |report| {
                     let Some(shared) = shared.upgrade() else {
@@ -93,7 +94,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         });
         let home = self.isolated_home.clone();
         match item {
-            Attachment::Files(paths) => slot.uploads.ask(move |_| Batch::of(&paths)),
+            Attachment::Files(paths) => slot.uploads.ask(move |_| local_batch(&paths)),
             Attachment::Picture(encode) => slot.uploads.send(
                 move |current| {
                     if !current() {
@@ -101,7 +102,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     }
                     let png = encode().map_err(|e| e.strip_prefix("paste.").unwrap_or(e))?;
                     let file = images::save(home, &png, current)?;
-                    let mut batch = Batch::of(std::slice::from_ref(&file.path))?;
+                    let mut batch = local_batch(std::slice::from_ref(&file.path))?;
                     batch.items[0]
                         .name
                         .replace_range("paste-01234567".len().., ".png");

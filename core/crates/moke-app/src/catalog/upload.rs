@@ -141,7 +141,7 @@ impl ByNetwork {
         for view in &views {
             pause.interrupted |= view.stop_current(None);
         }
-        if !Uploads::cleaned(views.iter()).await {
+        if !Uploads::cleaned(&views, false).await {
             return Err("uploadPending");
         }
         Ok(pause)
@@ -164,13 +164,13 @@ struct Shared {
     tell: Tell,
     pools: Pools,
     lane: Lane,
-    local: fn(Lane) -> LocalPaths,
     runtime: tokio::runtime::Handle,
     state: Mutex<(u64, Option<Current>)>,
     /// What a lost connection left on the server.
     left: Left,
-    /// How many batches still run or clean up.
-    running: watch::Sender<usize>,
+    // A receiver lives with each worker until it gives up its files.
+    reading: watch::Sender<()>,
+    sending: watch::Sender<()>,
 }
 
 /// The uploads of one terminal view. It outlives a reconnect, so that a batch
@@ -179,31 +179,33 @@ struct Shared {
 pub struct Uploads(Arc<Shared>);
 
 impl Uploads {
-    pub fn new(kernel: &Kernel, tell: Tell, local: fn(Lane) -> LocalPaths) -> Self {
-        Self::create(kernel, tell, None, local)
+    pub fn new(kernel: &Kernel, tell: Tell) -> Self {
+        Self::create(kernel, tell, None)
     }
     pub fn for_target(
         kernel: &Kernel,
         catalog: &super::Catalog,
         target: &moke_domain::EffectiveTarget,
         tell: Tell,
-        local: fn(Lane) -> LocalPaths,
     ) -> Self {
-        let group = target.network.as_ref().map(|route| catalog.uploads.group(&route.id));
-        Self::create(kernel, tell, group, local)
+        let group = target
+            .network
+            .as_ref()
+            .map(|route| catalog.uploads.group(&route.id));
+        Self::create(kernel, tell, group)
     }
 
-    fn create(kernel: &Kernel, tell: Tell, network: Option<Arc<OnNetwork>>, local: fn(Lane) -> LocalPaths) -> Self {
+    fn create(kernel: &Kernel, tell: Tell, network: Option<Arc<OnNetwork>>) -> Self {
         let shared = Arc::new(Shared {
             network,
             tell,
             pools: kernel.pools.clone(),
             lane: kernel.lane.clone(),
-            local,
             runtime: kernel.handle().clone(),
             state: Mutex::default(),
             left: Left::default(),
-            running: watch::Sender::new(0),
+            reading: watch::Sender::new(()),
+            sending: watch::Sender::new(()),
         });
         if let Some(network) = &shared.network {
             let mut views = network.views.lock().unwrap();
@@ -249,11 +251,12 @@ impl Uploads {
         read: impl FnOnce(&dyn Fn() -> bool) -> Result<Batch, &'static str> + Send + 'static,
         goal: Option<Goal>,
     ) -> Result<(), &'static str> {
+        let reading = self.0.reading.subscribe();
         let token = self.reserve()?;
         let (me, waiting) = (self.clone(), self.clone());
         self.0.runtime.spawn(async move {
             let wanted = move || current(&mut waiting.0.state.lock().unwrap().1, token).is_ok();
-            let mut batch = tokio::task::spawn_blocking(move || read(&wanted));
+            let mut batch = tokio::task::spawn_blocking(move || (read(&wanted), reading));
             let done = tokio::time::timeout(QUIET, &mut batch).await;
             let batch = match done {
                 Ok(batch) => batch,
@@ -262,7 +265,10 @@ impl Uploads {
                     batch.await
                 }
             };
-            me.begin(token, batch.unwrap_or(Err("source")), goal);
+            match batch {
+                Ok((batch, _reading)) => me.begin(token, batch, goal),
+                Err(_) => me.begin(token, Err("source"), goal),
+            }
         });
         Ok(())
     }
@@ -277,7 +283,7 @@ impl Uploads {
 
     fn begin(&self, token: u64, batch: Result<Batch, &'static str>, goal: Option<Goal>) {
         let owner = Owner::default();
-        let batch = {
+        let (batch, sending) = {
             let mut state = self.0.state.lock().unwrap();
             let Ok(current) = current(&mut state.1, token) else {
                 return;
@@ -297,17 +303,17 @@ impl Uploads {
                 return;
             }
             current.stage = Stage::Sending(owner.clone());
-            current.batch.clone()
+            (current.batch.clone(), self.0.sending.subscribe())
         };
         if let Some(goal) = goal {
-            self.start(token, batch, goal, owner);
+            self.start(token, batch, goal, owner, sending);
         }
     }
 
     /// Sends what was shown, or once more what failed.
     pub fn confirm(&self, token: u64, goal: Goal) -> Result<(), &'static str> {
         let owner = Owner::default();
-        let batch = {
+        let (batch, sending) = {
             let mut state = self.0.state.lock().unwrap();
             self.available()?;
             let current = current(&mut state.1, token)?;
@@ -315,9 +321,9 @@ impl Uploads {
                 return Err("stale");
             }
             current.stage = Stage::Sending(owner.clone());
-            current.batch.clone()
+            (current.batch.clone(), self.0.sending.subscribe())
         };
-        self.start(token, batch, goal, owner);
+        self.start(token, batch, goal, owner, sending);
         Ok(())
     }
 
@@ -370,9 +376,9 @@ impl Uploads {
 
     /// [`Self::stop`] before the connections of these terminals close for
     /// good.
-    pub async fn finish<'a>(all: impl Iterator<Item=&'a Self> + Clone) {
-        all.clone().for_each(Self::stop);
-        Self::cleaned(all).await;
+    pub async fn finish(all: &[Self]) {
+        all.iter().for_each(Self::stop);
+        Self::cleaned(all, true).await;
     }
 
     /// Before the connection closes while its terminal stays. A batch on the
@@ -385,16 +391,20 @@ impl Uploads {
         {
             owner.revoke();
         }
-        Self::cleaned(std::iter::once(self)).await;
+        Self::cleaned(std::slice::from_ref(self), false).await;
     }
 
     /// A batch needs the connection to remove what it wrote. Waits as long as
     /// somebody closing a window would, however many there are.
-    async fn cleaned<'a>(all: impl Iterator<Item=&'a Self>) -> bool {
+    async fn cleaned(all: &[Self], include_reads: bool) -> bool {
         let cleaned = async {
             for uploads in all {
-                let mut running = uploads.0.running.subscribe();
-                let _ = running.wait_for(|n| *n == 0).await;
+                // Reconnect and retirement need only the remote connection.
+                // Final shutdown also waits for local reads and temporary files.
+                if include_reads {
+                    uploads.0.reading.closed().await;
+                }
+                uploads.0.sending.closed().await;
             }
         };
         tokio::time::timeout(Duration::from_secs(1), cleaned)
@@ -424,20 +434,19 @@ impl Uploads {
         Ok(token)
     }
 
-    fn start(&self, token: u64, batch: Batch, goal: Goal, owner: Owner) {
+    fn start(
+        &self,
+        token: u64,
+        batch: Batch,
+        goal: Goal,
+        owner: Owner,
+        sending: watch::Receiver<()>,
+    ) {
         let shared = self.0.clone();
-        shared.running.send_modify(|n| *n += 1);
         self.0.runtime.spawn(async move {
-            // Also after a panic nobody may wait for this batch.
-            struct Running(Arc<Shared>);
-            impl Drop for Running {
-                fn drop(&mut self) {
-                    self.0.running.send_modify(|n| *n -= 1);
-                }
-            }
-            let running = Running(shared);
-            let result = running.0.run(token, batch, goal, owner).await;
-            running.0.settle(token, result);
+            let _sending = sending;
+            let result = shared.run(token, batch, goal, owner).await;
+            shared.settle(token, result);
         });
     }
 }
@@ -460,7 +469,9 @@ impl Shared {
             connector: Beside {
                 session: goal.session.clone(),
             },
-            local: (self.local)(self.lane.clone()),
+            local: LocalPaths {
+                lane: self.lane.clone(),
+            },
             lane: self.lane.clone(),
             pools: &self.pools,
             progress: watch::Sender::new(0),
@@ -483,7 +494,7 @@ impl Shared {
         let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + QUIET, STEP);
         let uploaded = loop {
             tokio::select! {
-                result = &mut upload => break result.map_err(reason)?,
+                result = &mut upload => break result.map_err(|error| reason(error).code())?,
                 _ = tick.tick() => self.progress(token, *progress.borrow()),
             }
         };
@@ -580,25 +591,35 @@ fn report(current: &Current, sent: u64) -> Report {
     }))
 }
 
+failure_codes! { Failure, UPLOAD_FAILURES;
+    Unsafe => "unsafe",
+    Source => "source",
+    Write => "write",
+    NoSftp => "noSftp",
+    Login => "login",
+    Disconnected => "disconnected",
+    Failed => "failed",
+}
+
 /// What the user can do something about. The rest is one failure.
-fn reason(error: attach::Error) -> &'static str {
+fn reason(error: attach::Error) -> Failure {
     let error = match error {
-        attach::Error::Unsafe(_) => return "unsafe",
-        attach::Error::NoName | attach::Error::MissingUser => return "failed",
+        attach::Error::Unsafe(_) => return Failure::Unsafe,
+        attach::Error::NoName | attach::Error::MissingUser => return Failure::Failed,
         attach::Error::File(error) => error,
     };
     match error {
-        FileError::Local { .. } => "source",
+        FileError::Local { .. } => Failure::Source,
         FileError::Connect { error, .. } | FileError::Operation { error } => match error {
-            SshError::Sftp { .. } => "write",
-            SshError::NoSftp => "noSftp",
-            SshError::AuthInput => "login",
-            SshError::Cancelled | SshError::Io { .. } => "disconnected",
-            _ => "failed",
+            SshError::Sftp { .. } => Failure::Write,
+            SshError::NoSftp => Failure::NoSftp,
+            SshError::AuthInput => Failure::Login,
+            SshError::Cancelled | SshError::Io { .. } => Failure::Disconnected,
+            _ => Failure::Failed,
         },
         // The session ended. A batch the user stopped shows nothing.
-        FileError::Cancelled | FileError::Gone => "disconnected",
-        _ => "failed",
+        FileError::Cancelled | FileError::Gone => Failure::Disconnected,
+        _ => Failure::Failed,
     }
 }
 

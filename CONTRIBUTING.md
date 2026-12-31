@@ -40,7 +40,8 @@ Crates in `core/crates/`:
 | `moke-domain` | Rules for hosts, routes, tmux, file transfers, networks, stored records and update checks |
 | `moke-kernel` | Runtime for sessions, port forwarding, file transfers, storage and networks |
 | `moke-pty` | Local pseudoterminals for desktop platforms |
-| `moke-desktop` | Desktop layer: local shells, saved hosts, SSH config, settings and crash records |
+| `moke-app` | Saved hosts, login, remote sessions, uploads and terminal search |
+| `moke-desktop` | Desktop commands, local shells, system SSH configuration, settings and crash records |
 | `moke-ffi`, `moke-bindgen` | Kotlin bindings and their generator (UniFFI) |
 
 `scripts/verify-core-layering.py` checks the dependency direction between these crates.

@@ -458,6 +458,29 @@ fn only_live_shells_receive_control_mail() {
     assert!(routes.mail.is_empty() && routes.parent.is_empty());
 }
 
+#[test]
+fn dropping_control_terminates_the_network_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let kernel = Control::kernel();
+    let catalog = Catalog::open(&kernel);
+    let sessions = Sessions::new(kernel.port.clone(), catalog.clone());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let stopped = calls.clone();
+    let control = Control::start(
+        &kernel,
+        catalog,
+        sessions,
+        || None,
+        |_, _, _| Box::pin(std::future::ready(HostAnswer::Failed)),
+        move || {
+            stopped.fetch_add(1, Ordering::SeqCst);
+        },
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    drop(control);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
 #[cfg(test)]
 pub(crate) struct Desktop {
     pub control: Control,

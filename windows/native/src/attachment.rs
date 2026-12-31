@@ -7,7 +7,7 @@ use moke_desktop::{
     paste::Target,
     remote::{
         InputText,
-        upload::{Batch, Goal, Uploads},
+        upload::{local_batch, Goal, Uploads},
     },
     windows::storage::images,
 };
@@ -74,11 +74,11 @@ impl Attachment {
     pub fn upload(self, uploads: &Uploads, goal: Goal) -> Result<()> {
         match self {
             Self::Text(_) => Err("stale"),
-            Self::Files(paths) => uploads.ask(move |_| Batch::of(&paths)),
+            Self::Files(paths) => uploads.ask(move |_| local_batch(&paths)),
             Self::Image(image) => uploads.send(
                 move |wanted| {
                     let image = saved(image, wanted)?;
-                    let mut batch = Batch::of(&[path(&image)?])?;
+                    let mut batch = local_batch(&[path(&image)?])?;
                     // Somebody reads and types beside it. A name in use gets a number.
                     batch.items[0]
                         .name

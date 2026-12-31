@@ -7,6 +7,7 @@ Builds the replay example of moke-vt and feeds it 1 MiB each of generated output
 colored text, Chinese text and full-screen redraws. Prints the median of three rounds in MB/s.
 Needs what a build of the core needs, see CONTRIBUTING.md.
 """
+import json
 import random
 import statistics
 import subprocess
@@ -46,9 +47,14 @@ def trace(path, line):
 
 
 def main():
-    subprocess.run(["cargo", "build", "--release", "--locked", "-p", "moke-vt", "--example", "replay",
-                    "--features", "replay"], cwd=CORE, check=True)
-    replay = CORE / "target/release/examples/replay"
+    build = subprocess.run(
+        ["cargo", "build", "--release", "--locked", "-p", "moke-vt", "--example", "replay",
+         "--features", "replay", "--message-format=json-render-diagnostics"],
+        cwd=CORE, check=True, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    replay, = (item["executable"] for item in map(json.loads, build.stdout.splitlines())
+               if item["reason"] == "compiler-artifact" and item["target"]["name"] == "replay"
+               and "example" in item["target"]["kind"] and item.get("executable"))
     with tempfile.TemporaryDirectory() as folder:
         palette = Path(folder) / "palette"
         palette.write_bytes(bytes(i * k % 256 for i in range(259) for k in (1, 3, 7)))

@@ -262,6 +262,7 @@ impl Hub {
                 let destination = moke_desktop::remote::upload::destination(&to.host.endpoint);
                 Uploads::for_target(
                     kernel,
+                    &kernel.catalog,
                     to,
                     Arc::new(move |report| match report {
                         Report::State(mut state) => {

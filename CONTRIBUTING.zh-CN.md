@@ -40,7 +40,8 @@
 | `moke-domain` | 主机、路由、tmux、文件传输、网络、存储记录与检查更新的规则 |
 | `moke-kernel` | 会话、端口转发、文件传输、存储与网络的运行时 |
 | `moke-pty` | 桌面平台的本机伪终端 |
-| `moke-desktop` | 桌面共用层：本机 Shell、主机、SSH 配置、设置与崩溃记录 |
+| `moke-app` | 已保存的主机、登录、远端会话、上传与终端查找 |
+| `moke-desktop` | 桌面命令、本机 Shell、系统 SSH 配置、设置与崩溃记录 |
 | `moke-ffi`、`moke-bindgen` | Kotlin 绑定及其生成器（UniFFI） |
 
 `scripts/verify-core-layering.py` 检查这些模块之间的依赖方向。

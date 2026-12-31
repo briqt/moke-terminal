@@ -1205,11 +1205,22 @@ fn every_network_error_has_its_own_text_in_both_languages() {
 
 #[test]
 fn each_login_failure_has_a_message() {
-    for code in [
-        "jumpRefused", "jumpUnreachable", "unknownHost", "beyondJump", "incompatible",
-        "protocol", "reset", "connectTimeout", "timeout", "hostUnreachable", "networkUnreachable",
-        "connect", "authInput", "disconnected", "auth",
-    ] {
-        assert!(text(code, true).is_some(), "{code}");
+    for &code in crate::catalog::LOGIN_FAILURES {
+        for chinese in [false, true] {
+            assert!(text(code, chinese).is_some(), "{code}");
+        }
+    }
+}
+
+#[test]
+fn upload_messages_cover_each_failure() {
+    for &code in crate::catalog::upload::UPLOAD_FAILURES {
+        let key = format!("upload.{code}");
+        assert!(TEXTS.iter().any(|entry| entry.0.contains(&key.as_str())), "{key}");
+        for chinese in [false, true] {
+            let own = text(&key, chinese);
+            assert!(own.is_some(), "{key}");
+            assert!(code == "failed" || own != text(code, chinese), "{key}");
+        }
     }
 }

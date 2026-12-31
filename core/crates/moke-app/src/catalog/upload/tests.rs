@@ -27,7 +27,7 @@ fn every_failure_has_a_reason_somebody_can_read() {
         (attach::Error::File(FileError::Cancelled), "disconnected"),
         (attach::Error::NoName, "failed"),
     ] {
-        assert_eq!(reason(error), code);
+        assert_eq!(reason(error).code(), code);
     }
 }
 
@@ -80,7 +80,7 @@ fn the_upload_destination_has_one_pair_of_brackets_for_ipv6() {
 fn retiring_one_network_stops_only_its_uploads_and_blocks_new_batches() {
     run(async |kernel| {
         let groups = ByNetwork::default();
-        let view = |id| Uploads::create(kernel, Arc::new(|_| {}), Some(groups.group(id)), |lane| LocalPaths { lane });
+        let view = |id| Uploads::create(kernel, Arc::new(|_| {}), Some(groups.group(id)));
         let first = view("first");
         let second = view("second");
         let owner = Owner::default();
@@ -97,5 +97,37 @@ fn retiring_one_network_stops_only_its_uploads_and_blocks_new_batches() {
         drop(pause);
         assert!(late.reserve().is_ok());
         assert_eq!(second.reserve(), Err("uploading"));
+    });
+}
+
+#[test]
+fn shutdown_waits_for_the_cancelled_reader_to_release_its_file() {
+    run(async |kernel| {
+        let uploads = Uploads::new(kernel, Arc::new(|_| {}));
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let file = Arc::new(());
+        let kept = Arc::downgrade(&file);
+        uploads
+            .ask(move |current| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                assert!(!current());
+                Ok(Batch {
+                    keep: Some(file),
+                    ..Batch::default()
+                })
+            })
+            .unwrap();
+        ready.await.unwrap();
+        let mut finish = std::pin::pin!(Uploads::finish(std::slice::from_ref(&uploads)));
+        std::future::poll_fn(|cx| {
+            assert!(finish.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        release.send(()).unwrap();
+        finish.await;
+        assert!(kept.upgrade().is_none());
     });
 }

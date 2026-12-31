@@ -18,6 +18,42 @@ use std::sync::Mutex as Lock;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
+failure_codes! { Failure, LOGIN_FAILURES;
+    Revoked => "revoked",
+    Unverified => "unverified",
+    Conflict => "conflict",
+    KeyRejected => "keyRejected",
+    AgentLogin => "agentLogin",
+    AgentEmpty => "agentEmpty",
+    AgentRefused => "agentRefused",
+    AgentUnavailable => "agentUnavailable",
+    Auth => "auth",
+    AuthInput => "authInput",
+    Changed => "changed",
+    Refused => "refused",
+    MoshResolve => "moshResolve",
+    Opening => "opening",
+    Timeout => "timeout",
+    ConnectTimeout => "connectTimeout",
+    UnknownHost => "unknownHost",
+    NetworkUnreachable => "networkUnreachable",
+    JumpRefused => "jumpRefused",
+    HostRefused => "hostRefused",
+    JumpUnreachable => "jumpUnreachable",
+    HostUnreachable => "hostUnreachable",
+    Disconnected => "disconnected",
+    Reset => "reset",
+    Incompatible => "incompatible",
+    BeyondJump => "beyondJump",
+    Protocol => "protocol",
+    Connect => "connect",
+    RemoteUnsupported => "remoteUnsupported",
+    MoshNoReply => "moshNoReply",
+    MoshMissing => "moshMissing",
+    MoshTimeout => "moshTimeout",
+    MoshFailed => "moshFailed",
+}
+
 pub enum Prompt {
     Trust(bool),
     Password(Zeroizing<String>),
@@ -119,7 +155,7 @@ struct State {
     jump: bool,
     /// The hop that has shown its key, so that it was reached.
     secured: Option<bool>,
-    agent_problem: Option<&'static str>,
+    agent_problem: Option<Failure>,
     failure: Option<&'static str>,
     said: Option<Said>,
     detail: Option<String>,
@@ -223,10 +259,10 @@ impl Login {
                             return;
                         };
                         let code = match event {
-                            LocalEvent::AgentRefused => "agentRefused",
-                            LocalEvent::AgentUnavailable => "agentUnavailable",
-                            LocalEvent::AgentEmpty => "agentEmpty",
-                            LocalEvent::Rejected { .. } => "keyRejected",
+                            LocalEvent::AgentRefused => Failure::AgentRefused,
+                            LocalEvent::AgentUnavailable => Failure::AgentUnavailable,
+                            LocalEvent::AgentEmpty => Failure::AgentEmpty,
+                            LocalEvent::Rejected { .. } => Failure::KeyRejected,
                             _ => return,
                         };
                         let mut state = login.state.lock().unwrap();
@@ -327,17 +363,22 @@ impl Login {
         }
         if let Some(found) = state.system {
             if found.status == HostStatus::Revoked {
-                return "revoked";
+                return Failure::Revoked.code();
             }
             if found.unsupported_ca {
-                return "unverified";
+                return Failure::Unverified.code();
             }
         }
         if self.host.config.as_ref().is_some_and(|c| !c.valid()) && !state.authenticated {
-            return "conflict";
+            return Failure::Conflict.code();
         }
-        state.failure.unwrap_or(match error {
-            Some(Dial { code }) => moke_domain::network::codes::NetCode::parse(code).as_str(),
+        if let Some(code) = state.failure {
+            return code;
+        }
+        let failure = match error {
+            Some(Dial { code }) => {
+                return moke_domain::network::codes::NetCode::parse(code).as_str();
+            }
             Some(AuthFailed) if self.host.config.is_none() => {
                 let hop = if state.jump {
                     &self.host.card["jump"]
@@ -345,38 +386,37 @@ impl Login {
                     &self.host.card
                 };
                 match hop["auth"].as_str() {
-                    Some("key") => "keyRejected",
-                    Some("agent") => state.agent_problem.unwrap_or("agentLogin"),
-                    _ => "auth",
+                    Some("key") => Failure::KeyRejected,
+                    Some("agent") => state.agent_problem.unwrap_or(Failure::AgentLogin),
+                    _ => Failure::Auth,
                 }
             }
-            Some(AuthFailed) => "auth",
-            Some(AuthInput) => "authInput",
-            Some(HostKeyChanged | OtherHostKey) => "changed",
-            Some(HostKeyRejected) => "refused",
+            Some(AuthFailed) => Failure::Auth,
+            Some(AuthInput) => Failure::AuthInput,
+            Some(HostKeyChanged | OtherHostKey) => Failure::Changed,
+            Some(HostKeyRejected) => Failure::Refused,
             Some(Io {
                 kind: IoKind::UnknownHost,
             }) if state.authenticated
                 && self.host.uses_mosh()
                 && self.host.target.jump.is_some() =>
             {
-                "moshResolve"
+                Failure::MoshResolve
             }
-            _ if state.authenticated => "opening",
-            Some(Cancelled) if state.unanswered => "timeout",
+            _ if state.authenticated => Failure::Opening,
+            Some(Cancelled) if state.unanswered => Failure::Timeout,
             Some(Io {
                 kind: IoKind::Timeout,
-            }) if state.secured == Some(state.jump) => "timeout",
+            }) if state.secured == Some(state.jump) => Failure::Timeout,
             Some(Io { kind }) => self.unreached(*kind, &state),
-            Some(NoCommonAlgorithm { .. }) => "incompatible",
-            Some(Protocol { .. })
-                if matches!(&state.said, Some(s) if s.kind == SaidKind::BeyondJump) =>
-            {
-                "beyondJump"
+            Some(NoCommonAlgorithm { .. }) => Failure::Incompatible,
+            Some(Protocol { .. }) if matches!(&state.said, Some(s) if s.kind == SaidKind::BeyondJump) => {
+                Failure::BeyondJump
             }
-            Some(Protocol { .. }) => "protocol",
-            _ => "connect",
-        })
+            Some(Protocol { .. }) => Failure::Protocol,
+            _ => Failure::Connect,
+        };
+        failure.code()
     }
 
     pub(super) fn heard(&self, jump: bool, report: Report<'_>) {
@@ -451,24 +491,26 @@ impl Login {
         state.keep.len() + state.saving.as_ref().map_or(0, |(_, keep)| keep.len())
     }
 
-    fn unreached(&self, kind: IoKind, state: &State) -> &'static str {
+    fn unreached(&self, kind: IoKind, state: &State) -> Failure {
         use std::io::ErrorKind::{NetworkDown, NetworkUnreachable};
         let system = state.said.as_ref().and_then(|said| match said.kind {
             SaidKind::System(kind) => Some(kind),
             _ => None,
         });
         match kind {
-            IoKind::Timeout => "connectTimeout",
-            IoKind::UnknownHost => "unknownHost",
-            _ if matches!(system, Some(NetworkDown | NetworkUnreachable)) => "networkUnreachable",
-            IoKind::Refused if state.jump => "jumpRefused",
-            IoKind::Refused => "hostRefused",
-            IoKind::Unreachable if state.jump => "jumpUnreachable",
-            IoKind::Unreachable => "hostUnreachable",
+            IoKind::Timeout => Failure::ConnectTimeout,
+            IoKind::UnknownHost => Failure::UnknownHost,
+            _ if matches!(system, Some(NetworkDown | NetworkUnreachable)) => {
+                Failure::NetworkUnreachable
+            }
+            IoKind::Refused if state.jump => Failure::JumpRefused,
+            IoKind::Refused => Failure::HostRefused,
+            IoKind::Unreachable if state.jump => Failure::JumpUnreachable,
+            IoKind::Unreachable => Failure::HostUnreachable,
             // The target of a Telnet host speaks no SSH that could end.
-            IoKind::Reset if self.host.target.host.telnet && !state.jump => "disconnected",
-            IoKind::Reset => "reset",
-            IoKind::Other => "connect",
+            IoKind::Reset if self.host.target.host.telnet && !state.jump => Failure::Disconnected,
+            IoKind::Reset => Failure::Reset,
+            IoKind::Other => Failure::Connect,
         }
     }
 

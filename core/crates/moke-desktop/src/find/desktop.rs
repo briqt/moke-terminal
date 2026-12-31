@@ -27,9 +27,6 @@ impl std::ops::DerefMut for Finder {
     }
 }
 impl Finder {
-    pub fn stage(&mut self, update: Update) {
-        self.0.stage(update)
-    }
     pub fn command(
         &mut self,
         context: Context,
@@ -183,7 +180,8 @@ mod tests {
             Err("stale")
         );
         finder.command(ctx, 2, Op::Find, &args).unwrap();
-        finder.stage(update(&finder));
+        let next_frame = update(&finder);
+        finder.stage(next_frame);
         assert!(next().is_null());
         // Replacement and a late presentation must not relabel the old count.
         finder.command(ctx, 3, Op::Find, &args).unwrap();
@@ -193,11 +191,13 @@ mod tests {
             finder.command(ctx, 4, Op::FindStep, &json!({"query":2,"newer":false})),
             Err("stale")
         );
-        finder.stage(update(&finder));
+        let next_frame = update(&finder);
+        finder.stage(next_frame);
         finder.unconfirmed(VtError::FrameBusy);
         assert!(finder.publish(&events, 9));
         assert_eq!(next(), json!({"query":3,"screenOnly":false,"pending":true}));
-        finder.stage(update(&finder));
+        let next_frame = update(&finder);
+        finder.stage(next_frame);
         assert!(!finder.publish(&events, 9));
         assert_eq!(
             next(),

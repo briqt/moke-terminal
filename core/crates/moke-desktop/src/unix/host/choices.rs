@@ -890,7 +890,11 @@ pub(super) mod tests {
                 tasks: vec![],
                 resources: vec![],
             });
-            link.reuse(&session).unwrap();
+            // A newer observation can replace the sample before reuse.
+            // The caller retries until the row shows this pane.
+            if let Err(code) = link.reuse(&session) {
+                assert_eq!(code, "stale");
+            }
         }
         alone(async |w| {
             open(w, 1).await;
