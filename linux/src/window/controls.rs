@@ -4,6 +4,17 @@
 use super::*;
 use gtk::Orientation::{Horizontal, Vertical};
 
+// A sheet can still be opening when its question expires. Keep it inert
+// and repeat the close on the sheet's own frames until it leaves the window.
+pub(super) fn dismiss_dialog(dialog: &adw::AlertDialog) {
+    dialog.set_sensitive(false);
+    dialog.add_tick_callback(|dialog, _| {
+        dialog.close();
+        glib::ControlFlow::Continue
+    });
+    dialog.close();
+}
+
 pub(super) struct Controls {
     pub hosts: hosts::Hosts,
     pub news: marks::News,
@@ -1447,12 +1458,7 @@ impl Window {
     pub(super) fn end_paste(&self) {
         let asked = self.pasting.borrow().clone();
         if let Some((_, dialog)) = asked {
-            // libadwaita 1.5 ignores this until the second frame after the dialog appears.
-            dialog.add_tick_callback(|dialog, _| {
-                dialog.close();
-                glib::ControlFlow::Continue
-            });
-            dialog.close();
+            dismiss_dialog(&dialog);
         }
     }
     pub(super) fn ask_paste(self: &Rc<Self>, view: u64, data: &Value) {

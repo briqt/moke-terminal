@@ -294,8 +294,10 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     ui.verify_change();
     assert!(ui.fingerprint_dialog.upgrade().is_some());
     snapshot(&target);
+    until("obsolete comparison closed", || ui.window.visible_dialog().is_none());
     assert!(ui.fingerprint_dialog.upgrade().is_none());
     assert!(hint.action.is_visible());
+    capture(ui, dir, "live-key-replaced.png");
     snapshot(&state);
     ui.close(view);
     until("closed", || {

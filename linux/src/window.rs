@@ -1014,7 +1014,7 @@ impl Window {
                         .any(|key| p.session[*key] != data[*key])
                 {
                     self.fingerprint_dialog.set(None);
-                    dialog.force_close();
+                    controls::dismiss_dialog(&dialog);
                 }
                 if p.session["attempt"] != data["attempt"] {
                     p.control = None;
