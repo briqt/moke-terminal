@@ -126,6 +126,40 @@ fn session_row_numbers_follow_creation_not_position() {
 }
 
 #[test]
+fn temporarily_hidden_or_connecting_rows_keep_their_numbers() {
+    let mut marks = SessionRowMarks::default();
+    let mut titles = |ids: &[u64], held: &[u64]| {
+        let mut rows = ids
+            .iter()
+            .map(|&id| {
+                (
+                    id,
+                    "host".into(),
+                    SessionRowText {
+                        title: "dev".into(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        rows.extend(held.iter().filter_map(|&id| marks.previous(id)));
+        marks.apply(&mut rows);
+        rows.into_iter()
+            .take(ids.len())
+            .map(|(_, _, text)| text.title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&[1], &[]), ["dev"]);
+    assert_eq!(titles(&[2], &[1]), ["dev (2)"]);
+    assert_eq!(titles(&[1, 2, 3], &[]), ["dev", "dev (2)", "dev (3)"]);
+    assert_eq!(titles(&[3], &[2]), ["dev (3)"]);
+    assert_eq!(titles(&[2, 3], &[]), ["dev (2)", "dev (3)"]);
+    assert_eq!(titles(&[3, 4], &[2]), ["dev (3)", "dev (4)"]);
+    assert_eq!(titles(&[2, 3, 4], &[]), ["dev (2)", "dev (3)", "dev (4)"]);
+    assert_eq!(titles(&[3, 4, 5], &[]), ["dev (3)", "dev (4)", "dev (2)"]);
+}
+
+#[test]
 fn session_row_directory_is_display_text() {
     for (uri, expected) in [
         ("file://node/a%20b/%E7%95%8C", Some("/a b/界")),

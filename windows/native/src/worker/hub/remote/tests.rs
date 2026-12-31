@@ -179,6 +179,27 @@ fn choosing_a_remote_session_takes_no_number_from_the_other_rows() {
 }
 
 #[test]
+fn a_connecting_tab_keeps_its_previous_number() {
+    let card = json!({"name":"Cedar","address":"192.0.2.1","user":"dev","tmux":true});
+    with_host(card, async |desktop, host| {
+        let mut hub = hub();
+        let mut shell = host.clone();
+        shell.card["tmux"] = false.into();
+        for id in 1..=3 {
+            connected(&mut hub, id, desktop, &shell).await;
+        }
+        assert_eq!(titles(&mut hub), ["Cedar", "Cedar (2)", "Cedar (3)"]);
+        connected(&mut hub, 2, desktop, &host).await;
+        assert_eq!(titles(&mut hub)[1], "Cedar (2)");
+        assert_eq!(hub.views[1].destination, "pending");
+        connected(&mut hub, 4, desktop, &shell).await;
+        assert_eq!(titles(&mut hub)[3], "Cedar (4)");
+        connected(&mut hub, 2, desktop, &shell).await;
+        assert_eq!(titles(&mut hub)[1], "Cedar (2)");
+    });
+}
+
+#[test]
 fn undoing_a_close_brings_the_number_back() {
     let mut hub = hub();
     for id in 1..=3 {

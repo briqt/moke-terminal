@@ -328,12 +328,13 @@ impl Hub {
         }
     }
 
-    /// A session whose close can still be undone keeps its number.
     fn number(&mut self, rows: &mut [(u64, SessionRowText)]) {
         let held = self.views.iter().filter(|v| !v.removed);
         let mut titles: Vec<_> = held
             .filter_map(|v| {
-                let (group, title) = v.numbered.clone()?;
+                let Some((group, title)) = v.numbered.clone() else {
+                    return self.marks.previous(v.id);
+                };
                 let text = SessionRowText {
                     title,
                     ..Default::default()

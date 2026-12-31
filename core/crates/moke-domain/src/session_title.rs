@@ -597,6 +597,20 @@ pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) 
 #[derive(Clone, Default)]
 pub struct SessionRowMarks(HashMap<u64, (String, String, String)>);
 impl SessionRowMarks {
+    /// A hidden or connecting tab still owns its last title. A new
+    /// chooser without a previous title reserves nothing.
+    pub fn previous(&self, id: u64) -> Option<(u64, String, SessionRowText)> {
+        let (target, title, _) = self.0.get(&id)?;
+        Some((
+            id,
+            target.clone(),
+            SessionRowText {
+                title: title.clone(),
+                ..Default::default()
+            },
+        ))
+    }
+
     pub fn apply(&mut self, rows: &mut [(u64, String, SessionRowText)]) {
         let mut groups: HashMap<(&str, &str), Vec<u64>> = HashMap::new();
         for (id, target, title) in rows.iter() {
@@ -610,11 +624,15 @@ impl SessionRowMarks {
                 if let Some((t, n, mark)) = self.0.get(&id)
                     && t == target
                     && n == title
+                    && !mark.is_empty()
                 {
                     used.push(mark.clone());
                     next.insert(id, (t.clone(), n.clone(), mark.clone()));
                 }
             }
+            // The original, unnumbered tab can also be hidden.
+            next.entry(group[0])
+                .or_insert_with(|| (target.to_owned(), title.to_owned(), String::new()));
             for &id in group.iter().skip(1) {
                 next.entry(id).or_insert_with(|| {
                     let mark = session_next_copy_mark(used.iter().map(|m| Some(m.as_str())));
@@ -624,7 +642,9 @@ impl SessionRowMarks {
             }
         }
         for (id, _, title) in rows {
-            if let Some((_, _, mark)) = next.get(id) {
+            if let Some((_, _, mark)) = next.get(id)
+                && !mark.is_empty()
+            {
                 title.title.push(' ');
                 title.title.push_str(mark);
             }

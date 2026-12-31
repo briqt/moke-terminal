@@ -1756,6 +1756,25 @@ fn local_shells_report_command_and_session_shell_id() {
 }
 
 #[test]
+fn a_closed_tab_reserves_its_number_until_undo_expires() {
+    let mut p = Probe::new("undo-marks");
+    for view in 1..=3 {
+        p.shell(view);
+        p.call(json!({"op":"rename","view":view,"title":"work"}));
+    }
+    p.until("three tabs", |p| p.rows[&3]["title"] == "work (3)");
+    assert_eq!(p.call(json!({"op":"close","view":2}))["data"]["undo"], true);
+    p.shell(4);
+    p.call(json!({"op":"rename","view":4,"title":"work"}));
+    p.until("fourth name", |p| p.rows[&4]["userTitle"] == "work");
+    assert_eq!(p.rows[&4]["title"], "work (4)");
+    assert_eq!(p.call(json!({"op":"undo","view":2}))["status"], "ok");
+    p.show(2);
+    assert_eq!(p.rows[&2]["title"], "work (2)");
+    p.quit();
+}
+
+#[test]
 fn a_duplicate_starts_in_the_same_directory_and_undo_keeps_the_original_process() {
     let mut p = Probe::new("undo");
     let original = p.shell(1);

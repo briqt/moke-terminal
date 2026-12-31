@@ -146,10 +146,13 @@ impl<W: Wake> Window<'_, W> {
                     ..Default::default()
                 };
                 rows.push((p.view, section, numbered));
+            } else if let Some(previous) = self.marks.previous(p.view) {
+                rows.push(previous);
             }
         }
         let live = rows.len();
         rows.extend(self.deferred_titles());
+        rows.extend(self.hidden.keys().filter_map(|&id| self.marks.previous(id)));
         self.marks.apply(&mut rows);
         for (id, _, numbered) in rows.into_iter().take(live) {
             self.panes.get_mut(&id).unwrap().row.text.title = numbered.title;
