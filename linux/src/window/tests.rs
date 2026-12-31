@@ -1267,7 +1267,10 @@ fn session_rows() {
     until("restore automatic title", || {
         titles()[4] != "Build" && ui.screen.context().is_some()
     });
-    enter(&ui, "mkdir sources && cd sources");
+    enter(
+        &ui,
+        "mkdir -p workspace/development/sources && cd workspace/development/sources",
+    );
     until("directory title", || {
         ui.title.title() == "sources"
             && ui.panes.borrow()[4]
@@ -1276,6 +1279,10 @@ fn session_rows() {
                 .is_some_and(|s| s.ends_with("/sources"))
     });
     capture(&ui, &dir, "directory-title.png");
+    let row = ui.panes.borrow()[4].row.clone();
+    let detail = labelled(row.upcast_ref(), &row.subtitle().unwrap()).unwrap();
+    assert!(detail.layout().is_ellipsized());
+    assert_eq!(detail.ellipsize(), gtk::pango::EllipsizeMode::Start);
     // A fresh inspection after losing the guarantee of undo can still find an idle shell.
     ui.inspect_close(last, true);
     until("idle after inspection", || {
@@ -1677,12 +1684,19 @@ fn terminal_symbols() {
     });
     enter(
         &ui,
-        r#"printf '\033[2J\033[H\033[38;2;255;255;255;48;2;0;0;0m\uf115X \ue725X \u2714X\n X  X  X\033[0m\n\uf115 src   \ue725 main   \u2714 ready\n\033[44m src \033[34;46m\ue0b0\033[30;46m main \033[36;49m\ue0b0\033[0m\n%s %s\n' sample ready"#,
+        r#"printf '\033[2J\033[H\033[38;2;255;255;255;48;2;0;0;0m\uf115X \ue725X \u2714X \u2713X\n X  X  X  X\033[0m\n\u2713 X\n  X\n\uf115 src   \ue725 main   \u2714 ready\n\033[44m src \033[34;46m\ue0b0\033[30;46m main \033[36;49m\ue0b0\033[0m\n%s %s\n' sample ready"#,
     );
     until("symbol output", || screen.output().contains("sample ready"));
     capture(&ui, &dir, "symbols.png");
     let grid = screen.grid();
     let (w, h) = (grid.width, grid.height);
+    // Some locales put a fallback family first even for a Latin letter.
+    let context = screen.create_pango_context();
+    context.set_language(Some(&gtk::pango::Language::from_string("zh-CN")));
+    let latin = context
+        .load_font(&crate::paint::text_font(&context, 21))
+        .unwrap();
+    assert!(latin.has_char('M') && latin.face().unwrap().family().is_monospace());
     let renderer = ui.window.renderer().unwrap();
     let pixels = |node: &gtk::gsk::RenderNode, x: i32, y: i32| {
         let area = gtk::graphene::Rect::new(x as f32, y as f32, w as f32, h as f32);
@@ -1693,9 +1707,7 @@ fn terminal_symbols() {
     };
     // Compare the terminal with a label layout at the same size and origin.
     let label = ui.find.count.create_pango_layout(Some("X"));
-    label.set_font_description(Some(&gtk::pango::FontDescription::from_string(
-        "Monospace 10.5",
-    )));
+    label.set_font_description(Some(&crate::paint::text_font(&label.context(), 21)));
     let reference = gtk::Snapshot::new();
     reference.append_color(
         &gdk::RGBA::BLACK,
@@ -1711,11 +1723,20 @@ fn terminal_symbols() {
         screen.height().into(),
     );
     let node = snap.to_node().unwrap();
-    for col in [1, 4, 7] {
+    for col in [1, 4, 7, 10] {
         let beside = pixels(&node, PAD + col * w, PAD);
         let alone = pixels(&node, PAD + col * w, PAD + h);
         assert_eq!(beside, alone, "symbol changed column {col}");
         assert_eq!(alone, expected, "text smoothing changed in column {col}");
+    }
+    // A check mark from the text font should not use the space before the next letter.
+    let face = label.iter().run().unwrap().item().analysis().font();
+    if face.has_char('✓') && face.face().is_some_and(|f| f.family().is_monospace()) {
+        assert_eq!(
+            pixels(&node, PAD + w, PAD + 2 * h),
+            pixels(&node, PAD + w, PAD + 3 * h),
+            "the check mark covers the blank"
+        );
     }
     assert_eq!(screen.grid().missing_symbols("\u{f115}\u{e725}\u{2714}"), 0);
     ui.shutdown();
@@ -1927,6 +1948,16 @@ fn told_in_place(ui: &Rc<Window>, dir: &Path) {
     };
     until("more than fits", || {
         page.height() < 500 && scroll.upper() > scroll.page_size() + 200.
+    });
+    scroll.set_value(scroll.upper());
+    until("scrolled past the name", || !seen(&page, &c.name));
+    ui.cancel_editor();
+    until("host list again", || {
+        !c.hosts.editing_page() && !c.hosts.pages.is_transition_running()
+    });
+    c.hosts.add.emit_clicked();
+    until("top of the new form", || {
+        !c.hosts.pages.is_transition_running() && seen(&page, &c.name) && scroll.value() == 0.
     });
     c.name.set_text("Placed");
     c.address.set_text("box.invalid");

@@ -43,6 +43,17 @@ impl Pane {
         let subtitle = format!("{}{words}{}", part("detailBefore"), part("detailAfter"));
         if self.row.subtitle().as_deref() != Some(&*subtitle) {
             self.row.set_subtitle(&subtitle);
+            // Preserve the leaf of a directory, and the start of a status message.
+            let path = words == part("directory") || words == part("idle") && words.contains('/');
+            each_label(self.row.upcast_ref(), &|label| {
+                if label.has_css_class("subtitle") {
+                    label.set_ellipsize(if path {
+                        gtk::pango::EllipsizeMode::Start
+                    } else {
+                        gtk::pango::EllipsizeMode::End
+                    });
+                }
+            });
         }
         let title = match part("title") {
             _ if stage == "selecting" => tr("Choose a remote session", "选择远端会话"),

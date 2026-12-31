@@ -702,6 +702,10 @@ impl Window {
         } else {
             c.address.grab_focus();
         }
+        let page = h.pages.visible_child();
+        if let Some(page) = page.and_downcast::<gtk::ScrolledWindow>() {
+            page.vadjustment().set_value(0.);
+        }
     }
 
     pub(super) fn update_host_cards(&self) {

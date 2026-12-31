@@ -11,6 +11,27 @@ use moke_vt::{Frame, Size, Width};
 
 pub const PAD: i32 = 12;
 
+// The generic family can put a CJK face first, even for ASCII. Resolve a
+// fixed-pitch face once and let the original context handle missing glyphs.
+pub(super) fn text_font(context: &pango::Context, size: i32) -> pango::FontDescription {
+    let mut desc = pango::FontDescription::from_string("Monospace");
+    desc.set_size(size * pango::SCALE / 2);
+    let language = context.language().unwrap_or_else(pango::Language::default);
+    if let Some(set) = context.load_fontset(&desc, &language) {
+        set.foreach(|_, font| {
+            if font.has_char('M')
+                && let Some(face) = font.face()
+                && face.family().is_monospace()
+            {
+                desc.set_family(&face.family().name());
+                return true;
+            }
+            false
+        });
+    }
+    desc
+}
+
 pub struct Grid {
     layout: pango::Layout,
     fonts: [pango::FontDescription; 4],
@@ -25,15 +46,15 @@ pub struct Grid {
 impl Grid {
     pub fn new(widget: &impl IsA<gtk::Widget>, font_size: i32) -> Self {
         let layout = widget.create_pango_layout(Some("M"));
-        let fonts = [
-            "Monospace",
-            "Monospace Bold",
-            "Monospace Italic",
-            "Monospace Bold Italic",
-        ]
-        .map(|name| {
-            let mut desc = pango::FontDescription::from_string(name);
-            desc.set_size(font_size * pango::SCALE / 2);
+        let primary = text_font(&layout.context(), font_size);
+        let fonts = std::array::from_fn(|style| {
+            let mut desc = primary.clone();
+            if style & 1 != 0 {
+                desc.set_weight(pango::Weight::Bold);
+            }
+            if style & 2 != 0 {
+                desc.set_style(pango::Style::Italic);
+            }
             desc
         });
         layout.set_font_description(Some(&fonts[0]));
@@ -53,8 +74,11 @@ impl Grid {
             run
         });
         let baseline = layout.baseline() as f32 / pango::SCALE as f32 + 1.;
-        let mut symbols = fonts[0].clone();
-        symbols.set_family("Symbols Nerd Font Mono,Noto Sans Symbols 2,Monospace");
+        let mut symbols = primary;
+        symbols.set_family(&format!(
+            "{},Symbols Nerd Font Mono,Noto Sans Symbols 2",
+            symbols.family().unwrap_or_default()
+        ));
         Self {
             layout,
             fonts,
@@ -83,12 +107,8 @@ impl Grid {
         let zoom = (limit as f32 / width)
             .min(self.height as f32 / height)
             .min(1.);
-        let target = if width > self.width as f32 {
-            limit
-        } else {
-            self.width
-        };
-        let x = ((target as f32 - width * zoom) / 2.).floor().max(0.) - rect.x() as f32 * zoom;
+        // Borrowing gives the ink room on the right, not a new center.
+        let x = ((self.width as f32 - width * zoom) / 2.).floor().max(0.) - rect.x() as f32 * zoom;
         let baseline = self.layout.baseline() as f32 / pango::SCALE as f32;
         let top = (self.baseline - (baseline - rect.y() as f32) * zoom)
             .round()
