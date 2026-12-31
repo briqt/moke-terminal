@@ -1,4 +1,4 @@
-# Terminal host ABI 4
+# Terminal host ABI 5
 
 Use the C calling convention and natural alignment from [moke.h](include/moke.h).
 Create one host per process. All windows share one UI thread. Pass the ABI constant
@@ -164,7 +164,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info","tmuxClose":1}` | `{"abi":4,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1}` |
+| `{"op":"info","tmuxClose":1}` | `{"abi":5,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"restoreWindow"}` | Load the complete session list once after settings, before opening any view. |
@@ -363,14 +363,15 @@ places are `window`, `start`, `settings`, `storage`, `layout`, `paste`, `drop`,
 An `error` event without a place in its code belongs to `terminal`. A failed
 copy or paste without a command arrives as `copy.` or `paste.` and the code.
 
-No notice changes the size of the panel. One strip lies over its top. Ask
-`moke_strip(host, view, reach, was)` before showing it, with the physical
-pixels it reaches into the panel from its edge, margin included, and -1 for
-`was`. A result of 1 puts it at the bottom, because the cursor or the last
-output is under its place at the top. While it is shown ask again after each
-wake with its present place, 0 or 1. Only the cursor moves it then. The result
-is BUSY until the view has shown a picture. Ask with -1 again after another
-view or page came to the front.
+No notice changes the size of the panel. Ask
+`moke_strip(host, view, reach, was, prefer_bottom)` for the position, with
+the physical pixels the strip reaches into the panel, margin included.
+A result of 1 means bottom and 0 means top. Pass 1 for `prefer_bottom`
+only for the persistent notice of an ended or disconnected session. It
+goes below the visible output if it fits without hiding the cursor or the
+last nonempty row, otherwise above. Other notices prefer the top.
+Use -1 for `was` on a new notice, view or page and the current side on
+subsequent wakes. The result is BUSY until a picture has been presented.
 
 ## Files for a remote terminal
 

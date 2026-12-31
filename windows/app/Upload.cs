@@ -77,7 +77,7 @@ public sealed partial class MainWindow
         var remote = row.Remote!;
         // Over the end of the page that has room beside the current line.
         bool low = attached && Native.moke_strip(host.Handle, bound,
-            (uint)Math.Ceiling(251 * Root.XamlRoot.RasterizationScale), -1) == 1;
+            (uint)Math.Ceiling(251 * Root.XamlRoot.RasterizationScale), -1, 0) == 1;
         var prompt = new PastePrompt(row.Id, token, remote.Attempt, remote.PaneSample, inputEpoch, low ? int.MaxValue : 10, true);
         if (row != current || !CurrentPaste(prompt))
         {

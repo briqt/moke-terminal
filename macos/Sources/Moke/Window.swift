@@ -399,7 +399,10 @@ import CMoke
         } else {
             next.presented = { [weak host] in host?.presented(target.binding, $0) }
         }
-        next.resized = { [weak host] size in host?.surface(target, size) }
+        next.resized = { [weak host, weak feedback] size in
+            host?.surface(target, size)
+            feedback?.position()
+        }
         next.hiddenInput = target.question != 0
         next.updateSize()
         enableInput()
@@ -872,7 +875,7 @@ import CMoke
             retry.isEnabled = row.openID == nil && !row.clearing
             actions.append(retry)
         }
-        feedback.ended((row.jump ? row.hopName + " · " : "") + row.detail, actions: actions)
+        feedback.ended((row.jump ? row.hopName + " · " : "") + row.detail, actions: actions, preferBottom: true)
     }
 
     private func fingerprintDetails(_ row: SessionRow) -> String {

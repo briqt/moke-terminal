@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define MOKE_ABI 10u
+#define MOKE_ABI 11u
 enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_BUSY = -4 };
 
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
@@ -19,7 +19,7 @@ size_t moke_close_note(const uint8_t *question, size_t len, int32_t chinese, uin
 // [{view,host,folded}] in the order of the list, with the one that goes.
 uint64_t moke_neighbor(const uint8_t *list, size_t len, uint64_t gone);
 // Whether a notice belongs at the bottom of its pane. was is less than zero while none is shown.
-uint8_t moke_below(int32_t cursor, int32_t last, int32_t height, int32_t top, int32_t cell, int32_t reach, int32_t was);
+uint8_t moke_below(int32_t cursor, int32_t last, int32_t height, int32_t top, int32_t cell, int32_t reach, int32_t was, uint8_t prefer_bottom);
 // Whether a failure is worth telling: 0 nowhere, 1 in place, 2 over the page.
 uint8_t moke_notice(const char *place, const char *code, uint8_t attached);
 int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t *out, size_t units);

@@ -1543,6 +1543,11 @@ fn hint_geometry(ui: &Rc<Window>, dir: &Path) {
     ui.place_hint();
     draw(&settings, "hint-above.png", gtk::Align::Start);
     draw(
+        &json!({"stage":"disconnected","phase":"ended"}),
+        "hint-ended.png",
+        gtk::Align::End,
+    );
+    draw(
         &json!({"stage":"connecting"}),
         "connecting.png",
         gtk::Align::Start,

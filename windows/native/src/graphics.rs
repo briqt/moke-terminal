@@ -49,9 +49,11 @@ pub struct Scene {
 #[derive(Clone, Default)]
 pub struct Presented {
     frame: std::sync::Weak<Frame>,
-    crop: i32,
-    size: Size,
-    generation: u64,
+    pub(super) watched: moke_desktop::notice::Watched,
+    pub(super) crop: i32,
+    pub(super) cell: u16,
+    pub(super) size: Size,
+    pub(super) generation: u64,
 }
 
 impl Presented {
@@ -88,7 +90,9 @@ impl From<&Scene> for Presented {
     fn from(s: &Scene) -> Self {
         Self {
             frame: Arc::downgrade(&s.frame),
+            watched: moke_desktop::notice::Watched::new(&s.frame, s.crop > 0),
             crop: s.crop,
+            cell: s.frame.size.cell_height,
             size: s.size,
             generation: s.generation,
         }
@@ -97,9 +101,20 @@ impl From<&Scene> for Presented {
 
 impl Shared {
     pub(super) fn show_frame(&self, scene: Option<&Scene>) {
-        *self.presented.lock().unwrap_or_else(|e| e.into_inner()) =
-            scene.map(Presented::from).unwrap_or_default();
+        // The window must use the rows and scroll offset of the same picture.
+        let next = scene.map(Presented::from).unwrap_or_default();
+        let mut shown = self.presented.lock().unwrap_or_else(|e| e.into_inner());
+        let moved = shown.watched != next.watched
+            || shown.crop != next.crop
+            || shown.size != next.size
+            || shown.cell != next.cell
+            || shown.generation != next.generation;
+        *shown = next;
+        drop(shown);
         self.frame_shown.notify_one();
+        if moved && scene.is_some() {
+            self.events.wake.signal();
+        }
     }
 }
 

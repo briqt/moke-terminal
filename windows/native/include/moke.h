@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define MOKE_ABI 4u
+#define MOKE_ABI 5u
 #define MOKE_PREVIEW UINT64_C(0x7fffffffffffffff)
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
 // pairs: [{name,dark,light}], more: [{name,id}].
@@ -91,7 +91,8 @@ int32_t moke_material_resize(Moke *, uint64_t view, const MokeSize *, void *surf
 int32_t moke_menu_point(Moke *, uint64_t view, int32_t *x, int32_t *y);
 // Whether a notice reaching that many pixels into the panel goes to its bottom,
 // 1, or its top, 0. Pass its place so far as was, or -1 for a new one.
-int32_t moke_strip(Moke *, uint64_t view, uint32_t reach, int32_t was);
+// Only the persistent session end notice requests prefer_bottom = 1.
+int32_t moke_strip(Moke *, uint64_t view, uint32_t reach, int32_t was, int32_t prefer_bottom);
 int32_t moke_window_active(Moke *, uint32_t active);
 // 0 dark, 1 light, 2 a contrast theme of the system. Report it whenever it or
 // the colors of that theme change. Sessions wait for the first report.

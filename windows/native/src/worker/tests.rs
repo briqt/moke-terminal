@@ -907,14 +907,19 @@ fn the_shown_picture_tells_which_rows_somebody_follows() {
                 Shell::sample(&kernel, 1, size, text.into_bytes()).await
             };
             let mut v = shown(open).await;
-            let last = wait_for_line(&mut v, "status").await as u32;
-            assert_eq!(v.shared.followed.load(Ordering::Acquire), 2 << 16 | last);
+            let last = wait_for_line(&mut v, "status").await as u16;
             let mut scene = v.draw.borrow().clone().unwrap();
+            v.shared.show_frame(Some(&scene));
+            let watched = v.shared.presented().watched;
+            assert_eq!((watched.cursor, watched.last), (Some(2), Some(last)));
             let anchor = |scene: &graphics::Scene| {
                 graphics::Presented::from(scene).menu_point(v.size, v.generation)
             };
             assert_eq!(anchor(&scene), Some((14 + 4 * 8, 10 + 3 * 18)));
             scene.crop = 7;
+            assert_eq!(v.shared.presented().crop, 0);
+            v.shared.show_frame(Some(&scene));
+            assert_eq!(v.shared.presented().crop, 7);
             assert_eq!(anchor(&scene), Some((46, 57)));
             scene.generation += 1;
             assert_eq!(anchor(&scene), None);

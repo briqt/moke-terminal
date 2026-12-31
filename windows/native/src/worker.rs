@@ -974,9 +974,7 @@ impl View {
         }
         let frame = self.frame.as_ref().unwrap().clone();
         let cursor = ((frame.cursor.row - frame.first) as u32) << 16 | u32::from(frame.cursor.col);
-        let followed = pack_followed(moke_desktop::notice::Watched::new(&frame));
-        let moved = self.shared.cursor.swap(cursor, Ordering::AcqRel) != cursor;
-        if self.shared.followed.swap(followed, Ordering::AcqRel) != followed || moved {
+        if self.shared.cursor.swap(cursor, Ordering::AcqRel) != cursor {
             self.shared.events.wake.signal()
         }
         self.draw.send_replace(Some(Scene {

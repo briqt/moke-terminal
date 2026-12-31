@@ -528,6 +528,7 @@ impl Window {
         }
     }
     pub fn resize(self: &Rc<Self>, size: Size) {
+        self.place_hint();
         if self.size.get() == Some(size) || self.closing.get() {
             return;
         }

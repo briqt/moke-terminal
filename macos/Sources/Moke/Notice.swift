@@ -47,7 +47,7 @@ import CMoke
     private var briefAction: StripButton?
     private var status: String?
     private var report: (() -> Void)?
-    private var end: (String, [StripButton])?
+    private var end: (text: String, actions: [StripButton], preferBottom: Bool)?
     private weak var terminal: TerminalView?
     /// Whether it is at the bottom, once that is known.
     private var side: Bool?
@@ -87,9 +87,9 @@ import CMoke
         render()
     }
 
-    func ended(_ text: String, actions: [StripButton]) {
+    func ended(_ text: String, actions: [StripButton], preferBottom: Bool = false) {
         status = nil
-        end = (text, actions)
+        end = (text, actions, preferBottom)
         render()
     }
 
@@ -122,7 +122,7 @@ import CMoke
         let value: String
         var buttons: [StripButton] = []
         if let end {
-            (value, buttons) = end
+            (value, buttons) = (end.text, end.actions)
         } else if let report {
             value = label("prefs.notice")
             let clear = { [weak self] in self?.report = nil; self?.render() }
@@ -176,7 +176,7 @@ import CMoke
         let textWidth = (message.stringValue as NSString).size(withAttributes: [.font: message.font!]).width
         let width = max(0, min(area.bounds.width - 20, ceil(max(textWidth, size.width)) + buttons + 40))
         let low = atBottom(f, terminal.grid, area.bounds.height, height + 10)
-        side = f == nil ? side : low
+        if end?.preferBottom == true { side = nil } else if f != nil { side = low }
         frame = NSRect(x: floor((area.bounds.width - width) / 2), y: low ? 10 : area.bounds.maxY - height - 10,
                        width: width, height: height)
         message.frame = NSRect(x: 14, y: floor((height - size.height) / 2),
@@ -190,11 +190,13 @@ import CMoke
 
     /// Out of the way of the line that somebody follows. Once shown it stays, as far as it can.
     private func atBottom(_ frame: MokeFrame?, _ grid: GridMetrics, _ height: CGFloat, _ reach: CGFloat) -> Bool {
-        guard let f = frame else { return false }
+        let preferBottom = end?.preferBottom == true
+        guard frame != nil || preferBottom else { return false }
         let scale = window?.backingScaleFactor ?? 1
         func pixels(_ points: CGFloat) -> Int32 { Int32((points * scale).rounded()) }
-        let top = pixels(grid.inset) - Int32(f.crop), was: Int32 = side.map { $0 ? 1 : 0 } ?? -1
-        return moke_below(f.cursor_row, f.last_row, pixels(height), top, pixels(grid.height), pixels(reach), was) != 0
+        let top = pixels(grid.inset) - Int32(frame?.crop ?? 0), was: Int32 = side.map { $0 ? 1 : 0 } ?? -1
+        return moke_below(frame?.cursor_row ?? -1, frame?.last_row ?? -1, pixels(height), top,
+                          pixels(grid.height), pixels(reach), was, preferBottom ? 1 : 0) != 0
     }
 
     private func schedule() {

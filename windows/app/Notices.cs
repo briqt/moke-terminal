@@ -11,7 +11,7 @@ using Windows.Foundation;
 
 namespace MokeTerminal;
 
-// All notices share one strip over the top of the page. It never shares a row
+// All notices share one strip over the page. It never shares a row
 // with the terminal: a change of its size makes full screen programs draw
 // everything again.
 public sealed partial class MainWindow
@@ -37,7 +37,7 @@ public sealed partial class MainWindow
     private Notice? shown;
     private TextBlock? shownText;
     private bool? stripBelow;
-    private (bool Settings, bool Browsing, SessionRow? Row, bool Form) stripPage;
+    private (bool Settings, bool Browsing, SessionRow? Row, bool Form, bool Ended) stripPage;
     private bool pointerHeld;
     private (ulong View, string Phase, string? Fallback, string Reason, bool Clean, string Name, string Code) noticeKey;
 
@@ -251,15 +251,19 @@ public sealed partial class MainWindow
         double top = Finding && !settings ? 18 + FindBar.ActualHeight : 10;
         bool form = LoginPane.Visibility == Visibility.Visible || ChoosePane.Visibility == Visibility.Visible;
         // Where it was says nothing about another page or session.
-        var at = (settings, browsing, offTerminal ? null : current, form);
+        bool ended = shown is { Kind: NoticeKind.Session, Row: { } row } &&
+            (row.Remote is { } login ? login.Stage == "disconnected" && login.Command == 0 :
+                row.State.Str("phase") is "ended" or "failed");
+        var at = (settings, browsing, offTerminal ? null : current, form, ended);
         if (at != stripPage) stripBelow = null;
         stripPage = at;
         bool? below = !offTerminal && form;
         if (!offTerminal && !form && attached)
         {
+            double inset = ended ? 12 : Math.Max(top, 12);
             int side = Native.moke_strip(host.Handle, bound,
-                (uint)Math.Ceiling((Math.Max(top, 12) + Strip.ActualHeight) * Root.XamlRoot.RasterizationScale),
-                stripBelow is { } was ? was ? 1 : 0 : -1);
+                (uint)Math.Ceiling((inset + Strip.ActualHeight) * Root.XamlRoot.RasterizationScale),
+                stripBelow is { } was ? was ? 1 : 0 : -1, ended ? 1 : 0);
             // Undecided before the terminal has shown a picture.
             below = side < 0 ? stripBelow : side == 1;
         }

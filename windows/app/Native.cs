@@ -12,7 +12,7 @@ namespace MokeTerminal;
 
 internal static unsafe partial class Native
 {
-    internal const uint Abi = 4;
+    internal const uint Abi = 5;
     internal const ulong Preview = long.MaxValue;
     internal const int Closed = -3, Busy = -4;
     internal const int Empty = 1, More = 2, Pass = 3;
@@ -141,7 +141,7 @@ internal static unsafe partial class Native
         }
     }
     [LibraryImport(Dll)] internal static partial int moke_menu_point(nint host, ulong view, out int x, out int y);
-    [LibraryImport(Dll)] internal static partial int moke_strip(nint host, ulong view, uint reach, int was);
+    [LibraryImport(Dll)] internal static partial int moke_strip(nint host, ulong view, uint reach, int was, int preferBottom);
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int moke_notice(string place, nuint placeLength, string code, nuint codeLength, int attached);
 

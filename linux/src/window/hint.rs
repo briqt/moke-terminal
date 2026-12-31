@@ -14,6 +14,7 @@ pub(super) struct Hint {
     pub alternative: gtk::Button,
     /// Of which session it was at the bottom or not.
     below: Cell<Option<(u64, bool)>>,
+    pub(super) prefer_bottom: Cell<bool>,
 }
 
 /// Trying again can't help. The host was deleted or leads elsewhere by now.
@@ -76,6 +77,7 @@ impl Hint {
             action,
             alternative,
             below: Cell::default(),
+            prefer_bottom: Cell::default(),
         }
     }
 
@@ -84,7 +86,9 @@ impl Hint {
         self.login.set_visible(false);
         self.dismiss.set_visible(false);
         let changed = session["oldFingerprint"].is_string();
-        let ended = session["stage"] == "disconnected" || changed;
+        let disconnected = session["stage"] == "disconnected";
+        self.prefer_bottom.set(disconnected);
+        let ended = disconnected || changed;
         let waiting = match session["moshWait"].as_str() {
             Some("first") => Some(
                 tr(
@@ -190,8 +194,12 @@ impl Window {
         let was = hint.below.get().filter(|(of, _)| *of == view);
         // Overlay measurement includes both outside margins.
         let height = bar.measure(gtk::Orientation::Vertical, -1).1;
-        let below = self.screen.strip_below(height - MARGIN, was.map(|w| w.1));
-        hint.below.set(below.map(|below| (view, below)));
+        let prefer_bottom = hint.prefer_bottom.get();
+        let below = self
+            .screen
+            .strip_below(height - MARGIN, was.map(|w| w.1), prefer_bottom);
+        hint.below
+            .set(below.filter(|_| !prefer_bottom).map(|below| (view, below)));
         let align = if below == Some(true) {
             gtk::Align::End
         } else {

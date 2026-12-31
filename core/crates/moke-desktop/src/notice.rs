@@ -71,19 +71,20 @@ pub struct Watched {
 
 impl Watched {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    pub fn new(frame: &moke_vt::Frame) -> Self {
+    pub fn new(frame: &moke_vt::Frame, cropped: bool) -> Self {
         let drawn = |c: &moke_vt::Cell| {
             const MARKS: u16 = 16 | 64 | 128 | 7 << 8;
             !c.text.trim().is_empty() || c.style.bg != -1 || c.style.flags & MARKS != 0
         };
+        // A partial scroll exposes one more row at the bottom.
+        let count = (usize::from(frame.size.rows) + usize::from(cropped)).min(frame.rows.len());
         let cursor = frame.cursor.row - frame.first;
         Self {
-            cursor: (frame.visible && (0..i32::from(frame.size.rows)).contains(&cursor))
-                .then_some(cursor as u16),
+            cursor: (frame.visible && (0..count as i32).contains(&cursor)).then_some(cursor as u16),
             last: frame
                 .rows
                 .iter()
-                .take(frame.size.rows.into())
+                .take(count)
                 .rposition(|row| row.cells.iter().any(drawn))
                 .map(|row| row as u16),
         }
@@ -99,17 +100,24 @@ pub struct Rows {
     pub cell: i32,
 }
 
-/// Whether a strip belongs at the bottom of its pane. It stands at the top
-/// unless it would cover what somebody follows there. `reach` is how far it
-/// reaches into the pane, and `was` its place while it is already shown.
-///
-/// Once shown it stays, so that it does not jump about with every movement of
-/// the cursor. Only the cursor itself drives it away, if the other place is free.
-pub fn below(watched: Watched, rows: Rows, reach: i32, was: Option<bool>) -> bool {
+/// Choose the bottom edge when the strip fits there. `reach` includes
+/// the distance to the edge. A persistent end notice prefers the bottom;
+/// the same picture and geometry always put it in the same place.
+/// Other notices prefer the top and keep their side as the cursor moves.
+pub fn below(
+    watched: Watched,
+    rows: Rows,
+    reach: i32,
+    was: Option<bool>,
+    prefer_bottom: bool,
+) -> bool {
     let start = |row: u16| rows.top + i32::from(row) * rows.cell;
     let top = |row: Option<u16>| row.is_some_and(|row| start(row) < reach);
     let bottom =
         |row: Option<u16>| row.is_some_and(|row| start(row) + rows.cell > rows.height - reach);
+    if prefer_bottom {
+        return reach <= rows.height && !bottom(watched.cursor) && !bottom(watched.last);
+    }
     let follows = watched.cursor.or(watched.last);
     match was {
         None => top(watched.cursor) || top(watched.last),
@@ -378,7 +386,7 @@ mod tests {
             top: 10,
             cell: 20,
         };
-        let at = |cursor, last, was| below(Watched { cursor, last }, rows, 50, was);
+        let at = |cursor, last, was| below(Watched { cursor, last }, rows, 50, was, false);
         // A prompt somewhere below, a full screen, and nothing at all.
         for (cursor, last) in [
             (Some(5), Some(5)),
@@ -401,6 +409,35 @@ mod tests {
         assert!(!at(Some(8), Some(9), Some(true)));
     }
 
+    #[test]
+    fn an_ended_session_uses_the_free_space_below_the_visible_output() {
+        let rows = Rows {
+            height: 220,
+            top: 10,
+            cell: 20,
+        };
+        let place = |cursor, last, rows, was| below(Watched { cursor, last }, rows, 50, was, true);
+        assert!(place(None, None, rows, None));
+        assert!(place(Some(4), Some(4), rows, Some(false)));
+        assert!(place(None, Some(7), rows, None)); // touches the strip without overlap
+        assert!(!place(Some(0), Some(9), rows, None));
+        assert!(!place(Some(9), Some(4), rows, Some(true)));
+        assert!(!place(None, Some(9), rows, Some(true)));
+        assert!(!place(None, None, Rows { height: 42, ..rows }, None));
+        // A resize, a larger font and a return to the original geometry.
+        assert!(!place(
+            None,
+            Some(7),
+            Rows {
+                height: 219,
+                ..rows
+            },
+            Some(true)
+        ));
+        assert!(!place(None, Some(7), Rows { cell: 21, ..rows }, Some(true)));
+        assert!(place(None, Some(7), rows, Some(false)));
+    }
+
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn followed_rows_come_from_the_shown_picture() {
@@ -413,7 +450,7 @@ mod tests {
         let watched = |text: &str, first| {
             let mut t = moke_vt::Terminal::new(size, 100).unwrap();
             t.feed(text.as_bytes()).unwrap();
-            let w = Watched::new(&t.read_rows(t.version(), first, 10).unwrap());
+            let w = Watched::new(&t.read_rows(t.version(), first, 10).unwrap(), false);
             (w.cursor, w.last)
         };
         assert_eq!(watched("one\r\ntwo\r\n$ ", 0), (Some(2), Some(2)));
@@ -429,5 +466,37 @@ mod tests {
         let full = "line\r\n".repeat(30) + "last";
         assert_eq!(watched(&full, 0), (Some(9), Some(9)));
         assert_eq!(watched(&full, -3), (None, Some(9)));
+        let mut t = moke_vt::Terminal::new(size, 100).unwrap();
+        t.feed(b"first\r\n\x1b[10;1H\r\nlast").unwrap();
+        let history = t.read_rows(t.version(), -1, 11).unwrap();
+        let aligned = Watched::new(&history, false);
+        let partial = Watched::new(&history, true);
+        assert_eq!(
+            aligned,
+            Watched {
+                cursor: None,
+                last: Some(0)
+            }
+        );
+        assert_eq!(
+            partial,
+            Watched {
+                cursor: Some(10),
+                last: Some(10)
+            }
+        );
+        let rows = Rows {
+            height: 220,
+            top: 10,
+            cell: 20,
+        };
+        assert!(below(aligned, rows, 50, Some(false), true));
+        assert!(!below(
+            partial,
+            Rows { top: 3, ..rows },
+            50,
+            Some(true),
+            true
+        ));
     }
 }

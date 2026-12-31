@@ -171,7 +171,7 @@ enum Message {
     ),
 }
 /// Counts up with every change that an app built for the last one would not survive.
-const ABI: u32 = 4;
+const ABI: u32 = 5;
 static SESSION_END: std::sync::LazyLock<moke_desktop::window::Fence> =
     std::sync::LazyLock::new(Default::default);
 
@@ -196,9 +196,6 @@ struct Shared {
     inactive: Mutex<Arc<AtomicBool>>,
     cursor: AtomicU32,
     text: AtomicU32,
-    /// The followed rows of the displayed picture, cursor before last.
-    /// No row is ABSENT.
-    followed: AtomicU32,
     mouse: AtomicU32,
     selected: AtomicBool,
     direct: AtomicBool,
@@ -274,7 +271,6 @@ impl Shared {
             inactive: Default::default(),
             cursor: AtomicU32::new(0),
             text: AtomicU32::new(0),
-            followed: AtomicU32::new(u32::MAX),
             mouse: AtomicU32::new(0),
             selected: AtomicBool::new(false),
             direct: AtomicBool::new(false),
@@ -282,12 +278,6 @@ impl Shared {
             retired: Mutex::default(),
         })
     }
-}
-
-const ABSENT: u16 = u16::MAX;
-fn pack_followed(w: moke_desktop::notice::Watched) -> u32 {
-    let [cursor, last] = [w.cursor, w.last].map(|row| u32::from(row.unwrap_or(ABSENT)));
-    cursor << 16 | last
 }
 
 type Sender = mpsc::UnboundedSender<Message>;
@@ -600,7 +590,6 @@ pub unsafe extern "C" fn moke_surface(
             h.size = Size::default();
             h.shared.mouse.store(0, Ordering::Release);
             h.shared.cursor.store(0, Ordering::Release);
-            h.shared.followed.store(u32::MAX, Ordering::Release);
             h.panel = IUnknown::from_raw_borrowed(&panel).cloned();
             h.window = window as usize;
             h.generation += 1;
@@ -1016,29 +1005,40 @@ pub unsafe extern "C" fn moke_menu_point(h: *mut Host, view: u64, x: *mut i32, y
 /// Whether a notice over the panel goes to its bottom, 1, or its top, 0. BUSY
 /// before a picture of this view tells.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn moke_strip(h: *mut Host, view: u64, reach: u32, was: i32) -> i32 {
+pub unsafe extern "C" fn moke_strip(
+    h: *mut Host,
+    view: u64,
+    reach: u32,
+    was: i32,
+    prefer_bottom: i32,
+) -> i32 {
     unsafe {
         enter(h, |h| {
-            if reach > 16384 || !(-1..=1).contains(&was) || view != h.view {
+            if reach > 16384
+                || !(-1..=1).contains(&was)
+                || !(0..=1).contains(&prefer_bottom)
+                || view != h.view
+            {
                 return INVALID;
             }
-            use moke_desktop::notice::{Rows, Watched, below};
-            let followed = h.shared.followed.load(Ordering::Acquire);
-            if followed == u32::MAX {
+            use moke_desktop::notice::{Rows, below};
+            let shown = h.shared.presented();
+            if shown.generation != h.generation || shown.size != h.size || !h.size.visible() {
                 return BUSY;
             }
-            let row = |n: u32| Some(n as u16).filter(|n| *n != ABSENT);
             let rows = Rows {
                 height: h.size.height as i32,
-                top: h.size.px(10) as i32,
-                cell: h.size.grid().cell_height.into(),
-            };
-            let watched = Watched {
-                cursor: row(followed >> 16),
-                last: row(followed),
+                top: h.size.px(10) as i32 - shown.crop,
+                cell: i32::from(shown.cell),
             };
             let was = (was >= 0).then_some(was == 1);
-            i32::from(below(watched, rows, reach as i32, was))
+            i32::from(below(
+                shown.watched,
+                rows,
+                reach as i32,
+                was,
+                prefer_bottom != 0,
+            ))
         })
     }
 }
@@ -1237,7 +1237,6 @@ pub unsafe extern "C" fn moke_poll(
                 h.shared.selected.store(false, Ordering::Release);
                 h.shared.mouse.store(0, Ordering::Release);
                 h.shared.cursor.store(0, Ordering::Release);
-                h.shared.followed.store(u32::MAX, Ordering::Release);
                 h.generation += 1;
                 h.shared.set_drawing(None);
                 h.size = Size::default();

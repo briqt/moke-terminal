@@ -142,7 +142,7 @@ unsafe extern "C" fn moke_frame(app: *const App, out: *mut Screen) -> *mut Stora
         }
         let (selection, revision) = image.selection.unwrap_or_default();
         let y = frame.cursor.row - frame.first;
-        let watched = crate::notice::Watched::new(&frame);
+        let watched = crate::notice::Watched::new(&frame, image.crop > 0);
         let row = |row: Option<u16>| row.map_or(-1, i32::from);
         let screen = Screen {
             view: image.view,

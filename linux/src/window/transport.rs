@@ -90,6 +90,7 @@ impl Window {
 
     pub(super) fn show_control(&self, offer: &Offer) {
         let hint = &self.controls.hint;
+        hint.prefer_bottom.set(false);
         hint.alternative.set_visible(false);
         hint.action.set_visible(false);
         let text = if offer.command.is_some() {

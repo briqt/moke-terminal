@@ -28,7 +28,7 @@ impl Wake for Signal {
     }
 }
 type App = Host<Signal>;
-const MAC_ABI: u32 = 10;
+const MAC_ABI: u32 = 11;
 #[repr(C)]
 #[derive(Default)]
 struct BuildInfo {
@@ -219,6 +219,7 @@ extern "C" fn moke_below(
     cell: i32,
     reach: i32,
     was: i32,
+    prefer_bottom: u8,
 ) -> u8 {
     use crate::notice::{Rows, Watched, below};
     let row = |row: i32| u16::try_from(row).ok();
@@ -227,7 +228,14 @@ extern "C" fn moke_below(
         last: row(last),
     };
     let rows = Rows { height, top, cell };
-    below(watched, rows, reach, (was >= 0).then_some(was == 1)).into()
+    below(
+        watched,
+        rows,
+        reach,
+        (was >= 0).then_some(was == 1),
+        prefer_bottom != 0,
+    )
+    .into()
 }
 
 /// Whether a failure is worth telling, see `notice::route`: 0 nowhere, 1 in place, 2 over the page.

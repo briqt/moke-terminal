@@ -180,16 +180,22 @@ impl Terminal {
     }
     /// Whether a strip that reaches so far belongs at the bottom, out of the way of the line that
     /// somebody follows. `was` is its place while it is shown. None before there is a picture.
-    pub fn strip_below(&self, reach: i32, was: Option<bool>) -> Option<bool> {
+    pub fn strip_below(&self, reach: i32, was: Option<bool>, prefer_bottom: bool) -> Option<bool> {
         use moke_desktop::notice::{Rows, Watched, below};
         let slot = self.imp().image.borrow();
-        let image = slot.as_ref()?;
-        let rows = Rows {
-            height: self.height(),
-            top: crate::paint::PAD - i32::from(image.crop) / self.scale_factor(),
-            cell: self.grid().height,
+        let scale = self.scale_factor();
+        let crop = slot.as_ref().map_or(0, |i| i32::from(i.crop));
+        let watched = match slot.as_ref() {
+            Some(i) => Watched::new(&i.frame, crop > 0),
+            None if prefer_bottom => Watched::default(),
+            None => return None,
         };
-        Some(below(Watched::new(&image.frame), rows, reach, was))
+        let rows = Rows {
+            height: self.height() * scale,
+            top: crate::paint::PAD * scale - crop,
+            cell: self.grid().height * scale,
+        };
+        Some(below(watched, rows, reach * scale, was, prefer_bottom))
     }
     pub fn cursor_rect(&self) -> Option<gtk::gdk::Rectangle> {
         let slot = self.imp().image.borrow();
