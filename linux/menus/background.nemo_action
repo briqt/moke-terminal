@@ -1,3 +1,6 @@
+# Copyright (C) 2026 郑州墨客智能科技有限公司
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 [Nemo Action]
 Name=Open in Moke Terminal
 Name[zh_CN]=在 Moke Terminal 中打开
