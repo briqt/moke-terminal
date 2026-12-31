@@ -91,28 +91,29 @@ impl Stop {
 
 /// Evidence from one hop. EOF on a forwarded stream can also mean
 /// that the jump or the local network provider has gone away.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PeerEnd {
-    Disconnect,
-    Socket,
+#[derive(Default)]
+struct PeerEnd {
+    socket: AtomicBool,
+    disconnect: AtomicBool,
+}
+
+impl PeerEnd {
+    fn closed_by_peer(&self, direct: bool) -> bool {
+        self.disconnect.load(Ordering::Acquire) || (direct && self.socket.load(Ordering::Acquire))
+    }
 }
 
 /// Key exchange runs in a separate task. Dropping the connect future alone cannot
 /// wake that task if it is already blocked reading or writing the underlying stream.
 struct Transport<S> {
     inner: S,
-    peer_end: Arc<OnceLock<PeerEnd>>,
+    peer_end: Arc<PeerEnd>,
     received: Arc<AtomicU64>,
     cancelled: Pin<Box<dyn Future<Output = ()> + Send>>,
 }
 
 impl<S> Transport<S> {
-    fn new(
-        inner: S,
-        stop: Stop,
-        received: Arc<AtomicU64>,
-        peer_end: Arc<OnceLock<PeerEnd>>,
-    ) -> Self {
+    fn new(inner: S, stop: Stop, received: Arc<AtomicU64>, peer_end: Arc<PeerEnd>) -> Self {
         Self {
             inner,
             peer_end,
@@ -126,7 +127,7 @@ impl<S> Transport<S> {
     // before the SSH handler is called.
     fn note_reset<T>(&self, result: &Poll<io::Result<T>>) {
         if matches!(result, Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::ConnectionReset) {
-            let _ = self.peer_end.set(PeerEnd::Socket);
+            self.peer_end.socket.store(true, Ordering::Release);
         }
     }
 
@@ -156,7 +157,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for Transport<S> {
                 self.received.fetch_add(bytes as u64, Ordering::Relaxed);
             } else if buf.remaining() != 0 {
                 // The packet reader will turn this EOF into UnexpectedEof.
-                let _ = self.peer_end.set(PeerEnd::Socket);
+                self.peer_end.socket.store(true, Ordering::Release);
             }
         } else {
             self.note_reset(&result);
@@ -229,7 +230,7 @@ fn algorithms(local: Option<&LocalTrust>) -> russh::Preferred {
 }
 
 struct ClientHandler {
-    peer_end: Arc<OnceLock<PeerEnd>>,
+    peer_end: Arc<PeerEnd>,
     local: Option<LocalTrust>,
     hooks: Arc<dyn AsyncHooks>,
     hop: Hop,
@@ -309,7 +310,7 @@ impl client::Handler for ClientHandler {
     ) -> Result<(), Self::Error> {
         match reason {
             client::DisconnectReason::ReceivedDisconnect(info) => {
-                let _ = self.peer_end.set(PeerEnd::Disconnect);
+                self.peer_end.disconnect.store(true, Ordering::Release);
                 let text: String = info
                     .message
                     .chars()
@@ -608,7 +609,7 @@ impl SshConnect {
         let host_key = Arc::new(OnceLock::new());
         let approval = Arc::new(AtomicBool::new(false));
         let banner_failed = Arc::new(AtomicBool::new(false));
-        let peer_end = Arc::new(OnceLock::new());
+        let peer_end = Arc::new(PeerEnd::default());
         let handler = ClientHandler {
             peer_end: peer_end.clone(),
             local,
@@ -690,7 +691,7 @@ impl SshConnect {
 }
 
 pub(crate) struct Link {
-    peer_end: Arc<OnceLock<PeerEnd>>,
+    peer_end: Arc<PeerEnd>,
     handshake: Duration,
     received: Arc<AtomicU64>,
     handle: Arc<Handle<ClientHandler>>,
@@ -968,10 +969,14 @@ impl SshSession {
         if self.route.target.stopped() || self.jump.as_ref().is_some_and(|j| j.handle.is_closed()) {
             return Probe::ConnectionLost;
         }
-        match self.target.peer_end.get() {
-            Some(PeerEnd::Disconnect) => Probe::PeerClosed,
-            Some(PeerEnd::Socket) if self.direct_peer().is_some() => Probe::PeerClosed,
-            _ => Probe::ConnectionLost,
+        if self
+            .target
+            .peer_end
+            .closed_by_peer(self.direct_peer().is_some())
+        {
+            Probe::PeerClosed
+        } else {
+            Probe::ConnectionLost
         }
     }
 
@@ -1111,6 +1116,18 @@ impl SshSession {
 mod tests {
     use super::*;
     use crate::hooks::{GatewayLease, Hook};
+
+    #[test]
+    fn a_forwarded_eof_cannot_hide_a_disconnect_message() {
+        let end = PeerEnd::default();
+        end.socket.store(true, Ordering::Release);
+        assert!(end.closed_by_peer(true));
+        assert!(!end.closed_by_peer(false));
+        end.disconnect.store(true, Ordering::Release);
+        assert!(end.closed_by_peer(false));
+        end.socket.store(true, Ordering::Release);
+        assert!(end.closed_by_peer(false));
+    }
 
     #[test]
     fn a_probe_has_time_on_a_long_route_but_never_more_than_ten_seconds() {
