@@ -34,10 +34,7 @@ impl Directory {
             return imported.is_none().then_some("missing");
         };
         let differs = |a: &moke_domain::RouteHost, b: &moke_domain::RouteHost| {
-            a.endpoint != b.endpoint
-                || a.network_id != b.network_id
-                || a.telnet != b.telnet
-                || a.use_mosh != b.use_mosh
+            a.endpoint != b.endpoint || a.network_id != b.network_id || a.telnet != b.telnet
         };
         let other_jump = match &host.target.jump {
             None => !saved.jump_id.is_empty(),
@@ -49,7 +46,9 @@ impl Directory {
                         .is_none_or(|(_, live)| differs(live, old))
             }
         };
-        (differs(saved, target) || other_jump).then_some("conflict")
+        // Only the last hop can use mosh. Its jump is passed over SSH either way.
+        (differs(saved, target) || saved.use_mosh != target.use_mosh || other_jump)
+            .then_some("conflict")
     }
 }
 

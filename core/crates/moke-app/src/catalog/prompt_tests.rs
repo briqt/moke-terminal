@@ -1147,3 +1147,57 @@ fn a_plain_shell_requires_the_explicit_choice_and_the_original_connection() {
         .unwrap();
     });
 }
+
+#[test]
+fn a_connection_is_called_outdated_only_if_a_reconnect_would_refuse_it() {
+    let d = desktop(json!({}));
+    d.handle().block_on(async {
+        let cat = &d.catalog;
+        let flag = AtomicBool::new(false);
+        for (jump, change, outdated) in [
+            (true, json!({"name":"renamed"}), false),
+            (true, json!({"protocol":"mosh"}), false),
+            (true, json!({"port":2222}), true),
+            (false, json!({"name":"renamed"}), false),
+            (false, json!({"protocol":"mosh"}), true),
+            (false, json!({"port":2222}), true),
+        ] {
+            let mut outer = json!({"user":"outer","address":"jump"});
+            let first = cat.save(&outer, &flag).await.unwrap();
+            let mut inner = json!({"user":"inner","address":"node","jumpHostId":first["id"]});
+            let card = cat.save(&inner, &flag).await.unwrap();
+            let host = cat.resolve(&card).await.unwrap();
+            let (edit, old) = if jump {
+                (&mut outer, &first)
+            } else {
+                (&mut inner, &card)
+            };
+            for key in ["id", "source", "revision"] {
+                edit[key] = old[key].clone();
+            }
+            edit.as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            cat.save(edit, &flag).await.unwrap();
+            cat.list().await.unwrap();
+            let login = Login::new(
+                d.port.clone(),
+                host.clone(),
+                1,
+                cat.clone(),
+                Default::default(),
+                |_, _| panic!("unexpected prompt"),
+            );
+            let mut row = json!({"reason":"disconnected"});
+            login.describe_connection(&mut row, None, true);
+            assert_eq!(row["reason"] == "conflict", outdated, "{jump} {change}");
+            assert_eq!(row["endpoint"].is_string(), outdated, "{jump} {change}");
+            assert_eq!(
+                cat.reconnect(&host).await.is_err(),
+                outdated,
+                "{jump} {change}"
+            );
+        }
+        cat.finish().await;
+    });
+}
