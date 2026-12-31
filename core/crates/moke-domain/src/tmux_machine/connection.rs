@@ -6,6 +6,13 @@ use SessionTmuxPresence as Presence;
 use TmuxProblem as Problem;
 use TmuxUnknownReason as Reason;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Watch {
+    Off,
+    Terminal,
+    Panel,
+}
+
 pub(super) struct Connection {
     pub reg: TmuxRegistration,
     pub view: TmuxView,
@@ -22,7 +29,7 @@ pub(super) struct Connection {
     /// The client and session last set up for scrolling.
     pub scroll_target: Option<TmuxBinding>,
     pub tracking: Option<u64>,
-    pub polling: bool,
+    pub watch: Watch,
     pub plain_shell: bool,
     pub next_poll: Option<u64>,
     /// The connection whose user's choice opened this one.
@@ -130,6 +137,15 @@ impl TmuxView {
     }
 }
 
+fn shell(observation: &TmuxWireObservation) -> bool {
+    observation.owner.as_ref().is_some_and(|owner| {
+        observation
+            .clients
+            .iter()
+            .all(|c| c.identity.tty != owner.tty)
+    })
+}
+
 impl Connection {
     pub fn new(reg: TmuxRegistration) -> Self {
         let (socket, peer) = match &reg.intent {
@@ -173,7 +189,7 @@ impl Connection {
             generation: 0,
             scroll_target: None,
             tracking: None,
-            polling: false,
+            watch: Watch::Off,
             plain_shell: false,
             next_poll: None,
             origin: None,
@@ -195,8 +211,13 @@ impl Connection {
         })
     }
 
-    pub fn needs_refresh(&self, output: impl Fn(&TmuxScope) -> bool) -> bool {
-        !self.plain_shell || self.view.current().is_some() || output(&self.reg.scope)
+    /// The old session may have ended while its login shell is still running.
+    /// Only a verified observation of the owner's tty can establish that it is free.
+    pub fn can_skip(&self, output: impl Fn(&TmuxScope) -> bool) -> bool {
+        self.plain_shell
+            && self.watch == Watch::Terminal
+            && self.view.verified().is_some_and(|s| shell(&s.observation))
+            && !output(&self.reg.scope)
     }
 
     /// How long to wait before the next read that nobody asked for. Each
@@ -358,11 +379,8 @@ impl Connection {
                 last_binding: v.last_binding.clone(),
                 remote_ended: true,
             }
-        } else if let Some(owner) = &observation.owner {
-            if observation
-                .clients
-                .iter()
-                .all(|c| c.identity.tty != owner.tty)
+        } else if observation.owner.is_some() {
+            if shell(&observation)
                 && (self.reg.intent == TmuxIntent::None || v.last_binding.is_some())
             {
                 Presence::Shell

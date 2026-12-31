@@ -97,6 +97,10 @@ fn binding(link: &Link, session: TmuxSessionRef) -> TmuxBinding {
 }
 
 fn with_sessions<F: AsyncFnOnce(&Arc<Sessions>)>(run: F) {
+    run_sessions(false, run)
+}
+
+fn run_sessions<F: AsyncFnOnce(&Arc<Sessions>)>(answer_shell: bool, run: F) {
     let kernel = Kernel::new();
     let port = &kernel.port;
     let catalog = Catalog::open(&kernel);
@@ -108,7 +112,13 @@ fn with_sessions<F: AsyncFnOnce(&Arc<Sessions>)>(run: F) {
                 let batch = port.next_control().await.unwrap();
                 for item in &batch.items {
                     if let Notice::Tmux { sequence } = item {
-                        sessions.deliver(port.tmux_delivery(*sequence).await.unwrap().unwrap());
+                        let mut delivery = port.tmux_delivery(*sequence).await.unwrap().unwrap();
+                        if answer_shell {
+                            for task in delivery.tasks.drain(..) {
+                                answer_observation(port, task).await;
+                            }
+                        }
+                        sessions.deliver(delivery);
                     }
                 }
                 assert_eq!(port.ack(batch.instance, batch.sequence).await, Ok(true));
@@ -665,36 +675,99 @@ fn a_reopened_shell_keeps_the_group_entry_without_starting_a_read() {
     });
 }
 
+async fn answer_observation(port: &Port, task: TmuxTask) {
+    use moke_kernel::tmux::TmuxClaim;
+    let TmuxEffect::Observe { plan, .. } = task.effect else {
+        panic!("unexpected task")
+    };
+    let TmuxClaim::Claimed { execution, .. } = port.tmux_claim(task.id, None).await.unwrap() else {
+        panic!("unclaimed read")
+    };
+    let request = plan.request_id;
+    let nonce = plan.ready.nonce.unwrap();
+    let frame = format!(
+        "__MOKE_TMUX_V1__|BEGIN|{request}\n\
+        __MOKE_TMUX_V1__|PEER|12345678-1234-1234-1234-123456789abc\n\
+        __MOKE_TMUX_V1__|OWNER|{nonce}|70|1000|150|/dev/pts/2\n\
+        __MOKE_TMUX_V1__|DEFAULT_SOCKET|/tmp/tmux-1000/default\n\
+        __MOKE_TMUX_V1__|KIND|NO_SERVER\n\
+        __MOKE_TMUX_V1__|END|{request}|0\n"
+    );
+    assert!(
+        port.tmux_answer(
+            task.id,
+            Some(execution),
+            TmuxAnswer::Output { text: Some(frame) }
+        )
+        .await
+        .unwrap()
+    );
+}
+
+async fn ready_shell(port: &Port, link: &Link) {
+    let ready = TmuxReady {
+        nonce: Some(link.options().unwrap().observer.unwrap()),
+        require_owner: link.host.uses_mosh(),
+        capability: None,
+    };
+    assert!(
+        port.tmux_fact(TmuxInput::Ready {
+            scope: link.scope.clone(),
+            ready
+        })
+        .await
+        .unwrap()
+        .accepted
+    );
+    let started = port
+        .tmux_snapshot(link.scope.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(started.refreshing || started.verified().is_some());
+    while !link
+        .state()
+        .is_some_and(|v| v.verified().is_some() && !v.refreshing)
+    {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(link.state().unwrap().presence, SessionTmuxPresence::Shell);
+}
+
+#[test]
+fn a_restarted_or_restored_mosh_shell_closes_normally_after_its_first_read() {
+    use crate::restore::Remote;
+    run_sessions(true, async |sessions| {
+        let mut host = host(true);
+        host.target.host.use_mosh = true;
+        host.card["protocol"] = "mosh".into();
+        let original = sessions.first(host.clone()).await.unwrap();
+        original.plain.store(true, Ordering::Release);
+        let saved = Remote::capture(&original);
+        let restart = sessions.restart(host.clone(), &original).await.unwrap();
+        host.restoring = true;
+        let restore = sessions.restore(host, &saved).await.unwrap();
+        for (link, visible) in [(restart, true), (restore, false)] {
+            assert!(link.plain_shell());
+            link.visibility(&sessions.port, visible, false).await;
+            ready_shell(&sessions.port, &link).await;
+            let report = link.close_proof(true, false).unwrap().report();
+            assert_eq!(report["action"], "close");
+            assert_eq!(report["unknown"], false);
+        }
+    });
+}
+
 #[test]
 fn undo_keeps_the_shell_listing_but_a_new_network_invalidates_it() {
     use crate::list::{Member, Sections};
-    with_sessions(async |sessions| {
+    run_sessions(true, async |sessions| {
         let link = sessions.first(host(true)).await.unwrap();
         let port = &sessions.port;
-        port.tmux_snapshot(link.scope.clone())
-            .await
-            .unwrap()
-            .unwrap();
-        let observer = link.options().unwrap().observer.unwrap();
+        link.visibility(port, true, true).await;
+        ready_shell(port, &link).await;
         link.plain.store(true, Ordering::Release);
         link.visibility(port, true, false).await;
-        assert!(
-            port.tmux_fact(TmuxInput::Ready {
-                scope: link.scope.clone(),
-                ready: TmuxReady {
-                    nonce: Some(observer),
-                    require_owner: false,
-                    capability: None,
-                },
-            })
-            .await
-            .unwrap()
-            .accepted
-        );
-        while !link.state().is_some_and(|v| v.has_observer) {
-            tokio::task::yield_now().await;
-        }
-        observe(&link, &object(), 7);
         let list = || {
             let member = Member {
                 view: 7,
@@ -706,7 +779,7 @@ fn undo_keeps_the_shell_listing_but_a_new_network_invalidates_it() {
         };
         let before = list();
         assert_eq!(before["state"], "known");
-        assert_eq!(before["generation"], 7);
+        assert_eq!(before["generation"], 1);
         link.visibility(port, false, false).await;
         link.visibility(port, true, false).await;
         let current = port
@@ -714,7 +787,8 @@ fn undo_keeps_the_shell_listing_but_a_new_network_invalidates_it() {
             .await
             .unwrap()
             .unwrap();
-        assert!(!current.refreshing && current.phase == TmuxPhase::Idle);
+        assert!(!current.refreshing);
+        assert_eq!(current.verified().unwrap().generation, 1);
         assert_eq!(list(), before);
         assert!(
             port.tmux_fact(TmuxInput::RouteChanged {

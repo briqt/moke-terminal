@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use connection::Watch;
 
 impl TmuxHub {
     pub(super) fn issue(&mut self, host: &str) -> u64 {
@@ -420,13 +421,14 @@ impl TmuxHub {
         }
         let first = c.reg.ready.is_none();
         let changed = !first && c.reg.ready.as_ref() != Some(&ready);
-        let observe = ready.nonce.is_some()
-            || ready.capability.is_some()
-            || c.reg.uses_mosh
-            || c.reg.intent != TmuxIntent::None;
         c.view.has_observer = ready.nonce.is_some();
-        if c.plain_shell && !c.view.has_observer {
-            c.polling = false;
+        let observe = c.view.has_observer
+            || (!c.plain_shell
+                && (ready.capability.is_some()
+                    || c.reg.uses_mosh
+                    || c.reg.intent != TmuxIntent::None));
+        if c.watch == Watch::Terminal && c.plain_shell && !c.view.has_observer {
+            c.watch = Watch::Off;
             c.next_poll = None;
         }
         c.reg.ready = Some(ready);
@@ -437,11 +439,7 @@ impl TmuxHub {
             return true;
         }
         if first {
-            let poll = c.polling;
-            let plain = c.plain_shell;
-            if plain && c.view.has_observer {
-                self.publish(&scope);
-            }
+            let poll = c.watch != Watch::Off;
             let mut creating = false;
             for j in self.jobs.values_mut() {
                 if j.step.scope == scope
@@ -454,8 +452,8 @@ impl TmuxHub {
                 }
             }
             if poll {
-                self.poll(scope, !creating && !plain);
-            } else if observe && !creating && !plain {
+                self.poll(scope, !creating);
+            } else if observe && !creating {
                 self.start(scope, Action::Refresh, false);
             }
         }
@@ -477,17 +475,22 @@ impl TmuxHub {
         // A shell can enter and leave a remote session. Keep the original
         // choice for this connection even while its row shows that session.
         c.plain_shell |= plain_shell;
-        let on = visible
-            && !c.terminated
-            && (!c.plain_shell || c.reg.ready.is_none() || c.view.has_observer)
-            && session_should_poll_tmux(observe, panel, unknown);
-        let start = on && !c.polling && c.reg.ready.is_some();
-        c.polling = on;
-        if !on {
+        let previous = c.watch;
+        c.watch = if !visible || c.terminated {
+            Watch::Off
+        } else if panel {
+            Watch::Panel
+        } else if (!c.plain_shell || c.reg.ready.is_none() || c.view.has_observer)
+            && session_should_poll_tmux(observe, panel, unknown)
+        {
+            Watch::Terminal
+        } else {
+            Watch::Off
+        };
+        if c.watch == Watch::Off {
             c.next_poll = None;
-        }
-        if start {
-            let read = c.needs_refresh(output);
+        } else if previous == Watch::Off && c.reg.ready.is_some() {
+            let read = !c.can_skip(output);
             self.poll(scope, read);
         }
         true
@@ -535,7 +538,7 @@ impl TmuxHub {
         for id in self.order.clone() {
             let c = &self.connections[&id];
             if c.next_poll.is_some_and(|at| at <= now) {
-                let read = c.needs_refresh(&output);
+                let read = !c.can_skip(&output);
                 self.poll(c.reg.scope.clone(), read);
             }
         }
