@@ -55,6 +55,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal bool PasswordSaved { get; init; }
     internal string KeyId { get; init; } = "";
     internal string Startup { get; init; } = "";
+    internal string ConnectCommand { get; init; } = "";
     internal string Protocol { get; init; } = "ssh";
     internal bool Telnet => Protocol == "telnet";
     internal string Charset { get; init; } = "UTF_8";
@@ -113,6 +114,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
             Protocol = protocol, Charset = item.Str("telnetCharset"), Backspace = item.Str("telnetBackspace"),
             Login = item.Str("loginCommand"), Forwards = item.Str("forwardPorts"),
             Auth = item.Str("auth"), PasswordSaved = !config && item.Flag("passwordSaved"), KeyId = item.Str("keyId"),
+            ConnectCommand = item.Str("connectCommand"),
             Startup = item.Str("startupCommand"), NetworkId = item.Str("networkId"), JumpId = jumpId,
             Jump = jumpId != "" && jump.Str("id") == jumpId ?
                 new JumpHost(jump.Str("user"), jump.Str("address"), jump.Int("port"), jump.Str("networkId"))

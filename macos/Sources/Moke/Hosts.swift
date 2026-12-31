@@ -272,9 +272,12 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             ])
         } else if entry != nil {
             let menu = open.menu ?? NSMenu()
-            for (key, action) in [("editHost", #selector(edit)), ("deleteHost", #selector(remove))] {
+            for (key, action) in [("editHost", #selector(edit)), ("duplicateHost", #selector(duplicateEntry)),
+                                  ("copyCommand", #selector(copyCommand))] {
                 menu.addItem(withTitle: label(key), action: action, keyEquivalent: "").target = self
             }
+            menu.addItem(.separator())
+            menu.addItem(withTitle: label("deleteHost"), action: #selector(remove), keyEquivalent: "").target = self
             open.menu = menu
             let more = NSButton(title: "", target: self, action: #selector(showMenu(_:)))
             more.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: label("more"))
@@ -314,6 +317,12 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     @objc private func importHost() { if let entry { page?.importHosts(only: entry.string("name")) } }
     @objc private func showDetails() { if let entry { page?.describe(entry) } }
     @objc private func edit() { if let entry { page?.edit(entry) } }
+    @objc private func duplicateEntry() { if let entry { page?.duplicateEntry(entry) } }
+    @objc private func copyCommand() {
+        guard let command = entry?["connectCommand"] as? String, !command.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+    }
     @objc private func remove() { if let entry { page?.confirmDelete(entry) } }
 
     func status(_ rows: [SessionRow]) {
@@ -1283,6 +1292,17 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
     @objc private func toggleMultiplexer(_ button: NSButton) {
         (button.cell?.representedObject as? NSTextField)?.isEnabled = button.state != .on
+    }
+
+    fileprivate func duplicateEntry(_ entry: Payload) {
+        guard ticket == nil, !entry.fromConfig else { return }
+        var request = entry.reference
+        request["op"] = "duplicateHost"
+        send(request) { [weak self] reply in
+            guard let self else { return }
+            if reply.ok { reload() }
+            else { status.stringValue = hostError(reply.string("code"), defaultKey: "write") }
+        }
     }
 
     fileprivate func confirmDelete(_ entry: Payload) {

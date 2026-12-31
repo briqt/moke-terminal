@@ -28,6 +28,9 @@ extension Bundle {
     private var settings: Settings?
     private var terminating = false
     private var finished = false
+    private var ready = false
+    private var directories = [String]()
+
     static func main() {
         // A closed socket must surface as a write error, including while
         // the last pane drains. The PTY restores defaults before exec.
@@ -43,12 +46,35 @@ extension Bundle {
             #endif
         }
         let delegate = App()
+        if CommandLine.arguments.count == 2, !CommandLine.arguments[1].hasPrefix("-psn_") {
+            let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).absoluteURL
+            let bundle = Bundle.moke
+            if let identifier = bundle.bundleIdentifier,
+               NSRunningApplication.runningApplications(withBundleIdentifier: identifier).contains(where: {
+                   $0.processIdentifier != getpid() && $0.bundleURL == bundle.bundleURL
+               }) {
+                // A direct executable launch bypassed Launch Services. Hand off once.
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.createsNewApplicationInstance = false
+                NSWorkspace.shared.open([folder], withApplicationAt: bundle.bundleURL, configuration: configuration) { _, error in
+                    if error != nil { FileHandle.standardError.write(Data((label("openUnconfirmed") + "\n").utf8)) }
+                    exit(error == nil ? 0 : 1)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                    FileHandle.standardError.write(Data((label("openUnconfirmed") + "\n").utf8))
+                    exit(1)
+                }
+                dispatchMain()
+            }
+            delegate.directories.append(folder.path)
+        }
         application.setActivationPolicy(.regular)
         application.delegate = delegate
         withExtendedLifetime(delegate) { application.run() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
         guard GridPainter.shared != nil, let host = Host() else { NSApp.terminate(nil); return }
         let controller = Workspace(host: host) { [weak self] in
             guard let self, !self.finished else { return }
@@ -76,13 +102,40 @@ extension Bundle {
         settings.checkCrashNotice { [weak self, weak controller] id in
             guard let self, let controller, !self.terminating, !self.finished else { return }
             controller.window.makeKeyAndOrderFront(nil)
-            controller.startWindow()
+            self.ready = true
+            controller.startWindow(directories: self.directories)
+            self.directories.removeAll()
             guard let id else { return }
             controller.feedback.crash { [weak self] in
                 self?.settings?.showAbout(reportID: id)
             }
         }
     }
+    private func receive(_ urls: [URL]) -> Bool {
+        guard !terminating, !finished, urls.count == 1, let url = urls.first,
+              url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
+              !url.path.utf8.contains(0), url.path.hasPrefix("/") else { return false }
+        guard ready, let workspace else { directories.append(url.path); return true }
+        guard workspace.canOperate else { return false }
+        workspace.openDirectory(url.path)
+        workspace.window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        application.reply(toOpenOrPrint: receive(urls) ? .success : .failure)
+    }
+
+    @objc func openDirectory(_ board: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        guard let urls = board.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
+              receive(urls) else {
+            error.pointee = label("openUnconfirmed") as NSString
+            return
+        }
+    }
+
     @objc private func powerOff() {
         workspace?.sessionWillEnd()
         if terminating { workspace?.requestClose() }

@@ -170,6 +170,7 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"restoreWindow"}` | Load the complete session list once after settings, before opening any view. |
 | `{"op":"shells","refresh":true}` | Discover and merge shells, return menu. False or omitted reads cache, scanning if empty. Keep the last menu visible while refreshing. |
 | `{"op":"open","view":2,"after":1,"shell":"cmd","directory":"D:/","clean":false}` | Omit shell for default, after for first window, directory to inherit from after according to settings. Insert after that view. Completion means ready. |
+| `{"op":"open","view":3,"directory":"D:/src"}` | Open one local tab in the requested directory. A remote default selects the automatic local shell. Hand off the path once, without executing it as a command. |
 | `{"op":"open","view":3,"after":2,"duplicate":1}` | Same shell and current directory as view 1. |
 | `{"op":"restart","view":2,"clean":true}` | Retry a failed or ended session in place. Default clean false. |
 | `{"op":"rename","view":2,"title":"api"}` | Empty resets the title. |
@@ -497,6 +498,7 @@ hosts by source, id and revision, never by their display names.
 | `{"op":"hosts"}` | `{"hosts":[{"source":"saved","id":"…","revision":"…","name":"…","group":"","user":"…","address":"…","port":22,"auth":"password","last":0}]}` |
 | `{"op":"saveHost","name":"…","group":"","address":"…","port":22,"user":"…"}` | Create a saved SSH host. Returns the saved entry. For an edit include source, id and revision at the top level. |
 | `{"op":"deleteHost","source":"saved","id":"…","revision":"…"}` | Delete after confirmation. Does not retarget any open sessions. |
+| `{"op":"duplicateHost","source":"saved","id":"…","revision":"…"}` | Duplicate the saved entry and refresh the list on success. The public `connectCommand` field of a saved card contains only its connection command. |
 | `{"op":"open","view":4,"after":2,"host":{"source":"saved","id":"…","revision":"…"}}` | Open a saved host. Do not include shell, directory, clean or duplicate. Completes when the session is ready. |
 | `{"op":"restart","view":4}` | Reconnect in place using the original host reference. Keep the old screen on failure or cancellation. |
 | `{"op":"answer","view":4,"attempt":5,"ask":8,"accept":true}` | Trust the displayed fingerprint. False rejects it. |

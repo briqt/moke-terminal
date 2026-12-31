@@ -1,6 +1,7 @@
 package com.briqt.moke.data
 
 import com.briqt.moke.core.uniffi.controlUrlHasPrivateParts
+import com.briqt.moke.core.uniffi.hostConnectCommand
 import com.briqt.moke.core.uniffi.fingerprintNamespace as routeFingerprintNamespace
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -49,11 +50,7 @@ data class HostSummary(
         else -> "SSH"
     }
 
-    val connectCommand: String get() = when {
-        isTelnet -> "telnet $host" + (if (port != 23) " $port" else "")
-        useMosh -> "mosh ${username}@${host}" + (if (port != 22) " --ssh=\"ssh -p $port\"" else "")
-        else -> "ssh " + (if (port != 22) "-p $port " else "") + "${username}@${host}"
-    }
+    val connectCommand: String get() = hostConnectCommand(host, username, port, isTelnet, useMosh)
 }
 
 fun Host.summary() = HostSummary(

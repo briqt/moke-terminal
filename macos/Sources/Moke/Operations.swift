@@ -81,6 +81,11 @@ import CMoke
 extension Workspace {
     func sessionMenu(_ row: SessionRow, anchor: NSView) -> NSMenu {
         let menu = NSMenu()
+        addSessionActions(to: menu, row: row, anchor: anchor)
+        return menu
+    }
+
+    func addSessionActions(to menu: NSMenu, row: SessionRow, anchor: NSView) {
         let attempt = row.attempt
         func item(_ text: String, _ action: @escaping (Workspace, SessionRow) -> Void) {
             menu.addItem(SessionAction(label(text)) { [weak self, weak row] in
@@ -106,6 +111,5 @@ extension Workspace {
         }
         menu.addItem(.separator())
         item("closeTab") { $0.closeSession($1) }
-        return menu
     }
 }

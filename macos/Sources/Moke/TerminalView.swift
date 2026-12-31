@@ -38,6 +38,7 @@ struct GridMetrics {
     }
     var quickRightClick = false
     var telnetMenu: ((NSMenu) -> Void)?
+    var sessionActions: ((NSMenu) -> Void)?
     var autoCopy = false
     var composing: ((Bool) -> Void)?
     var sendAttachment: ((TerminalOffer) -> Void)?
@@ -451,7 +452,10 @@ extension TerminalView {
             item.target = self
             item.isEnabled = key == "paste" || (!hiddenInput && (key != "copy" || (shown?.frame.selection ?? 0) != 0))
         }
-        if !hiddenInput { telnetMenu?(menu) }
+        if !hiddenInput {
+            telnetMenu?(menu)
+            sessionActions?(menu)
+        }
         return menu
     }
 }

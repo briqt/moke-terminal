@@ -74,7 +74,10 @@ case "$1" in
         timeout 10 bash -c 'until swaymsg -t get_inputs -r | grep -q keyboard; do sleep 0.1; done'
         # Only this test account is used. Bash reports when it can accept a
         # command, separately from the creation of the PTY or the window.
-        PROMPT_COMMAND=": > $XDG_RUNTIME_DIR/prompt" /usr/bin/moke-terminal &
+        cold="$XDG_RUNTIME_DIR/-folder ' with spaces"
+        warm="$XDG_RUNTIME_DIR/second folder"
+        mkdir -- "$cold" "$warm"
+        PROMPT_COMMAND="pwd > $XDG_RUNTIME_DIR/prompt" /usr/bin/moke-terminal "$cold" &
         pid=$!
         export pid
         timeout 15 bash -c 'until pgrep -P "$pid" -x bash >/dev/null; do sleep 0.1; done'
@@ -84,7 +87,12 @@ case "$1" in
             echo "No initial shell prompt" >&2
             exit 1
         }
-        echo "Local shell reached its prompt"
+        [[ $(<"$XDG_RUNTIME_DIR/prompt") == "$cold" ]]
+        echo "Local shell reached its prompt in the requested directory"
+        timeout 12 /usr/bin/moke-terminal "$warm"
+        export warm
+        timeout 12 bash -c 'until [[ $(<"$XDG_RUNTIME_DIR/prompt") == "$warm" ]]; do sleep 0.1; done'
+        [[ $(pgrep -P "$pid" -cx bash) == 2 ]]
         # The shell can run before the compositor maps and focuses its window.
         deadline=$((SECONDS + 15))
         until swaymsg -t get_tree -r | jq -e --argjson pid "$pid" \
@@ -95,6 +103,8 @@ case "$1" in
         echo "Window has keyboard focus"
         wtype -d 20 "echo ok > $XDG_RUNTIME_DIR/ready" -k Return
         timeout 10 bash -c 'until test -s "$XDG_RUNTIME_DIR/ready"; do sleep 0.1; done'
+        wtype -M ctrl -M shift -k w -m shift -m ctrl
+        timeout 12 bash -c 'until [[ $(pgrep -P "$pid" -cx bash) == 1 ]]; do sleep 0.1; done'
         wtype -M ctrl -M shift -k w -m shift -m ctrl
         timeout 15 bash -c 'while test -e "/proc/$pid"; do sleep 0.1; done'
         wait "$pid"

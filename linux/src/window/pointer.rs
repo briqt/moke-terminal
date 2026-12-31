@@ -461,6 +461,9 @@ impl Window {
             );
         }
         self.telnet_menu(&menu, focus);
+        if focus.question == 0 {
+            self.session_actions(&menu, focus.view, self.screen.upcast_ref(), Some(focus));
+        }
         menu
     }
 }

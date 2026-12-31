@@ -112,13 +112,24 @@ impl Window {
     }
 
     pub(super) fn row_menu(self: &Rc<Self>, view: u64, row: &adw::ActionRow, x: f64, y: f64) {
+        let menu = context::Menu::new();
+        self.session_actions(&menu, view, row.upcast_ref(), None);
+        menu.show(row, x, y);
+    }
+
+    pub(super) fn session_actions(
+        self: &Rc<Self>,
+        menu: &context::Menu,
+        view: u64,
+        anchor: &gtk::Widget,
+        focus: Option<Focus>,
+    ) {
         let panes = self.panes.borrow();
         let Some(p) = panes.iter().find(|p| p.view == view) else {
             return;
         };
         let session = &p.session;
         let attempt = session["attempt"].clone();
-        let menu = context::Menu::new();
         let main = menu.section();
         type Action = Box<dyn Fn(&Rc<Window>, u64, &Value)>;
         let add = |section: &gio::Menu, name: &str, title: &str, action: Action| {
@@ -133,6 +144,9 @@ impl Window {
                     #[strong]
                     attempt,
                     move || {
+                        if focus.is_some_and(|origin| ui.screen.focus() != Some(origin)) {
+                            return;
+                        }
                         let session = ui
                             .panes
                             .borrow()
@@ -173,17 +187,18 @@ impl Window {
                         None,
                         Some((v, s["attempt"].as_u64().unwrap_or_default())),
                         false,
+                        None,
                     )
                 }),
             );
         } else if session["tmux"] == true && session["phase"] == "ready" {
-            let (host, anchor) = (p.group.clone().unwrap_or_default(), row.clone());
+            let (host, anchor) = (p.group.clone().unwrap_or_default(), anchor.clone());
             let remote = menu.section();
             add(
                 &remote,
                 "remote",
                 tr("Remote sessions on this host…", "此主机的远端会话…"),
-                Box::new(move |ui, _, _| ui.browse_remotes(&host, anchor.upcast_ref())),
+                Box::new(move |ui, _, _| ui.browse_remotes(&host, &anchor)),
             );
             if let Some(item) = own(session).cloned() {
                 add(
@@ -206,7 +221,6 @@ impl Window {
             tr("Close session", "关闭会话"),
             Box::new(|ui, v, _| ui.check_close(v)),
         );
-        menu.show(row, x, y);
     }
 }
 

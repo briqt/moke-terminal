@@ -4,6 +4,24 @@
 use super::*;
 
 impl Window {
+    pub(crate) fn open_directory(self: &Rc<Self>, path: String) {
+        if !self.starting.get() || self.restore_request.get().is_some() {
+            self.directories.borrow_mut().push(path);
+        } else {
+            self.open_from(None, None, None, false, Some(path));
+        }
+    }
+
+    fn finish_launch(self: &Rc<Self>) {
+        let pending = self.directories.take();
+        if pending.is_empty() && self.panes.borrow().is_empty() {
+            self.open_pane(None);
+        }
+        for path in pending {
+            self.open_directory(path);
+        }
+    }
+
     pub(super) fn launch_window(self: &Rc<Self>) {
         if self.starting.replace(true) {
             return;
@@ -11,7 +29,7 @@ impl Window {
         let request = self.request(json!({"op":"restoreWindow"}));
         self.restore_request.set(request);
         if request.is_none() {
-            self.open_pane(None);
+            self.finish_launch();
         }
     }
 
@@ -28,9 +46,7 @@ impl Window {
         }
         let data = &event["data"];
         let Some(tabs) = data["tabs"].as_array().filter(|tabs| !tabs.is_empty()) else {
-            if self.panes.borrow().is_empty() {
-                self.open_pane(None);
-            }
+            self.finish_launch();
             return true;
         };
         let mut start = Vec::new();
@@ -68,6 +84,7 @@ impl Window {
         if let Some(id) = tabs.get(index).and_then(|t| t["view"].as_u64()) {
             self.select(id);
         }
+        self.finish_launch();
         true
     }
 

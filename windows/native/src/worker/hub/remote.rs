@@ -40,6 +40,7 @@ impl Hub {
             }
             Op::Hosts
             | Op::SaveHost
+            | Op::DuplicateHost
             | Op::DeleteHost
             | Op::Keys
             | Op::CopyPublicKey

@@ -42,6 +42,7 @@ PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#Product}
 ShowLanguageDialog=no
 UsePreviousLanguage=yes
+ChangesAssociations=yes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 SetupIconFile={#PayloadDir}\Moke.ico
@@ -72,9 +73,14 @@ zh.OnlyOnTheseArchitectures=此安装包适用于 %1。请在 ARM64 设备上使
 #endif
 
 [CustomMessages]
+en.DirectoryMenu=Add “Open in Moke Terminal” to the File Explorer context menu
+zh.DirectoryMenu=在文件资源管理器右键菜单中添加“在 Moke Terminal 中打开”
+en.OpenDirectory=Open in Moke Terminal
+zh.OpenDirectory=在 Moke Terminal 中打开
 zh.LaunchProgram=启动 %1
 
 [Tasks]
+Name: "directorymenu"; Description: "{cm:DirectoryMenu}"; Check: not Updating
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Icons]

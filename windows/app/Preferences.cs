@@ -134,6 +134,18 @@ public sealed partial class MainWindow
         Setting(tabs, folders, Strings.StartAt, "\uE8B7");
         Setting(tabs, restoreWindow, Strings.RestoreWindow, "\uE777");
         Setting(tabs, ask, Strings.Ask, "\uE711");
+        var folderMenu = SwitchControl();
+        Setting(tabs, folderMenu, Strings.DirectoryMenu, "\uE8B7", Strings.OpenDirectory);
+        folderMenu.IsOn = FolderMenu.Enabled();
+        bool changingMenu = false;
+        folderMenu.Toggled += (_, _) =>
+        {
+            if (changingMenu || FolderMenu.Set(folderMenu.IsOn)) return;
+            changingMenu = true;
+            folderMenu.IsOn = FolderMenu.Enabled();
+            changingMenu = false;
+            Report("storage", "write");
+        };
         foreach (var name in Strings.Themes) themes.Items.Add(name);
         foreach (var name in Strings.Folders) folders.Items.Add(name);
         themes.SelectionChanged += (_, _) =>

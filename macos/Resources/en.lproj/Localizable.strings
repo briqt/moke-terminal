@@ -334,3 +334,6 @@
 "windowSaveError" = "Couldn’t save the window.";
 "previous" = "Previous Session";
 "focusSessions" = "Focus Sessions";
+"duplicateHost" = "Duplicate";
+"copyCommand" = "Copy Connection Command";
+"openUnconfirmed" = "Couldn’t confirm whether the folder opened.";

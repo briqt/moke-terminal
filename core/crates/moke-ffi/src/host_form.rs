@@ -133,3 +133,14 @@ pub fn switched_host_port(port: String, was_telnet: bool, telnet: bool) -> Optio
 pub fn mosh_ssh_retry(failure: String) -> bool {
     domain::mosh_ssh_retry(&failure)
 }
+
+#[uniffi::export]
+pub fn host_connect_command(
+    host: String,
+    user: String,
+    port: i32,
+    telnet: bool,
+    mosh: bool,
+) -> String {
+    domain::host_connect_command(&host, &user, port, telnet, mosh)
+}

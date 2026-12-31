@@ -16,15 +16,31 @@ internal static unsafe partial class WindowBounds
     private static partial nint DefSubclassProc(nint window, uint message, nuint wParam, nint lParam);
 
     private static nint Callback => (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nuint, nuint, nint>)&Bounds;
-    private sealed record Hooks(Action<bool> Changed, Action<bool> Ending, Func<bool> Open);
+    private sealed record Hooks(Action<bool> Changed, Action<bool> Ending, Func<bool> Open, Func<string, bool> Directory);
 
     // Another start of the app asks whether this window is still open for use.
     internal static readonly uint ShowRequest = Native.RegisterWindowMessage("com.mokelabs.terminal.show");
 
-    internal static void Attach(nint window, Action<bool> systemChanged, Action<bool> ending, Func<bool> open)
+    internal static void Attach(nint window, Action<bool> systemChanged, Action<bool> ending, Func<bool> open, Func<string, bool> directory)
     {
-        var handle = GCHandle.Alloc(new Hooks(systemChanged, ending, open));
+        var handle = GCHandle.Alloc(new Hooks(systemChanged, ending, open, directory));
         if (SetWindowSubclass(window, Callback, 1, (nuint)GCHandle.ToIntPtr(handle)) == 0) handle.Free();
+    }
+
+    private const uint CopyData = 0x4A;
+    private const uint Folder = 0x4D4B4449;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Transfer { public nuint Kind; public uint Size; public char* Text; }
+
+    internal static bool SendDirectory(nint window, string path, uint timeout)
+    {
+        fixed (char* text = path)
+        {
+            Transfer copy = new() { Kind = Folder, Size = checked((uint)path.Length * 2), Text = text };
+            return Native.SendMessageTimeout(window, CopyData, 0, (nint)(&copy), 2, timeout, out nint result) != 0
+                && result != 0;
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -48,6 +64,19 @@ internal static unsafe partial class WindowBounds
         {
             try { ((Hooks)callback.Target!).Changed(message == 0x218); }
             catch (Exception e) { Native.OutputDebugString($"Window change {e.HResult}"); }
+        }
+        else if (message == CopyData && lParam != 0 && ((Transfer*)lParam)->Kind == Folder)
+        {
+            var copy = (Transfer*)lParam;
+            if (copy->Text == null || copy->Size is 0 or > 65534 || copy->Size % 2 != 0) return 0;
+            try
+            {
+                // The source buffer belongs to the message only.
+                var path = new string(copy->Text, 0, (int)copy->Size / 2);
+                if (!Path.IsPathFullyQualified(path) || path.Contains('\0')) return 0;
+                return ((Hooks)callback.Target!).Directory(path) ? 1 : 0;
+            }
+            catch (Exception) { return 0; }
         }
         else if (message == ShowRequest) return ((Hooks)callback.Target!).Open() ? 1 : 0;
         nint result = DefSubclassProc(window, message, wParam, lParam);

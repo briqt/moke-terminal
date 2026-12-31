@@ -116,7 +116,12 @@ pub(super) fn directory_exists(path: &Path) -> bool {
     std::thread::Builder::new()
         .spawn(move || {
             let _slot = slot;
-            let _ = tx.send(path.is_dir());
+            let accessible = path.is_dir()
+                && CString::new(path.as_os_str().as_bytes()).is_ok_and(|name| {
+                    // SAFETY: the path is terminated and live throughout the access check.
+                    unsafe { libc::access(name.as_ptr(), libc::X_OK) == 0 }
+                });
+            let _ = tx.send(accessible);
         })
         .is_ok()
         && rx

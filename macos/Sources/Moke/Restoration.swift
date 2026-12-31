@@ -4,18 +4,27 @@
 import AppKit
 
 extension Workspace {
-    func startWindow() {
+    func openDirectory(_ path: String) {
+        if loadingWindow { pendingDirectories.append(path) }
+        else { open(nil, directory: path) }
+    }
+
+    func startWindow(directories: [String] = []) {
+        pendingDirectories.append(contentsOf: directories)
         loadingWindow = true
         let load: (Payload) -> Void = { [weak self] reply in
             guard let self else { return }
             loadingWindow = false
             guard canOperate, rows.isEmpty else { return }
             if !reply.ok { report("layout",reply.string("code")) }
-            guard reply.ok, let entries = reply.data["tabs"] as? [Payload], !entries.isEmpty else {
+            if reply.ok, let entries = reply.data["tabs"] as? [Payload], !entries.isEmpty {
+                installTabs(entries, active: Int(reply.data.number("active")))
+            } else if pendingDirectories.isEmpty {
                 newShell()
-                return
             }
-            installTabs(entries, active: Int(reply.data.number("active")))
+            let pending = pendingDirectories
+            pendingDirectories.removeAll()
+            for path in pending { openDirectory(path) }
         }
         if host.send(["op":"restoreWindow"], completion: load) == nil { load([:]) }
     }

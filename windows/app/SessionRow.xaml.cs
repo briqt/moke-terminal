@@ -49,6 +49,35 @@ public sealed partial class SessionRow : UserControl
     private string fullDetail = "";
     private TitleEdit edit;
     private readonly MenuFlyout actions = new();
+    internal void AddTerminalActions(MenuFlyout menu, Action<Action> choose)
+    {
+        ulong attempt = Remote?.Attempt ?? 0;
+        var original = own;
+        void Add(string text, Action run, bool enabled = true)
+        {
+            var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
+            item.Click += (_, _) => choose(() =>
+            {
+                if (!Hidden && (Remote?.Attempt ?? 0) == attempt) run();
+            });
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add(Strings.Rename, Edit);
+        if (Remote == null) Add(Strings.Duplicate, () => Duplicate?.Invoke());
+        if (Remote?.Target.Tmux == true)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Add(Strings.HostSessions, () => BrowseRemote?.Invoke(), remoteItem?.IsEnabled == true);
+            if (original != null) Add(Strings.RenameRemote, () =>
+            {
+                if (own?.Token == original.Token && own.Name == original.Name) RenameRemote?.Invoke(original);
+            });
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add(Strings.CloseSession, () => CloseRequested?.Invoke());
+    }
+
 
     internal SessionRow(ulong id, RemoteHost? target)
     {

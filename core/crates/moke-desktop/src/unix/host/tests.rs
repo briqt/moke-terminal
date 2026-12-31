@@ -2158,6 +2158,46 @@ fn the_desktop_raises_its_file_limit_but_the_shell_keeps_the_original() {
 }
 
 #[test]
+fn an_external_directory_uses_a_local_shell_even_with_a_remote_default() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut p = Probe::with_settings("external", || Some(temporary()), true);
+    let card = p.call(telnet(9))["data"].clone();
+    let patch = json!({"defaultShell":{"host":card["id"]},"newTabAtHome":true});
+    assert_eq!(p.call(json!({"op":"set","patch":patch}))["status"], "ok");
+    let literal = p.home.join("-中 文 ' \" $x $(touch unexpected)\nnext");
+    let denied = p.home.join("denied");
+    let deleted = p.home.join("gone");
+    for path in [&literal, &denied, &deleted] {
+        std::fs::create_dir(path).unwrap();
+    }
+    std::fs::remove_dir(&deleted).unwrap();
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let home = p.home.clone();
+    let cases = [(&literal, &literal), (&deleted, &home), (&denied, &home)];
+    for (i, (requested, expected)) in cases.into_iter().enumerate() {
+        let view = i as u64 + 1;
+        let result = p.call(json!({"op":"open","view":view,"directory":requested}));
+        assert_eq!(result["status"], "ok", "{result}");
+        assert_eq!(p.rows[&view]["source"], "local");
+        let f = p.show(view);
+        p.enter(
+            f,
+            &format!(r#"printf '%s' "$PWD" > "$HOME/result{view}" && echo done-''{view}"#),
+        );
+        p.until("working directory", |p| {
+            p.shown.0 == view && p.shown.1.contains(&format!("done-{view}"))
+        });
+        let actual = std::fs::read_to_string(p.home.join(format!("result{view}"))).unwrap();
+        if requested != &denied || !crate::unix::discover::directory_exists(requested) {
+            assert_eq!(std::fs::canonicalize(actual).unwrap(), *expected);
+        }
+        assert!(!p.home.join("unexpected").exists());
+    }
+    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o700)).unwrap();
+    p.quit();
+}
+
+#[test]
 fn only_a_missing_default_host_falls_back_to_the_login_shell() {
     let mut p = Probe::with_settings("defaults", || Some(temporary()), true);
     let card = p.call(telnet(9))["data"].clone();

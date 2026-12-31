@@ -101,6 +101,18 @@ fn capture_part(ui: &Window, part: &impl IsA<gtk::Widget>, dir: &Path, name: &st
         .unwrap();
 }
 
+fn capture_menu(ui: &Window, menu: context::Menu, dir: &Path, name: &str) {
+    let popup = menu.popover();
+    popup.set_parent(&ui.toast);
+    popup.popup();
+    until("menu visible", || {
+        popup.is_mapped() && popup.width() > 1 && popup.height() > 1
+    });
+    capture_part(ui, &popup, dir, name);
+    popup.popdown();
+    popup.unparent();
+}
+
 #[test]
 #[ignore = "requires a disposable account, compositor and SSH server"]
 fn desktop_session() {
@@ -153,6 +165,9 @@ fn desktop_session() {
         .unwrap();
     assert!(Path::new(&format!("/proc/{pid}")).exists());
     capture(&ui, &dir, "shell.png");
+    let menu = ui.terminal_menu(ui.focus.get(), (0., 0.), &Value::Null);
+    assert!(menu.actions.is_action_enabled("duplicate") && menu.actions.is_action_enabled("close"));
+    capture_menu(&ui, menu, &dir, "terminal-menu.png");
     screen.preedit("never sent");
     ui.show_form();
     assert!(!screen.composing());
@@ -245,6 +260,13 @@ fn desktop_session() {
                 .is_some_and(|h| h["name"] == "Test")
     });
     capture(&ui, &dir, "hosts.png");
+    let card = c.cards.borrow()[0].clone();
+    let menu = ui.host_card_menu(&card);
+    assert!(
+        menu.actions.is_action_enabled("duplicate-host")
+            && menu.actions.is_action_enabled("copy-command")
+    );
+    capture_menu(&ui, menu, &dir, "host-menu.png");
     ui.open_editor(None);
     key_actions(&ui, &dir);
     ui.show_browse_page();

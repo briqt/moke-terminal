@@ -99,6 +99,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             && reference.is_null()
             && c.args.get("shell").is_none()
             && c.args["local"] != true
+            && c.args.get("directory").is_none()
         {
             self.open_default(&c);
         } else if reference.is_null() {
@@ -393,6 +394,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     + use<W> {
         let version = env!("CARGO_PKG_VERSION");
         let files = self.options.files.clone();
+        let external = args["directory"].as_str().map(PathBuf::from);
         let source = args["after"].as_u64().and_then(|id| self.visible_pane(id));
         let source = source
             .filter(|p| {
@@ -418,12 +420,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         move |data| {
             Box::pin(async move {
                 let explicit = explicit.map(|s| s.ok_or("invalid")).transpose()?;
-                let directory = match &source {
-                    Some(process) => process.directory().await,
-                    None => restored_dir,
+                let directory = match (&external, &source) {
+                    (Some(path), _) => Some(path.clone()),
+                    (_, Some(process)) => process.directory().await,
+                    _ => restored_dir,
                 };
                 blocking(move || {
-                    let at_home = !duplicate && data["newTabAtHome"] == true;
+                    let at_home = external.is_none() && !duplicate && data["newTabAtHome"] == true;
                     let directory = directory.filter(|_| !at_home);
                     if let Some(home) = &isolated {
                         let shell = profile::TEST_SHELL;
@@ -435,9 +438,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                         #[cfg(target_os = "linux")]
                         let switches = vec!["--noprofile".into(), "--norc".into()];
                         let root = home.canonicalize().ok();
-                        let cwd = directory
+                        let checked = directory.and_then(|p| p.canonicalize().ok());
+                        let cwd = checked
                             .as_deref()
                             .filter(|p| root.as_ref().is_some_and(|r| p.starts_with(r)))
+                            .filter(|p| crate::unix::discover::directory_exists(p))
                             .unwrap_or(home);
                         return Launch::isolated(home, cwd, shell.as_ref(), switches, version)
                             .map_err(|_| "launch.start");
@@ -463,7 +468,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     let shell = catalog.shells.iter().find(|s| &s.id == id);
                     let shell = shell.ok_or("launch.start")?;
                     let current = directory.as_deref().and_then(|p| p.to_str());
-                    let start = if duplicate {
+                    let start = if let Some(path) = external.as_deref() {
+                        Start::External(path.to_str().ok_or("invalid")?)
+                    } else if duplicate {
                         Start::Split(current)
                     } else {
                         Start::Tab { at_home, current }

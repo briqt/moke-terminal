@@ -44,6 +44,8 @@ public sealed partial class MainWindow : Window
     private bool modal => host.Phase == ClosePhase.Confirming || discardHost != null || restartRequested;
     private ulong menuView;
     private string menuAction = "";
+    private Action? sessionAction;
+    private int baseMenuItems;
     private long menuEpoch;
     private JsonObject? pasteTarget;
     private bool offTerminal => settings || browsing;
@@ -77,7 +79,7 @@ public sealed partial class MainWindow : Window
             Resize(true);
         }), EndingSession,
             // A window that is checking whether it may close can be gone a moment later.
-            () => !host.Closing && !(host.Phase == ClosePhase.Checking && closeTarget == null));
+            () => !host.Closing && !(host.Phase == ClosePhase.Checking && closeTarget == null), ReceiveDirectory);
         host.Failed += code => Report("window", code);
         host.Received += Receive;
         host.PrepareShutdown = PrepareShutdown;
@@ -129,13 +131,18 @@ public sealed partial class MainWindow : Window
         menu.Items.Add(paste);
         menu.Items.Add(select);
         SetupFind();
+        baseMenuItems = menu.Items.Count;
         menu.Closed += (_, _) =>
         {
             var action = menuAction;
+            var session = sessionAction;
+            sessionAction = null;
             menuAction = "";
             if (host.Closing || expandOnce || RemoteMenuOpen || modal || offTerminal || menuEpoch != inputEpoch || !CanType) return;
             FocusTerminal();
-            if (action.Length == 0 || bound != menuView || current?.Id != menuView) return;
+            if (bound != menuView || current?.Id != menuView) return;
+            if (session != null) { session(); return; }
+            if (action.Length == 0) return;
             if (action == "find") OpenFind();
             else if (action == "openLink") OpenLink(menuView, menuLink);
             else if (action != "paste")
@@ -225,7 +232,10 @@ public sealed partial class MainWindow : Window
                 restoredSelection = null;
                 Switch(selected);
             }
-            else Open();
+            else if (Program.DirectoryToOpen == null && pendingDirectories.Count == 0) Open();
+            if (Program.DirectoryToOpen is { } path) Open(directory: path);
+            foreach (var queued in pendingDirectories) Open(directory: queued);
+            pendingDirectories.Clear();
             RememberBounds();
             CheckCrashNotice();
             SignalUpdateReady();
@@ -322,12 +332,21 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private readonly List<string> pendingDirectories = [];
+
+    private bool ReceiveDirectory(string path)
+    {
+        if (host.Phase != ClosePhase.Ready || modal) return false;
+        if (!themed) { pendingDirectories.Add(path); return true; }
+        return DispatcherQueue.TryEnqueue(() => Open(directory: path));
+    }
+
     // defaultGone opens the automatic shell in place of a default host that no longer exists.
-    private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null, bool defaultGone = false)
+    private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null, bool defaultGone = false, string? directory = null)
     {
         if (host.Phase != ClosePhase.Ready || keys == null || target?.CanConnect == false) return;
-        if (DeferHostLeave(() => Open(shell, duplicate, target, defaultGone))) return;
-        if (shell == null && duplicate == null && target == null && !(defaultGone |= DefaultGone)) target = DefaultHost();
+        if (DeferHostLeave(() => Open(shell, duplicate, target, defaultGone, directory))) return;
+        if (directory == null && shell == null && duplicate == null && target == null && !(defaultGone |= DefaultGone)) target = DefaultHost();
         if (duplicate != null && (duplicate.Remote != null || duplicate.Hidden || !sessions.Contains(duplicate) ||
             duplicate.State.Str("shell").Length == 0)) return;
         if (target != null && target.RouteNetwork != "" && !networkReady)
@@ -348,12 +367,13 @@ public sealed partial class MainWindow : Window
         var args = new JsonObject();
         if (current != null) args["after"] = current.Id;
         if (shell != null) args["shell"] = shell;
+        if (directory != null) args["directory"] = directory;
         if (defaultGone) args["defaultGone"] = true;
         if (duplicate != null) args["duplicate"] = duplicate.Id;
         if (target != null) args["host"] = target.Reference();
         var row = InsertRow(target);
         if (!Switch(row, true) || !(target == null
-            ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null, () => Open(shell)))
+            ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null, () => Open(shell, directory: directory)))
             : StartConnection(row, args)))
         {
             Remove(row, false);
@@ -491,7 +511,10 @@ public sealed partial class MainWindow : Window
         pasteTarget = current?.Remote?.PasteTarget();
         menuAction = "";
         copy.IsEnabled = current?.HasSelection == true;
+        sessionAction = null;
+        while (menu.Items.Count > baseMenuItems) menu.Items.RemoveAt(menu.Items.Count - 1);
         TelnetMenu();
+        current?.AddTerminalActions(menu, action => sessionAction = action);
         menu.ShowAt(Panel, point);
     }
     private void CaptionColors()

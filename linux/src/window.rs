@@ -171,6 +171,7 @@ pub struct Window {
     sequence: Cell<u64>,
     starting: Cell<bool>,
     restore_request: Cell<Option<u64>>,
+    directories: RefCell<Vec<String>>,
     retired: RefCell<std::collections::HashSet<u64>>,
     saving: Cell<Option<(u64, bool)>>,
     listing: Cell<Option<u64>>,
@@ -326,6 +327,7 @@ impl Window {
             sequence: Cell::default(),
             starting: Cell::default(),
             restore_request: Cell::default(),
+            directories: RefCell::default(),
             retired: RefCell::default(),
             saving: Cell::default(),
             listing: Cell::default(),
@@ -553,7 +555,7 @@ impl Window {
     }
 
     fn open_target(self: &Rc<Self>, card: Option<Value>, shell: Option<&str>) {
-        self.open_from(card, shell, None, false);
+        self.open_from(card, shell, None, false, None);
     }
 
     fn open_from(
@@ -562,6 +564,7 @@ impl Window {
         shell: Option<&str>,
         duplicate: Option<(u64, u64)>,
         clean: bool,
+        directory: Option<String>,
     ) {
         if self.closing.get()
             || self.checking.get().is_some()
@@ -572,8 +575,15 @@ impl Window {
         if self.controls.hosts.editing_page() {
             let target = card.clone();
             let shell = shell.map(str::to_owned);
+            let path = directory.clone();
             if self.guard_editor(false, move |ui| {
-                ui.open_from(target.clone(), shell.as_deref(), duplicate, clean)
+                ui.open_from(
+                    target.clone(),
+                    shell.as_deref(),
+                    duplicate,
+                    clean,
+                    path.clone(),
+                )
             }) {
                 return;
             }
@@ -583,6 +593,9 @@ impl Window {
         self.add_row(view, card.as_ref());
         let from = self.focus.get();
         let mut command = json!({"op":"open","view":view});
+        if let Some(path) = directory {
+            command["directory"] = path.into();
+        }
         if let Some(card) = card.as_ref() {
             command["host"] = if card["source"] == "config" {
                 json!({"id":card["id"],"source":"config","revision":card["revision"]})

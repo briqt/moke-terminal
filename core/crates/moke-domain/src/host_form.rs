@@ -342,3 +342,48 @@ fn transport_changes_preserve_custom_ports_and_established_sessions() {
         assert!(!mosh_ssh_retry(failure));
     }
 }
+
+/// Only the public endpoint goes into a command that can leave the application.
+pub fn host_connect_command(host: &str, user: &str, port: i32, telnet: bool, mosh: bool) -> String {
+    fn argument(s: &str) -> String {
+        if s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"@._-:%+".contains(&c))
+        {
+            s.to_owned()
+        } else {
+            format!("'{}'", s.replace('\'', "'\\''"))
+        }
+    }
+    let address = if telnet {
+        host.to_owned()
+    } else {
+        format!("{user}@{host}")
+    };
+    let end = if address.starts_with('-') { "-- " } else { "" };
+    let target = argument(&address);
+    match (telnet, mosh, port) {
+        (true, _, 23) => format!("telnet {end}{target}"),
+        (true, _, _) => format!("telnet {end}{target} {port}"),
+        (_, true, 22) => format!("mosh {end}{target}"),
+        (_, true, _) => format!("mosh {end}{target} --ssh=\"ssh -p {port}\""),
+        (_, _, 22) => format!("ssh {end}{target}"),
+        _ => format!("ssh -p {port} {end}{target}"),
+    }
+}
+
+#[test]
+fn connection_commands_keep_the_target_in_one_argument() {
+    let command = |port, telnet, mosh| host_connect_command("node", "dev", port, telnet, mosh);
+    assert_eq!(command(22, false, false), "ssh dev@node");
+    assert_eq!(command(2200, false, false), "ssh -p 2200 dev@node");
+    assert_eq!(
+        command(2200, false, true),
+        r#"mosh dev@node --ssh="ssh -p 2200""#
+    );
+    assert_eq!(command(23, true, false), "telnet node");
+    assert_eq!(command(42, true, false), "telnet node 42");
+    assert_eq!(
+        host_connect_command("node", "o'neil;$a", 22, false, false),
+        r"ssh 'o'\''neil;$a@node'"
+    );
+}

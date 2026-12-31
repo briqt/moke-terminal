@@ -243,12 +243,17 @@ impl StoreEdit {
             }
             HostDuplicate { source, id, suffix } => {
                 let mut list = hosts(raw)?;
-                let mut entry = list
+                let original = list
                     .iter()
                     .find(|row| row.record.id == *source)
-                    .ok_or(Error::Missing)?
-                    .record
-                    .clone();
+                    .ok_or(Error::Missing)?;
+                // Keep the existing authentication choice and password scope.
+                // A copy cannot authorize an old password for a new route.
+                let extra = [USE_SSH_AGENT, PASSWORD_ROUTE]
+                    .into_iter()
+                    .filter_map(|key| Some((key.to_owned(), original.extra.get(key)?.clone())))
+                    .collect();
+                let mut entry = original.record.clone();
                 entry.label = format!("{} {suffix}", display_name(&entry));
                 entry.id.clone_from(id);
                 entry.last_connected_at = 0;
@@ -259,7 +264,7 @@ impl StoreEdit {
                     &mut list,
                     Stored {
                         record: entry,
-                        extra: Object::new(),
+                        extra,
                     },
                     false,
                     None,

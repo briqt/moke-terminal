@@ -140,6 +140,26 @@ public sealed partial class MainWindow
         ReadHosts();
     }
 
+    private void DuplicateHost(RemoteHost target)
+    {
+        if (hostWrite) return;
+        hostWrite = true;
+        void Done(JsonElement reply)
+        {
+            hostWrite = false;
+            if (!reply.Ok()) Report("host", reply.Str("code"), message: Strings.HostError(reply.Str("code")));
+            if (browsing && !editingHost) ReadHosts();
+        }
+        if (!host.Send("duplicateHost", args: target.Reference(), complete: Done)) Done(default);
+    }
+
+    private async void CopyCommand(string command)
+    {
+        try { if (await Task.Run(() => CopyReport(command))) return; }
+        catch (Exception) { }
+        Report("copy", "clipboard");
+    }
+
     private void ReadHosts(Action<string>? finished = null)
     {
         pendingRefresh = false;
@@ -455,6 +475,10 @@ public sealed partial class MainWindow
         else if (target != null)
         {
             ActionItem(Strings.EditHost, () => EditHost(target));
+            ActionItem(Strings.DuplicateHost, () => DuplicateHost(target));
+            if (target.ConnectCommand.Length != 0)
+                ActionItem(Strings.CopyCommand, () => CopyCommand(target.ConnectCommand));
+            actions.Items.Add(new MenuFlyoutSeparator());
             ActionItem(Strings.Delete, () => EditHost(target, true));
         }
         else if (id != catalog.Str("default")) ActionItem(Strings.SetDefault, () => SetDefault(id));

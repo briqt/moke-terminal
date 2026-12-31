@@ -1369,7 +1369,7 @@ impl Window {
         card
     }
 
-    fn host_card_menu(self: &Rc<Self>, item: &Value) -> context::Menu {
+    pub(super) fn host_card_menu(self: &Rc<Self>, item: &Value) -> context::Menu {
         let menu = context::Menu::new();
         let section = menu.section();
         let config = item["source"] == "config";
@@ -1430,6 +1430,28 @@ impl Window {
                 move || ui.open_editor(Some(item.clone()))
             ),
         );
+        menu.item(
+            &section, "duplicate-host", tr("Duplicate", "创建副本"), true,
+            glib::clone!(
+                #[weak(rename_to=ui)] self,
+                #[strong] item,
+                move || {
+                    if ui.saving.get().is_none() && !ui.controls.hosts.editing_page() {
+                        ui.save_action(json!({"op":"duplicateHost","source":"saved","id":item["id"],"revision":item["revision"]}), false);
+                    }
+                }
+            ),
+        );
+        if let Some(command) = item["connectCommand"].as_str().map(str::to_owned) {
+            let clipboard = self.window.clipboard();
+            menu.item(
+                &section,
+                "copy-command",
+                tr("Copy connection command", "复制连接命令"),
+                true,
+                move || clipboard.set_text(&command),
+            );
+        }
         let address = endpoint_text(item, false);
         let clipboard = self.window.clipboard();
         menu.item(
@@ -1440,7 +1462,7 @@ impl Window {
             move || clipboard.set_text(&address),
         );
         menu.item(
-            &section,
+            &menu.section(),
             "delete",
             tr("Delete", "删除"),
             true,

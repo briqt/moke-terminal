@@ -1265,7 +1265,7 @@ impl Window {
         }
         self.save_action(command, connect);
     }
-    fn save_action(&self, command: Value, connect: bool) {
+    pub(super) fn save_action(&self, command: Value, connect: bool) {
         let c = &self.controls;
         let id = if command["op"] == "saveHost"
             && command["protocol"] != "telnet"

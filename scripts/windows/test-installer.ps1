@@ -22,10 +22,25 @@ $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.mokelabs.t
 $app = "$dir\MokeTerminal.exe"
 $uninstall = "$dir\unins000.exe"
 
+function Test-FolderMenu([bool]$Present) {
+    foreach ($location in 'Directory', 'Directory\Background', 'Drive', 'DesktopBackground') {
+        $verb = "HKCU:\Software\Classes\$location\shell\com.mokelabs.terminal"
+        if ((Test-Path -LiteralPath $verb) -ne $Present) { throw "Unexpected registration for $location" }
+        if (!$Present) { continue }
+        $argument = if ($location.EndsWith('Background')) { '%V' } else { '%1' }
+        $command = (Get-Item -LiteralPath "$verb\command").GetValue('')
+        if ($command -cne ('"' + $app + '" "' + $argument + '\."')) { throw "Incorrect directory argument for $location" }
+        if ((Get-ItemProperty -LiteralPath $verb).MultiSelectModel -ne 'Single') { throw "Expected a single directory" }
+    }
+    Write-Host "Checked directory verbs (present: $Present)"
+}
+
 function Invoke-Setup($Exe, $Phase) {
     $log = "$out\$Phase.log"
     $argsForSetup = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$log`""
     if ($Phase -eq 'install') { $argsForSetup += ' /LANG=zh' }
+    if ($Phase -eq 'without-menu') { $argsForSetup += ' /MERGETASKS="!directorymenu"' }
+    if ($Phase -eq 'with-menu') { $argsForSetup += ' /MERGETASKS="directorymenu"' }
     if ($Phase -ne 'uninstall') { $argsForSetup += ' /SP-' }
     $process = Start-Process $Exe -PassThru -ArgumentList $argsForSetup
     if (!$process.WaitForExit(90000) -or $process.ExitCode) {
@@ -181,6 +196,43 @@ function Wait-ShellPrompt($Process, $Timer, [int]$Deadline) {
     }
     Write-Host "Verified a fresh shell prompt after $($Timer.ElapsedMilliseconds) ms"
     return @{ Window = $window; Shell = $shell }
+}
+
+function Test-OpenDirectory {
+    # Run after the update checks. Existing restored tabs remain in place.
+    $folder = Join-Path $env:TEMP ("-moke ' folder " + [char]0x4E2D + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($folder)
+    $process = Start-Process $app -ArgumentList ('"' + $folder + '\."') -PassThru
+    try {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $filter = "ParentProcessId=$($process.Id) AND Name='pwsh.exe'"
+        foreach ($expected in @($folder, ($env:SystemDrive + '\'))) {
+            if ($expected -ne $folder) {
+                $again = Start-Process $app -ArgumentList ('"' + $expected + '\."') -PassThru
+                try {
+                    if (!$again.WaitForExit(15000) -or $again.ExitCode) { throw 'Directory handoff failed' }
+                } finally { $again.Dispose() }
+            }
+            do {
+                if ($process.WaitForExit(120)) { throw 'Exited during directory activation' }
+                if ($timer.Elapsed.TotalSeconds -gt 65) { throw "No prompt for $expected" }
+                $window = Find-TerminalWindow $process
+                $location = if ($window) { Find-Control $window 'Location' }
+            } until ($location -and $location.Current.Name.TrimEnd('\') -eq $expected.TrimEnd('\'))
+            $count = @(Get-CimInstance Win32_Process -Filter $filter).Count
+            if ($expected -eq $folder) { $initial = $count }
+            elseif ($count -ne $initial + 1) { throw 'Expected exactly one new shell' }
+        }
+        Request-WindowClose $process $window
+        if (!$process.WaitForExit(30000) -or $process.ExitCode) { throw 'Folder window did not close' }
+    } catch {
+        Show-WindowState $process
+        throw
+    } finally {
+        if (!$process.HasExited) { $process.Kill() }
+        $process.Dispose()
+        [IO.Directory]::Delete($folder, $false)
+    }
 }
 
 function Test-Window([bool]$Busy) {
@@ -376,6 +428,7 @@ try {
     foreach ($phase in 'install', 'reinstall') {
         if ($phase -eq 'reinstall') { Set-OlderFileList }
         Invoke-Setup $installer[0].FullName $phase
+        Test-FolderMenu $true
         if ($phase -eq 'reinstall') { Test-FileList }
         if ((Get-ItemProperty $key).'Inno Setup: Language' -cne 'zh') {
             throw 'Setup did not retain the selected language'
@@ -396,10 +449,15 @@ try {
         Test-Window ($phase -eq 'reinstall')
     }
     if ($env:GITHUB_ACTIONS -eq 'true') {
+        Invoke-Setup $installer[0].FullName 'without-menu'
+        Test-FolderMenu $false
+        Invoke-Setup $installer[0].FullName 'with-menu'
+        Test-FolderMenu $true
         foreach ($case in 'noConsent','locked','invalid','early','success') {
             if (Test-Path "$dir\update.failed") { Remove-Item -LiteralPath "$dir\update.failed" }
             if ($case -eq 'success') { Set-OlderFileList }
             Test-Update $case
+            Test-FolderMenu $true
             if ($case -eq 'success') { Test-FileList }
         }
         # Compile a second installer outside the artifact path. The shipping installer
@@ -415,6 +473,7 @@ try {
         foreach ($point in 'consent','backup','exchanged','registered','rollback') {
             Test-Update $point "$out\interrupt\interrupt.exe"
         }
+        Test-OpenDirectory
     }
 } catch {
     $failure = $_
@@ -432,3 +491,4 @@ while ((Test-Path $dir) -or (Test-Path $key) -or (Test-Path $menu)) {
     if ($timer.Elapsed.TotalSeconds -gt 15) { throw 'Installation remains after uninstall' }
     Start-Sleep -Milliseconds 200
 }
+Test-FolderMenu $false

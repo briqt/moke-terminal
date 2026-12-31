@@ -76,7 +76,7 @@ impl Window {
                     self,
                     move || {
                         close_launcher();
-                        ui.open_from(None, Some(&shell), None, true);
+                        ui.open_from(None, Some(&shell), None, true, None);
                     }
                 ),
             );

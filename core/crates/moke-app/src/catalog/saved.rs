@@ -165,6 +165,15 @@ pub(super) fn card(row: &Row, rows: &[Row]) -> Value {
 /// The card as the shell shows it, with what does not make it outdated.
 pub(super) fn listed(row: &Row, rows: &[Row], networks: &[RouteNetwork]) -> Value {
     let mut fields = card(row, rows);
+    let h = &row.record;
+    fields["connectCommand"] = moke_domain::host_connect_command(
+        &h.host,
+        &h.username,
+        h.port,
+        h.host_protocol == RestoreHostProtocol::Telnet,
+        h.use_mosh,
+    )
+    .into();
     fields["passwordSaved"] = (auth(row) == "password"
         && !row.record.password.is_empty()
         && password_fits(row, rows, networks))

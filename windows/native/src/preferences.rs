@@ -326,7 +326,9 @@ impl Service {
                 let id = match &self.settings.shells.default {
                     Target::Auto => cat.automatic.as_ref(),
                     Target::Local(id) => Some(id),
-                    _ if args["defaultGone"] == true => cat.automatic.as_ref(),
+                    _ if args["defaultGone"] == true || args["directory"].is_string() => {
+                        cat.automatic.as_ref()
+                    }
                     _ => None,
                 };
                 id.is_some_and(|id| {
@@ -344,7 +346,8 @@ impl Service {
         }
         let cat = self.catalog.as_ref().unwrap();
         let default = &self.settings.shells.default;
-        let selection = cat.select(default, None, |_| args["defaultGone"] != true);
+        let directory = args["directory"].as_str().filter(|_| j.op == Op::Open);
+        let selection = cat.select(default, directory, |_| args["defaultGone"] != true);
         if j.op == Op::Shells {
             let resolved = selection.map(|s| s.target).unwrap_or_default();
             let items = cat

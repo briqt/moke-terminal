@@ -21,6 +21,7 @@ import CMoke
     let launcher = Launcher()
     let placement = Placement()
     var loadingWindow = false
+    var pendingDirectories = [String]()
     var canOperate: Bool { !closing && !checking }
     let split = NSSplitViewController()
     let content = NSViewController()
@@ -226,10 +227,10 @@ import CMoke
     }
 
     @objc func newShell() { open(nil) }
-    func open(_ target: Payload?, duplicate: SessionRow? = nil, shell: String? = nil, clean: Bool = false, local: Bool = false) {
+    func open(_ target: Payload?, duplicate: SessionRow? = nil, shell: String? = nil, clean: Bool = false, local: Bool = false, directory: String? = nil) {
         guard !closing, !checking, !loadingWindow else { return }
         if hostsPage?.deferLeaving(then: { [weak self] in
-            self?.open(target, duplicate: duplicate, shell: shell, clean: clean, local: local)
+            self?.open(target, duplicate: duplicate, shell: shell, clean: clean, local: local, directory: directory)
         }) == true { return }
         if let target, target.fromConfig && (!target.isConfigHost || target.string("mode") != "native") { return }
         nextView += 1
@@ -250,6 +251,7 @@ import CMoke
             }
         }
         if local { command["local"] = true }
+        if let directory { command["directory"] = directory }
         submit(command, row: row, previous: previous)
     }
 
@@ -350,6 +352,11 @@ import CMoke
         terminal = next
         updateInput()
         next.telnetMenu = { [weak self] menu in self?.addTelnetMenu(menu) }
+        next.sessionActions = { [weak self, weak next] menu in
+            guard let self, let next, terminal === next, let row = current else { return }
+            menu.addItem(.separator())
+            addSessionActions(to: menu, row: row, anchor: next)
+        }
         next.frame = content.view.bounds
         next.autoresizingMask = [.width, .height]
         content.view.addSubview(next, positioned: .below, relativeTo: nil)

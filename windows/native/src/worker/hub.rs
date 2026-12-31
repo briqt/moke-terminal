@@ -718,8 +718,17 @@ impl Hub {
             | Op::RemoteSelect => {
                 return self.choose(kernel, job).await;
             }
-            Op::Hosts | Op::DeleteHost | Op::SaveHost | Op::Keys | Op::ClearFingerprint
-            | Op::CopyPublicKey | Op::DeleteKey | Op::ImportPreview | Op::Import | Op::UseKey => {
+            Op::Hosts
+            | Op::DuplicateHost
+            | Op::DeleteHost
+            | Op::SaveHost
+            | Op::Keys
+            | Op::ClearFingerprint
+            | Op::CopyPublicKey
+            | Op::DeleteKey
+            | Op::ImportPreview
+            | Op::Import
+            | Op::UseKey => {
                 return self.request(kernel, job);
             }
             Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),

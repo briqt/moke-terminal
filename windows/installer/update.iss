@@ -156,10 +156,50 @@ begin
   end;
 end;
 
+// Include a final path component so the backslash of a drive root
+// cannot escape the closing quote in the process command line.
+procedure FolderVerb(Location, Argument: String; Enable: Boolean);
+var Key, ApplicationPath, Command, Current: String;
+begin
+  Key := 'Software\Classes\' + Location + '\shell\{#Identity}';
+  ApplicationPath := ExpandConstant('{app}\{#Binary}');
+  Command := '"' + ApplicationPath + '" "' + Argument + '\."';
+  if Enable then begin
+    if not RegWriteStringValue(HKCU, Key, '', CustomMessage('OpenDirectory')) or
+       not RegWriteStringValue(HKCU, Key, 'Icon', '"' + ApplicationPath + '"') or
+       not RegWriteStringValue(HKCU, Key, 'MultiSelectModel', 'Single') or
+       not RegWriteStringValue(HKCU, Key + '\command', '', Command) then
+      RaiseException('Unable to register the folder menu.');
+  end else if RegQueryStringValue(HKCU, Key + '\command', '', Current) and
+              (CompareText(Current, Command) = 0) then
+    RegDeleteKeyIncludingSubkeys(HKCU, Key);
+end;
+
+procedure FolderMenu(Enable: Boolean);
+begin
+  FolderVerb('Directory', '%1', Enable);
+  FolderVerb('Directory\Background', '%V', Enable);
+  FolderVerb('Drive', '%1', Enable);
+  FolderVerb('DesktopBackground', '%V', Enable);
+end;
+
+procedure InitializeWizard;
+var I: Integer; Previous: String;
+begin
+  if Updating or not RegQueryStringValue(HKCU, Registration, 'InstallLocation', Previous) then exit;
+  for I := 1 to ParamCount do
+    if (Pos('/TASKS=', Uppercase(ParamStr(I))) = 1) or
+       (Pos('/MERGETASKS=', Uppercase(ParamStr(I))) = 1) then exit;
+  if RegKeyExists(HKCU, 'Software\Classes\Directory\shell\{#Identity}\command') then
+    WizardSelectTasks('directorymenu')
+  else WizardSelectTasks('!directorymenu');
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var Before, Empty: TStringList; Base: String;
 begin
   if Step <> usUninstall then exit;
+  FolderMenu(False);
   Base := AddBackslash(ExpandConstant('{app}'));
   Before := TStringList.Create;
   Empty := TStringList.Create;
@@ -379,7 +419,10 @@ end;
 procedure CurStepChanged(Step: TSetupStep);
 begin
   if Step <> ssPostInstall then exit;
-  if Updating then FinishUpdate else RemoveRetired(Root, Installed, Incoming);
+  if Updating then FinishUpdate else begin
+    FolderMenu(WizardIsTaskSelected('directorymenu'));
+    RemoveRetired(Root, Installed, Incoming);
+  end;
 end;
 
 procedure DeinitializeSetup;

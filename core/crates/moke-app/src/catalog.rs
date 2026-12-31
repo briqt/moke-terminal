@@ -588,6 +588,23 @@ impl Catalog {
             edits: edits.get(&row.record.id).copied().unwrap_or_default(),
         }
     }
+    pub async fn duplicate(&self, reference: &Value, cancel: &AtomicBool) -> Result<()> {
+        let mut next = self.writes.lock().await;
+        let (rows, _) = self.hosts(&next).await?;
+        let source = selected(&rows, reference)?;
+        let suffix = if self.chinese.load(Ordering::Relaxed) {
+            "副本"
+        } else {
+            "copy"
+        };
+        let edit = StoreEdit::HostDuplicate {
+            source: source.record.id.clone(),
+            id: crate::new_id().map_err(|_| "write")?,
+            suffix: suffix.into(),
+        };
+        self.submit(&mut next, edit, cancel).await
+    }
+
     pub async fn delete(&self, reference: &Value, cancel: &AtomicBool) -> Result<()> {
         let mut next = self.writes.lock().await;
         let (rows, _) = self.hosts(&next).await?;

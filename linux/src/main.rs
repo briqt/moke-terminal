@@ -22,15 +22,59 @@ fn main() -> glib::ExitCode {
     glib::set_application_name("Moke Terminal");
     let app = adw::Application::builder()
         .register_session(true)
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .application_id(storage::APPLICATION)
         .build();
-    app.connect_activate(|app| {
-        if let Some(window) = app.active_window() {
-            window.present();
-        } else if let Err(error) = window::Window::open(app, None) {
-            eprintln!("{error}");
-            app.quit();
+    let current = std::cell::RefCell::new(std::rc::Weak::<window::Window>::new());
+    let show = std::rc::Rc::new(move |app: &adw::Application, path: Option<String>| {
+        let running = current.borrow().upgrade();
+        let window = match running {
+            Some(window) => window,
+            None => match window::Window::open(app, None) {
+                Ok(window) => {
+                    current.replace(std::rc::Rc::downgrade(&window));
+                    window
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    app.quit();
+                    return;
+                }
+            },
+        };
+        if let Some(path) = path {
+            window.open_directory(path);
+        }
+        if let Some(active) = app.active_window() {
+            active.present();
         }
     });
-    app.run()
+    let activate = show.clone();
+    app.connect_activate(move |app| activate(app, None));
+    app.connect_open(move |app, files, _| {
+        if let [file] = files
+            && let Some(path) = file
+                .path()
+                .and_then(|p| p.into_os_string().into_string().ok())
+        {
+            show(app, Some(path));
+        }
+    });
+    // A relative directory belongs to the invoking process, including one
+    // whose first character is a dash. Pass a single absolute file to GIO.
+    let mut args = std::env::args_os().skip(1);
+    let mut launch = vec!["moke-terminal".to_owned()];
+    if let Some(path) = args.next() {
+        let Ok(path) = std::path::absolute(path) else {
+            return glib::ExitCode::FAILURE;
+        };
+        let Ok(path) = path.into_os_string().into_string() else {
+            return glib::ExitCode::FAILURE;
+        };
+        if args.next().is_some() {
+            return glib::ExitCode::FAILURE;
+        }
+        launch.push(path);
+    }
+    app.run_with_args(&launch)
 }

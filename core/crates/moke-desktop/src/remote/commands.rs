@@ -40,6 +40,7 @@ impl Catalog {
             Op::Keys => self.list_keys().await,
             Op::DeleteKey => self.delete_key(args, cancel).await,
             Op::SaveHost => self.save(args, cancel).await,
+            Op::DuplicateHost => self.duplicate(args, cancel).await.map(|_| json!({})),
             Op::DeleteHost => self.delete(args, cancel).await.map(|_| json!({})),
             _ => Err("unsupported"),
         }
@@ -113,6 +114,24 @@ mod tests {
                     cat.command(Op::Hosts, &json!({}), &flag).await.unwrap()["hosts"][0],
                     changed
                 );
+                assert_eq!(changed["connectCommand"], "ssh u@elsewhere");
+                assert_eq!(
+                    cat.command(Op::DuplicateHost, &card, &flag).await,
+                    Err("conflict")
+                );
+                cat.command(Op::DuplicateHost, &changed, &flag)
+                    .await
+                    .unwrap();
+                let list = cat.command(Op::Hosts, &json!({}), &flag).await.unwrap();
+                let copy = list["hosts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|h| h["id"] != changed["id"])
+                    .unwrap();
+                assert_eq!(copy["name"], "updated copy");
+                assert_eq!(copy["connectCommand"], changed["connectCommand"]);
+                assert!(copy.get("password").is_none());
                 cat.command(Op::DeleteHost, &changed, &flag).await.unwrap();
                 assert!(cat.opening(&changed, None, Retry::Usual).await.is_err());
                 cat.finish().await;

@@ -1934,6 +1934,7 @@ async fn duplicate_uses_the_committed_source_without_copying_runtime_state() {
                 Block::Hosts,
                 json!([{
                     "id":"h","label":"original","password":"material","lastConnectedAt":5,
+                    (PASSWORD_ROUTE):"original-route","futureField":true,
                     "persistence":"TMUX","tmuxSessionName":"remembered","tmuxTargetStamp":"stamp"
                 }]),
             )],
@@ -1961,6 +1962,8 @@ async fn duplicate_uses_the_committed_source_without_copying_runtime_state() {
         assert_eq!(result.status, StoreStatus::Saved);
         let row = json_value(&result.value.unwrap()).unwrap();
         assert_eq!(row["label"], "original duplicate");
+        assert_eq!(row[PASSWORD_ROUTE], "original-route");
+        assert!(row.get("futureField").is_none());
         assert_eq!(row["password"], "material");
         assert_eq!(row["lastConnectedAt"], 0);
         assert_eq!(row["tmuxSessionName"], "");
