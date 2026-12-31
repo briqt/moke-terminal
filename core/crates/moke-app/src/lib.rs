@@ -5,14 +5,19 @@
 //! protocols are supplied by the caller.
 mod id;
 pub use id::new_id;
-pub mod identity;
-pub mod osc52;
-pub mod search;
-pub mod storage;
 pub mod catalog;
+pub mod editor;
+pub mod history;
+pub mod identity;
 pub mod list;
+pub mod osc52;
 pub mod reader;
 pub mod record;
 pub mod restore;
 pub mod routes;
+pub mod search;
+pub mod selection;
+pub mod status;
+pub mod storage;
 pub mod transfer;
+pub mod updates;
