@@ -4,7 +4,7 @@
 
 各平台功能对比见 [README](../README.zh-CN.md#功能)。本文介绍安装、迁移与需要额外配置的功能。
 
-<img src="screenshot-connections.png" alt="主机" width="24%"> <img src="screenshot-tmux.png" alt="远端会话" width="24%"> <img src="screenshot-files.png" alt="远端文件" width="24%"> <img src="screenshot-appearance.png" alt="外观" width="24%">
+<img src="screenshot-connections.zh.png" alt="主机" width="24%"> <img src="screenshot-tmux.zh.png" alt="远端会话" width="24%"> <img src="screenshot-files.zh.png" alt="远端文件" width="24%"> <img src="screenshot-appearance.zh.png" alt="外观" width="24%">
 
 ## 安装与更新
 
