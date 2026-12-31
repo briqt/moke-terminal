@@ -202,8 +202,11 @@ import Network
                 for reason in ["missing", "conflict"] {
                     entry.reason = reason
                     entry.deferred = false
-                    try require(entry.detail == sharedText("session.config.missing") && entry.detail != sharedText("session.missing"),
-                                "entry of the configuration: \(entry.detail)")
+                    for phase in ["ended", "failed"] {
+                        entry.phase = phase
+                        try require(entry.detail == sharedText("session.config.missing") && entry.detail != sharedText("session.missing"),
+                                    "entry of the configuration: \(entry.detail)")
+                    }
                 }
             } else {
                 window.sessionWillEnd()
@@ -954,6 +957,11 @@ import Network
         try signIn(keys[0])
         try change(from: keys[0], to: keys[1])
         try capture(workspace, directory.appendingPathComponent("key-changed.png"))
+        workspace.open(card)
+        guard let sibling = workspace.current, sibling !== row else { throw Failure.failed("second tab") }
+        try wait("second refusal") { sibling.stage == "disconnected" && sibling.openID == nil }
+        try require(sibling.oldFingerprint == keys[0] && sibling.newFingerprint == keys[1], "same rejected key")
+        workspace.select(row)
         try press("clearPin", in: workspace.feedback)
         try require(find(NSTextField.self, in: workspace.card ?? NSView()) { $0.stringValue.contains(keys[0]) && $0.stringValue.contains(keys[1]) } != nil,
                     "both keys to compare")
@@ -962,11 +970,20 @@ import Network
         try wait("cleared") { row.reason == "clearedPin" && workspace.card == nil }
         workspace.reconnect()
         try signIn(keys[1])
+        workspace.select(sibling)
+        try wait("comparison retired") {
+            sibling.oldFingerprint.isEmpty && sibling.newFingerprint.isEmpty &&
+                workspace.feedback.text == sharedText("disconnected")
+        }
+        try capture(workspace, directory.appendingPathComponent("key-trusted-elsewhere.png"))
+        workspace.closeCurrent()
+        try wait("second tab closed") { !workspace.rows.contains(sibling) }
+        workspace.select(row)
+        try wait("original tab") { workspace.terminal.image?.frame.view == row.id }
         try change(from: keys[1], to: keys[0])
-        // Once the host is gone, no attempt begins, and the key says nothing about that.
+        // Removal retires the comparison without another connection attempt.
         card["op"] = "deleteHost"
         _ = try saved(card)
-        workspace.reconnect()
         try wait("only that it is gone") {
             workspace.feedback.text == sharedText("session.missing") && row.oldFingerprint.isEmpty &&
                 find(NSButton.self, in: workspace.feedback) { $0.title == label("clearPin") } == nil

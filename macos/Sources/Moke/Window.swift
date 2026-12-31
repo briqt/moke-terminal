@@ -552,7 +552,7 @@ import CMoke
             }
             row.oldFingerprint = value.string("oldFingerprint")
             row.newFingerprint = value.string("newFingerprint")
-            if !value.string("reason").isEmpty {
+            if row.phase == "ended" || !value.string("reason").isEmpty {
                 row.reason = value.string("reason")
                 if ["missing","conflict","clearedPin"].contains(row.reason) { row.remoteError = "" }
             }

@@ -148,10 +148,11 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         if prompt != nil { return label("waitingLogin") }
         if !remoteError.isEmpty { return remoteError }
         switch phase {
-        case "ended": return label(hostID == nil ? "ended" : "disconnected")
+        case "ended" where reason != "missing" && reason != "conflict":
+            return label(hostID == nil ? "ended" : "disconnected")
         case "failed" where hostID == nil && reason.isEmpty: return label("ended")
         case "failed" where reason == "clearedPin": return label("clearedPin")
-        case "failed": return hostError(reason.isEmpty ? "" : (fromConfig ? "session.config." : "session.") + reason)
+        case "failed", "ended": return hostError(reason.isEmpty ? "" : (fromConfig ? "session.config." : "session.") + reason)
         default: return label("connecting")
         }
     }
@@ -211,8 +212,9 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             title.toolTip = row.state.string("endpoint").isEmpty ? nil : title.stringValue
             title.font = .systemFont(ofSize: 13, weight: kind != .none && row.state["bold"] as? Bool == true ? .semibold : .regular)
             title.textColor = row.stage == "disconnected" ? .secondaryLabelColor : .labelColor
-            detail.lineBreakMode = row.state["detailPath"] as? Bool == true && (row.stage == "ready" || row.selecting)
-                ? .byTruncatingHead : .byTruncatingTail
+            let path = !row.deferred && row.prompt == nil && row.remoteError.isEmpty &&
+                (row.stage == "ready" || row.selecting) && row.state["detailPath"] as? Bool == true
+            detail.lineBreakMode = path ? .byTruncatingHead : .byTruncatingTail
             detail.stringValue = row.line
             mark.mark = kind
         }
