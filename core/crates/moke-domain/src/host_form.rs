@@ -347,17 +347,17 @@ fn transport_changes_preserve_custom_ports_and_established_sessions() {
 pub fn host_connect_command(host: &str, user: &str, port: i32, telnet: bool, mosh: bool) -> String {
     // The same text can be pasted into different command interpreters.
     // Only offer targets that need no shell-specific quoting or escaping.
-    fn plain(s: &str) -> bool {
+    fn plain(s: &str, username: bool) -> bool {
         !s.is_empty()
-            && !s.starts_with('-')
+            && !s.starts_with(['-', '@'])
             && s.chars()
-                .all(|c| c.is_alphanumeric() || "._-:+".contains(c))
+                .all(|c| c.is_alphanumeric() || "._-:+".contains(c) || (username && c == '@'))
     }
     let safe_host = match host.split_once('%') {
-        Some((ip, zone)) => ip.parse::<std::net::Ipv6Addr>().is_ok() && plain(zone),
-        None => plain(host),
+        Some((ip, zone)) => ip.parse::<std::net::Ipv6Addr>().is_ok() && plain(zone, false),
+        None => plain(host, false),
     };
-    if !safe_host || (!telnet && !plain(user)) {
+    if !safe_host || (!telnet && !plain(user, true)) {
         return String::new();
     }
     match (telnet, mosh, port) {
@@ -382,6 +382,16 @@ fn connection_commands_keep_the_target_in_one_argument() {
     assert_eq!(command(23, true, false), "telnet node");
     assert_eq!(command(42, true, false), "telnet node 42");
     assert_eq!(command(22, false, true), "mosh dev@node");
+    assert_eq!(
+        host_connect_command("node", "dev@corp.example", 22, false, false),
+        "ssh dev@corp.example@node"
+    );
+    assert_eq!(
+        host_connect_command("node", "a@b@c", 22, false, true),
+        "mosh a@b@c@node"
+    );
+    assert!(host_connect_command("node", "@corp", 22, false, false).is_empty());
+    assert!(host_connect_command("bad@node", "dev", 22, false, false).is_empty());
     assert_eq!(
         host_connect_command("node", "", 23, true, false),
         "telnet node"
