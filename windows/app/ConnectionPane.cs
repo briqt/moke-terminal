@@ -46,7 +46,7 @@ public sealed partial class MainWindow
     private static string HopName(RemoteHost target, bool jump) =>
         (jump && target.Jump != null ? Strings.JumpHost + " " : "") + target.Destination(jump);
 
-    private bool StartConnection(SessionRow row, JsonObject? open = null, bool useSsh = false)
+    private bool StartConnection(SessionRow row, JsonObject? open = null, string? alternative = null)
     {
         long origin = navigationEpoch;
         // Restored tabs start on selection and do not pass through Open.
@@ -60,7 +60,10 @@ public sealed partial class MainWindow
             });
             return true;
         }
-        var args = useSsh ? new JsonObject { ["useSsh"] = true, ["attempt"] = row.Remote!.Attempt } : open;
+        var args = alternative == null ? open : new JsonObject
+        {
+            [alternative == "shell" ? "useShell" : "useSsh"] = true, ["attempt"] = row.Remote!.Attempt
+        };
         if (!host.SendTracked(open == null ? "restart" : "open", row.Id, args, result =>
         {
             var login = row.Remote!;
@@ -247,31 +250,31 @@ public sealed partial class MainWindow
             bool stale = login.Target.Lookup == null && login.Error is "conflict" or "missing";
             string message = !stale ? LoginError(login, pane.Jump) :
                 Strings.HostError((login.Target.Config ? "session.config." : "session.") + login.Error);
-            bool cleared = login.Attempt != 0 && login.ClearedFingerprint == login.Attempt;
+            bool cleared = !stale && (login.Error == "clearedPin" || login.Attempt != 0 && login.ClearedFingerprint == login.Attempt);
             if (cleared) message = Strings.KeyCleared;
             void Restart()
             {
                 if (current == row && !row.Hidden && host.Phase == ClosePhase.Ready &&
                     login.Command == 0 && login.Stage == "disconnected") StartConnection(row);
             }
-            if (!cleared && login.Command == 0 &&
+            if (!stale && !cleared && login.Command == 0 &&
                 pane.OldKey.Length != 0 && pane.NewKey.Length != 0)
                 OfferFingerprintClear(row, login, message, Restart);
-            else if (login.Command == 0 && login.Error is "moshMissing" or "moshNoReply")
+            else if (!stale && login.Command == 0 && row.State.Str("alternative") is "ssh" or "shell")
             {
                 ulong attempt = login.Attempt;
-                NotifySession(row, message, (Strings.UseSsh, () =>
+                string alternative = row.State.Str("alternative");
+                NotifySession(row, message, (alternative == "shell" ? Strings.PlainShell : Strings.UseSsh, () =>
                 {
                     if (current == row && login.Attempt == attempt && login.Command == 0 &&
                         login.Stage == "disconnected" && !row.Hidden && host.Phase == ClosePhase.Ready)
-                        StartConnection(row, useSsh: true);
+                        StartConnection(row, alternative: alternative);
                 }), (Strings.Reconnect, Restart));
             }
             else if (login.Command == 0)
             {
                 (string, Action) next = stale ? (Strings.Hosts, ShowHosts) :
-                    (login.Error == "remoteUnsupported" ? Strings.PlainShell :
-                        login.Target.Lookup == null ? Strings.Reconnect : Strings.Retry, Restart);
+                    (login.Target.Lookup == null ? Strings.Reconnect : Strings.Retry, Restart);
                 if (!cleared && pane.Detail.Length != 0) NotifyDetails(row, message, pane.Detail, next);
                 else NotifySession(row, message, next, (Strings.ClosePane, () => RequestClose(row)));
             }

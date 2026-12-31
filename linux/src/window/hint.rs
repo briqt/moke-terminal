@@ -11,8 +11,7 @@ pub(super) struct Hint {
     pub login: gtk::Button,
     pub dismiss: gtk::Button,
     pub action: gtk::Button,
-    /// For a host whose mosh server does not answer.
-    pub ssh: gtk::Button,
+    pub alternative: gtk::Button,
     /// Of which session it was at the bottom or not.
     below: Cell<Option<(u64, bool)>>,
 }
@@ -50,8 +49,7 @@ impl Hint {
             .css_classes(["flat"])
             .visible(false)
             .build();
-        let ssh = gtk::Button::builder()
-            .label(tr("Use SSH this time", "本次改用 SSH"))
+        let alternative = gtk::Button::builder()
             .css_classes(["flat"])
             .visible(false)
             .build();
@@ -66,7 +64,7 @@ impl Hint {
             .visible(false)
             .build();
         bar.append(&text);
-        bar.append(&ssh);
+        bar.append(&alternative);
         bar.append(&login);
         bar.append(&dismiss);
         bar.append(&action);
@@ -76,7 +74,7 @@ impl Hint {
             login,
             dismiss,
             action,
-            ssh,
+            alternative,
             below: Cell::default(),
         }
     }
@@ -122,6 +120,8 @@ impl Hint {
         let title = if ended {
             if changed {
                 message("changed")
+            } else if session["reason"] == "clearedPin" {
+                tr("Host fingerprint cleared.", "已清除主机指纹。")
             } else {
                 failure.unwrap_or_else(|| {
                     if remote {
@@ -143,15 +143,17 @@ impl Hint {
             return;
         };
         self.action.set_visible(ended);
-        let mosh = matches!(
-            session["reason"].as_str(),
-            Some("moshMissing" | "moshNoReply")
-        );
-        self.ssh.set_visible(ended && mosh);
+        let alternative = match session["alternative"].as_str() {
+            Some("shell") => Some(tr("Use a plain shell", "使用普通 Shell")),
+            Some("ssh") => Some(tr("Use SSH this time", "本次改用 SSH")),
+            _ => None,
+        };
+        self.alternative.set_visible(ended && alternative.is_some());
+        if let Some(label) = alternative {
+            self.alternative.set_label(label);
+        }
         self.action.set_label(if changed {
             tr("Verify fingerprint", "核实指纹")
-        } else if session["reason"] == "remoteUnsupported" {
-            tr("Use a plain shell", "使用普通 Shell")
         } else if remote && unavailable(session) {
             tr("Hosts", "主机")
         } else if remote {
@@ -171,7 +173,7 @@ impl Hint {
         self.login.set_visible(false);
         self.dismiss.set_visible(false);
         self.action.set_visible(false);
-        self.ssh.set_visible(false);
+        self.alternative.set_visible(false);
     }
 }
 

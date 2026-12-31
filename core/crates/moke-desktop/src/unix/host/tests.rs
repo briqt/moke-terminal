@@ -1014,13 +1014,26 @@ fn sessions_stand_with_their_host_behind_the_one_they_were_opened_from() {
     ] {
         renamed[key] = web[key].clone();
     }
-    let mut reply = p.call(renamed);
+    let reply = p.call(renamed.clone());
     assert_eq!(reply["status"], "ok", "{reply}");
     p.until("new name", |p| p.sections[1] == "cedar:[4]");
+    assert!(p.rows[&4]["endpoint"].is_null());
+    let mut moved = renamed;
+    moved["revision"] = reply["data"]["revision"].clone();
+    moved["address"] = "another.invalid".into();
+    let reply = p.call(moved);
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let original = format!("u@{address}:1");
+    p.until("original destination", |p| {
+        p.rows[&4]["endpoint"] == original && p.rows[&4]["reason"] == "conflict"
+    });
     // Its session outlives the host, under the name that it had.
-    let mut deleted = reply["data"].take();
+    let mut deleted = reply["data"].clone();
     deleted["op"] = "deleteHost".into();
     assert_eq!(p.call(deleted)["status"], "ok");
+    p.until("deleted destination", |p| {
+        p.rows[&4]["endpoint"] == original && p.rows[&4]["reason"] == "missing"
+    });
     p.call(json!({"op":"open","view":6,"after":1}));
     p.until("the name it had", |p| {
         p.sections == [":[1,6,3,2]", "cedar:[4]", "127.0.0.1:[5]"]
@@ -2198,7 +2211,10 @@ fn restoring_a_window_waits_for_selection_and_rejects_a_changed_route_on_retry()
         .unwrap(),
     )
     .unwrap();
-    raw["tabs"].as_array_mut().unwrap().push(saved);
+    raw["tabs"]
+        .as_array_mut()
+        .unwrap()
+        .extend([saved.clone(), saved]);
     let path = p.home.join("settings/window.json");
     let dir = crate::unix::directory::Directory::open(path.parent().unwrap()).unwrap();
     dir.write("window.json", raw.to_string().as_bytes())
@@ -2206,6 +2222,9 @@ fn restoring_a_window_waits_for_selection_and_rejects_a_changed_route_on_retry()
     let result = p.call(json!({"op":"restoreWindow"}));
     assert_eq!(result["data"]["tabs"][0]["start"], true, "{result}");
     assert_eq!(result["data"]["tabs"][1]["start"], false);
+    assert_eq!(result["data"]["tabs"][1]["label"], "later");
+    assert_eq!(result["data"]["tabs"][2]["label"], "later (2)");
+    assert_eq!(result["data"]["tabs"][2]["title"], "later");
     assert_eq!(p.call(json!({"op":"restart","view":1}))["status"], "ok");
     let focus = p.show(1);
     p.enter(focus, "echo $PWD");
@@ -2222,8 +2241,9 @@ fn restoring_a_window_waits_for_selection_and_rejects_a_changed_route_on_retry()
     );
     p.quit();
     let after = Layout::decode(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(after.tabs.len(), 2);
+    assert_eq!(after.tabs.len(), 3);
     assert_eq!(after.tabs[1].title, "later");
+    assert_eq!(after.tabs[2].title, "later");
 }
 
 #[test]

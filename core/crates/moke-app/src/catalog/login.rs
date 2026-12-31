@@ -121,6 +121,7 @@ enum SaidKind {
 }
 
 struct ChangedKey {
+    revision: u64,
     key: String,
     saved: String,
     presented: String,
@@ -162,6 +163,7 @@ struct State {
     /// A question was withdrawn before anybody answered it.
     unanswered: bool,
     change: Option<ChangedKey>,
+    cleared: bool,
 }
 
 pub struct Login {
@@ -439,6 +441,7 @@ impl Login {
                     return;
                 };
                 state.change = Some(ChangedKey {
+                    revision: self.catalog.directory.borrow().pin_revision(&key),
                     key,
                     saved: expected.into(),
                     presented: presented.into(),
@@ -717,12 +720,25 @@ impl Login {
             Ok(&self.host.target.host)
         }
     }
+    // An error code alone is not proof of a saved fingerprint. A system
+    // trust policy can also reject a key without offering a record to clear.
+    pub(super) fn retired_key(&self) -> Option<&'static str> {
+        let s = self.state.lock().unwrap();
+        if s.cleared {
+            return Some("clearedPin");
+        }
+        let c = s.change.as_ref()?;
+        (self.catalog.directory.borrow().pin_revision(&c.key) != c.revision)
+            .then_some("disconnected")
+    }
+
     pub fn change(&self) -> Option<(String, String)> {
         self.state
             .lock()
             .unwrap()
             .change
             .as_ref()
+            .filter(|c| self.catalog.directory.borrow().pin_revision(&c.key) == c.revision)
             .map(|c| (c.saved.clone(), c.presented.clone()))
     }
 
@@ -730,6 +746,7 @@ impl Login {
     pub fn forget(&self) {
         let mut state = self.state.lock().unwrap();
         state.change = None;
+        state.cleared = false;
         state.detail = None;
         state.jump = false;
     }
@@ -744,6 +761,9 @@ impl Login {
         cancel: &AtomicBool,
     ) -> Result<()> {
         let mut guard = self.catalog.writes.lock().await;
+        if let Some(code) = self.catalog.directory.borrow().problem(&self.host) {
+            return Err(code);
+        }
         let (key, presented) = {
             let s = self.state.lock().unwrap();
             let change = s.change.as_ref().ok_or("stale")?;
@@ -774,7 +794,9 @@ impl Login {
                 cancel,
             )
             .await?;
-        self.state.lock().unwrap().change = None;
+        let mut state = self.state.lock().unwrap();
+        state.change = None;
+        state.cleared = true;
         Ok(())
     }
     fn dismiss(&self, id: RequestId) {
@@ -948,6 +970,7 @@ impl Login {
         // A physical version conflict consumes it. In either case a final
         // read may confirm the key, but never authorize another replacement.
         let unsaved = loop {
+            let revision = self.catalog.directory.borrow().pin_revision(&key);
             let (raw, _) = self.catalog.read(Block::Trust).await?;
             let trust = parse(raw.as_ref()).map_err(|_| "read")?;
             let stored = trust[&key].as_str();
@@ -957,6 +980,7 @@ impl Login {
                 self.check_verify(id, &state, deadline)?;
                 if let HostKeyDecision::Changed { saved } = &decision {
                     state.change = Some(ChangedKey {
+                        revision,
                         key: key.clone(),
                         saved: saved.clone(),
                         presented: fingerprint.to_owned(),

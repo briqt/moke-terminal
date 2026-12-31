@@ -1,0 +1,157 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What an open connection can still say about its destination.
+use super::*;
+
+impl Directory {
+    pub(super) fn pin_revision(&self, key: &str) -> u64 {
+        self.pin_edits.get(key).copied().unwrap_or_default()
+    }
+
+    /// Only a successful listing can establish absence. An edit to a
+    /// label or credential alone does not move the destination.
+    pub(super) fn problem(&self, host: &Host) -> Option<&'static str> {
+        let target = &host.target.host;
+        let imported = if host.config.is_some() {
+            let routes = self.config_routes.as_ref()?;
+            let Some(entry) = routes.get(&target.id) else {
+                return Some("missing");
+            };
+            if host.card["route"] != entry.route.as_str() {
+                return Some("conflict");
+            }
+            // An imported entry can still be opened by its original identity.
+            // Its saved representative and its jump have their own identifiers.
+            Some(entry.represented_by.as_ref()?)
+        } else {
+            None
+        };
+        if !self.saved_loaded {
+            return None;
+        }
+        let Some((_, saved)) = self.saved.get(imported.unwrap_or(&target.id)) else {
+            return imported.is_none().then_some("missing");
+        };
+        let differs = |a: &moke_domain::RouteHost, b: &moke_domain::RouteHost| {
+            a.endpoint != b.endpoint
+                || a.network_id != b.network_id
+                || a.telnet != b.telnet
+                || a.use_mosh != b.use_mosh
+        };
+        let other_jump = match &host.target.jump {
+            None => !saved.jump_id.is_empty(),
+            Some(old) => {
+                (imported.is_none() && old.id != saved.jump_id)
+                    || self
+                        .saved
+                        .get(&saved.jump_id)
+                        .is_none_or(|(_, live)| differs(live, old))
+            }
+        };
+        (differs(saved, target) || other_jump).then_some("conflict")
+    }
+}
+
+impl Host {
+    fn endpoint_label(&self) -> String {
+        let hop = &self.target.host;
+        let e = &hop.endpoint;
+        let mut label = if hop.telnet {
+            String::new()
+        } else {
+            format!("{}@", e.username)
+        };
+        if e.address.contains(':') && !e.address.starts_with('[') {
+            label.push_str(&format!("[{}]", e.address));
+        } else {
+            label.push_str(&e.address);
+        }
+        if e.port != if hop.telnet { 23 } else { 22 } {
+            label.push_str(&format!(":{}", e.port));
+        }
+        label
+    }
+}
+
+impl Login {
+    fn alternative(&self, reason: &str, link: Option<&sessions::Link>) -> Option<&'static str> {
+        match reason {
+            "remoteUnsupported"
+                if link.is_some_and(|l| {
+                    l.enabled
+                        && !l.changed()
+                        && l.verified_keys()
+                            .is_some_and(|keys| keys.complete(self.host.target.jump.is_some()))
+                }) =>
+            {
+                Some("shell")
+            }
+            "moshMissing" | "moshNoReply" if self.host.uses_mosh() => Some("ssh"),
+            _ => None,
+        }
+    }
+
+    pub fn describe_connection(&self, row: &mut Value, link: Option<&sessions::Link>, ended: bool) {
+        let problem = self.catalog.directory.borrow().problem(&self.host);
+        if let Some(reason) = problem {
+            row["endpoint"] = self.host.endpoint_label().into();
+            if ended {
+                row["reason"] = reason.into();
+                row["jump"] = false.into();
+                row["failureDetail"] = Value::Null;
+                return;
+            }
+        }
+        if let Some((old, new)) = self.change() {
+            row["oldFingerprint"] = old.into();
+            row["newFingerprint"] = new.into();
+        } else if ended {
+            if row["reason"] == "changed"
+                && let Some(reason) = self.retired_key()
+            {
+                row["reason"] = reason.into();
+                row["failureDetail"] = Value::Null;
+                row["jump"] = false.into();
+            } else if let Some(other) = self.alternative(row["reason"].as_str().unwrap_or(""), link)
+            {
+                row["alternative"] = other.into();
+            }
+        }
+    }
+}
+
+/// A fallback is an explicit choice tied to the failed attempt. A normal
+/// restart must never silently change the kind of connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Retry {
+    #[default]
+    Usual,
+    Ssh,
+    Shell,
+}
+
+impl Retry {
+    pub fn requested(
+        args: &Value,
+        login: Option<&Login>,
+        link: Option<&sessions::Link>,
+        reason: &str,
+    ) -> Result<Self> {
+        let (intent, name) = match (args["useShell"] == true, args["useSsh"] == true) {
+            (false, false) => return Ok(Self::Usual),
+            (true, false) => (Self::Shell, "shell"),
+            (false, true) => (Self::Ssh, "ssh"),
+            (true, true) => return Err("invalid"),
+        };
+        let login = login.ok_or("stale")?;
+        if args["attempt"] != login.attempt || login.alternative(reason, link) != Some(name) {
+            return Err("stale");
+        }
+        Ok(intent)
+    }
+
+    pub fn plain_reason(self) -> Option<&'static str> {
+        (self == Self::Shell).then_some("remoteUnsupported")
+    }
+}

@@ -650,15 +650,6 @@ internal static unsafe class Program
         Check(Strings.ConfigReason("local", "ProxyCommand", "", "gate"), zh
             ? "跳板机 gate：ProxyCommand  ·  此配置需要在本机终端使用 ssh 连接。"
             : "Jump host gate: ProxyCommand  ·  Use ssh in a local terminal for this configuration.", "Setting of a jump host");
-        // Imported since, it is the same connection only over the same jump host.
-        var saved = Over with { Source = "saved", Id = "b", Name = "Entry", Aliases = "entry", JumpId = "c" };
-        foreach (var (host, expected) in new[]
-        {
-            (saved, true), (saved with { JumpId = "", Jump = null }, false), (saved with { Jump = null }, false),
-            (saved with { Jump = saved.Jump! with { Address = "other.invalid" } }, false),
-            (saved with { Jump = saved.Jump! with { NetworkId = "net" } }, false)
-        })
-            if (Over.ListedIn([host], []) != expected) throw new Exception($"Imported host over {host.Jump?.Target ?? "nothing"}");
     }
 
     private static RemoteHost Over => RemoteHost.Read(Parse("""
@@ -719,23 +710,6 @@ internal static unsafe class Program
         Check(alias.Gone(saved, []), true, "Default alias that left the configuration");
         // The saved host with the same destination is listed instead of the entry.
         Check(alias.Gone([Host("web", aliases: "build, forge")], []), false, "Represented default alias");
-        // An open session keeps its name after its entry was imported, but not once that host leads elsewhere.
-        var open = Host("forge", "config");
-        var imported = Host("web", aliases: "build, forge");
-        Check(open.ListedIn([], [open]), true, "Session of a listed entry");
-        Check(open.ListedIn([imported], []), true, "Session of an imported entry");
-        Check(open.ListedIn([imported with { Address = "10.0.0.2" }], []), false, "Imported host with another address");
-        Check(open.ListedIn([imported with { JumpId = "hop" }], []), false, "Imported host with a jump host");
-        Check(open.ListedIn([Host("web")], []), false, "Saved host that does not stand for the entry");
-        var previous = Host("web");
-        var moved = previous with { Name = "Build", Address = "10.0.0.2", Port = 2222 };
-        Check(previous.NeedsEndpoint([], [open], false, [previous]), false, "Session of a deleted host");
-        Check(previous.NeedsEndpoint([previous with { Name = "Build" }], [], false, [previous]), false, "Renamed host");
-        bool changed = previous.NeedsEndpoint([moved], [], false, [previous]);
-        Check(changed, true, "Different destination");
-        Check(previous.NeedsEndpoint([], [], changed, [previous]), true, "Changed and then deleted");
-        Check(previous.NeedsEndpoint([], [], false, [previous, moved]), true, "Both destinations remain open");
-        Check(previous.NeedsEndpoint([previous], [], changed, [previous]), false, "Original destination restored");
         // Another name of an entry, for example after its names changed places.
         Check(alias.Gone([], [Host("build", "config", "forge, ci")]), false, "Default alias that is not the first name");
         Check(OpenChoice.Shell("cmd").Gone([], []), false, "Local default");

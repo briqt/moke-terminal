@@ -323,7 +323,32 @@ impl source::Source for Source {
                 .map(|item| item.lines.len())
                 .sum::<usize>()
                 .into();
-            catalog.publish(groups);
+            let routes = snapshot.system_failure.is_none().then(|| {
+                let entries = out["config"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|card| (card, None));
+                let imported = out["representedEntries"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .zip(&directory.represented)
+                    .map(|(card, (saved, _))| (card, Some(saved.clone())));
+                entries
+                    .chain(imported)
+                    .filter_map(|(card, represented_by)| {
+                        Some((
+                            card["id"].as_str()?.to_owned(),
+                            source::EntryRoute {
+                                route: card["route"].as_str()?.to_owned(),
+                                represented_by,
+                            },
+                        ))
+                    })
+                    .collect()
+            });
+            catalog.publish(groups, routes);
             Ok(())
         })
     }

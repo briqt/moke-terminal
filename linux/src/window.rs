@@ -178,6 +178,7 @@ pub struct Window {
     profile: Option<Profile>,
     checking: Cell<Option<(u64, u64, bool)>>,
     clearing: Cell<Option<(u64, Focus)>>,
+    fingerprint_dialog: glib::WeakRef<adw::AlertDialog>,
     closing: Cell<bool>,
     ending_session: Cell<bool>,
     confirming: Cell<bool>,
@@ -333,6 +334,7 @@ impl Window {
             profile,
             checking: Cell::default(),
             clearing: Cell::default(),
+            fingerprint_dialog: glib::WeakRef::new(),
             closing: Cell::default(),
             ending_session: Cell::default(),
             confirming: Cell::default(),
@@ -833,6 +835,10 @@ impl Window {
         self.select_current();
         let pending = control.as_ref().is_some_and(|o| o.command.is_some());
         let changed = state["oldFingerprint"].is_string();
+        if !changed && let Some(dialog) = self.fingerprint_dialog.upgrade() {
+            self.fingerprint_dialog.set(None);
+            dialog.force_close();
+        }
         let picker = self.remote_panel(&state, prompt.is_some() || pending || changed);
         let typing = ready && !pending && !picker && prompt.is_none() && !self.closing.get();
         self.screen.accept(typing.then_some(f));
@@ -1012,6 +1018,9 @@ impl Window {
                         self.screen.accept(None);
                     }
                 }
+                if data["reason"] != p.session["reason"] {
+                    p.failure = None;
+                }
                 p.session = data.clone();
                 p.told.set(std::time::Instant::now());
                 p.display();
@@ -1167,6 +1176,11 @@ impl Window {
                 .find(|p| p.view == focus.view && p.session["attempt"] == focus.attempt)
             {
                 pane.session["oldFingerprint"] = Value::Null;
+                pane.session["newFingerprint"] = Value::Null;
+                if pane.session["reason"] == "changed" {
+                    pane.session["reason"] = "clearedPin".into();
+                    pane.failure = None;
+                }
             }
             self.refresh();
         } else if let Some((pending, action)) = self.controls.keys.pending.get()
@@ -1229,12 +1243,20 @@ impl Window {
             }
         }
     }
-    /// Opens the session again, once over SSH if mosh does not get through.
-    fn restart(self: &Rc<Self>, ssh: bool) {
+    fn restart(self: &Rc<Self>, alternative: bool) {
         let focus = self.focus.get();
         let mut command = json!({"op":"restart","view":focus.view});
-        if ssh {
-            command["useSsh"] = true.into();
+        if alternative {
+            let panes = self.panes.borrow();
+            let Some(pane) = panes.iter().find(|p| p.view == focus.view) else {
+                return;
+            };
+            let field = match pane.session["alternative"].as_str() {
+                Some("shell") => "useShell",
+                Some("ssh") => "useSsh",
+                _ => return,
+            };
+            command[field] = true.into();
             command["attempt"] = focus.attempt.into();
         }
         if let Some(id) = self.request(command) {

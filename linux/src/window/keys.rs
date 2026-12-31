@@ -657,6 +657,7 @@ impl Window {
                 ui.clearing.set(id.map(|id|(id,focus)));
             }
         }));
+        self.fingerprint_dialog.set(Some(&dialog));
         dialog.present(Some(&self.window));
     }
 

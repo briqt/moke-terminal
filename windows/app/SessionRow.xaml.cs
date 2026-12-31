@@ -44,7 +44,7 @@ public sealed partial class SessionRow : UserControl
     }
     internal event Action<string>? Renamed;
 
-    private bool hovering, showEndpoint;
+    private bool hovering;
     private long updated;
     private string fullDetail = "";
     private TitleEdit edit;
@@ -164,22 +164,12 @@ public sealed partial class SessionRow : UserControl
         RefreshState();
     }
 
-    internal void UpdateEndpoint(List<RemoteHost> saved, List<RemoteHost> configuration,
-        IEnumerable<RemoteHost> sessions)
-    {
-        if (Remote is not { Target.Lookup: null } login) return;
-        bool show = login.Target.NeedsEndpoint(saved, configuration, showEndpoint, sessions);
-        if (showEndpoint == show) return;
-        showEndpoint = show;
-        RefreshState();
-    }
-
     internal void RefreshState()
     {
-        Label.Text = showEndpoint && Remote?.Target.Target is { Length: > 0 } endpoint
-            ? $"{endpoint} · {Caption}" : Caption;
-        ToolTipService.SetToolTip(ActivateRow, showEndpoint ? Label.Text : null);
-        Label.TextWrapping = Remote?.Pending == true && !showEndpoint ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        var endpoint = State.Str("endpoint");
+        Label.Text = endpoint.Length == 0 ? Caption : $"{endpoint} · {Caption}";
+        ToolTipService.SetToolTip(ActivateRow, endpoint.Length == 0 ? null : Label.Text);
+        Label.TextWrapping = Remote?.Pending == true && endpoint.Length == 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
         Label.FontWeight = State.Flag("bold") ? FontWeights.SemiBold : FontWeights.Normal;
         var mark = Remote?.Deferred == true ? "none" : Remote?.Stage switch
         {
@@ -200,6 +190,7 @@ public sealed partial class SessionRow : UserControl
         AutomationProperties.SetName(ActivateRow, $"{Label.Text} {fullDetail}");
     }
 
+    private bool pathDetail;
     internal void Tick()
     {
         string next = Remote?.Deferred == true ? Strings.NotConnected :
@@ -214,7 +205,10 @@ public sealed partial class SessionRow : UserControl
             var stage => Strings.LoginStage(stage)
         };
         next = State.Str("detailBefore") + next + State.Str("detailAfter");
-        if (next == fullDetail) return;
+        bool path = State.Flag("detailPath") && (Remote == null ||
+            !Remote.Deferred && !Remote.Cancelling && Remote.Management == null && Remote.Stage is "ready" or "selecting");
+        if (next == fullDetail && path == pathDetail) return;
+        pathDetail = path;
         fullDetail = next;
         DetailArea.Visibility = next.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         FitPath();
@@ -226,7 +220,7 @@ public sealed partial class SessionRow : UserControl
         Detail.TextWrapping = Remote?.Stage == "trust" ? TextWrapping.Wrap : TextWrapping.NoWrap;
         Detail.Text = fullDetail;
         double width = DetailArea.ActualWidth;
-        if (width < 1 || fullDetail.Length == 0 || fullDetail != State.Str("directory") && (fullDetail != State.Str("idle") || !fullDetail.Contains('/'))) return;
+        if (width < 1 || fullDetail.Length == 0 || !pathDetail) return;
         bool Fits()
         {
             Detail.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));

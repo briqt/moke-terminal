@@ -355,9 +355,6 @@ public sealed partial class MainWindow
         if (savedHosts == null) return;
         int count = savedHosts.Count + configuration.Count(h => showHidden || !h.Hidden);
         HostCount.Text = count == 0 ? "" : count.ToString();
-        var open = sessions.Where(r => !r.Hidden && r.Remote is { Target.Lookup: null })
-            .Select(r => r.Remote!.Target);
-        foreach (var row in sessions) row.UpdateEndpoint(savedHosts, configuration, open);
     }
 
     private void UpdateCardStatus()

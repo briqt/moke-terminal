@@ -166,10 +166,7 @@ impl View {
             if ended && let Some(detail) = login.detail() {
                 value["failureDetail"] = detail.into();
             }
-            if let Some((old, new)) = login.change() {
-                value["oldFingerprint"] = old.into();
-                value["newFingerprint"] = new.into();
-            }
+            login.describe_connection(&mut value, self.link.as_deref(), ended);
         }
         if value != self.last {
             // The UI advances elapsed time locally. A clock tick alone

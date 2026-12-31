@@ -23,17 +23,28 @@ pub trait Source: Send + Sync {
     ) -> Pending<'a, Resolved>;
 }
 
+#[derive(Clone, PartialEq)]
+pub struct EntryRoute {
+    pub route: String,
+    pub represented_by: Option<String>,
+}
+
 pub struct Listing<'a>(pub(super) &'a Catalog);
 impl Listing<'_> {
     pub fn changes(&self) -> watch::Sender<u64> {
         self.0.changes.clone()
     }
-    pub fn publish(&self, groups: Groups) {
+    pub fn publish(
+        &self,
+        groups: Groups,
+        routes: Option<std::collections::HashMap<String, EntryRoute>>,
+    ) {
         self.0.directory.send_if_modified(|d| {
-            if d.configured == groups {
+            if d.configured == groups && d.config_routes == routes {
                 return false;
             }
             d.configured = groups;
+            d.config_routes = routes;
             true
         });
     }

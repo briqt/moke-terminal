@@ -87,8 +87,9 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     var selecting: Bool { tmux && stage == "selecting" }
     var otherSource: Bool { tmux && (stage == "ready" || selecting) && phase == "ready" }
     var sessionTitle: String {
-        if selecting { return label("chooseRemote") }
-        return title
+        let name = selecting ? label("chooseRemote") : title
+        let endpoint = state.string("endpoint")
+        return endpoint.isEmpty ? name : endpoint + " · " + name
     }
     func resolve(_ card: Payload) {
         guard target == nil || (attempt == 0 && target?.string("address").isEmpty == true) else { return }
@@ -183,7 +184,6 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         init() {
             super.init(frame: .zero)
             title.lineBreakMode = .byTruncatingTail
-            detail.lineBreakMode = .byTruncatingHead
             detail.font = .systemFont(ofSize: 11)
             detail.textColor = .secondaryLabelColor
             for item in [title, detail, mark] {
@@ -208,8 +208,11 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         func show(_ row: SessionRow) {
             let kind = row.mark
             title.stringValue = row.sessionTitle
+            title.toolTip = row.state.string("endpoint").isEmpty ? nil : title.stringValue
             title.font = .systemFont(ofSize: 13, weight: kind != .none && row.state["bold"] as? Bool == true ? .semibold : .regular)
             title.textColor = row.stage == "disconnected" ? .secondaryLabelColor : .labelColor
+            detail.lineBreakMode = row.state["detailPath"] as? Bool == true && (row.stage == "ready" || row.selecting)
+                ? .byTruncatingHead : .byTruncatingTail
             detail.stringValue = row.line
             mark.mark = kind
         }

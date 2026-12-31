@@ -217,6 +217,7 @@ fn a_connection_waits_until_the_look_of_the_window_is_known() {
     let i = hub.ensure(1);
     hub.views[i].opening = Some((1, flag));
     let start = Start {
+        retry: Default::default(),
         view: 1,
         id: 1,
         result: Err("missing"),

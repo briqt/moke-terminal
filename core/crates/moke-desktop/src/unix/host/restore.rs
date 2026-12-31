@@ -70,6 +70,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             self.layout.kept.insert(id, tab.pane);
             entries.push(row);
         }
+        let mut titles = self.deferred_titles();
+        self.marks.apply(&mut titles);
+        for (id, _, text) in titles {
+            entries[id as usize - 1]["label"] = text.title.into();
+        }
         self.layout.selected = active as u64 + 1;
         self.layout.pending = !entries.is_empty();
         let shared = self.shared.clone();

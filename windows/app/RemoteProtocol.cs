@@ -128,22 +128,6 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
         Protocol == other.Protocol && User == other.User && Address == other.Address && Port == other.Port &&
         RouteNetwork == other.RouteNetwork;
 
-    /// <summary>Whether the lists still lead to the same place, also through the saved host listed instead of an entry.</summary>
-    internal bool ListedIn(List<RemoteHost> saved, List<RemoteHost> configuration) =>
-        (Config ? configuration : saved).Exists(SameEndpoint) || Config && saved.Exists(h =>
-            OpenChoice.For(this).Names(h) && h is { Protocol: "ssh", RouteNetwork: "" } &&
-            (h.User, h.Address, h.Port) == (User, Address, Port) &&
-            (h.JumpId == "") == (JumpId == "") && h.Jump?.Target == Jump?.Target);
-
-    internal bool NeedsEndpoint(List<RemoteHost> saved, List<RemoteHost> configuration,
-        bool shown, IEnumerable<RemoteHost> sessions)
-    {
-        if (Config || saved.Exists(h => h.Id == Id)) return !ListedIn(saved, configuration);
-        // Deletion must not hide a known mismatch, including when the last
-        // directory change was missed but both destinations are still open.
-        return shown || sessions.Any(h => h.Source == Source && h.Id == Id && !SameEndpoint(h));
-    }
-
     internal JsonObject Reference() => Lookup is { } choice
         ? new() { ["source"] = Source, ["id"] = Id, ["name"] = Label, ["default"] = choice.Patch() }
         : new() { ["source"] = Source, ["id"] = Id, ["revision"] = Revision };
@@ -614,6 +598,8 @@ internal sealed class Connection(RemoteHost target)
         }
         if (stage == "disconnected")
         {
+            FingerprintNotice = default;
+            if (value.Str("reason") is "missing" or "conflict") ClearedFingerprint = 0;
             ControlRequired = ControlChallenge = false;
             if (value.Str("reason") is { Length: > 0 } reason) Error = reason;
             Question = null;

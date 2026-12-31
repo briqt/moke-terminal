@@ -18,6 +18,7 @@ pub(super) struct Starting {
     pub reference: Value,
     /// The attempt that this one is to follow in the same view.
     pub after: Option<u64>,
+    pub retry: remote::Retry,
 }
 
 pub(super) enum Found {
@@ -79,16 +80,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         if c.op == Op::Restart {
             self.restart_saved(&mut c);
         }
-        let fallback = c.args["useSsh"] == true;
-        if fallback
-            && !self.panes.get(&view).is_some_and(|p| {
-                matches!(p.reason, Some("moshMissing" | "moshNoReply"))
-                    && old.is_some_and(remote::Host::uses_mosh)
-                    && c.args["attempt"] == p.attempt
-            })
-        {
-            return Err("stale");
-        }
+        let pane = self.panes.get(&view);
+        let retry = remote::Retry::requested(
+            &c.args,
+            pane.and_then(|p| p.remote.as_ref().map(|(login, _)| login.as_ref())),
+            pane.and_then(|p| p.link()).map(AsRef::as_ref),
+            pane.and_then(|p| p.reason).unwrap_or_default(),
+        )?;
+        let fallback = retry == remote::Retry::Ssh;
         let reference = match c.op {
             Op::Open => c.args.get("host").cloned(),
             _ => old
@@ -148,6 +147,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             cancel: c.cancel,
             reference,
             after: self.panes.get(&view).map(|p| p.attempt),
+            retry,
         };
         self.starting.insert(view, starting);
         Ok(())
@@ -213,7 +213,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             );
             id.clone_from(&shell.shell);
         }
-        let again = s.op == Op::Restart;
+        let again = (s.op == Op::Restart).then_some(s.retry);
         match Pane::open(self, view, (id, s.cancel), found, again).await {
             Ok(pane) => self.install(pane).await,
             Err(refused) => self.refused(view, id, s.op, s.reference, refused).await,

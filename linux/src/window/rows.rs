@@ -44,7 +44,9 @@ impl Pane {
         if self.row.subtitle().as_deref() != Some(&*subtitle) {
             self.row.set_subtitle(&subtitle);
             // Preserve the leaf of a directory, and the start of a status message.
-            let path = words == part("directory") || words == part("idle") && words.contains('/');
+            let path = !self.deferred
+                && matches!(stage, "ready" | "selecting")
+                && session["detailPath"] == true;
             each_label(self.row.upcast_ref(), &|label| {
                 if label.has_css_class("subtitle") {
                     label.set_ellipsize(if path {
@@ -59,8 +61,12 @@ impl Pane {
             _ if stage == "selecting" => tr("Choose a remote session", "选择远端会话"),
             title => title,
         };
+        let endpoint = part("endpoint");
+        let labelled = (!endpoint.is_empty()).then(|| format!("{endpoint} · {title}"));
+        let title = labelled.as_deref().unwrap_or(title);
         if !title.is_empty() && self.row.title() != title {
             self.row.set_title(title);
+            self.row.set_tooltip_text(labelled.as_deref());
         }
     }
 }

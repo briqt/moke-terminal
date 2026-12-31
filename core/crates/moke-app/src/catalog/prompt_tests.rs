@@ -383,6 +383,21 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                 );
             }
             outer.clear_fingerprint(1, true, "a", &flag).await.unwrap();
+            assert!(
+                pinned.change().is_none(),
+                "a sibling still offers the old pin"
+            );
+            assert!(inner.change().is_some(), "the other hop must be left alone");
+            for (login, reason) in [
+                (&outer, "clearedPin"),
+                (&pinned, "disconnected"),
+                (&inner, "changed"),
+            ] {
+                let mut state = json!({"reason":"changed"});
+                login.describe_connection(&mut state, None, true);
+                assert_eq!(state["reason"], reason);
+                assert_eq!(state["oldFingerprint"].is_string(), reason == "changed");
+            }
             assert!(!cat.still_trusted(&host, &keys).await.unwrap());
             // Forgetting an already absent key is idempotent.
             pinned.clear_fingerprint(3, true, "a", &flag).await.unwrap();
@@ -403,6 +418,12 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
             inner.clear_fingerprint(1, false, "b", &flag).await.unwrap();
             let (bytes, _) = cat.read(Block::Trust).await.unwrap();
             assert_eq!(parse(bytes.as_ref()).unwrap(), json!({}));
+            cat.delete(&card, &flag).await.unwrap();
+            let mut row = json!({"reason":"changed"});
+            inner.describe_connection(&mut row, None, true);
+            assert_eq!(row["reason"], "missing");
+            assert!(row["oldFingerprint"].is_null());
+            assert_eq!(row["endpoint"], "user@inner");
             cat.finish().await;
         })
         .await
@@ -1041,4 +1062,88 @@ fn a_competing_fingerprint_is_rechecked_without_overwriting_it() {
             );
         }
     }
+}
+
+#[test]
+fn a_plain_shell_requires_the_explicit_choice_and_the_original_connection() {
+    let d = desktop(json!({"node:22":"original"}));
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            d.port.tmux_start().await.unwrap();
+            let card = d
+                .catalog
+                .save(
+                    &json!({"address":"node","user":"test","tmux":true}),
+                    &AtomicBool::new(false),
+                )
+                .await
+                .unwrap();
+            let host = d.catalog.resolve(&card).await.unwrap();
+            let login = Login::new(
+                d.port.clone(),
+                host.clone(),
+                4,
+                d.catalog.clone(),
+                Default::default(),
+                |_, _| panic!("unexpected prompt"),
+            );
+            let keys = moke_ssh::HostKeys {
+                target: "original".into(),
+                jump: None,
+            };
+            let old = d
+                .sessions
+                .register(
+                    host.clone(),
+                    moke_domain::TmuxIntent::None,
+                    Some(keys.clone()),
+                    None,
+                    false,
+                )
+                .await
+                .unwrap();
+            let select = |args: Value, reason: &str| {
+                Retry::requested(&args, Some(&login), Some(&old), reason)
+            };
+            let mut row = json!({"reason":"remoteUnsupported"});
+            login.describe_connection(&mut row, Some(&old), true);
+            assert_eq!(row["alternative"], "shell");
+            let use_shell = json!({"useShell":true, "attempt":4});
+            assert_eq!(select(use_shell.clone(), "refused"), Err("stale"));
+            assert_eq!(
+                select(json!({"useShell":true, "attempt":3}), "remoteUnsupported"),
+                Err("stale")
+            );
+            assert_eq!(
+                select(json!({"useSsh":true, "attempt":4}), "remoteUnsupported"),
+                Err("stale")
+            );
+            assert_eq!(
+                select(
+                    json!({"useShell":true, "useSsh":true, "attempt":4}),
+                    "remoteUnsupported"
+                ),
+                Err("invalid")
+            );
+            for (args, plain) in [(json!({}), false), (use_shell, true)] {
+                let retry = select(args, "remoteUnsupported").unwrap();
+                let next = d
+                    .sessions
+                    .open_link(host.clone(), Some(&old), retry.plain_reason())
+                    .await
+                    .unwrap();
+                assert_eq!(next.plain_shell(), plain);
+                assert_eq!(next.options().unwrap().observer.is_none(), plain);
+                assert_eq!(next.verified_keys(), Some(&keys));
+                d.sessions.close(&next).await;
+            }
+            let mut unproven = json!({"reason":"changed"});
+            login.describe_connection(&mut unproven, None, true);
+            assert_eq!(unproven["reason"], "changed", "no pin was cleared");
+            d.sessions.close(&old).await;
+            d.catalog.finish().await;
+        })
+        .await
+        .unwrap();
+    });
 }

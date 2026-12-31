@@ -3,7 +3,7 @@
 
 use super::*;
 use moke_desktop::{
-    remote::{Host, Login, sessions::Link, upload::Report},
+    remote::{Host, Login, Retry, sessions::Link, upload::Report},
     session::list::Member,
 };
 use moke_domain::{Destination as Choice, SessionRowText};
@@ -12,6 +12,7 @@ pub(super) struct Start {
     view: u64,
     id: u64,
     result: Result<Host>,
+    retry: Retry,
 }
 
 impl Hub {
@@ -59,9 +60,9 @@ impl Hub {
             Op::Open | Op::Restart => {
                 let view = job.view;
                 let id = job.id;
-                let fallback = job.args["useSsh"] == true;
+                let mut retry = Retry::Usual;
                 let (i, reference) = if job.op == Op::Open {
-                    if fallback {
+                    if job.args["useSsh"] == true || job.args["useShell"] == true {
                         return Err("invalid");
                     }
                     if view <= self.high {
@@ -85,14 +86,12 @@ impl Hub {
                     {
                         return Err("busy");
                     }
-                    if fallback
-                        && (!matches!(v.reason, "moshMissing" | "moshNoReply")
-                            || !v.login.as_ref().is_some_and(|l| {
-                                l.host.uses_mosh() && job.args["attempt"] == l.attempt
-                            }))
-                    {
-                        return Err("stale");
-                    }
+                    retry = Retry::requested(
+                        &job.args,
+                        v.login.as_deref(),
+                        v.link.as_deref(),
+                        v.reason,
+                    )?;
                     v.save_previous();
                     (i, v.item.clone())
                 };
@@ -110,7 +109,9 @@ impl Hub {
                 let networks = kernel.networks.clone();
                 tokio::spawn(async move {
                     let result = if let Some(host) = previous {
-                        catalog.opening(&reference, Some(&host), fallback).await
+                        catalog
+                            .opening(&reference, Some(&host), retry == Retry::Ssh)
+                            .await
                     } else if let Some(remote) = restored {
                         remote.resolve(&catalog).await
                     } else if let Some(target) = reference.get("default") {
@@ -125,7 +126,12 @@ impl Hub {
                             .map(|()| resolved),
                         Err(code) => Err(code),
                     };
-                    let _ = tx.send(Start { view, id, result });
+                    let _ = tx.send(Start {
+                        view,
+                        id,
+                        result,
+                        retry,
+                    });
                 });
             }
             _ => unreachable!(),
@@ -180,7 +186,7 @@ impl Hub {
                 {
                     kernel.sessions.restore(host.clone(), remote).await
                 } else {
-                    let reason = v.previous.as_ref().map(|p| p.reason);
+                    let reason = start.retry.plain_reason();
                     kernel.sessions.open_link(host.clone(), old, reason).await
                 };
                 link.map(|l| (host, l))

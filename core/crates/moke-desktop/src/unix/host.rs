@@ -579,6 +579,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 Ok(()) = directory.changed() => {
                     let new = directory.borrow_and_update().clone();
                     desktop.sessions.directory_changed(&new).await;
+                    for pane in self.panes.values_mut().filter(|p| p.remote.is_some()) {
+                        pane.status.changed = true;
+                    }
                     Work::Check
                 },
                 () = async {

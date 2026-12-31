@@ -268,7 +268,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 {
                     let command = (id, c.command.cancel.clone());
                     let found = Found::Staged(link.clone());
-                    match Pane::open(self, view, command, found, false).await {
+                    match Pane::open(self, view, command, found, None).await {
                         Ok(mut pane) => {
                             if c.source != view
                                 && c.target.is_some()
@@ -645,7 +645,7 @@ pub(super) mod tests {
     /// A shell in `view`, as it stands before anything was typed.
     pub async fn open(w: &mut Window<'_, Bell>, view: u64) {
         let launch = w.launch(&json!({})).await.unwrap();
-        let opened = Pane::open(w, view, (0, Flag::default()), Found::Shell(launch), false).await;
+        let opened = Pane::open(w, view, (0, Flag::default()), Found::Shell(launch), None).await;
         let Ok(mut pane) = opened else {
             panic!("no shell")
         };
@@ -759,6 +759,7 @@ pub(super) mod tests {
                     cancel: c.cancel,
                     reference: Value::Null,
                     after,
+                    retry: Default::default(),
                 };
                 w.starting.insert(2, starting);
                 let found = match found {

@@ -36,6 +36,8 @@ macro_rules! failure_codes {
 }
 
 mod commands;
+mod presentation;
+pub use presentation::Retry;
 pub mod config;
 pub mod defaults;
 mod import;
@@ -60,6 +62,9 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Clone, Default, PartialEq)]
 pub struct Directory {
     saved: Groups,
+    saved_loaded: bool,
+    config_routes: Option<std::collections::HashMap<String, config::EntryRoute>>,
+    pin_edits: std::collections::HashMap<String, u64>,
     persistent: std::collections::HashSet<String>,
     agents: std::collections::HashSet<String>,
     configured: Groups,
@@ -290,12 +295,14 @@ impl Catalog {
             directory.remember(row)
         }
         self.directory.send_if_modified(|known| {
-            if known.saved == directory.saved
+            if known.saved_loaded
+                && known.saved == directory.saved
                 && known.persistent == directory.persistent
                 && known.agents == directory.agents
             {
                 return false;
             }
+            known.saved_loaded = true;
             known.saved = directory.saved;
             known.agents = directory.agents;
             known.persistent = directory.persistent;
@@ -313,8 +320,20 @@ impl Catalog {
         edit: StoreEdit,
         cancel: &AtomicBool,
     ) -> Result<StoreStatus> {
+        let pin = match &edit {
+            StoreEdit::TrustSet { key, .. } => Some(key.clone()),
+            _ => None,
+        };
         let done = self.submit_with(next, cancel, |id| self.store.submit(self.root, id, edit));
-        Ok(done.await?.status)
+        let status = done.await?.status;
+        if status == StoreStatus::Saved
+            && let Some(key) = pin
+        {
+            self.directory.send_modify(|d| {
+                d.pin_edits.insert(key, *next);
+            });
+        }
+        Ok(status)
     }
     async fn submit_with(
         &self,

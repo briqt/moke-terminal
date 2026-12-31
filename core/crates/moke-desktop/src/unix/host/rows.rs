@@ -90,6 +90,35 @@ impl Pane {
 }
 
 impl<W: Wake> Window<'_, W> {
+    // Deferred hosts already own their rows. Keep their marks while other
+    // tabs connect, without ever copying a display number to the saved title.
+    pub(super) fn deferred_titles(&self) -> Vec<(u64, String, SessionRowText)> {
+        self.layout
+            .kept
+            .iter()
+            .filter_map(|(&id, saved)| {
+                let crate::window::Open::Host(remote) = &saved.open else {
+                    return None;
+                };
+                let card = self.failed.get(&id)?;
+                if self.hidden.contains_key(&id) || self.panes.contains_key(&id) {
+                    return None;
+                }
+                let title = saved.label(Some(card));
+                (!title.is_empty()).then(|| {
+                    (
+                        id,
+                        remote.id.clone(),
+                        SessionRowText {
+                            title,
+                            ..Default::default()
+                        },
+                    )
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn labels(&mut self) {
         for p in self.panes.values_mut() {
             let seen = p.seen();
@@ -119,8 +148,10 @@ impl<W: Wake> Window<'_, W> {
                 rows.push((p.view, section, numbered));
             }
         }
+        let live = rows.len();
+        rows.extend(self.deferred_titles());
         self.marks.apply(&mut rows);
-        for (id, _, numbered) in rows {
+        for (id, _, numbered) in rows.into_iter().take(live) {
             self.panes.get_mut(&id).unwrap().row.text.title = numbered.title;
         }
         for id in &visible {

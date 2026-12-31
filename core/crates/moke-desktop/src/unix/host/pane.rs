@@ -82,9 +82,10 @@ impl Pane {
         view: u64,
         (command, cancel): (u64, Flag),
         found: Found,
-        again: bool,
+        retry: Option<crate::remote::Retry>,
     ) -> std::result::Result<Self, Refused> {
         let d = w.desktop;
+        let again = retry.is_some();
         w.attempt += 1;
         let attempt = w.attempt;
         let owner = OperationId {
@@ -130,7 +131,7 @@ impl Pane {
                 Found::Staged(link) => link,
                 Found::Host(host) => {
                     let previous = w.panes.get(&view).filter(|_| again);
-                    let reason = previous.and_then(|p| p.reason);
+                    let reason = retry.and_then(crate::remote::Retry::plain_reason);
                     let previous = previous.and_then(|p| p.link()).map(|link| &**link);
                     if let Some(saved) = w.restore_target(view).filter(|_| previous.is_none()) {
                         d.sessions.restore(*host, saved).await?
@@ -304,10 +305,7 @@ impl Pane {
             }
             body["jump"] = login.on_jump().into();
             body["host"] = login.host.card.clone();
-            if let Some((saved, presented)) = login.change() {
-                body["oldFingerprint"] = saved.into();
-                body["newFingerprint"] = presented.into();
-            }
+            login.describe_connection(&mut body, Some(link), self.stage.terminal());
         } else if let Some(shell) = &self.shell {
             body["shell"] = shell.clone().into();
         }

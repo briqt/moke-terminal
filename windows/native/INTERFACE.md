@@ -295,6 +295,9 @@ login, bell, notification, done, finished, failed, output, disconnected or ended
 `moke_detail` words the second line from the whole value and the seconds since
 its event. Wrap that with `detailBefore` and `detailAfter`. Never use a title or
 idle text to launch a shell, navigate, or transfer a file.
+When `detailPath` is true, shorten the second line at its start. When
+`endpoint` is present, prefix the displayed title with this original
+destination. Neither field is a connection reference or a title edit.
 `moke_close_note` words the question before sessions close, by what ends with them.
 `moke_neighbor` names the session to show when one goes, from `[{view,host,folded}]`
 in the order of the list and with the one that goes. Zero means that it is the only one.
@@ -519,6 +522,11 @@ entries always use SSH.
 | `{"op":"telnetCoding","view":4,"attempt":5,"telnetCharset":"UTF_8","telnetBackspace":"DEL"}` | Change only this connection. Both values are required. Session events include the current pair. Reconnect restores the saved pair. |
 | `{"op":"transportEvent","kind":"path"}` | Ask active mosh sessions to refresh their UDP path. Use `resume` after wake to check each route before resuming. |
 | `{"op":"restart","view":4,"attempt":5,"useSsh":true}` | Retry this attempt over SSH once, only after `moshMissing` or `moshNoReply`. Leave the saved host unchanged. |
+| `{"op":"restart","view":4,"attempt":5,"useShell":true}` | Request a plain shell for this retry, bound to the previously verified server keys. |
+
+A disconnected session can offer an `alternative` of `ssh` or `shell`
+alongside ordinary reconnect. Only send the corresponding flag for an
+explicit choice on that attempt. An ordinary restart requests neither.
 
 When an SSH control connection for a running mosh session needs input,
 `controlRequired` names its view and attempt. Repeated reads and forwards
@@ -648,6 +656,8 @@ and agentRefused. Failure after authentication can return opening.
 
 When a failed session reports changed with both oldFingerprint and
 newFingerprint, offer to clear the displayed pin after confirmation.
+Withdraw that offer when a newer session snapshot no longer contains the
+pair, including when a different tab cleared the pin or the host was removed.
 Send `{"op":"clearFingerprint","view":4,"attempt":5,"jump":true,"saved":"…"}`.
 A second connection for a live terminal can report the same mismatch
 in a `fingerprintChanged` event. Its value contains `attempt`, `jump`,

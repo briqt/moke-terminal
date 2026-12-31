@@ -599,6 +599,10 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             // A session opened from the card keeps its name and can connect again.
             let known = catalog.directory().borrow().clone();
             assert_eq!(known.group(&direct.target.host), (Some("web"), false));
+            let login = crate::remote::Login::new(desktop.port.clone(), direct.clone(), 1, catalog.clone(), Default::default(), |_, _| {});
+            let mut row = json!({});
+            login.describe_connection(&mut row, None, false);
+            assert!(row["endpoint"].is_null(), "import preserved the endpoint");
             let again = catalog.reconnect(&direct).await.unwrap();
             assert_eq!(again.target, direct.target);
 
@@ -612,6 +616,9 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             edit["auth"] = "password".into();
             catalog.save(&edit, run).await.unwrap();
             assert_eq!(catalog.list().await.unwrap()["represented"], 2);
+
+            login.describe_connection(&mut row, None, false);
+            assert_eq!(row["endpoint"], format!("{}@{}:{}", place.username, place.address, place.port));
 
             // Once the file says something else, both are listed and the import offers the change.
             fs::write(p.ssh.join("config"), config.replace("10.0.0.1", "10.0.0.7")).unwrap();

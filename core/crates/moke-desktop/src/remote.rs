@@ -6,8 +6,8 @@ use crate::catalog;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use crate::catalog::now;
 pub use crate::catalog::{
-    ConfigLogin, Directory, Host, HostWrite, InputText, KeyInput, Login, Prompt, Result, mosh_wait,
-    sessions,
+    ConfigLogin, Directory, Host, HostWrite, InputText, KeyInput, Login, Prompt, Result, Retry,
+    mosh_wait, sessions,
 };
 use moke_domain::{EffectiveTarget, SshConfigContext, SshConfigDirectory, SshConfigFile, store::*};
 use moke_kernel::Kernel;

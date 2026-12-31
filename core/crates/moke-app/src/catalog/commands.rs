@@ -78,13 +78,13 @@ impl sessions::Sessions {
         &self,
         host: Host,
         previous: Option<&sessions::Link>,
-        previous_error: Option<&str>,
+        plain_reason: Option<&str>,
     ) -> Result<Arc<sessions::Link>> {
         match previous {
             Some(old) => {
                 // A one-time trust decision has no stored pin. Require the
                 // authenticated peer from the failed attempt on this retry.
-                if previous_error == Some("remoteUnsupported") {
+                if plain_reason == Some("remoteUnsupported") {
                     if old.changed() || old.host.target != host.target || !old.enabled {
                         return Err("conflict");
                     }

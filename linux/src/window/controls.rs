@@ -526,7 +526,7 @@ impl Window {
             self,
             move |_| ui.verify_change()
         ));
-        c.hint.ssh.connect_clicked(glib::clone!(
+        c.hint.alternative.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
             move |_| ui.restart(true)

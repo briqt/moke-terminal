@@ -252,9 +252,8 @@ import CMoke
         submit(command, row: row, previous: previous)
     }
 
-    func reconnect() { restart(ssh: false) }
-    func reconnectOverSSH() { restart(ssh: true) }
-    private func restart(ssh: Bool) {
+    func reconnect() { restart(alternative: nil) }
+    private func restart(alternative: String?) {
         guard let row = current, row.stage == "disconnected",
               row.openID == nil, !row.clearing, hostsPage == nil, !closing, !checking else { return }
         // What it said last stays until the next one can be used.
@@ -266,8 +265,8 @@ import CMoke
         dismiss()
         updateSidebar()
         var command: Payload = ["op":"restart", "view":row.id]
-        if ssh {
-            command["useSsh"] = true
+        if let alternative {
+            command[alternative == "shell" ? "useShell" : "useSsh"] = true
             command["attempt"] = row.attempt
         }
         submit(command, row: row)
@@ -548,9 +547,15 @@ import CMoke
                 }
             }
             if let jump = value["jump"] as? Bool { row.jump = jump }
+            if !row.oldFingerprint.isEmpty && value.string("oldFingerprint").isEmpty {
+                row.clearing = false
+            }
             row.oldFingerprint = value.string("oldFingerprint")
             row.newFingerprint = value.string("newFingerprint")
-            if !value.string("reason").isEmpty { row.reason = value.string("reason") }
+            if !value.string("reason").isEmpty {
+                row.reason = value.string("reason")
+                if ["missing","conflict","clearedPin"].contains(row.reason) { row.remoteError = "" }
+            }
             if row.stage == "disconnected" {
                 row.resetControl()
                 row.prompt = nil
@@ -849,14 +854,19 @@ import CMoke
         } else if row.reason != "manual" {
             // Trying again can't help. Its host was deleted or leads elsewhere by now.
             let stale = row.hostID != nil && ["missing", "conflict"].contains(row.reason)
-            let again = row.hostID == nil ? "restart" : row.reason == "remoteUnsupported" ? "plainShell" : "reconnect"
+            let again = row.hostID == nil ? "restart" : "reconnect"
             let retry = StripButton(label(stale ? "hosts" : again)) { [weak self] in
                 if stale { self?.connect() } else { self?.reconnect() }
             }
-            if ["moshMissing", "moshNoReply"].contains(row.reason) {
-                let ssh = StripButton(label("useSSH")) { [weak self] in self?.reconnectOverSSH() }
-                ssh.isEnabled = row.openID == nil && !row.clearing
-                actions.append(ssh)
+            let alternate = row.state.string("alternative")
+            if !stale && (alternate == "ssh" || alternate == "shell") {
+                let attempt = row.attempt
+                let action = StripButton(label(alternate == "shell" ? "plainShell" : "useSSH")) { [weak self, weak row] in
+                    guard let self, let row, self.current === row, row.attempt == attempt else { return }
+                    self.restart(alternative: alternate)
+                }
+                action.isEnabled = row.openID == nil && !row.clearing
+                actions.append(action)
             }
             retry.isEnabled = row.openID == nil && !row.clearing
             actions.append(retry)
