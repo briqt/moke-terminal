@@ -326,7 +326,10 @@ impl Pane {
         self.stage = snap.map_or(Stage::Failed, |s| s.stage);
         self.question = snap.map_or(0, |s| s.question);
         self.dirty |= snap.is_some();
-        if self.stage == Stage::Ready && self.link().is_some_and(|l| l.enabled) {
+        if self.stage == Stage::Ready
+            && let Some(link) = self.link().filter(|l| l.enabled)
+        {
+            link.terminal_ready();
             return;
         }
         if self.stage.terminal() {

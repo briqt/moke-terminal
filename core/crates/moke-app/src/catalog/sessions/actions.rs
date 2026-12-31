@@ -194,7 +194,7 @@ impl Sessions {
             .ok()
             .flatten()
             .ok_or("stale")?;
-        let plain = old.plain.load(Ordering::Acquire);
+        let plain = old.keep_shell();
         let intent = if old.pending() || plain {
             TmuxIntent::None
         } else {

@@ -522,6 +522,7 @@ impl View {
             if let Some(link) = &self.link
                 && link.enabled
             {
+                link.terminal_ready();
                 link.remember_server(&self.shell.as_ref().unwrap().session)
                     .await;
                 self.early.clear();

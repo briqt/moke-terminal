@@ -50,6 +50,7 @@ pub struct Link {
     pub intent: TmuxIntent,
     pub enabled: bool,
     plain: AtomicBool,
+    provisional_shell: AtomicBool,
     missing: AtomicBool,
     confirmed: AtomicBool,
     server: OnceLock<HostKeys>,
@@ -80,6 +81,14 @@ impl Link {
     }
     pub(crate) fn plain_shell(&self) -> bool {
         self.plain.load(Ordering::Acquire)
+    }
+    // The retry itself needs shell options before it connects. Only a
+    // usable terminal can change the destination for restart and restore.
+    pub fn terminal_ready(&self) {
+        self.provisional_shell.store(false, Ordering::Release);
+    }
+    pub(crate) fn keep_shell(&self) -> bool {
+        self.plain_shell() && !self.provisional_shell.load(Ordering::Acquire)
     }
     pub fn pending(&self) -> bool {
         self.enabled
@@ -234,6 +243,17 @@ impl Sessions {
             .filter(|l| l.scope == *scope)
             .cloned()
     }
+    pub(super) async fn retry_shell(&self, host: Host, old: &Link) -> Result<Arc<Link>> {
+        if old.changed() || !old.host.same_route(&host) || !old.enabled {
+            return Err("conflict");
+        }
+        let keys = old.verified_keys().ok_or("conflict")?.clone();
+        let link = self
+            .register(host, TmuxIntent::None, Some(keys), None, true)
+            .await?;
+        link.provisional_shell.store(true, Ordering::Release);
+        Ok(link)
+    }
     pub async fn first(&self, host: Host) -> Result<Arc<Link>> {
         self.register(host, TmuxIntent::None, None, None, false)
             .await
@@ -290,6 +310,7 @@ impl Sessions {
             intent,
             enabled,
             plain: AtomicBool::new(plain),
+            provisional_shell: Default::default(),
             missing: Default::default(),
             confirmed: Default::default(),
             server: Default::default(),

@@ -1250,8 +1250,50 @@ fn a_plain_shell_requires_the_explicit_choice_and_the_original_connection() {
                 assert_eq!(next.plain_shell(), plain);
                 assert_eq!(next.options().unwrap().observer.is_none(), plain);
                 assert_eq!(next.verified_keys(), Some(&keys));
+                if plain {
+                    let again = d
+                        .sessions
+                        .open_link(host.clone(), Some(&next), None)
+                        .await
+                        .unwrap();
+                    assert!(
+                        again.pending(),
+                        "a failed fallback must retry remote sessions"
+                    );
+                    assert!(again.options().unwrap().observer.is_some());
+                    d.sessions.close(&again).await;
+                    use crate::restore::{Destination, Remote};
+                    assert!(Remote::capture(&next).destination == Destination::Pending);
+                    next.terminal_ready();
+                    assert!(Remote::capture(&next).destination == Destination::Shell);
+                    let again = d
+                        .sessions
+                        .open_link(host.clone(), Some(&next), None)
+                        .await
+                        .unwrap();
+                    assert!(again.plain_shell());
+                    assert!(again.options().unwrap().observer.is_none());
+                    d.sessions.close(&again).await;
+                }
                 d.sessions.close(&next).await;
             }
+            let mosh = d
+                .catalog
+                .save(
+                    &json!({"address":"remote","user":"test","protocol":"mosh"}),
+                    &AtomicBool::new(false),
+                )
+                .await
+                .unwrap();
+            let ssh = d.catalog.opening(&mosh, None, true).await.unwrap();
+            assert!(!ssh.uses_mosh());
+            assert!(
+                d.catalog
+                    .opening(&mosh, Some(&ssh), false)
+                    .await
+                    .unwrap()
+                    .uses_mosh()
+            );
             let mut unproven = json!({"reason":"changed"});
             login.describe_connection(&mut unproven, None, true);
             assert_eq!(unproven["reason"], "changed", "no pin was cleared");

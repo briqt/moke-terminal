@@ -85,22 +85,11 @@ impl sessions::Sessions {
                 // A one-time trust decision has no stored pin. Require the
                 // authenticated peer from the failed attempt on this retry.
                 if plain_reason == Some("remoteUnsupported") {
-                    if old.changed() || old.host.target != host.target || !old.enabled {
-                        return Err("conflict");
-                    }
-                    return self
-                        .register(
-                            host,
-                            moke_domain::TmuxIntent::None,
-                            Some(old.verified_keys().ok_or("conflict")?.clone()),
-                            None,
-                            true,
-                        )
-                        .await;
+                    return self.retry_shell(host, old).await;
                 }
                 if old.enabled
                     && !old.changed()
-                    && old.host.target == host.target
+                    && old.host.same_route(&host)
                     && host.card["tmux"] == true
                     && let Some(server) = old.verified_keys()
                     && let Some(fresh) = self.fresh_if_changed(&host, server).await?

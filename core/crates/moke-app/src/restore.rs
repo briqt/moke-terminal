@@ -99,7 +99,7 @@ impl Remote {
 
     pub fn capture(link: &Link) -> Self {
         let host = &link.host;
-        let destination = if !link.enabled || link.plain_shell() {
+        let destination = if !link.enabled || link.keep_shell() {
             Destination::Shell
         } else if link.pending() {
             Destination::Pending
