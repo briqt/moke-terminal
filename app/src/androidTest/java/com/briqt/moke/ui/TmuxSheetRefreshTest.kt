@@ -5,10 +5,12 @@ import android.graphics.Rect
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.briqt.moke.R
@@ -149,6 +151,7 @@ class TmuxSheetRefreshTest {
         }
     }
 
+    @OptIn(ExperimentalMaterial3Api::class)
     private fun withSheet(test: (Fixture) -> Unit) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         try {
@@ -162,25 +165,29 @@ class TmuxSheetRefreshTest {
                                 if (fixture.visible.value) {
                                     val refreshing by fixture.feedback.refreshing.collectAsState()
                                     DisposableEffect(fixture.feedback) { onDispose { fixture.feedback.dispose() } }
-                                    TmuxSessionList(
-                                        title = "Sessions",
-                                        held = androidx.compose.runtime.remember { mutableStateOf(false) },
-                                        state = fixture.state.value.copy(refreshing = refreshing),
-                                        targetLabel = "Component target",
-                                        defaultName = "sample",
-                                        onBack = { fixture.visible.value = false },
-                                        onOpen = { error("This fixture cannot open a remote session") },
-                                        onOpened = {},
-                                        onNew = { error("This fixture cannot create a remote session") },
-                                        onRefresh = {
-                                            fixture.feedback.refresh {
-                                                fixture.calls++
-                                                checkNotNull(fixture.currentRequest) {
-                                                    "No refresh request configured for phase ${fixture.currentPhase}"
+                                    val held = remember { mutableStateOf(false) }
+                                    val dismiss = { if (!held.value) fixture.visible.value = false }
+                                    MokeSheet(onDismissRequest = dismiss) {
+                                        TmuxSessionList(
+                                            title = "Sessions",
+                                            held = held,
+                                            state = fixture.state.value.copy(refreshing = refreshing),
+                                            targetLabel = "Component target",
+                                            defaultName = "sample",
+                                            onBack = dismiss,
+                                            onOpen = { error("This fixture cannot open a remote session") },
+                                            onOpened = {},
+                                            onNew = { error("This fixture cannot create a remote session") },
+                                            onRefresh = {
+                                                fixture.feedback.refresh {
+                                                    fixture.calls++
+                                                    checkNotNull(fixture.currentRequest) {
+                                                        "No refresh request configured for phase ${fixture.currentPhase}"
+                                                    }
                                                 }
-                                            }
-                                        },
-                                    )
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
