@@ -41,12 +41,14 @@ impl Pane {
         };
         let part = |key: &str| session[key].as_str().unwrap_or_default();
         let subtitle = format!("{}{words}{}", part("detailBefore"), part("detailAfter"));
-        if self.row.subtitle().as_deref() != Some(&*subtitle) {
+        let path = !self.deferred
+            && matches!(stage, "ready" | "selecting")
+            && session["detailPath"] == true;
+        if self.path_detail.replace(path) != path
+            || self.row.subtitle().as_deref() != Some(&*subtitle)
+        {
             self.row.set_subtitle(&subtitle);
             // Preserve the leaf of a directory, and the start of a status message.
-            let path = !self.deferred
-                && matches!(stage, "ready" | "selecting")
-                && session["detailPath"] == true;
             each_label(self.row.upcast_ref(), &|label| {
                 if label.has_css_class("subtitle") {
                     label.set_ellipsize(if path {

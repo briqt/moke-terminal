@@ -1283,6 +1283,19 @@ fn session_rows() {
     let detail = labelled(row.upcast_ref(), &row.subtitle().unwrap()).unwrap();
     assert!(detail.layout().is_ellipsized());
     assert_eq!(detail.ellipsize(), gtk::pango::EllipsizeMode::Start);
+    // The same words can come from a program next.
+    {
+        let mut panes = ui.panes.borrow_mut();
+        let pane = &mut panes[4];
+        let directory = pane.session.clone();
+        pane.session["message"] = row.subtitle().unwrap().as_str().into();
+        pane.session["detailPath"] = false.into();
+        pane.display();
+        assert_eq!(detail.ellipsize(), gtk::pango::EllipsizeMode::End);
+        pane.session = directory;
+        pane.display();
+        assert_eq!(detail.ellipsize(), gtk::pango::EllipsizeMode::Start);
+    }
     // A fresh inspection after losing the guarantee of undo can still find an idle shell.
     ui.inspect_close(last, true);
     until("idle after inspection", || {
