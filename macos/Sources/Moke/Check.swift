@@ -1325,7 +1325,7 @@ import Network
         }
         func sessions(_ count: Int) -> Payload {
             ["state":"known", "generation":1, "canCreate":true, "landing":0, "items":(1...count).map {
-                ["token":"t\($0)", "name":"session \($0)", "doing":"zsh", "canManage":true, "landing":0] as Payload
+                ["token":"t\($0)", "name":$0 == 2 ? "staging backend" : "session \($0)", "doing":"zsh", "canManage":true, "landing":0] as Payload
             }]
         }
         /// What stands around the list is never cut for it.
@@ -1354,8 +1354,11 @@ import Network
                 guard let cell = table.view(atColumn: 0, row: index, makeIfNecessary: true),
                       let name = find(NSTextField.self, in: cell, { $0.stringValue == items[index].string("name") }),
                       let rename = find(HostButton.self, in: cell) else { throw Failure.failed("line of a session") }
-                try require(name.frame.width >= name.intrinsicContentSize.width &&
-                            cell.bounds.contains(rename.convert(rename.bounds, to: cell)), "name and button of a session")
+                let button = rename.convert(rename.bounds, to: cell)
+                try require(name.frame.width >= name.intrinsicContentSize.width && cell.bounds.contains(button),
+                            "name \(name.frame) and button \(button) in \(cell.bounds)")
+                let trailing = cell.bounds.maxX - button.maxX
+                try require(trailing <= 12, "Rename is \(trailing) points from the end of the row")
             }
             try require(title.stringValue.contains("this-mac") && title.frame.width >= title.intrinsicContentSize.width, "whole title")
             // It is as high as its lines, up to where they scroll.

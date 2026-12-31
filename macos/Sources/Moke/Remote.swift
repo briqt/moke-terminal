@@ -317,12 +317,12 @@ enum RemoteAction {
         labels.alignment = .leading
         labels.spacing = 2
         let line = NSStackView(views:[labels])
-        line.edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 4)
+        line.edgeInsets = NSEdgeInsets(top: 2, left: 4, bottom: 2, right: 10)
         for view in [heading, title, subtitle, labels] as [NSView] { view.setContentCompressionResistancePriority(.defaultLow, for:.horizontal) }
         if item["canManage"] as? Bool == true {
             let button = HostButton(label("rename")) { [weak self] in self?.beginEditing(item) }
             button.isEnabled = !pending && !editing
-            line.addArrangedSubview(button)
+            line.addView(button, in: .trailing)
         }
         return line
     }
