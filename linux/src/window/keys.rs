@@ -648,13 +648,12 @@ impl Window {
         }
         dialog.set_extra_child(Some(&unhyphenated(info)));
         dialog.connect_response(None,glib::clone!(#[weak(rename_to=ui)] self,move |_,response|{
-            if response=="retry" && ui.focus.get()==focus && ui.clearing.get().is_none() {
+            if response=="retry" && ui.focus.get()==focus {
                 ui.restart(false);
             }
-            if response=="clear" && ui.focus.get()==focus && ui.clearing.get().is_none() {
-                let id=ui.request(json!({"op":"clearFingerprint","view":focus.view,"attempt":focus.attempt,
+            if response=="clear" && ui.focus.get()==focus {
+                ui.request(json!({"op":"clearFingerprint","view":focus.view,"attempt":focus.attempt,
                     "jump":state["jump"],"saved":state["oldFingerprint"]}));
-                ui.clearing.set(id.map(|id|(id,focus)));
             }
         }));
         self.fingerprint_dialog.set(Some(&dialog));

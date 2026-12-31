@@ -258,6 +258,17 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     retired.as_object_mut().unwrap().remove("oldFingerprint");
     retired.as_object_mut().unwrap().remove("newFingerprint");
     let snapshot = |value: &Value| ui.receive(json!({"event":"session","view":view,"value":value}));
+    let clear = || {
+        ui.verify_change();
+        let dialog = ui.fingerprint_dialog.upgrade().unwrap();
+        dialog.set_default_response(Some("clear"));
+        let button = reachable(ui, &dialog);
+        let before = ui.sequence.get();
+        button.emit_clicked();
+        let request = ui.sequence.get();
+        assert!(request > before, "each comparison can submit its own clear");
+        request
+    };
     for warning in 0..4 {
         for withdrawal in 0..4 {
             for reply in 0..4 {
@@ -265,12 +276,14 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
                     continue;
                 }
                 snapshot(&live);
-                let request = ui.next();
-                ui.clearing.set(Some((request, ui.focus.get())));
+                let request = clear();
                 let mut last = live.clone();
                 for step in 0..4 {
                     if step == reply {
+                        // Deliver the result synchronously on the UI thread. Ignore
+                        // the later rejection from the disconnected test transport.
                         ui.receive(json!({"id":request,"status":"ok"}));
+                        ui.retired.borrow_mut().insert(request);
                     } else {
                         if step == warning {
                             last = target.clone();
@@ -294,10 +307,23 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     ui.verify_change();
     assert!(ui.fingerprint_dialog.upgrade().is_some());
     snapshot(&target);
-    until("obsolete comparison closed", || ui.window.visible_dialog().is_none());
+    until("obsolete comparison closed", || {
+        ui.window.visible_dialog().is_none()
+    });
     assert!(ui.fingerprint_dialog.upgrade().is_none());
     assert!(hint.action.is_visible());
     capture(ui, dir, "live-key-replaced.png");
+    // Hold the old reply while the new comparison is acted on.
+    snapshot(&live);
+    let pending = clear();
+    ui.retired.borrow_mut().insert(pending);
+    snapshot(&target);
+    let second = clear();
+    ui.retired.borrow_mut().insert(second);
+    assert!(hint.action.is_visible());
+    until("closed after clear", || {
+        ui.window.visible_dialog().is_none()
+    });
     snapshot(&state);
     ui.close(view);
     until("closed", || {

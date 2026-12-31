@@ -178,7 +178,6 @@ pub struct Window {
     networks: network::Networks,
     profile: Option<Profile>,
     checking: Cell<Option<(u64, u64, bool)>>,
-    clearing: Cell<Option<(u64, Focus)>>,
     fingerprint_dialog: glib::WeakRef<adw::AlertDialog>,
     closing: Cell<bool>,
     ending_session: Cell<bool>,
@@ -334,7 +333,6 @@ impl Window {
             networks: Default::default(),
             profile,
             checking: Cell::default(),
-            clearing: Cell::default(),
             fingerprint_dialog: glib::WeakRef::new(),
             closing: Cell::default(),
             ending_session: Cell::default(),
@@ -1161,14 +1159,7 @@ impl Window {
                 return;
             }
         }
-        if let Some((request, focus)) = self.clearing.get()
-            && request == id
-        {
-            self.clearing.set(None);
-            if !ok && self.focus.get() == focus {
-                self.report("login", error_code(&event), true);
-            }
-        } else if let Some((pending, action)) = self.controls.keys.pending.get()
+        if let Some((pending, action)) = self.controls.keys.pending.get()
             && pending == id
         {
             self.key_result(action, &event);
