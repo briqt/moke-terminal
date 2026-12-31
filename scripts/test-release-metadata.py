@@ -133,6 +133,39 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertEqual(list(platforms), ["android", "windows", "macos", "linux"])
         self.assertEqual(list(platforms["android"]), ["files"])
 
+    def test_shared_notes_are_written_once_and_reach_every_platform(self):
+        notes = [f"### {both}\n- S1\n#### {fixed}\n- A\n### {desktop}\n- S2\n#### {added}\n- B\n#### {fixed}\n- C\n"
+                 f"### macOS\n#### {fixed}\n- D\n### Linux\n- S3\n"
+                 for both, desktop, added, fixed in (("All platforms", "Desktop", "Added", "Fixed"),
+                                                     ("全平台", "桌面版", "新增", "修复"))]
+        page = self.output(*notes)
+        for item in ("S1", "S2", "S3", "A", "B", "C", "D"):
+            self.assertEqual(page.count(f"\n- {item}\n"), 2, item)
+        self.assertEqual(re.findall("^#+ .*$", page.split("\n---\n")[1], re.MULTILINE), [
+            "## 更新内容", "### 全平台", "### 桌面版", "### Linux", "## 下载",
+            "### 全平台", "#### 修复", "### 桌面版", "#### 新增", "#### 修复", "### macOS", "#### 修复"])
+        platforms = json.loads(self.output(*notes, options=["--json"]))["platforms"]
+        added = {"type": "added", "items": ["B"]}
+        for platform, summary, changes in (
+                ("android", ["S1"], [{"type": "fixed", "items": ["A"]}]),
+                ("windows", ["S1", "S2"], [added, {"type": "fixed", "items": ["A", "C"]}]),
+                ("macos", ["S1", "S2"], [added, {"type": "fixed", "items": ["A", "C", "D"]}]),
+                ("linux", ["S1", "S2", "S3"], [added, {"type": "fixed", "items": ["A", "C"]}])):
+            self.assertEqual(platforms[platform]["zh"], {"summary": summary, "changes": changes}, platform)
+
+    def test_shared_notes_count_for_every_platform(self):
+        shared = "### All platforms\n- A\n- B\n#### Fixed\n- C\n"
+        self.assertIn("Linux in CHANGELOG.md, found 4", self.rejected(shared + "### Linux\n- D\n- E"))
+        for again, wider in ((f"{shared}### Linux\n#### Fixed\n- **C**", "All platforms"),
+                             (f"{shared}### Desktop\n#### Fixed\n- C", "All platforms"),
+                             (f"{shared}### Desktop\n#### Fixed\n- D\n### Linux\n#### Added\n- D", "Desktop")):
+            self.assertIn(f"Already under {wider}, so not again", self.rejected(again))
+        for empty in ("Desktop", "Linux"):
+            self.assertIn(f"Nothing under {empty}", self.rejected(f"{shared}### {empty}"))
+        self.assertIn("Unexpected platform", self.rejected(shared + shared))
+        self.assertIn("Android in CHANGELOG.md, found 0", self.rejected(
+            "### All platforms\n#### Fixed\n- A\n### Desktop\n- B"))
+
     def test_every_installer_is_linked_and_listed(self):
         tag = "v1.2.3-rc.5"
         page = self.output(version=tag[1:])

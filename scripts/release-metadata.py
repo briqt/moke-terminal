@@ -11,8 +11,12 @@ The notes are kept per language and, within a version, per platform:
 
     [1.2.3]: https://github.com/briqt/moke-terminal/releases/tag/v1.2.3
 
+What several platforms have in common stands once under "All platforms" or
+"Desktop", for Windows, macOS and Linux. A platform then lists only its own.
+
 By default this prints the release page. With --json it prints the same notes
-by platform and language, with the installers of each platform. With --newer-than
+by platform and language, with the installers of each platform. There, every
+platform has what it shares too. With --newer-than
 it compares the version code with that of app/build.gradle.kts in an earlier release.
 
 An item may have `code`, **bold** and [links](https://...). Anything else is text.
@@ -35,6 +39,11 @@ PLATFORMS = {
     "macOS": ({"en": "macOS 15 or later", "zh": "macOS 15 及以上"}, {"DMG": {"arm64": "-macos-arm64.dmg"}}),
     "Linux": ({"en": "GTK 4.14 and libadwaita 1.5 or later", "zh": "GTK 4.14、libadwaita 1.5 及以上"},
               {kind.upper(): {arch: f"-linux-{arch}.{kind}" for arch in ARCHES} for kind in ("deb", "rpm")}),
+}
+# Notes that several platforms share, before those of each one.
+SHARED = {
+    "all": ({"en": "All platforms", "zh": "全平台"}, tuple(PLATFORMS)),
+    "desktop": ({"en": "Desktop", "zh": "桌面版"}, ("Windows", "macOS", "Linux")),
 }
 PAGE = {
     "en": ("What's new", "Download", ("Platform", "Requirements"), "Changelog"),
@@ -94,18 +103,19 @@ def section(changelog, version, name):
 
 
 def parse(body, language):
-    """Return the notes by platform. Anything out of place is an error."""
+    """Return the notes by heading, as they are written. Anything out of place is an error."""
     name, types = LANGUAGES[language], {titles[language]: kind for kind, titles in TYPES.items()}
+    keys = {**{titles[language]: key for key, (titles, _) in SHARED.items()}, **{key: key for key in PLATFORMS}}
     notes, part, group = {}, None, None
     for line in body.splitlines():
         if not line.strip():
             continue
         if match := re.fullmatch(r"### (\S.*)", line):
-            platform = match[1].strip()
-            if platform not in PLATFORMS or platform in notes:
+            key = keys.get(match[1].strip())
+            if key is None or key in notes:
                 sys.exit(f"Unexpected platform in {name}: {line!r}")
             part, group = {"summary": [], "changes": []}, None
-            notes[platform] = part
+            notes[key] = part
         elif part and (match := re.fullmatch(r"#### (\S.*)", line)):
             title = match[1].strip()
             if title not in types:
@@ -116,27 +126,62 @@ def parse(body, language):
             (group["items"] if group else part["summary"]).append(match[1].strip())
         else:
             sys.exit(f"Only platforms, groups and one-line '- ' items may appear in {name}, found: {line!r}")
-    for platform, part in notes.items():
-        if not 1 <= len(part["summary"]) <= MAX_SUMMARY:
-            found = len(part["summary"])
-            sys.exit(f"Expected a summary of one to three items for {platform} in {name}, found {found}")
-        if not part["changes"]:
-            sys.exit(f"Empty changelog for {platform} in {name}")
+    for key, part in notes.items():
+        place = f"{heading(key, language)} in {name}"
+        if not part["summary"] and not part["changes"]:
+            sys.exit(f"Nothing under {place}")
         if any(not entry["items"] for entry in part["changes"]):
-            sys.exit(f"Empty group for {platform} in {name}")
+            sys.exit(f"Empty group for {place}")
         order = [list(TYPES).index(entry["type"]) for entry in part["changes"]]
         if order != sorted(set(order)):
-            sys.exit(f"List each type of change once and in order for {platform} in {name}")
-        items = [item for entry in part["changes"] for item in entry["items"]]
-        if len(items) > MAX_ITEMS:
-            sys.exit(f"More than {MAX_ITEMS} changes for {platform} in {name}")
-        for item in part["summary"] + items:
+            sys.exit(f"List each type of change once and in order for {place}")
+        for item in part["summary"] + listed(part):
             text = render(item, page=False)
             wrong = "Not plain text" if NOT_PLAIN.search(item) else "Only links to https:// may appear" if not text \
                 else "Empty text" if not text.strip() else "Too long" if len(text) > MAX_CHARS else None
             if wrong:
-                sys.exit(f"{wrong} for {platform} in {name}: {item[:60]!r}")
+                sys.exit(f"{wrong} for {place}: {item[:60]!r}")
+        own = {render(item, page=False) for item in part["summary"] + listed(part)}
+        for wider in sharing(key):
+            for item in notes[wider]["summary"] + listed(notes[wider]) if wider in notes else ():
+                if render(item, page=False) in own:
+                    sys.exit(f"Already under {heading(wider, language)}, so not again for {place}: {item[:60]!r}")
+    for platform, part in spread(notes).items():
+        place, items = f"{platform} in {name}", listed(part)
+        if not 1 <= len(part["summary"]) <= MAX_SUMMARY:
+            sys.exit(f"Expected a summary of one to three items for {place}, found {len(part['summary'])}")
+        if not items:
+            sys.exit(f"Empty changelog for {place}")
+        if len(items) > MAX_ITEMS:
+            sys.exit(f"More than {MAX_ITEMS} changes for {place}")
     return notes
+
+
+def heading(key, language):
+    return SHARED[key][0][language] if key in SHARED else key
+
+
+def sharing(key):
+    """The shared headings that cover a platform, or all platforms of another shared heading."""
+    covered = set(SHARED[key][1] if key in SHARED else [key])
+    return [wider for wider, (_, platforms) in SHARED.items() if wider != key and covered <= set(platforms)]
+
+
+def listed(part):
+    return [item for entry in part["changes"] for item in entry["items"]]
+
+
+def spread(notes):
+    """Return the notes by platform, each with what it shares first."""
+    platforms = {}
+    for platform in PLATFORMS:
+        if parts := [notes[key] for key in (*sharing(platform), platform) if key in notes]:
+            changes = {kind: [item for part in parts for entry in part["changes"] if entry["type"] == kind
+                              for item in entry["items"]] for kind in TYPES}
+            platforms[platform] = {"summary": [item for part in parts for item in part["summary"]],
+                                   "changes": [{"type": kind, "items": items}
+                                               for kind, items in changes.items() if items]}
+    return platforms
 
 
 def render(item, page):
@@ -182,22 +227,24 @@ def files(tag, platform):
 
 def release_page(tag, notes):
     """One complete part per language: the summary, the downloads, then the folded changelog."""
-    order = [platform for platform in PLATFORMS if platform in notes["en"]]
+    order = [key for key in (*SHARED, *PLATFORMS) if key in notes["en"]]
     parts = []
     for language, (news, download, columns, changelog) in PAGE.items():
         lines = [f"## {news}", ""]
-        for platform in order:
-            lines += [f"### {platform}", "",
-                      *(f"- {render(item, page=True)}" for item in notes[language][platform]["summary"]), ""]
+        for key in order:
+            if summary := notes[language][key]["summary"]:
+                lines += [f"### {heading(key, language)}", "",
+                          *(f"- {render(item, page=True)}" for item in summary), ""]
         lines += [f"## {download}", "", f"| {' | '.join(columns + ARCHES)} |", "|---|---|---|---|"]
         for platform, (systems, _) in PLATFORMS.items():
             cells = [" · ".join(f"[{file['kind'].upper()}]({REPOSITORY}/releases/download/{tag}/{file['name']})"
                                 for file in files(tag, platform) if file["arch"] == arch) or "—" for arch in ARCHES]
             lines.append(f"| {platform} | {systems[language]} | {' | '.join(cells)} |")
         lines += ["", "<details>", f"<summary>{changelog}</summary>", ""]
-        for platform in order:
-            lines += [f"### {platform}", ""]
-            for entry in notes[language][platform]["changes"]:
+        for key in order:
+            if changes := notes[language][key]["changes"]:
+                lines += [f"### {heading(key, language)}", ""]
+            for entry in changes:
                 lines += [f"#### {TYPES[entry['type']][language]}", "",
                           *(f"- {render(item, page=True)}" for item in entry["items"]), ""]
         parts.append("\n".join([*lines, "</details>"]))
@@ -250,6 +297,7 @@ if __name__ == "__main__":
     tag = arguments[-1]
     version, date, notes = load(tag)
     if options:
+        notes = {language: spread(parts) for language, parts in notes.items()}
         platforms = {platform.lower(): {
             "files": files(tag, platform),
             **{language: content(notes[language][platform]) for language in notes if platform in notes[language]},
