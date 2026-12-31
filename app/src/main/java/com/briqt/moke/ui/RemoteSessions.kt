@@ -109,7 +109,8 @@ internal fun sessionLayout(sessions: List<TermSession>, grouping: GroupBy, sort:
         val rows = sessions.mapIndexed { i, ts -> key(ts) {
             val directory by ts.directory.collectAsState()
             val viewer = viewers[i]
-            val cached = ts.previousCatalog?.takeIf { viewer.alive && viewer.state.snapshot == null &&
+            val cached = ts.previousCatalog?.takeIf { viewer.alive && viewer.destination != Destination.Shell &&
+                viewer.state.snapshot == null &&
                 viewer.state.phase in listOf(com.briqt.moke.terminal.TmuxPhase.IDLE, com.briqt.moke.terminal.TmuxPhase.CHECKING) }
             val catalog = remember(viewer, cached) { if (ts.host.tmuxEnabled) tmuxCatalog(
                 (cached?.let { viewer.copy(state = it, ready = true, readAt = 0) } ?: viewer).connection()

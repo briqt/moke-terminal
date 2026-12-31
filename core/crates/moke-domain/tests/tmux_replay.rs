@@ -436,6 +436,7 @@ fn polling_never_completes_an_unrequested_operation() {
         visible: true,
         panel: false,
         close_unknown: false,
+        plain_shell: false,
     });
     let step = read_step(visible);
     assert!(r.hub.claim(step.clone(), None).accepted);
@@ -523,6 +524,7 @@ impl Watched {
             visible,
             panel: false,
             close_unknown: false,
+            plain_shell: false,
         }
     }
     fn refresh(&self) -> I {
@@ -1406,4 +1408,44 @@ fn end_current_only_if_alone_checks_the_last_read_before_killing() {
             ..
         }
     )));
+}
+
+#[test]
+fn a_shell_reads_on_demand_but_an_unsettled_connection_keeps_polling() {
+    for mosh in [false, true] {
+        let (hub, scope) = ready_session(mosh, true);
+        let mut w = Watched {
+            hub,
+            scope: scope.clone(),
+            now: 0,
+        };
+        let visible = |plain_shell, panel, close_unknown| I::Visibility {
+            scope: scope.clone(),
+            visible: true,
+            panel,
+            close_unknown,
+            plain_shell,
+        };
+        let idle = || visible(true, false, false);
+        assert!(w.after(idle(), 60, 1, Answer::Frame).is_empty());
+        assert!(w.hub.deadline().is_none());
+        if mosh {
+            // An owner is required. Even an explicit request cannot bypass it.
+            assert!(w.after(w.refresh(), 10, 1, Answer::Frame).is_empty());
+            continue;
+        }
+        assert_eq!(w.after(w.refresh(), 10, 1, Answer::Frame), [0]);
+        assert!(w.hub.snapshot(&scope).unwrap().1.verified().is_some());
+        for show in [
+            visible(true, true, false),
+            visible(true, false, true),
+            visible(false, false, false),
+        ] {
+            // No reads were due while idle. Bring the hub up to the visibility event.
+            assert!(w.hub.dispatch(I::Tick { now_ns: w.now }).effects.is_empty());
+            assert_eq!(w.after(show, 12, 1, Answer::Frame), [0, 5, 10]);
+            assert!(w.after(idle(), 60, 1, Answer::Frame).is_empty());
+            assert!(w.hub.deadline().is_none());
+        }
+    }
 }

@@ -29,7 +29,7 @@ public sealed partial class MainWindow
         if (!remoteGroups.TryGetValue(id, out var group)) return null;
         var row = sessions.Find(s => s.Id == group.View && s.GroupId == id && !s.Hidden);
         if (row?.Remote is not { } login || !login.CanRefresh(group.Attempt)) return null;
-        if (group.State == "unreadable" && login.Catalog.State == "unreadable") return row;
+        if (group.State is ("unreadable" or "idle") && login.Catalog.State == group.State) return row;
         return group.State == "known" && group.Count >= 0 && login.HasList(group.Attempt) &&
             login.Catalog.Generation >= group.Generation ? row : null;
     }

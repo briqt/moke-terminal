@@ -818,8 +818,10 @@ Escape in the picker closes only the local pane.
 {"state":"known","generation":7,"busy":false,"shell":true,"ended":false,"items":[{"token":"…","name":"build","doing":"","windows":1,"elsewhere":0,"ownClientsExcluded":false,"here":false,"front":false,"selected":false,"landing":4}]}
 ```
 
-The list state is known, checking, connecting, offline, notInstalled or
-unreadable. Only known has a count. A section's optional `remote` contains
+The list state is known, checking, connecting, offline, notInstalled,
+unsupported, unreadable or idle. Only known has a count. An idle source is
+ready for a refresh but has no list yet. Show its entry without a count or
+progress indicator and refresh when the user opens it. A section's optional `remote` contains
 the source view, attempt, generation, state and count. Use the matching
 session list. A token tracks an object through a rename. Always submit it
 together with the current source, attempt and generation. Generation can

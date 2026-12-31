@@ -100,6 +100,9 @@ internal class RustTmuxSession(
         if (!supported || session.isClosedByUser) return
         if (visible) this.visible[owner] = Interest(panel, unknown) else this.visible.remove(owner)
         val all = this.visible.values
-        commands.post(TmuxInput.Visibility(key, all.isNotEmpty(), all.any { it.panel }, all.any { it.unknown }))
+        commands.post(TmuxInput.Visibility(
+            key, all.isNotEmpty(), all.any { it.panel }, all.any { it.unknown },
+            session.destination.value == Destination.Shell,
+        ))
     }
 }

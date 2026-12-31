@@ -436,7 +436,7 @@ internal sealed class Connection(RemoteHost target)
         host.SameEndpoint(Target) && (confirmed || Target.Revision == host.Revision);
     internal bool ReuseOnly => !Pending && Stage != "disconnected";
     internal bool CanRefresh(ulong attempt) => Target.Tmux && attempt != 0 && Attempt == attempt &&
-        Stage is ("ready" or "selecting") && Catalog.State is ("known" or "unreadable");
+        Stage is ("ready" or "selecting") && Catalog.State is ("known" or "unreadable" or "idle");
     internal bool HasList(ulong attempt) => CanRefresh(attempt) && Catalog.State == "known";
     internal ulong ServerQuestion { get; private set; }
     internal ulong PaneSample { get; private set; }

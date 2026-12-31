@@ -844,7 +844,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
                 network = if (ok != null) ok.network else source.network,
                 refusal = refused?.connectFailureText(getApplication()),
                 tmuxIntent = if (picker) TmuxIntent.None else intent,
-                rememberEpoch = epoch, observeTmux = !plain && (picker || host.tmuxEnabled || intent != TmuxIntent.None),
+                rememberEpoch = epoch, observeTmux = !plain && (picker || intent != TmuxIntent.None),
                 sshInsteadOfMosh = useSsh || source.sshInsteadOfMosh, server = plainServer,
             ).also {
                 it.recovery.value = refused?.networkRecovery()

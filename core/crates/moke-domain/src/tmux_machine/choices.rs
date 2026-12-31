@@ -458,11 +458,15 @@ impl TmuxHub {
         visible: bool,
         panel: bool,
         unknown: bool,
+        plain_shell: bool,
     ) -> bool {
         let Some(c) = self.get_mut(&scope) else {
             return false;
         };
-        let observe = c.reg.uses_mosh || c.reg.persistent || c.reg.intent != TmuxIntent::None;
+        // A host may still offer remote sessions after the user chose a shell.
+        // An empty observation alone never establishes that choice.
+        let observe = !plain_shell
+            && (c.reg.uses_mosh || c.reg.persistent || c.reg.intent != TmuxIntent::None);
         let on = visible && !c.terminated && session_should_poll_tmux(observe, panel, unknown);
         let start = on && !c.polling && c.reg.ready.is_some();
         c.polling = on;

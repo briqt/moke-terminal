@@ -19,6 +19,8 @@ pub enum ListingState {
     Offline,
     NotInstalled,
     Unreadable,
+    /// A live source whose first list has not been requested.
+    Idle,
 }
 
 #[derive(Clone, Debug)]
@@ -108,7 +110,7 @@ fn priority(c: &RemoteCatalog) -> (u8, i64) {
             Known => 4,
             Checking => 3,
             Connecting => 2,
-            NotInstalled | Unreadable => 1,
+            NotInstalled | Unreadable | Idle => 1,
             Offline => 0,
         },
         c.read_at,

@@ -100,6 +100,7 @@ pub(super) struct Sidebar {
 fn others_state(remote: &Value) -> String {
     let text = match remote["state"].as_str() {
         Some("known") => return remote["count"].to_string(),
+        Some("idle") => "",
         Some("offline") => tr("Not connected", "未连接"),
         Some("unsupported") => tr("Unsupported", "不支持"),
         Some("notInstalled") => tr("Not installed", "未安装"),

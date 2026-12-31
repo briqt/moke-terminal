@@ -59,7 +59,7 @@ pub struct Link {
     /// Set up with the mouse of tmux on, once attached. Turning the setting
     /// off later takes nothing back.
     scrolls: AtomicBool,
-    visible: Mutex<Option<(bool, bool)>>,
+    visible: Mutex<Option<(bool, bool, bool)>>,
     read_at: AtomicU64,
     refresh_after_write: AtomicBool,
 }
@@ -175,9 +175,9 @@ impl Link {
         }
     }
     pub async fn visibility(&self, port: &Port, visible: bool, panel: bool) {
-        if !self.enabled
-            || self.visible.lock().unwrap().replace((visible, panel)) == Some((visible, panel))
-        {
+        let plain_shell = self.plain_shell();
+        let interest = (visible, panel, plain_shell);
+        if !self.enabled || self.visible.lock().unwrap().replace(interest) == Some(interest) {
             return;
         }
         let _ = port
@@ -186,6 +186,7 @@ impl Link {
                 visible,
                 panel,
                 close_unknown: false,
+                plain_shell,
             })
             .await;
     }

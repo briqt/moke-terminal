@@ -28,6 +28,7 @@ struct Section {
     var others: String {
         switch state {
         case "known": String(count ?? 0)
+        case "idle": ""
         case "offline": label("remoteOffline")
         case "unsupported": label("remoteUnsupported")
         case "notInstalled": label("remoteMissing")

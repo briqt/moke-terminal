@@ -384,6 +384,13 @@ internal static unsafe class Program
             """)) || unreadable.HasList(4) || !unreadable.CanRefresh(4) || unreadable.CanRefresh(5) ||
             unreadable.Catalog.CanCreate)
             throw new Exception("A failed list must remain refreshable without authorizing any entry");
+        var idle = new Connection(mux);
+        idle.Begin(13);
+        if (!idle.Snapshot(Parse("""
+            {"host":"a","source":"saved","tmux":true,"destination":"shell","attempt":5,"stage":"ready",
+             "remoteList":{"state":"idle","items":[]}}
+            """)) || idle.HasList(5) || !idle.CanRefresh(5) || idle.CanRefresh(4) || idle.Catalog.CanCreate)
+            throw new Exception("A shell needs a fresh list before it can offer remote sessions");
         var deferred = new Connection(mux);
         deferred.Defer();
         if (deferred.AcceptsInput || deferred.Reopens(mux) || deferred.Stage != "disconnected")

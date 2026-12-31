@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 pub fn state_name(s: ListingState, unsupported: bool) -> &'static str {
     match s {
         ListingState::Known => "known",
+        ListingState::Idle => "idle",
         ListingState::Checking => "checking",
         ListingState::Connecting => "connecting",
         ListingState::Offline => "offline",

@@ -35,6 +35,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /** Main-thread, sheet-local feedback follows only the explicit request, never the background read flag. */
@@ -240,7 +241,8 @@ internal fun TmuxVisibility(session: TermSession, panel: Boolean = false, unknow
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val owner = Any()
             try {
-                snapshotFlow { interest }.collect { (open, pending) ->
+                // A picker can settle without the terminal leaving the screen.
+                combine(snapshotFlow { interest }, session.destination) { flags, _ -> flags }.collect { (open, pending) ->
                     session.tmux.visibility(owner, true, open, pending)
                 }
             } finally {

@@ -187,7 +187,8 @@ impl TmuxHub {
                 visible,
                 panel,
                 close_unknown,
-            } => self.visibility(scope, visible, panel, close_unknown),
+                plain_shell,
+            } => self.visibility(scope, visible, panel, close_unknown, plain_shell),
             RouteChanged {
                 scope,
                 stamp,

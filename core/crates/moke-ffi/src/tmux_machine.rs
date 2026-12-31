@@ -179,6 +179,8 @@ pub enum TmuxInput {
         visible: bool,
         panel: bool,
         close_unknown: bool,
+        /// An explicit shell destination, independent of the host's saved preference.
+        plain_shell: bool,
     },
     Tick {
         now_ns: u64,

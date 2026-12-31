@@ -530,6 +530,7 @@ async fn an_unfinished_read_counts_against_the_next_ones() {
             visible: true,
             panel: false,
             close_unknown: false,
+            plain_shell: false,
         };
         port.tmux_fact(visible).await.unwrap();
         let mut reads = Vec::new();

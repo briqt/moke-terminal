@@ -587,3 +587,61 @@ fn a_local_close_confirmation_expires_when_the_binding_becomes_unknown() {
         );
     });
 }
+
+#[test]
+fn a_reopened_shell_keeps_the_group_entry_without_starting_a_read() {
+    use crate::list::{Member, Sections};
+    use crate::restore::Remote;
+
+    with_sessions(async |sessions| {
+        let first = sessions.first(host(true)).await.unwrap();
+        first.plain.store(true, Ordering::Release);
+        let saved = Remote::capture(&first);
+        let mut restoring = host(true);
+        restoring.restoring = true;
+        let restarted = sessions.restart(host(true), &first).await.unwrap();
+        let restored = sessions.restore(restoring, &saved).await.unwrap();
+        for (link, visible_first) in [(restarted, true), (restored, false)] {
+            assert!(!link.pending() && link.options().unwrap().observer.is_none());
+            let port = &sessions.port;
+            if visible_first {
+                link.visibility(port, true, false).await;
+            }
+            assert!(
+                port.tmux_fact(TmuxInput::Ready {
+                    scope: link.scope.clone(),
+                    ready: TmuxReady {
+                        nonce: None,
+                        require_owner: false,
+                        capability: None
+                    },
+                })
+                .await
+                .unwrap()
+                .accepted
+            );
+            link.visibility(port, true, false).await;
+            let snapshot = port
+                .tmux_snapshot(link.scope.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(snapshot.phase, TmuxPhase::Idle);
+            assert!(!snapshot.refreshing);
+            let member = || Member {
+                view: 7,
+                host: "saved".into(),
+                projection: Some(link.project(true, true)),
+                ..Default::default()
+            };
+            let mut sections = Sections::default();
+            let (lists, groups) = sections.arrange(&[member()], 7, true);
+            assert_eq!(lists[0]["state"], "idle");
+            assert_eq!(groups.unwrap()[0]["remote"]["view"], 7);
+            observe(&link, &object(), 1);
+            let (lists, groups) = sections.arrange(&[member()], 7, true);
+            assert_eq!(lists[0]["state"], "known");
+            assert_eq!(groups.unwrap()[0]["remote"]["count"], 1);
+        }
+    });
+}

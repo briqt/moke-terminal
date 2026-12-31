@@ -316,3 +316,21 @@ fn ownership_survives_disconnect_and_changes_of_grouping() {
     rows[3].changed = true;
     assert_eq!(landing(&rows, 1, Some("0"), None), Landing::New);
 }
+
+#[test]
+fn an_idle_shell_offers_a_source_without_hiding_a_verified_list() {
+    let mut shell = item(0, 1);
+    shell.catalog = Some(catalog(Idle, 0));
+    let line = |rows: &[ListedSession]| {
+        let layout = session_list(rows, SessionGrouping::Host, SessionSort::Manual, &[], &[]);
+        layout.remotes.into_iter().next().unwrap()
+    };
+    let empty = line(std::slice::from_ref(&shell));
+    assert_eq!((empty.state, empty.source), (Idle, Some(0)));
+    let mut live = item(0, 0);
+    live.catalog = Some(catalog(Known, 2));
+    live.destination = remote(0);
+    let listed = line(&[live, shell]);
+    assert_eq!((listed.state, listed.source), (Known, Some(0)));
+    assert_eq!(listed.others, [1]);
+}

@@ -157,7 +157,8 @@ internal static partial class Strings
         "unsupported" => brief ? (Zh ? "不支持" : "Unsupported") : HostError("remoteUnsupported"),
         "notInstalled" => brief ? (Zh ? "未安装" : "Not installed")
             : (Zh ? "远端未安装 tmux。" : "tmux isn't installed on the host."),
-        "connecting" or "checking" => Zh ? "正在检查…" : "Checking…",
+        "idle" when brief => "",
+        "connecting" or "checking" or "idle" => Zh ? "正在检查…" : "Checking…",
         _ => brief ? (Zh ? "无法检查" : "Check failed")
             : (Zh ? "无法检查远端会话。" : "Couldn't check remote sessions.")
     };

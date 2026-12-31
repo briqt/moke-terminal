@@ -50,7 +50,7 @@ class TmuxDeliveryFailureTest {
                 val registration = TmuxRegistration(key, "host", "net", CoreIntent.None, null, 0uL, true, true, false)
                 val kernel = app.kernelHost.start()
                 assertTrue(kernel.tmuxFact(TmuxInput.Register(registration)).accepted)
-                kernel.tmuxFact(TmuxInput.Visibility(key, true, true, false))
+                kernel.tmuxFact(TmuxInput.Visibility(key, true, true, false, false))
                 failed.await()
                 // Answered only once every earlier batch was acknowledged, the failed one too.
                 assertNotNull(kernel.tmuxSnapshot(key))

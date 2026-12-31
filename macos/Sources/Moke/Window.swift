@@ -1240,7 +1240,13 @@ extension Workspace {
         remotePopup = popup
         let source = anchor.window == nil ? terminal : anchor
         popup.show(relativeTo: source.bounds, of: source, preferredEdge: .maxX)
-        if let rename { picker.beginEditing(rename) } else { picker.showFocus() }
+        if let rename { picker.beginEditing(rename) }
+        else {
+            picker.showFocus()
+            if row.destination == "shell" && row.openID == nil && !row.remote.busy {
+                chooseRemote(picker, .refresh, row.remote.generation)
+            }
+        }
     }
 
     private func chooseRemote(_ picker: RemotePicker, _ operation: RemoteAction, _ generation: UInt64) {

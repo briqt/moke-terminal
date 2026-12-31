@@ -162,6 +162,8 @@ pub fn tmux_catalog(c: &RemoteConnection) -> RemoteCatalog {
         Offline
     } else if !c.ready {
         Connecting
+    } else if c.phase == TmuxPhase::Idle && c.rows.is_none() {
+        Idle
     } else {
         match remote_list_status(c.phase, c.rows.as_ref().map(Vec::is_empty)) {
             RemoteStatus::Empty if c.verified => Known,

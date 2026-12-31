@@ -89,6 +89,8 @@ pub enum ListingState {
     Offline,
     NotInstalled,
     Unreadable,
+    /// A live source whose first list has not been requested.
+    Idle,
 }
 
 #[uniffi::remote(Record)]

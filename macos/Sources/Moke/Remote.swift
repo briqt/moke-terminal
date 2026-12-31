@@ -42,7 +42,7 @@ struct RemoteList {
         case "offline": return label("remoteOffline")
         case "unsupported": return hostError("remoteUnsupported")
         case "notInstalled": return hostError("manage.notInstalled")
-        case "checking", "connecting": return label("remoteChecking")
+        case "checking", "connecting", "idle": return label("remoteChecking")
         default: return hostError("manage.read")
         }
     }
