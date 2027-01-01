@@ -475,7 +475,7 @@ import Network
         }
         for _ in 0..<2 { host.event?(["event":"error", "view":original.id, "code":"too_large"]) }
         workspace.inspect = inspect
-        try require(workspace.content.view.subviews.filter { $0 is Notice }.count == 1 &&
+        try require(workspace.pane.subviews.filter { $0 is Notice }.count == 1 &&
                     workspace.window.firstResponder === input && area == input.frame &&
                     before?.rows == input.shown?.frame.rows && before?.cols == input.shown?.frame.cols,
                     "notification preserves terminal and focus")
@@ -730,6 +730,7 @@ import Network
         try wait("wide") { !workspace.side.isCollapsed && (workspace.pane.terminal.image?.frame.cols ?? 0) >= 80 }
         try require(navigationItems() == ["chooseSession", "current"], "hosts in the sidebar only")
         log("Switch, late commit and return passed")
+        try checkBackgroundEvents(workspace, original)
         try checkPasswordDismissal(workspace, original)
         for _ in workspace.rows.count..<6 {
             workspace.newShell()
@@ -1208,12 +1209,14 @@ import Network
         workspace.report("manage", "closed", about: row)
         try require(workspace.pane.feedback.superview == nil, "not beside another page")
         workspace.report("manage", "exists", about: row)
-        try require(workspace.pane.feedback.superview != nil && workspace.pane.feedback.text == sharedText("manage.exists"), "a remote session")
-        workspace.pane.feedback.dismiss()
+        try require(workspace.feedback.superview === workspace.content.view &&
+                    workspace.feedback.text == sharedText("manage.exists"), "a remote session")
+        workspace.feedback.dismiss()
         workspace.report("copy", "clipboard")
-        try require(workspace.pane.feedback.superview != nil && workspace.pane.feedback.text == sharedText("copy.clipboard"), "told there as well")
+        try require(workspace.feedback.superview === workspace.content.view &&
+                    workspace.feedback.text == sharedText("copy.clipboard"), "told there as well")
         workspace.select(row)
-        try require(workspace.pane.feedback.superview == nil, "gone with the page")
+        try require(workspace.feedback.superview == nil, "gone with the page")
         try wait("terminal again") { workspace.pane.terminal.image != nil }
     }
 
@@ -1501,7 +1504,36 @@ import Network
         return (field, editor)
     }
 
+    private static func checkBackgroundEvents(_ workspace: Workspace, _ row: SessionRow) throws {
+        guard let other = workspace.rows.first(where: { $0 !== row }) else { throw Failure.failed("background row") }
+        let upload: Payload = ["state":"failed", "token":42, "title":"File", "dismiss":label("close")]
+        workspace.host.event?(["event":"upload", "view":other.id, "value":upload])
+        try require(other.upload?.number("token") == 42 && row.upload == nil &&
+                    workspace.pane.uploadPanel == nil, "background upload stays on its row")
+        workspace.host.event?(["event":"upload", "view":other.id, "value":["state":"closed"]])
+        try require(other.upload == nil, "background upload closed")
+        workspace.report("storage", "layoutWrite")
+        try require(workspace.feedback.superview === workspace.content.view &&
+                    workspace.pane.feedback.superview == nil, "storage notice belongs to the window")
+        workspace.feedback.dismiss()
+    }
+
     private static func checkPasswordDismissal(_ workspace: Workspace, _ row: SessionRow) throws {
+        let (draft, _) = try editPassword(workspace)
+        let prompt = workspace.card
+        workspace.connect()
+        try require(workspace.hostsPage?.superview === workspace.content.view &&
+                    workspace.content.view !== workspace.pane, "page belongs to the window")
+        workspace.select(row)
+        try require(workspace.card === prompt && draft.stringValue == "editing", "resume the same login")
+        workspace.nextSession()
+        try require(draft.stringValue.isEmpty, "switching discards the suspended draft")
+        workspace.select(row)
+        let (withdrawn, _) = try editPassword(workspace)
+        workspace.connect()
+        workspace.host.event?(["event":"dismiss", "view":row.id, "value":["attempt":row.attempt,"ask":1]])
+        try require(withdrawn.stringValue.isEmpty && workspace.pane.card == nil, "withdraw a covered password")
+        workspace.select(row)
         for switching in [true, false] {
             let (field, editor) = try editPassword(workspace)
             if switching { workspace.nextSession() }
@@ -1570,6 +1602,8 @@ import Network
         try capture(workspace, directory.appendingPathComponent("paste.png"))
         workspace.requestClose()
         try wait("close asks instead") { workspace.awaitingConfirmation }
+        try require(workspace.card?.superview === workspace.content.view && workspace.pane.card == nil,
+                    "the close question belongs to the window")
         try capture(workspace, directory.appendingPathComponent("close.png"))
         // Return stays with Cancel where something would be lost.
         try key(36, "\r")
@@ -2227,8 +2261,10 @@ import Network
         NSGraphicsContext.current = ctx
         let dest = NSRect(x: area.minX, y: view.isFlipped ? view.bounds.height - area.maxY : area.minY,
                           width: area.width, height: area.height)
-        grid?.draw(in: dest)
-        for overlay in workspace.content.view.subviews where overlay !== terminal && !overlay.isHidden {
+        if !workspace.pane.isHidden { grid?.draw(in: dest) }
+        let local = workspace.pane.isHidden ? [] : workspace.pane.subviews.filter { $0 !== terminal }
+        let global = workspace.content.view.subviews.filter { $0 !== workspace.pane }
+        for overlay in local + global where !overlay.isHidden {
             guard let layer = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) else { continue }
             overlay.cacheDisplay(in: overlay.bounds, to: layer)
             let area = overlay.convert(overlay.bounds, to: view), round = overlay.layer?.cornerRadius ?? 0

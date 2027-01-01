@@ -96,12 +96,18 @@ extension Check {
         left.closeFind()
         left.feedback.show("Left")
         let upload: Payload = ["state":"failed", "token":1, "title":"File", "dismiss":label("close")]
-        left.receive(["event":"upload", "view":one.id, "value":upload], for:one)
+        one.upload = upload
+        left.enableInput()
         try require(left.uploadPanel?.superview === left && right.uploadPanel == nil &&
                     left.feedback.superview === left && right.feedback.superview == nil, "independent overlays")
         let old = left.terminal
         let other = right.terminal
+        left.openFind()
+        var restoredFocus = false
+        left.restorePageFocus = { restoredFocus = true }
         left.detach()
+        try require(!restoredFocus && left.findBar == nil && left.feedback.superview == nil,
+                    "withdrawal cannot take the keyboard")
         try require(old.retired && left.uploadPanel == nil && !other.retired && right.findBar != nil, "withdraw only one")
         right.closeFind()
         right.focusTerminal()

@@ -8,7 +8,7 @@ extension PaneView {
     // All questions live in the originating pane. Changing selection replaces
     // that pane's input client, never the connection or the underlying prompt.
     func showState(_ row: SessionRow) {
-        guard !checking, !closing, row === session else { return }
+        guard !checking, !closing, !paused, row === session else { return }
         if let prompt = row.prompt, row.acceptsPrompt(prompt) {
             let trust = prompt.string("kind") == "trust"
             let passphrase = prompt.string("kind") == "passphrase"
@@ -67,7 +67,7 @@ extension PaneView {
     }
 
     func showStatus() {
-        guard !closing, !checking, let row = session,
+        guard !closing, !checking, !paused, let row = session,
               card == nil || card is RemotePicker else { return }
         if row.stage == "disconnected" { return }
         if !row.oldFingerprint.isEmpty && !row.newFingerprint.isEmpty {
@@ -161,7 +161,7 @@ extension PaneView {
             let result: (Payload) -> Void = { [weak self, weak row] reply in
                 guard let self, let row, currentPin(), row.clearID == (reply["id"] as? NSNumber)?.uint64Value else { return }
                 row.clearID = nil
-                guard self.session === row, !self.checking, !self.closing else { return }
+                guard self.session === row, !self.paused, !self.checking, !self.closing else { return }
                 if reply.ok {
                     // Keep an open picker and refresh its actions even if the pair is unchanged.
                     if self.card == nil { self.showState(row) }
@@ -199,6 +199,7 @@ extension PaneView {
         if let question = card as? QuestionPanel { question.dismiss() }
         else { card?.removeFromSuperview() }
         card = nil
+        fingerprintPanel = nil
     }
     func dismiss() {
         clearPanel()

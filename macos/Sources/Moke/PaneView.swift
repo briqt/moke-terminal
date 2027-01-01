@@ -27,7 +27,8 @@ import CMoke
     var checking = false { didSet { if checking { terminal.acceptsInput = false } } }
     var preferredWidth: CGFloat { 80 * terminal.grid.width + 2 * terminal.grid.inset }
 
-    var changed: (() -> Void)?
+    private(set) var paused = false
+    private var pausedPrompt: Payload?
     var requestClose: ((SessionRow) -> Void)?
     var showHosts: (() -> Void)?
     var updateHeader: (() -> Void)?
@@ -46,11 +47,6 @@ import CMoke
         super.init(frame: .zero)
     }
     required init?(coder: NSCoder) { fatalError() }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        changed?()
-    }
 
     func report(_ place: String, _ code: String, about row: SessionRow? = nil) {
         reportIssue?(place, code, row ?? session)
@@ -98,15 +94,20 @@ import CMoke
 
     func bind(_ row: SessionRow) {
         guard !closing else { return }
-        clearPanel()
+        if paused && session === row { discardObsoletePrompt(for: row) }
+        else { detach() }
+        paused = false
+        pausedPrompt = nil
+        isHidden = false
         row.control?.dismissed = false
         session = row
         rebind()
+        if card != nil { focusTerminal() }
     }
 
     func rebind() {
-        guard let row = session, !closing else { return }
-        closeFind()
+        guard let row = session, !closing, !paused else { return }
+        closeFind(restoreFocus: false)
         copyTicket = nil
         withdraw()
         terminal.removeFromSuperview()
@@ -178,7 +179,7 @@ import CMoke
 
     func enableInput() {
         let stage = session?.stage
-        let available = session?.control?.command == nil && !closing && !checking && card == nil
+        let available = session != nil && !paused && session?.control?.command == nil && !closing && !checking && card == nil
         terminal.acceptsFiles = available && stage == "ready"
         terminal.acceptsInput = available && !inactive && (stage == "ready" || stage == "asking")
         updateUpload(focus, disconnected: available && stage == "disconnected")
@@ -202,7 +203,7 @@ import CMoke
     }
 
     func focusTerminal() {
-        guard session != nil, !closing, !checking else { return }
+        guard session != nil, !closing, !checking, !paused else { return }
         if let question = card as? QuestionPanel { question.focus() }
         else if let picker = card as? RemotePicker { picker.showFocus() }
         else { window?.makeFirstResponder(terminal) }
@@ -213,29 +214,48 @@ import CMoke
         if !active {
             copyTicket = nil
             terminal.acceptsInput = false
-        } else if session != nil && card == nil && !closing {
+        } else if session != nil && card == nil && !closing && !paused {
             if terminal.retired { rebind() } else { enableInput() }
         }
     }
 
-    func detach() {
-        closeFind()
-        clearPanel()
+    /// Covering a session withdraws its surface. Only a still-current
+    /// login may resume with the same editor and its unsent text.
+    func pause() {
+        guard !paused else { return }
+        paused = true
+        closeFind(send: !closing, restoreFocus: false)
         copyTicket = nil
+        if let row = session, let prompt = row.prompt, row.acceptsPrompt(prompt),
+           card is QuestionPanel, paste == nil {
+            pausedPrompt = prompt
+        } else {
+            clearPanel()
+        }
         feedback.leave()
         uploadPanel?.removeFromSuperview()
         uploadPanel = nil
         withdraw()
-        terminal.isHidden = true
+        isHidden = true
+    }
+
+    func discardObsoletePrompt(for row: SessionRow) {
+        guard paused, session === row, let saved = pausedPrompt, !row.samePrompt(saved) else { return }
+        pausedPrompt = nil
+        clearPanel()
+    }
+
+    func detach() {
+        pause()
+        clearPanel()
+        pausedPrompt = nil
         session = nil
     }
 
     func stop() {
         guard !closing else { return }
         closing = true
-        closeFind(send: false)
         detach()
-        feedback.removeFromSuperview()
     }
 
     func finish() {
@@ -248,7 +268,7 @@ import CMoke
     }
 
     func receive(_ screen: Screen) {
-        guard !closing, let row = session, screen.frame.view == row.id,
+        guard !closing, !paused, let row = session, screen.frame.view == row.id,
               screen.frame.binding == binding, screen.frame.attempt == row.attempt,
               row.retained == nil, !row.restarting else { return }
         terminal.image = screen
@@ -279,97 +299,53 @@ import CMoke
         }
     }
 
-    func receive(_ message: Payload, for row: SessionRow) {
-        guard !closing, message.number("view") == row.id else { return }
+    func receive(_ message: Payload) {
+        guard !closing, !paused, let row = session, message.number("view") == row.id else { return }
         let value = message["value"] as? Payload ?? [:]
         switch message.string("event") {
         case "find":
-            guard session === row, let bar = findBar, terminal.findQuery != 0,
+            guard let bar = findBar, terminal.findQuery != 0,
                   value.number("query") == terminal.findQuery else { return }
             if value["closed"] as? Bool == true { closeFind(send:false) }
             else { bar.update(value) }
             return
-        case "upload":
-            row.upload = value.string("state") == "closed" ? nil : value
-            if session === row { enableInput() }
-            return
         case "programCopy":
-            if session === row && copyTicket == nil, let window {
+            if copyTicket == nil, let window {
                 host.programCopy.received(value, host:host, window:window, terminal:terminal)
             }
             return
         case "openLink":
-            if session === row { terminal.openLink(value) }
+            terminal.openLink(value)
             return
         case "selectionReady":
-            if copyOnSelection, session === row, let f = terminal.shown?.frame,
+            if copyOnSelection, let f = terminal.shown?.frame,
                value.number("attempt") == row.attempt, value.number("question") == row.question,
                value.number("binding") == binding, value.number("serial") == f.serial,
                value.number("selection") == f.selection, value.number("revision") == f.revision {
                 copySelection(to:.general, clear:false)
             }
             return
-        case "controlRequired":
-            guard value.number("attempt") == row.attempt, row.stage != "disconnected" else { return }
-            row.requireControl(challenge: value["challenge"] as? Bool == true)
-        case "trustNotSaved", "passwordNotSaved":
-            guard let source = row.warningSource(value) else { return }
-            let note = source + " · " + hostError(message.string("event"))
-            if !row.warnings.contains(note) { row.warnings.append(note) }
-            if session === row, card == nil { showStatus() }
-            return
-        case "ask", "manageAsk":
-            let attempt = value.number("attempt")
-            guard attempt != 0 else { return }
-            if message.string("event") == "manageAsk" {
-                guard value["command"] != nil, row.acceptsPrompt(value),
-                      row.managementAttempt == 0 || row.managementAttempt == attempt else { return }
-                row.managementAttempt = attempt
-            } else if value["command"] != nil {
-                guard row.acceptsPrompt(value), row.control?.command == value.number("command") else { return }
-            } else {
-                guard attempt >= row.attempt, attempt != row.retiredAttempt,
-                      !row.restarting || attempt > row.attempt else { return }
-            }
-            guard row.matches(value) else {
-                if let id = row.openID { host.cancel(id) }
-                report("login", "conflict", about: row)
-                return
-            }
-            row.prompt = value
-            if row === session && row.acceptsPrompt(value) && !checking { showState(row) }
-        case "dismiss", "manageDismiss":
-            if row.samePrompt(value) {
-                row.prompt = nil
-                if row === session && !checking {
-                    dismiss()
-                    if row.selecting { showState(row) }
-                }
-            }
-        case "pasteConfirm":
-            let token = value.number("token")
-            if value["closed"] as? Bool == true {
-                if let paste, paste.view == row.id, paste.token == token { dismiss() }
-                return
-            }
-            let answer = PasteAnswer(host, view: row.id, token: token)
-            guard session === row && !checking else { return }
-            let preview = (value["first"] as? [String] ?? []).joined(separator: "\n")
-            let lines = value.number("lines")
-            panel(lines == 1 ? label("pasteLine") : String(format: label("pasteTitle"), lines),
-                  detail: label("pasteNote") + "\n\n" + preview, confirm: label("paste"),
-                  accept: { [weak self] in answer.give(true); self?.dismiss() },
-                  reject: { [weak self] in self?.dismiss() })
-            paste = answer
         default: return
         }
-        updateHeader?()
-        showStatus()
+    }
+
+    func withdrawPaste(_ token: UInt64) {
+        if let paste, paste.token == token { dismiss() }
+    }
+
+    func confirmPaste(_ value: Payload, _ answer: PasteAnswer) {
+        let preview = (value["first"] as? [String] ?? []).joined(separator: "\n")
+        let lines = value.number("lines")
+        panel(lines == 1 ? label("pasteLine") : String(format: label("pasteTitle"), lines),
+              detail: label("pasteNote") + "\n\n" + preview, confirm: label("paste"),
+              accept: { [weak self] in answer.give(true); self?.dismiss() },
+              reject: { [weak self] in self?.dismiss() })
+        paste = answer
     }
 }
 /// The answer to one question about a paste. The terminal waits for it, so whatever drops it
 /// unanswered has refused: another panel, another session, or a window that can't ask now.
-@MainActor private final class PasteAnswer {
+@MainActor final class PasteAnswer {
     let view: UInt64
     let token: UInt64
     private let host: Host

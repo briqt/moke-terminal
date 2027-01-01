@@ -70,6 +70,10 @@ import CMoke
         layout()
     }
 
+    func row(_ id: UInt64) -> SessionRow? {
+        saved.first { $0.1.id == id }?.1
+    }
+
     func take(_ id: UInt64) -> (Int, SessionRow)? {
         guard let index = saved.firstIndex(where: { $0.1.id == id }) else { return nil }
         let entry = saved.remove(at: index)

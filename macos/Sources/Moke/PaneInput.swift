@@ -98,7 +98,7 @@ extension PaneView {
         window?.makeFirstResponder(bar.field)
     }
 
-    func closeFind(send: Bool = true) {
+    func closeFind(send: Bool = true, restoreFocus: Bool = true) {
         guard let bar = findBar else { return }
         let query = terminal.findQuery
         terminal.findQuery = 0
@@ -108,6 +108,6 @@ extension PaneView {
         if send && query != 0 {
             host.send(["op":"findClose","view":bar.viewID,"query":query])
         }
-        if !closing && !checking && card == nil { restorePageFocus?() }
+        if restoreFocus && !closing && !checking && card == nil { restorePageFocus?() }
     }
 }

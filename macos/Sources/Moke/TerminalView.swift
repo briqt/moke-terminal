@@ -84,6 +84,7 @@ struct GridMetrics {
     private var interpreting: NSEvent?
     private var discarding = false
     private var active = true
+    private weak var activeMenu: NSMenu?
     private var rendered: UInt64?
     #if DEBUG
     /// As without a display, where nobody tells in time what was shown.
@@ -108,6 +109,8 @@ struct GridMetrics {
     func retire() {
         acceptsInput = false
         active = false
+        activeMenu?.cancelTrackingWithoutAnimation()
+        activeMenu = nil
         acceptsFiles = false
         sendAttachment = nil
         shown = nil
@@ -444,6 +447,7 @@ extension TerminalView {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard writable, window?.makeFirstResponder(self) == true else { return nil }
         let menu = NSMenu()
+        activeMenu = menu
         menu.autoenablesItems = false
         let actions = [("copy", #selector(copy(_:)), "c"), ("paste", #selector(paste(_:)), "v"),
                        ("all", #selector(selectAll(_:)), "a"), ("find", #selector(beginFind(_:)), "f")]

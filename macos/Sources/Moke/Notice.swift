@@ -48,7 +48,10 @@ import CMoke
     private var status: String?
     private var report: (() -> Void)?
     private var end: (text: String, actions: [StripButton], preferBottom: Bool)?
-    private weak var terminal: TerminalView?
+    private weak var area: NSView?
+    private var anchor: (() -> TerminalView?)?
+    var changed: (() -> Void)?
+    var hasAction: Bool { end != nil || briefAction != nil }
     /// Whether it is at the bottom, once that is known.
     private var side: Bool?
     var text: String { message.stringValue }
@@ -66,8 +69,14 @@ import CMoke
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    func install(in area: NSView, anchor: @escaping () -> TerminalView?) {
+        self.area = area
+        self.anchor = anchor
+    }
+
     func bind(_ view: TerminalView) {
-        terminal = view
+        area = view.superview
+        anchor = { [weak view] in view }
         side = nil
         status = nil
         end = nil
@@ -103,9 +112,14 @@ import CMoke
         status = nil
         end = nil
         brief = nil
+        briefAction = nil
         side = nil
+        hovering = false
         expiry?.cancel()
+        actions.forEach { $0.removeFromSuperview() }
+        actions.removeAll()
         removeFromSuperview()
+        changed?()
     }
 
     func dismiss() {
@@ -117,6 +131,8 @@ import CMoke
     private func render() {
         expiry?.cancel()
         // A button that goes would take the keyboard with it.
+        let terminal = anchor?()
+        defer { self.changed?() }
         let held = (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
         defer { if held, let terminal { terminal.window?.makeFirstResponder(terminal) } }
         let value: String
@@ -137,7 +153,7 @@ import CMoke
             removeFromSuperview()
             return
         }
-        guard let area = terminal?.superview else { return }
+        guard let area else { return }
         let changed = superview == nil || message.stringValue != value
         message.stringValue = value
         message.toolTip = value
@@ -161,8 +177,10 @@ import CMoke
     }
 
     func position() {
-        guard let area = superview, let terminal else { return }
-        let f = terminal.image?.frame
+        guard let area = superview else { return }
+        let terminal = anchor?()
+        let bounds = terminal.map { $0.convert($0.bounds, to: area) } ?? area.bounds
+        let f = terminal?.image?.frame
         let bg = f?.background ?? paper
         let dark = 299 * ((bg >> 16) & 255) + 587 * ((bg >> 8) & 255) + 114 * (bg & 255) < 128000
         let name: NSAppearance.Name = dark ? .aqua : .darkAqua
@@ -174,10 +192,10 @@ import CMoke
         let buttons = actions.reduce(CGFloat.zero) { $0 + 10 + $1.frame.width }
         let size = message.intrinsicContentSize
         let textWidth = (message.stringValue as NSString).size(withAttributes: [.font: message.font!]).width
-        let width = max(0, min(area.bounds.width - 20, ceil(max(textWidth, size.width)) + buttons + 40))
-        let low = atBottom(f, terminal.grid, area.bounds.height, height + 10)
+        let width = max(0, min(bounds.width - 20, ceil(max(textWidth, size.width)) + buttons + 40))
+        let low = terminal.map { atBottom(f, $0.grid, bounds.height, height + 10) } ?? false
         if end?.preferBottom == true { side = nil } else if f != nil { side = low }
-        frame = NSRect(x: floor((area.bounds.width - width) / 2), y: low ? 10 : area.bounds.maxY - height - 10,
+        frame = NSRect(x: floor(bounds.midX - width / 2), y: low ? bounds.minY + 10 : bounds.maxY - height - 10,
                        width: width, height: height)
         message.frame = NSRect(x: 14, y: floor((height - size.height) / 2),
                                width: max(0, width - buttons - 28), height: size.height)
@@ -221,7 +239,9 @@ extension Workspace {
         let there = looking || !["paste", "drop", "manage"].contains(place) && (row.map(rows.contains) ?? true)
         let route = moke_notice(place, code, there ? 1 : 0)
         guard !closing, route == 2 || route == 1 && looking else { return }
-        pane.feedback.show(text ?? sharedText(place + "." + code) ?? hostError("operation"))
+        let local = row.flatMap { owner(of: $0.id) }?.feedback
+        let strip = route == 1 ? (local ?? feedback) : feedback
+        strip.show(text ?? sharedText(place + "." + code) ?? hostError("operation"))
     }
     /// The same for a code that can name its place itself, as in `upload.folder`.
     func report(terminal code: String, about row: SessionRow) {

@@ -4,6 +4,15 @@
 import AppKit
 import CMoke
 
+/// Window overlays and terminal views have independent lifetimes.
+@MainActor private final class WindowContent: NSView {
+    var appearanceChanged: (() -> Void)?
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        appearanceChanged?()
+    }
+}
+
 @MainActor final class Workspace: NSObject, NSWindowDelegate, NSToolbarDelegate {
     let window: NSWindow
     let host: Host
@@ -19,6 +28,8 @@ import CMoke
     let content = NSViewController()
     let side: NSSplitViewItem
     let pane: PaneView
+    let feedback = Notice()
+    private var inactive = false
     private(set) var rows = [SessionRow]()
     private(set) var current: SessionRow?
     var sections = [Section]()
@@ -55,7 +66,17 @@ import CMoke
     }
 
     private var confirmation: QuestionPanel?
-    var card: NSView? { confirmation ?? pane.card }
+    var card: NSView? { confirmation ?? (hostsPage == nil ? pane.card : nil) }
+
+    func owner(of view: UInt64) -> PaneView? {
+        pane.session?.id == view && !pane.paused ? pane : nil
+    }
+
+    private func updateNotices() {
+        let occupied = pane.feedback.superview != nil && pane.feedback.hasAction
+        feedback.isHidden = occupied || confirmation != nil
+        pane.feedback.isHidden = !occupied && feedback.superview != nil
+    }
     private var stopped: () -> Void
     #if DEBUG
     var awaitingConfirmation: Bool { checking && confirmation != nil && inspection == nil }
@@ -78,7 +99,17 @@ import CMoke
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.minSize = NSSize(width: 440, height: 360)
-        content.view = pane
+        let area = WindowContent()
+        content.view = area
+        pane.frame = area.bounds
+        pane.autoresizingMask = [.width, .height]
+        area.addSubview(pane)
+        feedback.install(in: area) { [weak self] in
+            guard let self, !pane.paused, pane.session != nil else { return nil }
+            return pane.terminal
+        }
+        feedback.changed = { [weak self] in self?.updateNotices() }
+        pane.feedback.changed = { [weak self] in self?.updateNotices() }
         pane.requestClose = { [weak self] row in self?.closeSession(row) }
         pane.showHosts = { [weak self] in self?.connect() }
         pane.updateHeader = { [weak self] in self?.updateSidebar() }
@@ -114,7 +145,7 @@ import CMoke
         split.splitView.setPosition(248, ofDividerAt: 0)
         window.center()
         window.delegate = self
-        pane.changed = { [weak self] in self?.refreshAppearance() }
+        area.appearanceChanged = { [weak self] in self?.refreshAppearance() }
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(refreshAppearance),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
@@ -136,7 +167,11 @@ import CMoke
         sidebar.rename = { [weak self] row in self?.editTitle(row) }
         sidebar.choose = { [weak self] row in self?.select(row) }
         host.event = { [weak self] in self?.handle($0) }
-        host.receive = { [weak pane] in pane?.receive($0) }
+        host.receive = { [weak self] screen in
+            guard let self, !closing, let target = owner(of: screen.frame.view) else { return }
+            target.receive(screen)
+            if target.session === current { feedback.position() }
+        }
         host.failed = { [weak self] in self?.report("window", "host") }
         host.stopped = { [weak self] in
             guard let self else { return }
@@ -185,6 +220,7 @@ import CMoke
         var palette = [UInt32](repeating: 0, count: 18)
         _ = moke_palette(dark ? schemes.dark : schemes.light, "", &palette)
         content.view.layer?.backgroundColor = color(palette[17]).cgColor
+        feedback.refresh(paper: palette[17])
         pane.feedback.refresh(paper: palette[17])
     }
 
@@ -274,7 +310,7 @@ import CMoke
                 rows.removeAll { $0 === row }
                 current = previous
                 if let previous { select(previous) } else { connect() }
-                pane.feedback.show(hostError("launch.busy"))
+                feedback.show(hostError("launch.busy"))
             }
         }
     }
@@ -285,6 +321,7 @@ import CMoke
         row.phase = "failed"
         row.stage = "disconnected"
         row.prompt = nil
+        pane.discardObsoletePrompt(for: row)
         updateSidebar()
         if row.hostID == nil && row.retained != nil {
             row.retained = nil
@@ -310,14 +347,16 @@ import CMoke
         hostsPage = nil
         confirmation?.dismiss()
         confirmation = nil
+        feedback.dismiss()
         current = row
         pane.bind(row)
+        feedback.position()
         if row.deferred {
             resume(row)
             pane.showStatus()
         }
         updateSidebar()
-        pane.showState(row)
+        if pane.card == nil { pane.showState(row) }
         pane.showFallback(row)
     }
 
@@ -360,7 +399,7 @@ import CMoke
         if message.string("event") == "recentChanged" { launcher.refresh(); return }
         if message.string("event") == "configChanged" {
             launcher.refresh()
-            if !pane.inactive && !checking && !closing { hostsPage?.refreshSource() }
+            if !inactive && !checking && !closing { hostsPage?.refreshSource() }
             return
         }
         if message.string("event") == "tabs" {
@@ -373,6 +412,25 @@ import CMoke
         }
         if message.string("event") == "storage" { report("storage","layoutWrite"); return }
         let view = message.number("view")
+        if message.string("event") == "upload" {
+            guard !closing, let row = rows.first(where: { $0.id == view }) ?? closed.row(view) else { return }
+            let data = message["value"] as? Payload ?? [:]
+            row.upload = data.string("state") == "closed" ? nil : data
+            owner(of: row.id)?.enableInput()
+            return
+        }
+        if message.string("event") == "pasteConfirm" {
+            guard !closing, let data = message["value"] as? Payload else { return }
+            let target = owner(of: view)
+            if data["closed"] as? Bool == true {
+                target?.withdrawPaste(data.number("token"))
+            } else {
+                let answer = PasteAnswer(host, view: view, token: data.number("token"))
+                if let target, !checking { target.confirmPaste(data, answer) }
+                else { answer.give(false) }
+            }
+            return
+        }
         if message.string("event") == "exit", closed.take(view) != nil { return }
         if message.string("event") == "reopened", let (index, row) = closed.take(view) {
             rows.insert(row, at: min(index, rows.count))
@@ -381,9 +439,11 @@ import CMoke
         }
         guard !closing, let row = rows.first(where: { $0.id == view }) else { return }
         let value = message["value"] as? Payload ?? [:]
+        let target = owner(of: row.id)
         switch message.string("event") {
         case "resolvedHost":
             row.resolve(value)
+            target?.terminal.setAccessibilityLabel(row.sessionTitle)
         case "fallback":
             let key = value["remote"] as? Bool == true ? "hostMissing" : "shellMissing"
             let missing = value.string("missing")
@@ -395,7 +455,8 @@ import CMoke
                 if popup.attempt == row.attempt && row.otherSource { popup.update() }
                 else { remotePopup?.close() }
             }
-            pane.refresh(row, change)
+            target?.refresh(row, change)
+            pane.discardObsoletePrompt(for: row)
         case "exit", "hidden":
             if message.string("event") == "hidden", let index = rows.firstIndex(of: row) {
                 row.disconnecting = false
@@ -403,6 +464,7 @@ import CMoke
                 closed.hide(row, at: index)
             }
             if let picker = remotePopup?.contentViewController?.view as? RemotePicker, picker.source === row { remotePopup?.close() }
+            if pane.session === row { pane.detach() }
             let next = neighbor(of: row, change: value)
             rows.removeAll { $0 === row }
             if current === row {
@@ -421,12 +483,16 @@ import CMoke
             }
         case "error":
             report(terminal: message.string("code"), about: row)
+        case "controlRequired", "trustNotSaved", "passwordNotSaved", "ask", "manageAsk", "dismiss", "manageDismiss":
+            sessionEvent(message.string("event"), value: value, row: row, target: target)
+            pane.discardObsoletePrompt(for: row)
+            return
         default:
-            pane.receive(message, for: row)
+            target?.receive(message)
             return
         }
         updateSidebar()
-        pane.showStatus()
+        target?.showStatus()
     }
 
     func rename(_ row: SessionRow, title: String) {
@@ -479,7 +545,12 @@ import CMoke
     }
 
     func windowDidMove(_ note: Notification) { placement.changed() }
-    func windowDidResize(_ note: Notification) { updateSidebarWidth(); pane.resize(); placement.changed() }
+    func windowDidResize(_ note: Notification) {
+        updateSidebarWidth()
+        pane.resize()
+        feedback.position()
+        placement.changed()
+    }
     private func updateSidebarWidth() {
         if !side.isCollapsed { sidebarWidth = max(200, sidebar.view.bounds.width) }
         let width = sidebarWidth
@@ -490,10 +561,12 @@ import CMoke
         }
     }
     func windowDidResignKey(_ note: Notification) {
+        inactive = true
         host.programCopy.visibility(window,host,active:false,covered:covered)
         pane.setFocus(false)
     }
     func windowDidBecomeKey(_ note: Notification) {
+        inactive = false
         host.programCopy.visibility(window,host,active:true,covered:covered)
         pane.setFocus(true)
         if !checking && !closing { hostsPage?.refreshSource() }
@@ -513,7 +586,8 @@ import CMoke
         navigation &+= 1
         remotePopup?.close()
         remotePopup = nil
-        pane.detach()
+        feedback.leave()
+        pane.pause()
         let page = HostsView(host: host)
         page.launcher = launcher
         page.frame = content.view.bounds
@@ -546,18 +620,23 @@ import CMoke
     // Closing a tab or the entire window is a window decision.
     private func confirm(_ title: String, detail: String, confirm: String,
                          accept: @escaping () -> Void, reject: @escaping () -> Void) {
-        pane.dismiss()
-        pane.feedback.connection(nil)
+        confirmation?.dismiss()
+        if !pane.paused {
+            pane.dismiss()
+            pane.feedback.connection(nil)
+        }
         let question = QuestionPanel(title, detail: detail, confirm: confirm,
                                      destructive: true, accept: accept, reject: reject)
         confirmation = question
+        updateNotices()
         question.show(in: content.view)
     }
 
     private func dismiss() {
         confirmation?.dismiss()
         confirmation = nil
-        pane.dismiss()
+        updateNotices()
+        if !pane.paused { pane.dismiss() }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -650,6 +729,7 @@ import CMoke
         confirmation = nil
         hostsPage?.retire(finishing: true)
         hostsPage = nil
+        feedback.leave()
         pane.stop()
     }
     private func finish() {
