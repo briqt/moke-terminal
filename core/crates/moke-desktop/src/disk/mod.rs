@@ -10,6 +10,7 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
+mod copy;
 mod volume;
 mod worker;
 use worker::Work;
@@ -20,6 +21,9 @@ pub use worker::{Disk, Request};
 mod platform;
 
 pub const BLOCK: usize = 2000;
+/// Sync staging after each complete span and any final partial span. Avoid
+/// leaving a whole large file dirty for the last, uninterruptible flush.
+pub(super) const SYNC_BYTES: u64 = 8 * 1024 * 1024;
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,7 +171,7 @@ pub enum Update {
     Removed(u64),
     /// Cumulative bytes written to staging. This does not confirm publication.
     Copied(u64),
-    /// A timed-out mutation has an UNKNOWN outcome. A system call may
+    /// A cancelled or timed-out mutation has an UNKNOWN outcome. A system call may
     /// complete later. Relist before deciding whether to retry. The count covers only
     /// removals the system has already acknowledged.
     Finished {

@@ -7,7 +7,7 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Arc, Condvar, LazyLock, Mutex, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -87,8 +87,14 @@ impl Disk {
     }
 }
 
+const PREPARING: u8 = 0;
+const PUBLISHING: u8 = 1;
+const PUBLISHED: u8 = 2;
+
 #[derive(Default)]
 struct Control {
+    publication: AtomicU8,
+    signal: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     deadline: Mutex<Option<Instant>>,
     cancelled: AtomicBool,
     wake: Notify,
@@ -98,6 +104,10 @@ impl Control {
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
         self.wake.notify_one();
+        let wake = self.signal.lock().unwrap().take();
+        if let Some(wake) = wake {
+            wake();
+        }
     }
     fn expired(&self) -> bool {
         self.deadline
@@ -106,7 +116,11 @@ impl Control {
             .is_some_and(|end| Instant::now() >= end)
     }
     fn check(&self) -> Result<()> {
-        if self.cancelled.load(Ordering::Acquire) {
+        let phase = self.publication.load(Ordering::Acquire);
+        if phase == PUBLISHED {
+            return Ok(());
+        }
+        if phase == PREPARING && self.cancelled.load(Ordering::Acquire) {
             Err(Error::Cancelled)
         } else if self.expired() {
             Err(Error::Timeout)
@@ -238,6 +252,7 @@ pub(super) struct Work {
 
 impl Drop for Work {
     fn drop(&mut self) {
+        self.control.signal.lock().unwrap().take();
         if let Some(lane) = self.turn.take() {
             lane.leave(&self.control);
         }
@@ -287,7 +302,38 @@ impl Work {
         Ok(())
     }
 
-    /// A single uninterruptible flush or commit can take longer than a block.
+    /// The callback owns a handle to the cancellation event and may only
+    /// signal it, without waiting for the disk or the worker thread.
+    pub(super) fn on_cancel(&self, wake: impl FnOnce() + Send + 'static) -> Result<()> {
+        let mut slot = self.control.signal.lock().unwrap();
+        self.check()?;
+        *slot = Some(Box::new(wake));
+        Ok(())
+    }
+
+    /// Only for the final, irreversible step. Once it has started, cancellation
+    /// cannot establish the outcome. Let a successful return win, including
+    /// over a deadline crossed while the receiver was not polling.
+    pub(super) fn publish(&self, step: impl FnOnce() -> Result<()>) -> Result<()> {
+        self.progress()?;
+        self.control.resume(COMMIT);
+        self.control
+            .publication
+            .store(PUBLISHING, Ordering::Release);
+        if self.control.cancelled.load(Ordering::Acquire) {
+            self.control.publication.store(PREPARING, Ordering::Release);
+            return Err(Error::Cancelled);
+        }
+        let result = step();
+        self.control.publication.store(
+            if result.is_ok() { PUBLISHED } else { PREPARING },
+            Ordering::Release,
+        );
+        result
+    }
+
+    /// A single uninterruptible flush can take longer than a block.
+    /// It is intermediate work and can still be cancelled before publication.
     pub(super) fn commit<T>(&self, step: impl FnOnce() -> Result<T>) -> Result<T> {
         self.progress()?;
         self.control.resume(COMMIT);

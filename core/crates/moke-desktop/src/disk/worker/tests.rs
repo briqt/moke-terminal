@@ -262,3 +262,94 @@ async fn a_slow_flush_has_its_own_deadline() {
     let (_, result) = tokio::join!(complete, finish(req));
     assert_eq!(result, (Ok(()), 0));
 }
+
+#[tokio::test]
+async fn a_completed_publication_survives_cancellation() {
+    let (tx, rx) = channel::channel();
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let req = Disk::default().dispatch(copy(605), LIMIT, move |_, w| {
+        w.publish(|| {
+            entered.send(()).unwrap();
+            rx.recv_timeout(BOUND).map_err(|_| Error::Io)
+        })
+    });
+    timeout(BOUND, ready).await.unwrap().unwrap();
+    req.cancel();
+    tx.send(()).unwrap();
+    assert_eq!(finish(req).await, (Ok(()), 0));
+}
+
+#[tokio::test]
+async fn a_quiet_monitor_wakes_only_on_cancellation() {
+    let (tx, rx) = channel::channel();
+    let (ready, waiting) = tokio::sync::oneshot::channel();
+    let (stopped, end) = tokio::sync::oneshot::channel();
+    let mut req = Disk::default().dispatch(Operation::Roots, LIMIT, move |_, w| {
+        w.list(
+            folder(606),
+            || Ok(()),
+            || Ok(()),
+            |_| {
+                w.on_cancel(move || {
+                    let _ = tx.send(());
+                })?;
+                ready.send(()).unwrap();
+                let result = rx.recv_timeout(BOUND);
+                stopped.send(result).unwrap();
+                w.check()
+            },
+        )
+    });
+    timeout(BOUND, waiting).await.unwrap().unwrap();
+    let mut end = end;
+    assert!(timeout(Duration::from_millis(250), &mut end).await.is_err());
+    req.cancel();
+    timeout(Duration::from_secs(1), end)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        next(&mut req).await,
+        Update::Finished {
+            result: Err(Error::Cancelled),
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn dirty_bytes_are_bounded_even_on_slow_media() {
+    use std::io::{Read, Write};
+    #[derive(Default)]
+    struct Slow {
+        dirty: u64,
+        flushed: u64,
+    }
+    impl Write for Slow {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.dirty += b.len() as u64;
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let req = Disk::default().dispatch(copy(607), LIMIT, |_, w| {
+        let mut out = Slow::default();
+        let bytes = SYNC_BYTES * 32 + 1;
+        w.stage(io::repeat(1).take(bytes), 607, &mut out, 607, |sink| {
+            // One MiB/s. A single final sync would exceed the commit budget.
+            let seconds = sink.dirty.div_ceil(1024 * 1024);
+            if Duration::from_secs(seconds) > COMMIT {
+                return Err(Error::Timeout);
+            }
+            assert!(sink.dirty <= SYNC_BYTES);
+            sink.flushed += std::mem::take(&mut sink.dirty);
+            Ok(())
+        })?;
+        assert_eq!(out.flushed, bytes);
+        Ok(())
+    });
+    assert_eq!(finish(req).await, (Ok(()), 0));
+}
