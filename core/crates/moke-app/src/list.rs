@@ -5,11 +5,13 @@
 //! its place from the first session of its host to the last.
 
 use crate::catalog::sessions::projection::{Projection, state_name, token};
+use crate::workspace::{Error, Workspace};
 use moke_domain::{
     Destination, Landing, ListedSession, ListingState, SessionGrouping, SessionListRow,
     SessionSort, landing, remote_places, session_list, tmux_catalog,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Member {
@@ -50,6 +52,76 @@ impl Sections {
         active: u64,
         management: bool,
     ) -> (Vec<Value>, Option<Value>) {
+        let (lists, sections) = self.project(members, active, management);
+        (lists, self.publish(sections))
+    }
+
+    /// Group whole tabs without changing the host identities used for
+    /// remote session lists, occupancy, or landing. Lists follow members.
+    pub fn arrange_tabs(
+        &mut self,
+        workspace: &Workspace,
+        members: &[Member],
+        active: u64,
+        management: bool,
+    ) -> Result<(Vec<Value>, Option<Value>), Error> {
+        let mut by_view = BTreeMap::new();
+        for member in members {
+            if by_view.insert(member.view, member.host.as_str()).is_some() {
+                return Err(Error::Duplicate);
+            }
+        }
+        let mut blocks = BTreeMap::<&str, Vec<u64>>::new();
+        let mut order = Vec::new();
+        let mut encountered = Vec::new();
+        for tab in workspace.tabs() {
+            let ids = tab.panes();
+            let host = *by_view.get(&ids[0]).ok_or(Error::Missing)?;
+            for id in &ids {
+                encountered.push(by_view.remove(id).ok_or(Error::Missing)?);
+            }
+            if !blocks.contains_key(host) {
+                order.push(host);
+            }
+            blocks.entry(host).or_default().extend(ids);
+        }
+        if !by_view.is_empty() {
+            return Err(Error::Missing);
+        }
+        let (lists, sections) = self.project(members, active, management);
+        let mut named: BTreeMap<_, _> = sections
+            .into_iter()
+            .map(|s| (s["host"].as_str().unwrap_or_default().to_owned(), s))
+            .collect();
+        let mut result = Vec::new();
+        // Keep surviving host groups in their existing order.
+        let prior = self.0.iter().filter_map(|s| s["host"].as_str());
+        for host in prior.clone().chain(order) {
+            if let Some(views) = blocks.remove(host) {
+                let mut section = named.remove(host).ok_or(Error::Missing)?;
+                section["views"] = views.into();
+                result.push(section);
+            }
+        }
+        // A host represented only inside other tabs still has its own
+        // remote-session action, following the ordinary groups.
+        for host in prior.chain(encountered) {
+            if let Some(mut section) = named.remove(host)
+                && section.get("remote").is_some()
+            {
+                section["views"] = json!([]);
+                result.push(section);
+            }
+        }
+        Ok((lists, self.publish(result)))
+    }
+
+    fn project(
+        &self,
+        members: &[Member],
+        active: u64,
+        management: bool,
+    ) -> (Vec<Value>, Vec<Value>) {
         let all: Vec<_> = members.iter().map(listed).collect();
         let lists = lists(members, &all, active, management);
         let host = |section: &Value| section["host"].as_str().unwrap_or_default().to_owned();
@@ -82,9 +154,15 @@ impl Sections {
                 "state":state_name(line.state, unsupported), "count":count,
             });
         }
-        let changed = self.0 != sections;
+        (lists, sections)
+    }
+
+    fn publish(&mut self, sections: Vec<Value>) -> Option<Value> {
+        if self.0 == sections {
+            return None;
+        }
         self.0.clone_from(&sections);
-        (lists, changed.then_some(Value::Array(sections)))
+        Some(Value::Array(sections))
     }
 }
 

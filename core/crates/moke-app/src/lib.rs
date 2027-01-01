@@ -21,3 +21,4 @@ pub mod status;
 pub mod storage;
 pub mod transfer;
 pub mod updates;
+pub mod workspace;
