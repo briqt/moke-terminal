@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Run inside an isolated Wayland session with a disposable loopback server.
+mod pane;
 mod pointer;
 mod sidebar;
 
@@ -1797,9 +1798,15 @@ fn terminal_keys() {
     until("keyboard", || {
         screen.context().is_some() && !screen.output().trim().is_empty()
     });
+    let prompt = screen.output();
+    send_key("s");
+    until("first character", || {
+        let output = screen.output();
+        output != prompt && output.trim_end().ends_with('s')
+    });
     enter(
         &ui,
-        r#"stty raw -echo; printf '\033[?1049h\033[H%s %s' keys re''ady; IFS= read -r -d q keys; printf %s "$keys" >keys.bin; stty sane; printf '\033[?1049l%s %s\n' keys do''ne"#,
+        r#"tty raw -echo; printf '\033[?1049h\033[H%s %s' keys re''ady; IFS= read -r -d q keys; printf %s "$keys" >keys.bin; stty sane; printf '\033[?1049l%s %s\n' keys do''ne"#,
     );
     until("alternate screen", || {
         screen.output().contains("keys ready")
@@ -1831,8 +1838,11 @@ fn terminal_keys() {
     assert!(set);
     assert_eq!(at.x(), PAD + "keys ready".len() as i32 * grid.width);
     assert_eq!(at.y(), PAD + grid.height);
+    let cursor = screen.cursor_rect().unwrap();
+    assert_eq!((cursor.x(), cursor.y() + grid.height), (at.x(), at.y()));
     send(&["-k", "Escape"]);
     until("back to terminal", || screen.has_focus());
+    send_key("Tab");
     let mut input = std::process::Command::new("wtype");
     for n in 1..=12 {
         input.args(["-k", &format!("F{n}")]);
@@ -1850,7 +1860,7 @@ fn terminal_keys() {
     assert!(input.args(["-k", "q"]).status().unwrap().success());
     until("keys delivered", || screen.output().contains("keys done"));
     let actual = fs::read(dir.join("keys.bin")).unwrap();
-    assert_eq!(actual,b"\x1bOP\x1bOQ\x1bOR\x1bOS\x1b[15~\x1b[17~\x1b[18~\x1b[19~\x1b[20~\x1b[21~\x1b[23~\x1b[24~\x1b[21;2~\x1b[5;2~\x1b[6;2~\x06\x02\x1bb");
+    assert_eq!(actual,b"\t\x1bOP\x1bOQ\x1bOR\x1bOS\x1b[15~\x1b[17~\x1b[18~\x1b[19~\x1b[20~\x1b[21~\x1b[23~\x1b[24~\x1b[21;2~\x1b[5;2~\x1b[6;2~\x06\x02\x1bb");
     capture(&ui, &dir, "keys-delivered.png");
     enter(
         &ui,
@@ -1867,6 +1877,7 @@ fn terminal_keys() {
     until("leave terminal", || !screen.has_focus());
     send(&["-k", "F6"]);
     until("return to terminal", || screen.context().is_some());
+    pane::first_key(&ui);
     ui.shutdown();
     until("shutdown", || ui.host.drained());
 }

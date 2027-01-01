@@ -263,6 +263,8 @@ impl PaneView {
         }
         self.body.set_visible(true);
         ui.update_header(pane);
+        self.screen
+            .update_property(&[gtk::accessible::Property::Label(&pane.row.title())]);
         // A server can also ask in the terminal itself.
         let ready = match pane.session["stage"].as_str() {
             Some("ready") => true,

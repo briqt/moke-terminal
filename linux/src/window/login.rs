@@ -163,12 +163,14 @@ impl PaneView {
                     c.again.set_visible(true);
                 }
             }
+            let label = if q["kind"] == "passphrase" {
+                tr("Key passphrase", "私钥口令")
+            } else {
+                tr("Password", "密码")
+            };
+            c.password.set_placeholder_text(Some(label));
             c.password
-                .set_placeholder_text(Some(if q["kind"] == "passphrase" {
-                    tr("Key passphrase", "私钥口令")
-                } else {
-                    tr("Password", "密码")
-                }));
+                .update_property(&[gtk::accessible::Property::Label(label)]);
             c.password.set_visible(!trust);
             c.detail.set_visible(trust);
             if trust {

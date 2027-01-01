@@ -82,6 +82,7 @@ glib::wrapper! {
 impl Terminal {
     pub fn new() -> Self {
         let view: Self = glib::Object::builder()
+            .property("accessible-role", gtk::AccessibleRole::Terminal)
             .property("focusable", true)
             .property("hexpand", true)
             .property("vexpand", true)

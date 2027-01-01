@@ -492,6 +492,7 @@ impl Window {
         let content = gtk::Box::new(Vertical, 0);
         content.append(&c.form);
         self.pane.install();
+        self.install_modifiers();
         content.append(&self.pane.body);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);

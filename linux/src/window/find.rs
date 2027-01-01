@@ -25,6 +25,7 @@ impl Find {
             .placeholder_text(tr("Find", "查找"))
             .width_request(140)
             .build();
+        entry.update_property(&[gtk::accessible::Property::Label(tr("Find", "查找"))]);
         let count = gtk::Label::new(None);
         bar.append(&entry);
         bar.append(&count);
@@ -64,6 +65,7 @@ impl PaneView {
                 .tooltip_text(label)
                 .css_classes(["flat"])
                 .build();
+            b.update_property(&[gtk::accessible::Property::Label(label)]);
             b.connect_clicked(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,

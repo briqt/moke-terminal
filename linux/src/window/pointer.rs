@@ -30,6 +30,36 @@ impl PointerState {
     }
 }
 
+impl Window {
+    // The key can be released even when focus has moved to the sidebar.
+    pub(super) fn install_modifiers(self: &Rc<Self>) {
+        let modifiers = gtk::EventControllerKey::new();
+        modifiers.set_propagation_phase(gtk::PropagationPhase::Capture);
+        modifiers.connect_key_pressed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[upgrade_or]
+            Propagation::Proceed,
+            move |_, key, _, state| {
+                if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
+                    ui.pane.hover(state | gdk::ModifierType::CONTROL_MASK);
+                }
+                Propagation::Proceed
+            }
+        ));
+        modifiers.connect_key_released(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_, key, _, _| {
+                if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
+                    ui.pane.hover(gdk::ModifierType::empty());
+                }
+            }
+        ));
+        self.window.add_controller(modifiers);
+    }
+}
+
 impl PaneView {
     pub(super) fn install_pointer(self: &Rc<Self>) {
         let click = gtk::GestureClick::new();
@@ -148,30 +178,6 @@ impl PaneView {
             }
         ));
         self.screen.add_controller(motion);
-        let modifiers = gtk::EventControllerKey::new();
-        modifiers.set_propagation_phase(gtk::PropagationPhase::Capture);
-        modifiers.connect_key_pressed(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            #[upgrade_or]
-            Propagation::Proceed,
-            move |_, key, _, state| {
-                if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
-                    ui.hover(state | gdk::ModifierType::CONTROL_MASK);
-                }
-                Propagation::Proceed
-            }
-        ));
-        modifiers.connect_key_released(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_, key, _, _| {
-                if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
-                    ui.hover(gdk::ModifierType::empty());
-                }
-            }
-        ));
-        self.window.add_controller(modifiers);
         let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         wheel.connect_scroll(glib::clone!(
             #[weak(rename_to=ui)]
