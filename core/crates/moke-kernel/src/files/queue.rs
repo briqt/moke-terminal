@@ -325,6 +325,9 @@ pub struct Queue {
     pub completions: VecDeque<Completion>,
     pub completed: u64,
     pub(super) serial: u64,
+    /// A row can be retried or removed while its old owner is still retiring.
+    /// At most ATTEMPTS admitted owners can be outstanding.
+    pub(super) admitted: Vec<Ticket>,
 }
 impl Queue {
     pub fn live(&self, run: u64) -> bool {
@@ -684,14 +687,39 @@ pub struct Snapshot {
     /// Networks on which a retirement would end file work now.
     pub networks: Vec<String>,
 }
+/// The queue and its outstanding work at one instant. Keep transient owner
+/// state out of the serialized rows and the mobile transfer protocol.
+#[derive(Debug)]
+pub struct TransferStatus {
+    pub snapshot: Snapshot,
+    /// Tasks with a retired attempt still draining. May include a row that
+    /// the caller has since removed or retried.
+    pub draining: HashSet<String>,
+    /// Whether the latest recoverable progress is in the store.
+    pub checkpointed: bool,
+}
+
 impl super::Registry {
+    /// Interrupt just this task. The unqualified Interrupt command still
+    /// interrupts the entire queue.
+    pub fn interrupt_task(&self, run: u64, id: &str) {
+        let mut b = self.book.lock().unwrap();
+        if b.queue.live(run) && b.stop_matching(false, |e| e.row.id == id) != 0 {
+            self.notify();
+        }
+    }
+
     pub fn snapshot(&self, run: u64) -> Option<Snapshot> {
+        self.transfer_status(run).map(|s| s.snapshot)
+    }
+
+    pub fn transfer_status(&self, run: u64) -> Option<TransferStatus> {
         let b = self.book.lock().unwrap();
         let q = &b.queue;
         if !q.live(run) {
             return None;
         }
-        Some(Snapshot {
+        let snapshot = Snapshot {
             revision: *self.changes().borrow(),
             storage: q.storage,
             rows: q.entries.iter().map(|e| e.row.clone()).collect(),
@@ -701,6 +729,17 @@ impl super::Registry {
             discarded: q.discarded,
             reset: q.reset,
             networks: b.networks(),
+        };
+        let draining = q
+            .admitted
+            .iter()
+            .filter(|t| q.current(t).is_none())
+            .map(|t| t.task.clone())
+            .collect();
+        Some(TransferStatus {
+            snapshot,
+            draining,
+            checkpointed: q.storage == Storage::Ready(q.seq),
         })
     }
     pub fn command(&self, run: u64, command: Command) {

@@ -3192,3 +3192,164 @@ async fn a_source_sent_in_pieces_goes_on_from_the_last_of_them() {
     })
     .await;
 }
+
+#[test]
+fn interrupting_a_queued_task_preserves_the_other_panes_progress() {
+    use moke_domain::CheckpointState::{Failed, Running};
+    let files = Registry::default();
+    let run = files.start_queue("").unwrap();
+    files
+        .enqueue(run, vec![(row("a"), None), (row("b"), None)], None)
+        .unwrap();
+    let t = files.claim_task(run).unwrap().ticket;
+    let owner = files.accept_attempt(&t, root(2), None).unwrap();
+    assert!(
+        files
+            .book
+            .lock()
+            .unwrap()
+            .queue
+            .progress(&t, 37, Duration::ZERO)
+    );
+    files.interrupt_task(run + 1, "a");
+    files.interrupt_task(run, "b");
+    let status = files.transfer_status(run).unwrap();
+    let rows = status.snapshot.rows;
+    assert_eq!((rows[0].state, rows[0].done), (Running, 37));
+    assert_eq!(owner.phase(), Phase::Open);
+    assert_eq!(rows[1].state, Failed);
+    assert_eq!(rows[1].error, Some(Failure::Interrupted));
+    assert!(status.draining.is_empty());
+    assert!(
+        files
+            .book
+            .lock()
+            .unwrap()
+            .queue
+            .progress(&t, 80, Duration::from_secs(1))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn interrupt_waits_for_the_remote_to_finish_opening_writing_and_verifying() {
+    bounded(async {
+        for op in ["open_reply", "write", "close", "lstat"] {
+            let f = Fixture::new();
+            f.fs.share();
+            fs::write(&f.path, vec![7; 100_000]).unwrap();
+            let (job, owner) = f.start(f.task(true));
+            let mut other = row("other");
+            other.done = 42;
+            f.files.enqueue(1, vec![(other, None)], None).unwrap();
+            let attempt = f.attempt(&job, &owner);
+            // The last inspection confirms the upload after the handle closed.
+            if op == "lstat" {
+                let remote = f.fs.clone();
+                f.fs.stall("close", move || remote.hold("lstat"));
+            } else {
+                f.fs.hold(op);
+            }
+            f.fs.hold("ended");
+            let connector = f.fs.connector();
+            let work = f.drive(Change::None, attempt.run(&connector));
+            tokio::pin!(work);
+            tokio::select! {
+                ended = &mut work => panic!("{op} not held: {:?}", ended.0),
+                () = async {
+                    f.fs.entered(op, if op == "lstat" { 2 } else { 1 }).await;
+                    f.files.interrupt_task(1, "id");
+                    f.fs.entered("ended", 1).await;
+                } => ()
+            }
+            tokio::time::advance(Duration::from_secs(3)).await;
+            let status = f.files.transfer_status(1).unwrap();
+            assert!(status.draining.contains("id"), "{op}");
+            assert_eq!(status.snapshot.rows[0].error, Some(Failure::Interrupted));
+            if matches!(op, "close" | "lstat") {
+                assert_eq!(status.snapshot.rows[0].done, 100_000);
+            }
+            let next = f.files.claim_task(1).unwrap();
+            assert_eq!((next.row.id.as_str(), next.row.done), ("other", 42));
+            f.fs.release("ended");
+            let ended = work.await;
+            settle(
+                &f.files,
+                &job.ticket,
+                ended.0.map_err(|_| Failure::Interrupted),
+                ended.1,
+            );
+            assert!(f.files.drain(root(2)).await);
+            assert!(f.files.transfer_status(1).unwrap().draining.contains("id"));
+            leave(&f.files, &job.ticket, &attempt.written);
+            let after = f.files.transfer_status(1).unwrap();
+            assert!(after.draining.is_empty());
+            assert_eq!(after.snapshot.rows[0].error, Some(Failure::Interrupted));
+        }
+    })
+    .await;
+}
+
+#[test]
+fn a_late_release_cannot_finish_a_newer_attempt_or_skip_its_last_checkpoint() {
+    let files = Registry::default();
+    let run = files.start_queue("").unwrap();
+    let mut download = row("id");
+    download.uri = "local".into();
+    files.enqueue(run, vec![(download, None)], None).unwrap();
+    files
+        .book
+        .lock()
+        .unwrap()
+        .queue
+        .restore(run, vec![], None, false);
+    let first = files.claim_task(run).unwrap().ticket;
+    let _first = files.accept_attempt(&first, root(2), None).unwrap();
+    files.interrupt_task(run, "id");
+    files.retry(run, "id", None, None);
+    let next = files.claim_task(run).unwrap().ticket;
+    let _next = files.accept_attempt(&next, root(3), None).unwrap();
+    let target = Key::Local("local".into());
+    files
+        .book
+        .lock()
+        .unwrap()
+        .targets
+        .claim(&target, &next)
+        .unwrap();
+    settle(&files, &next, Err(Failure::Interrupted), None);
+    let observed = files.book.lock().unwrap().queue.seq;
+    files
+        .book
+        .lock()
+        .unwrap()
+        .queue
+        .saved(run, observed, Ok(()));
+    leave(&files, &first, &Mutex::default());
+    let status = files.transfer_status(run).unwrap();
+    assert!(status.draining.contains("id"));
+    assert!(files.book.lock().unwrap().targets.held(&next).is_ok());
+    let version = Version {
+        length: 7,
+        modified: 8,
+    };
+    leave(
+        &files,
+        &next,
+        &Mutex::new(Written {
+            uri: "local".into(),
+            left: Some(version),
+            changed: false,
+        }),
+    );
+    let status = files.transfer_status(run).unwrap();
+    assert!(status.draining.is_empty());
+    assert!(!status.checkpointed);
+    assert_eq!(status.snapshot.rows[0].left, Some(version));
+    let mut b = files.book.lock().unwrap();
+    assert!(b.targets.held(&next).is_err());
+    let (seq, rows) = b.queue.checkpoint().unwrap();
+    assert_eq!(rows[0].left, Some(version));
+    b.queue.saved(run, seq, Ok(()));
+    drop(b);
+    assert!(files.transfer_status(run).unwrap().checkpointed);
+}

@@ -331,6 +331,7 @@ impl Registry {
             return Err(Refusal::Revoked);
         }
         let owner = b.admit(root, Kind::Attempt, stamp)?;
+        b.queue.admitted.push(t.clone());
         b.queue.update(t, |e| {
             e.row.state = CheckpointState::Running;
             e.root = Some(root)

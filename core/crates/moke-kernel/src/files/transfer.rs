@@ -506,6 +506,9 @@ fn leave(files: &Registry, t: &Ticket, written: &Mutex<Written>) {
     let mut b = files.book.lock().unwrap();
     b.queue.leave(t, &w.uri, w.left, w.changed);
     b.targets.exit(t);
+    // Publish the final local version and release the target before making
+    // this attempt disappear from the same locked snapshot.
+    b.queue.admitted.retain(|held| held != t);
 }
 
 async fn acquire(kernel: &'static Kernel, source: OperationId, job: Job) {
