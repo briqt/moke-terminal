@@ -107,7 +107,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         };
         // A reconnect must not replace a witnessed destination until it succeeds.
         let pane = pane.previous.as_deref().unwrap_or(pane);
-        if pane.opening.is_some() {
+        if pane.opening.is_some() && pane.link().is_none() {
             return previous.map_or(Source::Unwitnessed, |previous| Source::Opening {
                 previous,
                 title: &pane.row.custom,

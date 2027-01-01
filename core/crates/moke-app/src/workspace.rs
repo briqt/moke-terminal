@@ -99,6 +99,15 @@ impl Workspace {
         &self.tabs
     }
 
+    /// A pane counts as soon as it has a slot, even during sign-in.
+    pub fn has_other(&self, view: PaneId) -> bool {
+        self.tabs.len() > 1
+            || self
+                .tabs
+                .first()
+                .is_some_and(|t| t.panes().into_iter().any(|id| id != view))
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }

@@ -51,13 +51,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let reversible = self.visible_pane(view).is_some_and(|p| p.opening.is_none())
             && !self.starting.contains_key(&view)
             && !self.chosen_for(view);
-        let other = self
-            .visible_panes()
-            .any(|p| p.view != view && p.opening.is_none())
-            || self.failed.keys().any(|id| *id != view);
         let undo = operations::can_defer(
             self.hidden.get(&view).copied(),
-            other,
+            self.workspace.has_other(view),
             c.args["requireUndo"] == true && reversible,
         )? && reversible;
         if let Some(p) = self.panes.get_mut(&view)

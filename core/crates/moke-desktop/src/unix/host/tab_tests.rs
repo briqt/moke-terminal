@@ -310,3 +310,24 @@ fn rebuilding_the_list_reconciles_both_sides_without_replacing_surviving_tabs() 
         assert_eq!(w.sections.last()[0]["views"], json!([1, 2, 3]));
     });
 }
+
+#[test]
+fn a_pending_login_keeps_its_destination_and_allows_undo_of_its_neighbor() {
+    alone(async |w| {
+        open(w, 1).await;
+        open(w, 2).await;
+        remote(w, 2).await;
+        let pending = w.panes.get_mut(&2).unwrap();
+        pending.stage = Stage::Asking;
+        pending.opening = Some((0, Flag::default()));
+        w.arrange();
+        let saved = w.snapshot().unwrap();
+        let close = command(w.shared, 1, Op::Close, 1, json!({"requireUndo":true}));
+        let error = w.close_tab(close).await.err();
+        assert_eq!((saved.tabs.len(), saved.active, error), (2, 1, None));
+        assert!(matches!(saved.tabs[1].open, crate::window::Open::Host(_)));
+        assert!(w.hidden.contains_key(&1));
+        w.undo_close(1).unwrap();
+        w.assert_members();
+    });
+}

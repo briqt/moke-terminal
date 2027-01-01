@@ -500,6 +500,7 @@ impl Hub {
                 }
             }
         }
+        changed |= !gone.is_empty();
         for (i, command) in gone {
             self.depart(i);
             if let Some(id) = command {
@@ -984,13 +985,9 @@ impl Hub {
                 let pending_remote = old.opening.is_some()
                     && old.login.is_none()
                     && old.item.get("source").is_some();
-                let other = self
-                    .views
-                    .iter()
-                    .any(|v| v.id != view && v.listed() && v.opening.is_none());
                 let undo = operations::can_defer(
                     old.expires,
-                    other,
+                    self.workspace.tree.has_other(view),
                     job.args["requireUndo"] == true && !new,
                 )? && !new
                     && !pending_remote;

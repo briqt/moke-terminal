@@ -185,3 +185,13 @@ fn views_share_the_protocol_boundary_with_the_workspace() {
         assert_eq!(Workspace::restored(vec![tree]).is_ok(), expected);
     }
 }
+
+#[test]
+fn the_first_matching_session_follows_tab_order_and_includes_unplaced_rows() {
+    let w = Workspace::restored(vec![
+        Layout::single(4).split(4, Side::Right, 1),
+        Layout::single(3),
+    ])
+    .unwrap();
+    assert_eq!(ordered_views(&w, [1, 2, 3, 4].into()), [4, 1, 3, 2]);
+}

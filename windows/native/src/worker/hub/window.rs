@@ -124,7 +124,7 @@ impl View {
                 old.link.as_deref(),
                 old.status.directory.as_str(),
             )
-        } else if self.opening.is_some() {
+        } else if self.opening.is_some() && self.link.is_none() {
             return previous.map_or(Source::Unwitnessed, |previous| Source::Opening {
                 previous,
                 title: &self.custom,

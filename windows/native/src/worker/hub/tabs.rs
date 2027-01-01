@@ -4,12 +4,6 @@
 //! The session registry owns connections, the workspace owns visible positions.
 use super::*;
 
-impl View {
-    pub(super) fn listed(&self) -> bool {
-        self.id != PREVIEW && self.phase != "new" && !self.removed && self.expires.is_none()
-    }
-}
-
 impl Hub {
     pub(super) fn change(&mut self, change: Change, folded: &Value) -> Result<Value> {
         layout::change(

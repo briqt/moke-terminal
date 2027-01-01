@@ -9,6 +9,8 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 #### Fixed
 
 - Local shells now receive the app version in `TERM_PROGRAM_VERSION` instead of the internal component version.
+- You can undo closing a session within five seconds even if the only other session is still connecting.
+- Restoring the last window now brings back sessions that were waiting for a password or host key confirmation.
 
 ## [0.3.1-rc.7] - 2027-01-01
 

@@ -498,3 +498,32 @@ fn remote_actions_keep_the_first_appearance_order_without_a_tab_of_their_own() {
         assert_eq!(lines[1]["remote"]["view"], 2);
     }
 }
+
+#[test]
+fn an_undo_slot_is_not_a_live_sibling_but_a_zoomed_out_pane_is() {
+    let tab = Layout::single(7).split(7, Side::Right, 9).zoom(Some(7));
+    let mut w = Workspace::restored(vec![tab]).unwrap();
+    assert!(w.has_other(7));
+    w.apply(
+        0,
+        Some(7),
+        Change::Close {
+            view: 9,
+            keep: true,
+        },
+        &[],
+    )
+    .unwrap();
+    assert!(!w.has_other(7));
+    w.apply(
+        1,
+        Some(7),
+        Change::Open {
+            view: 11,
+            after: Some(7),
+        },
+        &[],
+    )
+    .unwrap();
+    assert!(w.has_other(7));
+}

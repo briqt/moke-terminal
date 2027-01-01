@@ -29,9 +29,8 @@ pub enum Source<'a> {
         title: &'a str,
         directory: Option<&'a str>,
     },
-    /// No witnessed destination yet. Omit this row only, including first
-    /// login or trust prompts, failed opens and unresolved defaults. A
-    /// reconnect with a known destination uses Opening or Saved instead.
+    /// No witnessed destination yet. Omit only this row. A resolved
+    /// connection is a destination even before authentication finishes.
     Unwitnessed,
 }
 

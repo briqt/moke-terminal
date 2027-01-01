@@ -199,8 +199,7 @@ public sealed partial class MainWindow
             if (Shown() is { } open) open.EditName(draft.Item, draft.Text);
             else
             {
-                FrameworkElement anchor = !compact && !folded.Contains(source.GroupId) &&
-                    remoteFooters.TryGetValue(source.GroupId, out var footer) && footer.Button.IsLoaded ? footer.Button : Toggle;
+                FrameworkElement anchor = compact || folded.Contains(SectionOf(source)) || !source.IsLoaded ? Toggle : source;
                 BrowseRemotes(source.GroupId, anchor, source, draft: draft);
             }
             if (Shown() is { Editing: true } editor)

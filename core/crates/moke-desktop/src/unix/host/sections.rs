@@ -68,19 +68,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
 
     pub(super) fn arrange_live(&mut self) {
         let directory = self.desktop.catalog.directory().borrow().clone();
-        let mut live = self.live_views();
-        let mut members: Vec<_> = self
-            .workspace
-            .tabs()
-            .iter()
-            .flat_map(|t| t.panes())
-            .filter(|id| live.remove(id))
+        let members: Vec<_> = crate::layout::ordered_views(&self.workspace, self.live_views())
+            .into_iter()
             .filter_map(|id| self.member(id, &directory))
             .collect();
-        members.extend(
-            live.into_iter()
-                .filter_map(|id| self.member(id, &directory)),
-        );
         let hidden: Vec<_> = self
             .hidden
             .keys()

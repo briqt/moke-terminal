@@ -197,7 +197,10 @@ impl Hub {
         let (host, link) = match resolved {
             Ok(pair) => pair,
             Err(code) => {
-                if v.restore_previous() || v.item.get("default").is_some() {
+                let keep = v.restore_previous() || v.item.get("default").is_some();
+                let after = v.after.take();
+                if keep && self.place_remote(i, after).is_ok() {
+                    let v = &mut self.views[i];
                     if let Some(login) = &v.login {
                         login.forget();
                     }
@@ -206,21 +209,6 @@ impl Hub {
                     v.reason = code;
                 } else {
                     self.depart(i);
-                }
-                if !self.views[i].removed && self.workspace.tree.tab(start.view).is_none() {
-                    let after = self.views[i].after.take();
-                    if self
-                        .change(
-                            Change::Open {
-                                view: start.view,
-                                after,
-                            },
-                            &Value::Null,
-                        )
-                        .is_err()
-                    {
-                        self.depart(i);
-                    }
                 }
                 self.views[i].finish_open(Err(code));
                 return;
@@ -392,15 +380,23 @@ impl Hub {
     }
 
     pub(super) fn publish_groups(&mut self) {
-        let mut members = Vec::new();
-        let mut hidden = Vec::new();
-        for v in self.views.iter().filter(|v| v.id != PREVIEW && v.phase != "new" && !v.removed) {
-            if v.expires.is_some() {
-                hidden.push(self.member(v));
-            } else {
-                members.push(self.member(v));
-            }
-        }
+        let listed = || {
+            self.views
+                .iter()
+                .filter(|v| v.id != PREVIEW && v.phase != "new" && !v.removed)
+        };
+        let live = listed()
+            .filter(|v| v.expires.is_none())
+            .map(|v| v.id)
+            .collect();
+        let members: Vec<_> = layout::ordered_views(&self.workspace.tree, live)
+            .into_iter()
+            .map(|id| self.member(&self.views[self.index(id).unwrap()]))
+            .collect();
+        let hidden: Vec<_> = listed()
+            .filter(|v| v.expires.is_some())
+            .map(|v| self.member(v))
+            .collect();
         let w = &mut self.workspace;
         #[cfg(test)]
         {

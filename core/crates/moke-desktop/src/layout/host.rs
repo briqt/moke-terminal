@@ -87,6 +87,19 @@ pub fn split(
     })
 }
 
+/// Preserve tree order when several rows can satisfy the same remote
+/// selection. Include unplaced sessions so membership repair can see them.
+pub fn ordered_views(workspace: &Workspace, mut live: BTreeSet<u64>) -> Vec<u64> {
+    let mut views: Vec<_> = workspace
+        .tabs()
+        .iter()
+        .flat_map(|t| t.panes())
+        .filter(|id| live.remove(id))
+        .collect();
+    views.extend(live);
+    views
+}
+
 /// The supplied members are the actual rows, excluding undo slots and previews.
 pub fn arrange(
     workspace: &mut Workspace,

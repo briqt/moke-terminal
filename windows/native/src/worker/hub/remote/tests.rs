@@ -502,3 +502,79 @@ fn a_failed_lookup_only_returns_space_if_the_open_reserved_it() {
         hub.close(&kernel).await;
     });
 }
+
+#[test]
+fn a_pending_login_keeps_its_destination_and_allows_undo_of_its_neighbor() {
+    with_host(
+        json!({"name":"Cedar","address":std::net::Ipv4Addr::LOCALHOST.to_string(),"user":"dev"}),
+        async |kernel, host| {
+            let mut hub = hub();
+            local(&mut hub, 1, "cmd", "");
+            connected(&mut hub, 2, kernel, &host).await;
+            hub.views[1].opening = Some((0, Default::default()));
+            hub.publish_groups();
+            let saved = hub.snapshot().unwrap();
+            let job = |op| Job {
+                op,
+                id: 1,
+                view: 1,
+                args: json!({"requireUndo":true}),
+                cancel: Default::default(),
+            };
+            let result = hub.command(kernel, job(Op::Close)).await;
+            assert_eq!(
+                (
+                    saved.tabs.len(),
+                    saved.active,
+                    result.as_ref().err().copied()
+                ),
+                (2, 1, None)
+            );
+            assert!(matches!(saved.tabs[1].open, Open::Host(_)));
+            let closed = result.unwrap().unwrap();
+            assert_eq!(closed["undo"], true);
+            hub.command(kernel, job(Op::Undo)).await.unwrap();
+            assert_eq!(hub.workspace.selected, Some(1));
+        },
+    );
+}
+
+#[test]
+fn a_late_default_lookup_and_a_cancellation_leave_the_selected_row_alone() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        let mut hub = hub();
+        local(&mut hub, 1, "cmd", "");
+        local(&mut hub, 2, "cmd", "");
+        hub.current = 2;
+        let i = hub.ensure(3);
+        hub.high = 3;
+        hub.views[i].item = json!({"source":"saved","id":"missing","default":{"host":"missing"}});
+        hub.views[i].opening = Some((0, Default::default()));
+        hub.start_ssh(
+            &kernel,
+            Start {
+                view: 3,
+                id: 0,
+                result: Err("missing"),
+                retry: Default::default(),
+            },
+        )
+        .await;
+        hub.publish_groups();
+        assert_eq!(hub.workspace.selected, Some(2));
+        let i = hub.fixture(4);
+        hub.views[i].phase = "starting";
+        hub.views[i].opening = Some((0, Arc::new(AtomicBool::new(true))));
+        // Put the cancellation in a clean frame, with nothing else to publish.
+        for v in &mut hub.views {
+            v.status.changed = false;
+        }
+        hub.publish_groups();
+        hub.settle(&kernel, false).await;
+        assert!(hub.index(4).is_none());
+        assert_eq!(hub.sections.last()[0]["views"], json!([1, 2]));
+        assert_eq!(hub.workspace.delivered, Some(hub.workspace.tree.revision()));
+        hub.close(&kernel).await;
+    });
+}

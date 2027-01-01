@@ -1298,10 +1298,12 @@ fn a_keyring_that_does_not_answer_holds_up_nothing_else() {
     let list = p.send(json!({"op":"hosts"}));
     let open = p.send(json!({"op":"open","view":2,"host":saved}));
     p.answers(first, "during");
-    // A second row still waiting for the keyring cannot protect the first.
-    let blocked = p.call(json!({"op":"close","view":1,"requireUndo":true}));
-    assert_eq!(blocked["code"], "last");
-    p.answers(first, "retained");
+    // The second row already has a slot, even while waiting for the keyring.
+    let closed = p.call(json!({"op":"close","view":1,"requireUndo":true}));
+    assert_eq!(closed["data"]["undo"], true);
+    assert_eq!(p.call(json!({"op":"undo","view":1}))["status"], "ok");
+    let restored = p.show(1);
+    p.answers(restored, "retained");
     let second = p.shell(3);
     p.answers(second, "another");
     let first = p.show(1);
