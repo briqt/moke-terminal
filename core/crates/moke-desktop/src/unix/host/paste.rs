@@ -79,6 +79,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let mut lost = None;
         let mut early = Vec::new();
         let mut overflowed = false;
+        let replaced = matches!(end, End::Replace);
+        let mut closed = None;
         let (focus, mut outcome, replay) = match end {
             End::Missed(f) => (f, Err("cancelled"), false),
             End::Blur(last) => {
@@ -91,7 +93,6 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             End::Stop | End::Replace => {
                 // Returning to a visible pane can reuse its binding, even
                 // after a read was refused before a transfer could start.
-                let replaced = matches!(end, End::Replace);
                 if replaced {
                     p.discarded = None;
                 }
@@ -99,15 +100,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 early = std::mem::take(&mut p.early);
                 p.overflowed = false;
                 t.cancel.store(true, Ordering::Release);
-                if let Some((token, _)) = t.asked {
-                    let over = json!({"token":token,"closed":true});
-                    self.shared.events.notify(view, "pasteConfirm", over);
-                }
+                closed = t.asked.map(|(token, _)| token);
                 let _ =
                     crate::transfer::finish(&p.session, t.cancel, t.opened, Err("cancelled")).await;
-                if replaced {
-                    return;
-                }
                 (t.focus, Err("cancelled"), false)
             }
             End::Read(f, ref cancel, _) | End::Sent(f, ref cancel, _) => {
@@ -155,7 +150,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 pending.as_slice(),
                 begins_paste,
             );
-            if next.discard_queued(pending.len(), initial && overflowed)
+            if !replaced
+                && next.discard_queued(pending.len(), initial && overflowed)
                 && self.current.matches(focus)
                 && let Some(p) = self
                     .panes
@@ -164,6 +160,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             {
                 let last = lost.unwrap_or_else(|| self.shared.input_epoch.cut());
                 p.discarded = Some((focus, last));
+            }
+            // The UI can return the keyboard immediately. Its next word
+            // must already be on the new side of the input boundary.
+            if let Some(token) = closed.take() {
+                let over = json!({"token":token,"closed":true});
+                self.shared.events.notify(view, "pasteConfirm", over);
             }
             if initial
                 && let Err(code) = outcome

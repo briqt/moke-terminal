@@ -573,3 +573,61 @@ fn switching_back_separates_new_input_even_when_no_transfer_started() {
         assert_eq!(wire(w, back).await, "z");
     });
 }
+
+#[test]
+fn the_first_word_after_a_withdrawn_question_is_new_input() {
+    with_shell(async |w, ui, rx, f| {
+        record(w, f).await;
+        assert_eq!(ui.text(f, "one\ntwo", true), OK);
+        w.handle(rx.try_recv().unwrap()).await;
+        w.handle(rx.recv().await.unwrap()).await;
+        assert!(w.panes[&1].asks());
+        let closed = || {
+            let (mut data, mut n) = ([0; 8192], 0);
+            while ui.poll(&mut data, &mut n) == OK {
+                let event: Value = serde_json::from_slice(&data[..n]).unwrap();
+                if event["event"] == "pasteConfirm" && event["value"]["closed"] == true {
+                    return true;
+                }
+            }
+            false
+        };
+        // Keep the session busy while a queued key dismisses the question.
+        let session = w.panes[&1].session.clone();
+        let (entered, ready) = oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let turn = tokio::spawn(async move {
+            session
+                .turn(move |_| {
+                    let _ = entered.send(());
+                    held.recv_timeout(LIMIT).is_ok()
+                })
+                .await
+        });
+        ready.await.unwrap();
+        assert_eq!(ui.text(f, "x", false), OK);
+        assert_eq!(ui.key(f, enter()), OK);
+        let mut stop = Box::pin(w.handle(rx.try_recv().unwrap()));
+        assert!(
+            stop.as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                .is_pending()
+        );
+        // Type as soon as the UI is told to return the keyboard.
+        let early = closed();
+        if early {
+            assert_eq!(ui.text(f, "new", false), OK);
+        }
+        release.send(()).unwrap();
+        assert!(turn.await.unwrap().unwrap());
+        stop.await;
+        if !early {
+            assert!(closed());
+            assert_eq!(ui.text(f, "new", false), OK);
+        }
+        while let Ok(work) = rx.try_recv() {
+            w.handle(work).await;
+        }
+        assert_eq!(wire(w, f).await, "new");
+    });
+}
