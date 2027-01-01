@@ -104,7 +104,7 @@ fn attributes(sd: &Local) -> SECURITY_ATTRIBUTES {
     }
 }
 
-fn redirects(tag: u32) -> bool {
+pub(crate) fn redirects(tag: u32) -> bool {
     matches!(tag, IO_REPARSE_TAG_SYMLINK | IO_REPARSE_TAG_MOUNT_POINT)
 }
 
@@ -185,6 +185,21 @@ pub(super) fn read(path: &Path) -> io::Result<File> {
 /// The ACL is present from the very first handle, even when the parent is
 /// writable by other accounts. Never open an existing staging file.
 fn create(path: &Path, lock: bool, grants: Grants) -> io::Result<File> {
+    create_with(path, lock, grants, 0)
+}
+
+pub(crate) fn recovery_file(path: &Path) -> io::Result<File> {
+    let file = create_with(path, false, Grants::User, DELETE)?;
+    if !matches!(
+        access_with(&file, Grants::User),
+        super::DirectoryAccess::Private
+    ) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(file)
+}
+
+fn create_with(path: &Path, lock: bool, grants: Grants, extra: u32) -> io::Result<File> {
     let sd = Local(descriptor(grants)?);
     let (sharing, mode) = if lock {
         (FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS)
@@ -195,7 +210,7 @@ fn create(path: &Path, lock: bool, grants: Grants) -> io::Result<File> {
     let file = unsafe {
         let handle = CreateFileW(
             wide(path.as_os_str()).as_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
+            GENERIC_READ | GENERIC_WRITE | extra,
             sharing,
             &attributes(&sd),
             mode,
@@ -387,15 +402,22 @@ pub(super) fn replace_if(
     })
 }
 
-fn retry<T>(mut rename: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+fn retry<T>(rename: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    retry_if(rename, |e| {
+        matches!(
+            e.raw_os_error().map(|c| c as u32),
+            Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION | ERROR_ACCESS_DENIED)
+        )
+    })
+}
+
+pub(crate) fn retry_if<T, E>(
+    mut attempt: impl FnMut() -> Result<T, E>,
+    transient: impl Fn(&E) -> bool,
+) -> Result<T, E> {
     for delay in [5, 10, 20, 40, 80, 160] {
-        match rename() {
-            Err(e)
-                if matches!(
-                    e.raw_os_error().map(|c| c as u32),
-                    Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION | ERROR_ACCESS_DENIED)
-                ) =>
-            {
+        match attempt() {
+            Err(e) if transient(&e) => {
                 #[cfg(test)]
                 if let Some(release) = ON_RETRY.take() {
                     release();
@@ -405,7 +427,7 @@ fn retry<T>(mut rename: impl FnMut() -> io::Result<T>) -> io::Result<T> {
             result => return result,
         }
     }
-    rename()
+    attempt()
 }
 
 #[cfg(test)]

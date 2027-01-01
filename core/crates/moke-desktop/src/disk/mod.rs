@@ -19,6 +19,9 @@ pub use worker::{Disk, Request};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "unix.rs"]
 mod platform;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod platform;
 
 pub const BLOCK: usize = 2000;
 /// Sync staging after each complete span and any final partial span. Avoid
@@ -44,9 +47,30 @@ pub enum Error {
     Io,
 }
 
+fn changed(error: Error) -> Error {
+    if error == Error::Missing {
+        Error::Changed
+    } else {
+        error
+    }
+}
+
+fn check_replacement(dir: &Directory, name: &OsStr, replace: Option<&Item>) -> Result<()> {
+    if let Some(old) = replace
+        && (old.directory != *dir || old.name != name || old.kind != EntryKind::Regular)
+    {
+        return Err(Error::Changed);
+    }
+    Ok(())
+}
+
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
         use io::ErrorKind::*;
+        #[cfg(windows)]
+        if let Some(error) = e.raw_os_error().and_then(|n| platform::specific(n as u32)) {
+            return error;
+        }
         #[cfg(unix)]
         if e.raw_os_error() == Some(libc::ELOOP) {
             return Self::Changed;
@@ -95,7 +119,6 @@ pub struct Item {
     name: OsString,
     id: Identity,
     kind: EntryKind,
-    #[cfg(unix)]
     version: platform::Version,
 }
 impl Item {
@@ -155,9 +178,9 @@ pub enum Operation {
     },
     /// Permanent removal only, after confirmation by the caller.
     Remove(Item),
-    /// Write a private sibling first and remove it on cancellation or failure.
-    /// Never truncate the original. Only publish a complete copy, with a
-    /// final identity check before atomic replacement. None forbids replacement.
+    /// Stage and verify a complete copy before publication. None forbids
+    /// replacement. When permissions require an in-place write, failure can
+    /// leave partial contents. Consult Request::backup_path before recovery.
     Copy {
         source: PathBuf,
         directory: Directory,

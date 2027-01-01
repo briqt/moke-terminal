@@ -99,6 +99,7 @@ struct Control {
     cancelled: AtomicBool,
     wake: Notify,
     removed: AtomicU64,
+    backup: Mutex<Option<PathBuf>>,
 }
 impl Control {
     fn cancel(&self) {
@@ -145,6 +146,14 @@ pub struct Request {
     done: bool,
 }
 impl Request {
+    /// A replacement or case-only rename can leave the previous file here.
+    /// A failed in-place write leaves the complete new contents instead.
+    /// Check even after success: removing a backup can fail. After a timeout
+    /// the operation may still be pending. Relist before recovery.
+    pub fn backup_path(&self) -> Option<PathBuf> {
+        self.control.backup.lock().unwrap().clone()
+    }
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -271,6 +280,11 @@ impl Drop for Work {
 }
 
 impl Work {
+    #[cfg(windows)]
+    pub(super) fn backup(&self, path: Option<PathBuf>) {
+        *self.control.backup.lock().unwrap() = path;
+    }
+
     pub(super) fn check(&self) -> Result<()> {
         // The receiver waits for a pending publication; the worker may
         // still abandon it up to the last check before the system call.
@@ -364,6 +378,15 @@ impl Work {
             Ordering::Release,
         );
         result
+    }
+
+    /// An in-place publication has already changed the destination. Give
+    /// each completed span a fresh flush budget without honoring cancellation.
+    #[cfg(windows)]
+    pub(super) fn published_span(&self) -> Result<()> {
+        self.control.check()?;
+        self.control.resume(COMMIT);
+        Ok(())
     }
 
     /// A single uninterruptible flush can take longer than a block.

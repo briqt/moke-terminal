@@ -12,6 +12,7 @@ mod network;
 mod private;
 mod window;
 pub use private::elevated;
+pub(crate) use private::{recovery_file, redirects, retry_if};
 pub use window::WindowFile;
 
 use crate::preferences::document;

@@ -231,11 +231,7 @@ fn copy_with(
     close_file: impl FnOnce(File) -> Result<()>,
 ) -> Result<()> {
     let target = new_leaf(name)?;
-    if let Some(old) = &replace
-        && (old.directory != dir || old.name != name || old.kind != EntryKind::Regular)
-    {
-        return Err(Error::Changed);
-    }
+    check_replacement(&dir, name, replace.as_ref())?;
     work.source(source)?;
     let parent = folder(source.parent().ok_or(Error::Invalid)?)?;
     let src = leaf(source.file_name().ok_or(Error::Invalid)?)?;

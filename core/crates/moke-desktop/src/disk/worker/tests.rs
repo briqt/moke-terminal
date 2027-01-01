@@ -30,7 +30,6 @@ fn remove(volume: u64) -> Operation {
         directory: folder(volume),
         name: "tree".into(),
         kind: EntryKind::Directory,
-        #[cfg(unix)]
         version: Default::default(),
         id: Identity {
             volume,

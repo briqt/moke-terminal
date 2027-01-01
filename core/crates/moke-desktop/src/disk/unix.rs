@@ -42,13 +42,6 @@ fn folder(path: &Path) -> Result<File> {
         .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK)
         .open(path)?)
 }
-fn changed(error: Error) -> Error {
-    if error == Error::Missing {
-        Error::Changed
-    } else {
-        error
-    }
-}
 impl Directory {
     fn checked(&self) -> Result<File> {
         let file = folder(&self.path).map_err(changed)?;
