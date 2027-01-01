@@ -11,7 +11,7 @@ use std::{
     },
 };
 
-pub const PREVIEW: u64 = i64::MAX as u64;
+pub use moke_app::workspace::PREVIEW;
 pub const OK: i32 = 0;
 pub const EMPTY: i32 = 1;
 pub const MORE: i32 = 2;
@@ -174,7 +174,7 @@ impl Op {
     pub fn parse(json: &[u8]) -> Option<(Self, u64, Value)> {
         let v: Value = serde_json::from_slice(json).ok()?;
         let view = match v.get("view") {
-            Some(n) => n.as_u64().filter(|id| *id > 0 && *id < PREVIEW)?,
+            Some(n) => n.as_u64().filter(|&id| moke_app::workspace::valid_view(id))?,
             None => 0,
         };
         let op = match v.get("op")?.as_str()? {

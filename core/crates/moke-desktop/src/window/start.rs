@@ -20,7 +20,13 @@ pub enum Action {
 impl Window {
     /// Build the entire list without connecting to any of its destinations.
     pub async fn startup(self, catalog: &Catalog) -> Vec<Initial> {
-        let listing = if self.tabs.iter().any(|p| matches!(p.open, Open::Host(_))) {
+        let listing = self.listing(catalog).await;
+        let active = self.active;
+        self.initial(listing.as_ref(), |index| index == active)
+    }
+
+    pub(super) async fn listing(&self, catalog: &Catalog) -> Option<Value> {
+        if self.tabs.iter().any(|p| matches!(p.open, Open::Host(_))) {
             let config = self
                 .tabs
                 .iter()
@@ -28,7 +34,14 @@ impl Window {
             crate::restore::listing(catalog, config).await
         } else {
             None
-        };
+        }
+    }
+
+    pub(super) fn initial(
+        self,
+        listing: Option<&Value>,
+        visible: impl Fn(usize) -> bool,
+    ) -> Vec<Initial> {
         self.tabs
             .into_iter()
             .enumerate()
@@ -43,8 +56,8 @@ impl Window {
                         },
                     ),
                     Open::Host(h) => (
-                        listing.as_ref().and_then(|l| h.display_card(l)),
-                        if index == self.active {
+                        listing.and_then(|l| h.display_card(l)),
+                        if visible(index) {
                             Action::Start
                         } else {
                             Action::OnSelect

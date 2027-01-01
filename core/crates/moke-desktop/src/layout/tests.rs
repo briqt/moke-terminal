@@ -1,0 +1,187 @@
+// Copyright (C) 2026 郑州墨客智能科技有限公司
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+
+fn measured(tree: &Layout) -> Value {
+    json!({"tree":tree,"bounds":[10,20,811,421],"scale":1.0,"cell":[8,16],"chrome":[0,0]})
+}
+
+#[test]
+fn a_preview_can_be_committed_only_against_the_measured_revision() {
+    let mut w = Workspace::restored(vec![Layout::single(15), Layout::single(12)]).unwrap();
+    let initial = w.event_since(None).unwrap();
+    let mut q = measured(&w.tabs()[1]);
+    q["ask"] = "hit".into();
+    q["source"] = initial["tabs"][0].clone();
+    q["view"] = 15.into();
+    q["drag"] = "tab".into();
+    q["point"] = json!([810, 200]);
+    let drop = query(&q);
+    assert_eq!(
+        drop,
+        json!({"action":{"target":12,"zone":"right"},"highlight":[411,20,811,421]})
+    );
+    q["kind"] = "merge".into();
+    q["revision"] = initial["revision"].clone();
+    q["target"] = drop["action"]["target"].clone();
+    q["side"] = drop["action"]["zone"].clone();
+    let result = apply(&mut w, Some(12), &q).unwrap();
+    assert_eq!(result["current"], 15);
+    assert_eq!(result["revision"], 1);
+    assert_eq!(w.tabs().len(), 1);
+    assert_eq!(
+        failure(apply(&mut w, Some(15), &q).unwrap_err()),
+        json!({"code":"stale","revision":1})
+    );
+    q["tree"] = result["tabs"][0].clone();
+    q["ask"] = "geometry".into();
+    let geometry = query(&q);
+    assert_eq!(geometry["panes"][1]["rect"], drop["highlight"]);
+    assert_eq!(
+        geometry["dividers"],
+        json!([{"axis":"row","rect":[410,20,411,421]}])
+    );
+    q["ask"] = "neighbor".into();
+    q["side"] = "left".into();
+    assert_eq!(query(&q), json!({"view":12}));
+    q["ask"] = "divider".into();
+    q["point"] = json!([408, 212]);
+    assert_eq!(query(&q), json!({"divider":0}));
+    q["ask"] = "resize".into();
+    q["divider"] = 0.into();
+    q["delta"] = 37.into();
+    let preview = query(&q);
+    assert_eq!(preview["panes"][0]["rect"], json!([10, 20, 447, 421]));
+    q["kind"] = "resize".into();
+    q["revision"] = 1.into();
+    q["tree"] = Value::Null;
+    let changed = apply(&mut w, Some(15), &q).unwrap();
+    q["tree"] = changed["tabs"][0].clone();
+    q["ask"] = "geometry".into();
+    assert_eq!(query(&q), preview);
+    q["revision"] = 2.into();
+    q["kind"] = "equalizePair".into();
+    apply(&mut w, Some(15), &q).unwrap();
+    assert_eq!(w.event_since(None).unwrap()["tabs"], result["tabs"]);
+}
+
+#[test]
+fn malformed_or_unapproved_changes_do_not_consume_the_last_edit() {
+    let mut w = Workspace::restored(vec![Layout::single(1).split(1, Side::Right, 2)]).unwrap();
+    let mut args = measured(&w.tabs()[0]);
+    args["revision"] = 0.into();
+    args["kind"] = "adjust".into();
+    args["side"] = "left".into();
+    args["view"] = 1.into();
+    apply(&mut w, Some(1), &args).unwrap();
+    let before = w.event_since(None).unwrap();
+    for bad in [
+        json!({"kind":"move","target":0,"side":"right"}),
+        json!({"kind":"merge","target":2,"side":"left"}),
+        json!({"kind":"swap","target":1}),
+        json!({"kind":"detach","at":3}),
+        json!({"kind":"resize","divider":0,"delta":0.5}),
+        json!({"kind":"equalizePair","divider":9}),
+        json!({"kind":"equalize","view":99}),
+        json!({"kind":"adjust","side":"center"}),
+        json!({"kind":"zoom","enabled":1}),
+        json!({"kind":"close"}),
+        json!({"kind":"reopen"}),
+        json!({"kind":"open"}),
+        json!({"kind":"undo","revision":null}),
+    ] {
+        let mut request = args.clone();
+        request["revision"] = 1.into();
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        assert!(apply(&mut w, Some(1), &request).is_err(), "{request}");
+        assert_eq!(w.event_since(None).unwrap(), before);
+    }
+    for (key, invalid) in [
+        ("tree", json!({"root":{"pane":0}})),
+        ("tree", json!({"root":{"pane":1},"zoom":1})),
+        ("scale", json!(0)),
+        ("bounds", json!([1, 2, 1, 5])),
+        ("bounds", json!([0, 0, 1, 2, 3])),
+        ("cell", json!([999999999, 1])),
+        ("chrome", json!([2, -1])),
+    ] {
+        let mut request = args.clone();
+        request["ask"] = "geometry".into();
+        request[key] = invalid;
+        assert_eq!(query(&request), json!({"code":"invalid"}), "{key}");
+    }
+    apply(&mut w, Some(1), &json!({"revision":1,"kind":"undo"})).unwrap();
+    assert_eq!(w.tabs(), [Layout::single(1).split(1, Side::Right, 2)]);
+}
+
+#[test]
+fn split_preview_and_open_use_the_same_space_and_zoom_rules() {
+    let mut w = Workspace::restored(vec![Layout::single(100)]).unwrap();
+    let mut args = measured(&w.tabs()[0]);
+    args.as_object_mut().unwrap().extend(
+        json!({
+            "revision":0,"ask":"place","target":100,"side":"right","zone":"right",
+            "view":200,"drag":"tab","source":Layout::single(200)
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    );
+    args["bounds"] = json!([0, 0, 320, 300]);
+    assert_eq!(query(&args)["code"], "noSpace");
+    let (rev, c) = split_request(&args, 200).unwrap();
+    assert_eq!(w.apply(rev, Some(100), c, &[]).unwrap_err(), Error::NoSpace);
+    args["bounds"] = json!([0, 0, 321, 300]);
+    let preview = query(&args);
+    let (rev, c) = split_request(&args, 200).unwrap();
+    let result = w.apply(rev, Some(100), c, &[]).unwrap();
+    assert_eq!(result.current, Some(200));
+    assert_eq!(preview["highlight"], json!([161, 0, 321, 300]));
+    let zoom = apply(
+        &mut w,
+        Some(200),
+        &json!({"revision":1,"kind":"zoom","view":100,"enabled":true}),
+    )
+    .unwrap();
+    args["tree"] = zoom["tabs"][0].clone();
+    args["ask"] = "geometry".into();
+    assert_eq!(
+        query(&args)["panes"],
+        json!([{"view":100,"rect":[0,0,321,300]}])
+    );
+    args["ask"] = "neighbor".into();
+    args["view"] = 100.into();
+    assert_eq!(query(&args), json!({"view":200}));
+}
+
+#[test]
+fn a_null_drag_source_means_the_same_tab() {
+    let mut q = measured(&Layout::single(1).split(1, Side::Right, 2));
+    q["ask"] = "hit".into();
+    q["view"] = 1.into();
+    q["drag"] = "pane".into();
+    q["point"] = json!([606, 221]);
+    let before = query(&q);
+    assert_eq!(before["action"]["zone"], "center");
+    q["source"] = Value::Null;
+    q["previous"] = Value::Null;
+    assert_eq!(query(&q), before);
+}
+
+#[test]
+fn views_share_the_protocol_boundary_with_the_workspace() {
+    let preview = crate::protocol::PREVIEW;
+    for n in [0, 1, preview - 1, preview, u64::MAX] {
+        let expected = n > 0 && n < preview;
+        assert_eq!(id(&json!(n)).is_ok(), expected);
+        let tree = Layout::single(n);
+        let mut input = measured(&tree);
+        input["ask"] = "geometry".into();
+        assert_eq!(query(&input)["panes"].is_array(), expected);
+        assert_eq!(Workspace::restored(vec![tree]).is_ok(), expected);
+    }
+}

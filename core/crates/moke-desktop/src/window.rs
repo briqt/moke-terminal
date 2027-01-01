@@ -3,10 +3,12 @@
 
 //! A saved window is a list of destinations. Nothing read here is a
 //! command, a trust decision or a live connection handle.
+mod plan;
 mod record;
 mod start;
 use crate::remote::sessions::Link;
 use moke_domain::{SessionRowInput, session_row};
+pub use plan::{Plan, Source};
 pub use record::{Fence, Recorder};
 use serde_json::{Value, json};
 pub use start::{Action, Initial};
@@ -30,6 +32,8 @@ const MAX_TABS: usize = 256;
 pub struct Window {
     pub active: usize,
     pub tabs: Vec<Pane>,
+    // Always canonical, referring to row indices rather than live sessions.
+    splits: Option<Value>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -55,6 +59,14 @@ impl Window {
             return Err(Invalid::Unsupported);
         }
         let doc: Value = serde_json::from_slice(bytes).map_err(|_| Invalid::Corrupt)?;
+        let mut window = Self::read_rows(&doc)?;
+        if let Some(groups) = doc.get("splits").filter(|v| !v.is_null()) {
+            window.read_splits(groups)?;
+        }
+        Ok(window)
+    }
+
+    fn read_rows(doc: &Value) -> Read<Self> {
         if number(&doc["v"])? != 1 {
             return Err(Invalid::Unsupported);
         }
@@ -88,7 +100,11 @@ impl Window {
             .as_u64()
             .filter(|i| *i < tabs.len().max(1) as u64)
             .ok_or(Invalid::Corrupt)? as usize;
-        Ok(Self { active, tabs })
+        Ok(Self {
+            active,
+            tabs,
+            splits: None,
+        })
     }
     pub fn encode(&self) -> Read<Vec<u8>> {
         if self.tabs.len() > MAX_TABS {
@@ -101,8 +117,11 @@ impl Window {
             };
             json!({"pinned":false,"zoom":null,"focus":0,"root":{"pane":{"open":open,"title":p.title,"dir":p.dir}}})
         }).collect::<Vec<_>>();
-        let bytes = serde_json::to_vec(&json!({"v":1,"active":self.active,"tabs":tabs}))
-            .map_err(|_| Invalid::Corrupt)?;
+        let mut document = json!({"v":1,"active":self.active,"tabs":tabs});
+        if let Some(groups) = &self.splits {
+            document["splits"] = groups.clone();
+        }
+        let bytes = serde_json::to_vec(&document).map_err(|_| Invalid::Corrupt)?;
         if bytes.len() > MAX_BYTES {
             return Err(Invalid::Unsupported);
         }
@@ -138,3 +157,6 @@ impl Pane {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod grouped;

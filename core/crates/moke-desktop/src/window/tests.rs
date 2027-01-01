@@ -113,6 +113,7 @@ fn shutdown_freezes_in_flight_and_dismantled_windows_until_cancelled() {
             n
         ],
         active: 0,
+        ..Window::default()
     };
     kernel.handle().block_on(async {
         let writer = Recorder::new(
@@ -178,6 +179,7 @@ fn a_tab_opened_from_an_entry_finds_it_after_an_import() {
                 assert_eq!(again.target, host.target);
                 let window = Window {
                     active: 0,
+                    splits: None,
                     tabs: vec![Pane {
                         open: Open::Host(remote.clone()),
                         title: String::new(),

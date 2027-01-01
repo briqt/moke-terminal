@@ -2343,15 +2343,8 @@ fn restoring_a_window_waits_for_selection_and_rejects_a_changed_route_on_retry()
         title: "terminal".into(),
         dir: p.home.join("api").to_str().unwrap().into(),
     };
-    let mut raw: Value = serde_json::from_slice(
-        &Layout {
-            active: 0,
-            tabs: vec![local],
-        }
-        .encode()
-        .unwrap(),
-    )
-    .unwrap();
+    let mut raw: Value =
+        serde_json::from_slice(&Layout::ordered(1, [(1, local)]).encode().unwrap()).unwrap();
     raw["tabs"]
         .as_array_mut()
         .unwrap()
@@ -2391,14 +2384,12 @@ fn restoring_a_window_waits_for_selection_and_rejects_a_changed_route_on_retry()
 fn a_restored_shell_keeps_its_changed_directory_after_exit_and_restart() {
     use crate::window::{Open, Pane as Tab, Window as Layout};
     let mut p = Probe::with_settings("shell-directory", || Some(temporary()), true);
-    let layout = Layout {
-        active: 0,
-        tabs: vec![Tab {
-            open: Open::Shell(format!("unix:{}", profile::TEST_SHELL)),
-            title: String::new(),
-            dir: p.home.join("api").to_str().unwrap().into(),
-        }],
+    let local = Tab {
+        open: Open::Shell(format!("unix:{}", profile::TEST_SHELL)),
+        title: String::new(),
+        dir: p.home.join("api").to_str().unwrap().into(),
     };
+    let layout = Layout::ordered(1, [(1, local)]);
     let dir = crate::unix::directory::Directory::open(&p.home.join("settings")).unwrap();
     dir.write("window.json", &layout.encode().unwrap()).unwrap();
     assert_eq!(p.call(json!({"op":"restoreWindow"}))["status"], "ok");
