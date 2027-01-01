@@ -15,6 +15,7 @@ pub(in crate::disk) struct Version {
 pub(super) struct Stat {
     pub id: Identity,
     pub mode: u32,
+    pub links: u32,
     pub size: u64,
     pub modified: i64,
     pub mtime_nsec: i64,
@@ -83,6 +84,7 @@ pub(super) fn stat(file: &File, name: Option<&CStr>) -> Result<Stat> {
             generation: generation(s.stx_btime.tv_sec, s.stx_btime.tv_nsec.into()),
         },
         mode: s.stx_mode.into(),
+        links: s.stx_nlink,
         size: s.stx_size,
         modified: s.stx_mtime.tv_sec,
         mtime_nsec: s.stx_mtime.tv_nsec.into(),
@@ -125,6 +127,7 @@ pub(super) fn stat(file: &File, name: Option<&CStr>) -> Result<Stat> {
             generation: generation(s.st_birthtime, s.st_birthtime_nsec),
         },
         mode: s.st_mode.into(),
+        links: s.st_nlink.into(),
         size: s.st_size.max(0) as u64,
         modified: s.st_mtime,
         mtime_nsec: s.st_mtime_nsec,

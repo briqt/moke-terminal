@@ -14,7 +14,7 @@ const BOUND: Duration = Duration::from_secs(15);
 
 /// Only a new, private child of the system temporary directory is eligible
 /// for any of these tests. Verify it again before cleanup.
-struct Scratch(PathBuf, (u64, u64));
+pub(in crate::disk::platform) struct Scratch(PathBuf, (u64, u64));
 fn temporary(path: &Path) -> bool {
     let Ok(root) = std::env::temp_dir().canonicalize() else {
         return false;
@@ -31,7 +31,7 @@ fn temporary(path: &Path) -> bool {
             .is_some_and(|name| name.as_bytes().starts_with(b"moke-disk-"))
 }
 impl Scratch {
-    fn new() -> Self {
+    pub(in crate::disk::platform) fn new() -> Self {
         let mut bytes = [0u8; 8];
         getrandom::getrandom(&mut bytes).unwrap();
         let dir = std::env::temp_dir()
@@ -45,7 +45,7 @@ impl Scratch {
         root.path();
         root
     }
-    fn path(&self) -> &Path {
+    pub(in crate::disk::platform) fn path(&self) -> &Path {
         assert!(temporary(&self.0));
         let m = self.0.symlink_metadata().unwrap();
         assert!(m.is_dir() && (m.dev(), m.ino()) == self.1);
@@ -781,4 +781,35 @@ async fn quarantine_follows_the_source_and_access_rules_follow_the_target() {
             .unwrap()
             .contains("everyone allow readattr")
     );
+}
+
+#[tokio::test]
+async fn a_hard_link_is_not_a_spelling_change() {
+    let tmp = Scratch::new();
+    let path = tmp.path();
+    fs::write(path.join("old"), "original").unwrap();
+    fs::hard_link(path.join("old"), path.join("new")).unwrap();
+    let (_, items, _) = listing(path).await;
+    let item = items.into_iter().find(|item| item.name() == "old").unwrap();
+    if path.join("NeW").exists() {
+        assert_eq!(
+            run(Operation::Rename {
+                item: item.clone(),
+                name: "NeW".into()
+            })
+            .await
+            .0,
+            Err(Error::Exists)
+        );
+    }
+    assert_eq!(
+        run(Operation::Rename {
+            item,
+            name: "new".into()
+        })
+        .await
+        .0,
+        Err(Error::Exists)
+    );
+    assert_eq!(fs::read_dir(path).unwrap().count(), 2);
 }

@@ -23,6 +23,8 @@ mod attributes;
 mod metadata;
 #[path = "unix/mutate.rs"]
 mod mutate;
+#[path = "unix/rename.rs"]
+mod rename;
 #[path = "unix/watch.rs"]
 mod watch;
 

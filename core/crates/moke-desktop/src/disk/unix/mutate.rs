@@ -16,7 +16,7 @@ fn new_leaf(name: &OsStr) -> Result<CString> {
     leaf(name)
 }
 
-fn status(rc: libc::c_int) -> Result<()> {
+pub(super) fn status(rc: libc::c_int) -> Result<()> {
     if rc < 0 {
         Err(io::Error::last_os_error().into())
     } else {
@@ -47,28 +47,15 @@ pub(super) fn create(work: &Work, folder: Directory, name: &OsStr, directory: bo
     })
 }
 
-fn exclusive(parent: &File, from: &CStr, to: &CStr) -> Result<()> {
-    let fd = parent.as_raw_fd();
-    // SAFETY: both names are leaves relative to the same open directory.
-    // An unsupported filesystem must never fall back to overwriting rename.
-    unsafe {
-        #[cfg(target_os = "linux")]
-        let rc = libc::renameat2(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_NOREPLACE);
-        #[cfg(target_os = "macos")]
-        let rc = libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_EXCL);
-        status(rc)
-    }
-}
-
 pub(super) fn rename(work: &Work, item: Item, name: &OsStr) -> Result<()> {
     let from = leaf(&item.name)?;
     let to = new_leaf(name)?;
     let parent = item.directory.checked()?;
-    item.checked(&parent)?;
+    let info = item.checked(&parent)?;
     if from == to {
         return Ok(());
     }
-    work.publish(|| exclusive(&parent, &from, &to))
+    rename::move_new(work, &item.directory, &parent, &from, &to, &info)
 }
 
 pub(super) fn remove(work: &Work, item: Item) -> Result<()> {
@@ -302,19 +289,15 @@ fn copy_with(
         return Err(Error::Changed);
     }
     verify_target()?;
-    work.publish(|| {
-        if replace.is_some() {
-            let fd = dest.as_raw_fd();
-            // SAFETY: both leaves are relative to the verified destination.
-            status(unsafe { libc::renameat(fd, staging.name.as_ptr(), fd, target.as_ptr()) })
-        } else {
-            exclusive(&dest, &staging.name, &target)
-        }?;
-        staging.published = true;
-        Ok(())
-    })
+    if replace.is_some() {
+        work.publish(|| rename::replace(&dest, &staging.name, &target))?;
+    } else {
+        rename::move_new(work, &dir, &dest, &staging.name, &target, &ready)?;
+    }
+    staging.published = true;
+    Ok(())
 }
 
 #[cfg(test)]
 #[path = "tests.rs"]
-mod tests;
+pub(super) mod tests;
