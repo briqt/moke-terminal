@@ -84,6 +84,7 @@ class ImeLongInputTest {
         private val op = OperationId(ULong.MAX_VALUE, ULong.MAX_VALUE)
         private val stopped = CompletableDeferred<Unit>()
         val events = CopyOnWriteArrayList<Recorded>()
+        var onLiteral: suspend () -> InputResult = { InputResult.ACCEPTED }
         var onPaste: suspend () -> InputResult = { InputResult.ACCEPTED }
         val contextChanges = CopyOnWriteArrayList<TerminalContext>()
 
@@ -117,7 +118,7 @@ class ImeLongInputTest {
 
             override suspend fun literal(bytes: ByteArray, enter: Boolean, question: ULong): InputResult {
                 events += Recorded.Literal(bytes.decodeToString(), enter, question)
-                return InputResult.ACCEPTED
+                return onLiteral()
             }
 
             override suspend fun stop() { stopped.complete(Unit) }
@@ -510,20 +511,76 @@ class ImeLongInputTest {
     }
 
     @Test(timeout = 60_000)
+    fun aMissingInputMethodCommitDoesNotSubmitAPartialLine() = checkTypedBlock(fromIme = true)
+
+    @Test(timeout = 60_000)
+    fun aMissingTextBlockDoesNotSubmitAPartialLine() = checkTypedBlock(fromIme = false)
+
+    private fun checkTypedBlock(fromIme: Boolean) = withEditor { terminal, _, _, _, connection ->
+        val text = "a".repeat(101)
+        for (result in InputResult.entries + null) {
+            drain(terminal)
+            terminal.events.clear()
+            val entered = CompletableDeferred<Unit>()
+            val answer = CompletableDeferred<Unit>()
+            val decided = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
+            var refused = 0
+            terminal.onLiteral = {
+                entered.complete(Unit)
+                answer.await()
+                result ?: error("write interrupted")
+            }
+            try {
+                if (fromIme) assertTrue(connection.commitText(text, 1))
+                else terminal.submit(text, false) { refused++ }
+                until("writing text") { entered.isCompleted }
+                assertTrue(terminal.dispatch { decided.complete(Unit); resume.await() })
+                terminal.send(enter)
+                terminal.write("old")
+                answer.complete(Unit)
+                until("write decided") { decided.isCompleted }
+                terminal.onLiteral = { InputResult.ACCEPTED }
+                follow(terminal)
+            } finally {
+                answer.complete(Unit)
+                resume.complete(Unit)
+            }
+            drain(terminal)
+            val sent = buildList {
+                add(Recorded.Literal(text, false, 0uL))
+                if (result != null && result != InputResult.BUSY && result != InputResult.TOO_LARGE) {
+                    add(Recorded.Input(enter, 1u, 0uL))
+                    add(Recorded.Literal("old", false, 0uL))
+                }
+                addAll(following)
+            }
+            assertEquals(result.toString(), sent, terminal.input())
+            assertEquals(if (fromIme || result == InputResult.ACCEPTED) 0 else 1, refused)
+        }
+    }
+
+    @Test(timeout = 60_000)
     fun rejectedAttachmentInsertionDoesNotOwnTheNextEnter() = withEditor { terminal, _, _, _, _ ->
         val entered = CompletableDeferred<Unit>()
         val answer = CompletableDeferred<InputResult>()
         terminal.onPaste = { entered.complete(Unit); answer.await() }
         coroutineScope {
             val inserted = async { terminal.insert("path", null) }
+            val held = CompletableDeferred<Unit>()
+            val resume = CompletableDeferred<Unit>()
             try {
                 until("inserting attachment path") { entered.isCompleted }
+                assertTrue(terminal.dispatch { held.complete(Unit); resume.await() })
+                until("pump held behind insertion") { held.isCompleted }
                 follow(terminal)
-            } finally {
                 answer.complete(InputResult.BUSY)
+                until("insertion refused") { inserted.isCompleted }
+                assertFalse(inserted.await())
+            } finally {
+                answer.complete(InputResult.CLOSED)
+                resume.complete(Unit)
             }
-            until("insertion refused") { inserted.isCompleted }
-            assertFalse(inserted.await())
         }
         drain(terminal)
         assertEquals(listOf(Recorded.Input(VtInput.Paste("path"), 1u, 0uL)) + following, terminal.input())
