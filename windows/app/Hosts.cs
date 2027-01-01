@@ -84,7 +84,7 @@ public sealed partial class MainWindow
                 if (result.Ok()) Notify(NoticeKind.Offer, "hosts", Strings.Incompatible, close: () => Withdraw("hosts"));
                 return;
             }
-            findSupported = info.Int("find") == 1;
+            FindSupported = info.Int("find") == 1;
             UpdateFind();
             configEnabled = info.Int("config") == 1;
             tmuxEnabled = info.Int("tmux") == 1;
@@ -107,16 +107,18 @@ public sealed partial class MainWindow
         else HostSearch.Focus(FocusState.Programmatic);
     }
 
-    private void ShowHosts()
+    internal bool FindSupported { get; private set; }
+
+    internal void ShowHosts()
     {
         bool entering = !browsing;
-        if (!remoteEnabled || host.Closing || modal || !Bind(0)) return;
+        if (!remoteEnabled || host.Closing || modal || !Bind(null)) return;
         if (narrow && expandOnce)
         {
             expandOnce = false;
             Layout(Root.ActualWidth);
         }
-        Terminal.Visibility = Visibility.Collapsed;
+        view.Visibility = Visibility.Collapsed;
         HostPage.Visibility = Visibility.Visible;
         if (settings) SetSettingsVisible(false);
         UpdateHeader();

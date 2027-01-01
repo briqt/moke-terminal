@@ -54,7 +54,7 @@ public sealed partial class MainWindow
         Strings.Net(networkListFailed ? "networks_unreadable" : networkListRead ? "badge_network_deleted" : "networks_loading");
 
     // A host key is kept for the address in one network. Name both.
-    private string KeyOwner(RemoteHost target, bool jump) => target.Destination(jump) +
+    internal string KeyOwner(RemoteHost target, bool jump) => target.Destination(jump) +
         (target.HopNetwork(jump) is { Length: > 0 } id ? " · " + NetworkName(id) : "");
 
     private JsonElement Live(string id) => networkLive.GetValueOrDefault(id);

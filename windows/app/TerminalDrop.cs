@@ -7,7 +7,7 @@ using Windows.ApplicationModel.DataTransfer;
 
 namespace MokeTerminal;
 
-public sealed partial class MainWindow
+public sealed partial class PaneView
 {
     private long dropRevision;
     private TaskCompletionSource<bool>? dropFocus;
@@ -19,7 +19,7 @@ public sealed partial class MainWindow
         dropFocus = null;
     }
 
-    private void RestoreAfterActivation()
+    internal void RestoreAfterActivation()
     {
         if (active && dropFocus != null && DropTarget)
         {
@@ -30,7 +30,7 @@ public sealed partial class MainWindow
     }
 
     private bool DropTarget => CanType && current?.Remote is not { ServerQuestion: not 0 } && !host.Closing &&
-        !offTerminal && !modal && !expandOnce && pendingPaste == null;
+        !offTerminal && !modal && !window.SidebarOpen && pendingPaste == null;
 
     private void FilesOver(object sender, DragEventArgs e)
     {
@@ -72,7 +72,7 @@ public sealed partial class MainWindow
         dropFocus = ready;
         try
         {
-            if (!active) Activate();
+            if (!active) window.Activate();
             if (active && Current()) RestoreAfterActivation();
             if (!await ready.Task.WaitAsync(TimeSpan.FromSeconds(3))) return;
             if (Current() && active && focus)
@@ -80,7 +80,7 @@ public sealed partial class MainWindow
                 var target = current?.Remote?.PasteTarget() ?? new JsonObject();
                 target["paths"] = paths;
                 host.Send("dropFiles", view, target, result =>
-                    Report("drop", result.Str("code"), attached: Current() && active && focus));
+                    window.Report("drop", result.Str("code"), attached: Current() && active && focus));
             }
         }
         catch (TimeoutException) { }

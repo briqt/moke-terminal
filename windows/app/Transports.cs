@@ -95,7 +95,7 @@ public sealed partial class MainWindow
         host.Send("transportEvent", args: new() { ["kind"] = kind });
     }
 
-    private void LoginControl(SessionRow row, ulong attempt)
+    internal void LoginControl(SessionRow row, ulong attempt)
     {
         if (host.Closing || modal || offTerminal || current != row || row.Hidden ||
             row.Remote is not { ControlRequired: true, Command: 0 } login || login.Attempt != attempt ||
@@ -118,43 +118,5 @@ public sealed partial class MainWindow
         }, out var id)) return;
         login.BeginControl(id);
         UpdateHeader();
-    }
-
-    private readonly MenuFlyoutSubItem coding = new() { Text = Strings.Charset };
-    private readonly MenuFlyoutSubItem backspace = new() { Text = Strings.Backspace };
-
-    private void TelnetMenu()
-    {
-        if (menu.Items.Contains(coding))
-        {
-            menu.Items.Remove(coding);
-            menu.Items.Remove(backspace);
-        }
-        if (current is not { Remote: { Target.Telnet: true } connection } row) return;
-        ulong attempt = connection.Attempt;
-        string charset = row.State.Str("telnetCharset");
-        string erase = row.State.Str("telnetBackspace");
-        void Group(MenuFlyoutSubItem group, string selected, params (string Label, string Value)[] choices)
-        {
-            group.Items.Clear();
-            foreach (var (label, value) in choices)
-            {
-                var item = new ToggleMenuFlyoutItem { Text = label, IsChecked = selected == value };
-                item.Click += (_, _) =>
-                {
-                    if (current != row || connection.Attempt != attempt || !CanType) return;
-                    host.Send("telnetCoding", row.Id, new()
-                    {
-                        ["attempt"] = attempt,
-                        ["telnetCharset"] = group == coding ? value : charset,
-                        ["telnetBackspace"] = group == backspace ? value : erase
-                    });
-                };
-                group.Items.Add(item);
-            }
-            menu.Items.Add(group);
-        }
-        Group(coding, charset, ("UTF-8", "UTF_8"), ("GB18030 / GBK", "GB18030"));
-        Group(backspace, erase, (Strings.Del, "DEL"), (Strings.CtrlH, "CTRL_H"));
     }
 }

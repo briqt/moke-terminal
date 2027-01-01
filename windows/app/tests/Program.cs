@@ -105,17 +105,26 @@ internal static unsafe class Program
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         using var source = typeof(Program).Assembly.GetManifestResourceStream("MainWindow.xaml")!;
         var page = XDocument.Load(source);
-        var around = page.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "Panel").Ancestors().ToList();
-        if (around.Count < 6 || around.Any(e => e.Name.LocalName == "StackPanel"))
+        using var content = typeof(Program).Assembly.GetManifestResourceStream("PaneView.xaml")!;
+        var pane = XDocument.Load(content);
+        XElement Named(XDocument document, string name) =>
+            document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == name);
+        var around = Named(pane, "Panel").Ancestors().Concat(Named(page, "PageContent").AncestorsAndSelf());
+        if (around.Any(e => e.Name.LocalName == "StackPanel"))
             throw new Exception("The terminal shares a stack");
         foreach (var size in around.Where(e => e.Name.LocalName == "Grid")
             .SelectMany(g => g.Elements().Where(e => e.Name.LocalName is "Grid.RowDefinitions" or "Grid.ColumnDefinitions"))
             .SelectMany(d => d.Elements()))
             if (((string?)size.Attribute("Height") ?? (string?)size.Attribute("Width")) is "Auto")
                 throw new Exception("The terminal shares its room with content of varying size");
-        var strip = page.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "Strip");
+        var strip = Named(pane, "Strip");
+        var terminal = Named(pane, "Terminal");
         if ((string?)strip.Attribute("Canvas.ZIndex") != "1" || (string?)strip.Attribute("VerticalAlignment") != "Top" ||
-            (string?)strip.Parent!.Attribute(x + "Name") != "Root") throw new Exception("Notices are no overlay");
+            strip.Parent != terminal.Parent || !strip.ElementsAfterSelf().Contains(terminal))
+            throw new Exception("Notices must overlay the terminal and precede it in tab order");
+        if ((string?)pane.Root!.Attribute("IsTabStop") != "False" || (string?)terminal.Attribute("IsTabStop") != "True" ||
+            (string?)Named(pane, "FindBar").Attribute("TabFocusNavigation") != "Cycle")
+            throw new Exception("The pane changed keyboard navigation");
     }
 
     private static void CheckWindowPlacement()

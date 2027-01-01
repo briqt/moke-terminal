@@ -5,14 +5,15 @@ using System.Text.Json;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
+using static MokeTerminal.MainWindow;
 
 namespace MokeTerminal;
 
-public sealed partial class MainWindow
+public sealed partial class PaneView
 {
     private bool DecideUpload(ulong view, ulong token, string action) =>
         host.Send("upload", view, new() { ["token"] = token, ["action"] = action },
-            result => Report("upload", result.Str("code"), sessions.Find(s => s.Id == view)));
+            result => window.Report("upload", result.Str("code"), window.FindSession(view)));
 
     // Each event is the whole state of the one batch a session can have.
     private void UploadEvent(SessionRow row, JsonElement value)
@@ -24,28 +25,28 @@ public sealed partial class MainWindow
             pendingPaste = null;
             HidePaste();
         }
-        if (state != "failed") Withdraw("upload.failed", row);
-        if (state is "closed" or "asking" or "failed") Withdraw("upload", row);
+        if (state != "failed") window.Withdraw("upload.failed", row);
+        if (state is "closed" or "asking" or "failed") window.Withdraw("upload", row);
         var files = value.Field("files").ValueKind == JsonValueKind.Array ? value.Field("files").EnumerateArray().ToArray() : [];
         int count = value.Int("count", files.Length);
         void Decide(string action) => DecideUpload(row.Id, token, action);
         switch (state)
         {
             case "reading":
-                Notify(NoticeKind.Offer, "upload", Strings.PreparingUpload, row, actions: (Strings.Cancel, () => Decide("close")));
+                window.Notify(NoticeKind.Offer, "upload", Strings.PreparingUpload, row, actions: (Strings.Cancel, () => Decide("close")));
                 break;
             case "asking": AskUpload(row, value, files, count); break;
             case "sending":
                 long total = (long)value.Number("total");
-                Notify(NoticeKind.Offer, "upload", Strings.Uploading(count, files.Length > 0 ? files[0].Str("name") : "",
+                window.Notify(NoticeKind.Offer, "upload", Strings.Uploading(count, files.Length > 0 ? files[0].Str("name") : "",
                     total > 0 ? (int)((long)value.Number("sent") * 100 / total) : 0), row, actions: (Strings.Cancel, () => Decide("close")));
                 break;
             case "sent":
-                Notify(NoticeKind.Offer, "upload", Strings.Uploaded(count), row,
+                window.Notify(NoticeKind.Offer, "upload", Strings.Uploaded(count), row,
                     close: () => Decide("close"), actions: (Strings.InsertPath(count), () => Decide("insert")));
                 break;
             case "failed":
-                Notify(NoticeKind.Offer, "upload.failed", Strings.Notice("upload", value.Str("code")), row,
+                window.Notify(NoticeKind.Offer, "upload.failed", Strings.Notice("upload", value.Str("code")), row,
                     close: () => Decide("close"), actions: (Strings.Retry, () => Decide("confirm")));
                 break;
         }
@@ -54,10 +55,10 @@ public sealed partial class MainWindow
     // The reconnect notice owns the strip while the connection is down.
     // Keep the upload visible separately until it can be retried there.
     private Notice? interrupted;
-    private void UpdateInterruptedUpload()
+    private void UpdateInterruptedUpload(Notice? failedUpload)
     {
-        var failure = !offTerminal && !expandOnce && current?.Remote?.Stage == "disconnected"
-            ? notices.Find(n => n.Row == current && n.Key == "upload.failed") : null;
+        var failure = !offTerminal && !window.SidebarOpen && current?.Remote?.Stage == "disconnected"
+            ? failedUpload : null;
         if (failure == interrupted) return;
         interrupted = failure;
         InterruptedUpload.Children.Clear();
@@ -77,7 +78,7 @@ public sealed partial class MainWindow
         var remote = row.Remote!;
         // Over the end of the page that has room beside the current line.
         bool low = attached && Native.moke_strip(host.Handle, bound,
-            (uint)Math.Ceiling(251 * Root.XamlRoot.RasterizationScale), -1, 0) == 1;
+            (uint)Math.Ceiling(251 * XamlRoot.RasterizationScale), -1, 0) == 1;
         var prompt = new PastePrompt(row.Id, token, remote.Attempt, remote.PaneSample, inputEpoch, low ? int.MaxValue : 10, true);
         if (row != current || !CurrentPaste(prompt))
         {

@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
 using Windows.UI.Core;
+using static MokeTerminal.MainWindow;
 
 namespace MokeTerminal;
 
@@ -27,18 +28,17 @@ internal static partial class Strings
         Zh ? $"第 {current} 处，共 {total} 处" : $"Match {current} of {total}";
 }
 
-public sealed partial class MainWindow
+public sealed partial class PaneView
 {
     private ulong findQuery;
-    private bool findComposing, findSupported;
+    private bool findComposing;
     private readonly MenuFlyoutItem findItem = new() { Text = Strings.Find, KeyboardAcceleratorTextOverride = "Ctrl+Shift+F" };
-    private bool Finding => FindBar.Visibility == Visibility.Visible;
-    private bool CanFind => findSupported && !offTerminal && CanType && current?.State.Str("phase") == "ready" &&
+    internal bool Finding => FindBar.Visibility == Visibility.Visible;
+    internal bool CanFind => window.FindSupported && !offTerminal && CanType && current?.State.Str("phase") == "ready" &&
         current.Remote is null or { Stage: "ready", Management: null };
 
     private void SetupFind()
     {
-        Describe(FindButton, $"{Strings.Find} (Ctrl+Shift+F)");
         Describe(FindPrevious, Strings.FindEarlier);
         Describe(FindNext, Strings.FindLater);
         Describe(FindDismiss, Strings.CloseFind);
@@ -46,7 +46,6 @@ public sealed partial class MainWindow
         FindScope.Text = Strings.FindScreen;
         AutomationProperties.SetName(FindBox, Strings.Find);
         AutomationProperties.SetLiveSetting(FindCount, AutomationLiveSetting.Polite);
-        FindButton.Click += (_, _) => OpenFind();
         findItem.Click += (_, _) => menuAction = "find";
         menu.Items.Add(findItem);
         FindPrevious.Click += (_, _) => StepFind(false);
@@ -56,24 +55,19 @@ public sealed partial class MainWindow
         FindBox.TextCompositionEnded += (_, _) => findComposing = false;
         FindBox.TextChanged += (_, _) => { if (Finding) SubmitFind(); };
         FindBar.KeyDown += FindKey;
-        PageContent.SizeChanged += (_, e) => FindBar.Width = Math.Clamp(e.NewSize.Width - 32, 0, 380);
+        SizeChanged += (_, e) => FindBar.Width = Math.Clamp(e.NewSize.Width - 32, 0, 380);
     }
 
-    private void UpdateFind()
+    internal void UpdateFind()
     {
         var visible = CanFind ? Visibility.Visible : Visibility.Collapsed;
         findItem.Visibility = visible;
-        if (FindButton.Visibility != visible)
-        {
-            FindButton.Visibility = visible;
-            ScheduleCaptionHits();
-        }
         if (Finding && !CanFind) CloseFind(false);
     }
 
-    private void OpenFind()
+    internal void OpenFind()
     {
-        if (!CanFind || expandOnce || modal || pendingPaste != null || host.Closing) return;
+        if (!CanFind || window.SidebarOpen || modal || pendingPaste != null || host.Closing) return;
         if (!Finding)
         {
             SetFocus(false);
@@ -111,7 +105,7 @@ public sealed partial class MainWindow
         if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
-            shortcuts.Claim(27);
+            window.ClaimShortcut(27);
             if (!e.KeyStatus.WasKeyDown) CloseFind(true);
         }
         else if (e.Key == VirtualKey.Enter && FindBox.FocusState != FocusState.Unfocused)
@@ -128,7 +122,7 @@ public sealed partial class MainWindow
         host.Send("findStep", bound, new() { ["query"] = findQuery, ["newer"] = newer }, _ => { });
     }
 
-    private void CloseFind(bool restore, bool notify = true)
+    internal void CloseFind(bool restore, bool notify = true)
     {
         if (!Finding) return;
         FindBar.Visibility = Visibility.Collapsed;

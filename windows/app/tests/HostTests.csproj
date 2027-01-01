@@ -21,5 +21,6 @@
     <Compile Include="../TitleEdit.cs" Link="TitleEdit.cs" />
     <Compile Include="../Native.cs" Link="Native.cs" />
     <EmbeddedResource Include="../MainWindow.xaml" LogicalName="MainWindow.xaml" />
+    <EmbeddedResource Include="../PaneView.xaml" LogicalName="PaneView.xaml" />
   </ItemGroup>
 </Project>

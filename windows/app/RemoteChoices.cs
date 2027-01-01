@@ -14,7 +14,7 @@ public sealed partial class MainWindow
 {
     // Both the login page and the sidebar flyout show the same snapshots. A button
     // belongs to one object for its lifetime, even across reordering and filtering.
-    private sealed class RemoteChoices
+    internal sealed class RemoteChoices
     {
         private readonly MainWindow window;
         internal readonly SessionRow Source;
@@ -55,7 +55,7 @@ public sealed partial class MainWindow
             var header = new StackPanel { Spacing = 6 };
             if (InPane)
             {
-                var progress = LoginSteps(3, 0, 4);
+                var progress = PaneView.LoginSteps(3, 0, 4);
                 header.Children.Add(progress);
                 void FitProgress(object sender, SizeChangedEventArgs args)
                 {
@@ -412,7 +412,7 @@ public sealed partial class MainWindow
                 void FocusRemembered(object sender, RoutedEventArgs args)
                 {
                     target.Loaded -= FocusRemembered;
-                    if (window.chooser == this && preferred == remembered && refresh.FocusState != FocusState.Unfocused)
+                    if (window.view.Chooser == this && preferred == remembered && refresh.FocusState != FocusState.Unfocused)
                         target.Focus(FocusState.Keyboard);
                 }
                 if (!target.IsLoaded) target.Loaded += FocusRemembered;

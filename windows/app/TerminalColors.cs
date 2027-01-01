@@ -156,7 +156,7 @@ public sealed partial class MainWindow
         255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     // Seen until the terminal draws, and along its edge while the window grows.
-    private void ShowPaper() => TerminalPaper.Background = accessibility.HighContrast
+    private void ShowPaper() => view.SetPaper(accessibility.HighContrast
         ? new SolidColorBrush(system.UIElementColor(UIElementType.Window))
-        : Brush(SchemeColors(Root.ActualTheme == ElementTheme.Light ? schemeLight : schemeDark)[17]);
+        : Brush(SchemeColors(Root.ActualTheme == ElementTheme.Light ? schemeLight : schemeDark)[17]));
 }

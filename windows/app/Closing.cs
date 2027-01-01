@@ -44,7 +44,7 @@ public sealed partial class MainWindow
         return Strings.CloseNote(question);
     }
 
-    private void RequestClose(SessionRow? row, bool forceCheck = false)
+    internal void RequestClose(SessionRow? row, bool forceCheck = false)
     {
         if (host.Phase != ClosePhase.Ready || row?.Hidden == true) return;
         if (row == null && DeferHostLeave(() => RequestClose(null, forceCheck))) return;
@@ -108,7 +108,7 @@ public sealed partial class MainWindow
                 row == null ? Strings.ConfirmWindow : Strings.ConfirmSession;
             Consequence.Text = message;
             AutomationProperties.SetHelpText(Confirm, Question.Text + " " + message);
-            SetFocus(false);
+            view.SetFocus(false);
             Shield.Visibility = Visibility.Visible;
             Shield.UpdateLayout();
             Cancel.Focus(FocusState.Keyboard);
@@ -152,7 +152,7 @@ public sealed partial class MainWindow
         RestorePageFocus();
     }
 
-    private void RestorePageFocus()
+    internal void RestorePageFocus()
     {
         if (host.Closing || modal) return;
         if (settings) CurrentSettingsButton.Focus(FocusState.Programmatic);
@@ -301,7 +301,7 @@ public sealed partial class MainWindow
     }
 
     // With `again` the command was to create the session.
-    private void LaunchResult(SessionRow row, JsonElement result, bool duplicate = false, Action? again = null)
+    internal void LaunchResult(SessionRow row, JsonElement result, bool duplicate = false, Action? again = null)
     {
         if (result.Ok() || !Alive(row)) return;
         var code = result.Str("code");
@@ -323,7 +323,7 @@ public sealed partial class MainWindow
                 Remove(row, false);
                 Report(place, code, attached: false);
             }
-            else NotifySession(row, Strings.Notice(place, code), (Strings.Retry, () =>
+            else Notify(NoticeKind.Session, "session", Strings.Notice(place, code), row, actions: (Strings.Retry, () =>
             {
                 again();
                 if (current != row) Remove(row, false);

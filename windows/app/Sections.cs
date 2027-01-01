@@ -38,7 +38,7 @@ public sealed partial class MainWindow
         for (int i = 0; i < positions.Length; ++i) sessions[positions[i].index] = ordered[i];
         ArrangeRows();
         // A rename can arrive without a new remote catalog. Leave the focused row in place.
-        chooser?.RefreshHeading();
+        view.Chooser?.RefreshHeading();
         browser?.RefreshHeading();
     }
 

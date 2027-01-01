@@ -15,7 +15,7 @@ internal static partial class Strings
     internal static string CopyLink => Zh ? "复制链接" : "Copy link";
 }
 
-public sealed partial class MainWindow
+public sealed partial class PaneView
 {
     private Native.Pointer? overPanel;
     private readonly MenuFlyoutItem openLink = new() { Text = Strings.OpenLink };

@@ -6,10 +6,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using static MokeTerminal.MainWindow;
 
 namespace MokeTerminal;
 
-public sealed partial class MainWindow
+public sealed partial class PaneView
 {
     private sealed record PastePrompt(ulong View, ulong Token, ulong Attempt, ulong Sample, long Epoch, int Top, bool Upload = false);
     private PastePrompt? pendingPaste;
@@ -94,8 +95,8 @@ public sealed partial class MainWindow
     private void FinishPaste(PastePrompt prompt, bool accept)
     {
         if (!ReferenceEquals(pendingPaste, prompt)) return;
-        if (accept && (!active || !focus || expandOnce || RemoteMenuOpen || menu.IsOpen ||
-            shellMenu.IsOpen || Native.IsIconic(hwnd) != 0)) return;
+        if (accept && (!active || !focus || window.SidebarOpen || window.RemoteMenuOpen || menu.IsOpen ||
+            window.ShellMenuOpen || Native.IsIconic(hwnd) != 0)) return;
         if (!ReplyPaste(prompt, accept && CurrentPaste(prompt))) return;
         pendingPaste = null;
         HidePaste();
@@ -104,7 +105,7 @@ public sealed partial class MainWindow
     private bool ReplyPaste(PastePrompt prompt, bool accept) => prompt.Upload
         ? DecideUpload(prompt.View, prompt.Token, accept ? "confirm" : "close")
         : host.Send("pasteDecision", prompt.View, new() { ["token"] = prompt.Token, ["accept"] = accept },
-            result => Report("paste", result.Str("code"), attached: accept && CurrentPaste(prompt) && pendingPaste == null));
+            result => window.Report("paste", result.Str("code"), attached: accept && CurrentPaste(prompt) && pendingPaste == null));
 
     private void ClearPaste()
     {

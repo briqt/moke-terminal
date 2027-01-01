@@ -35,7 +35,7 @@ public sealed partial class MainWindow
     private readonly List<(string Id, string Name)> shells = [];
     private Action? launchChoice;
 
-    private static void Describe(FrameworkElement control, string name)
+    internal static void Describe(FrameworkElement control, string name)
     {
         AutomationProperties.SetName(control, name);
         ToolTipService.SetToolTip(control, name);
@@ -52,7 +52,7 @@ public sealed partial class MainWindow
         {
             // Let text services, editors and flyouts handle Escape before the page.
             if (e.Handled || e.Key != Windows.System.VirtualKey.Escape || RemoteMenuOpen ||
-                host.Closing || modal || shellMenu.IsOpen || menu.IsOpen ||
+                host.Closing || modal || shellMenu.IsOpen || view.MenuOpen ||
                 sessions.Any(row => row.Editing || row.MenuOpen)) return;
             if (settings)
             {
@@ -74,12 +74,12 @@ public sealed partial class MainWindow
                 shortcuts.Claim(27);
                 if (!e.KeyStatus.WasKeyDown) CancelConnection(current);
             }
-            else if (!offTerminal && chooser != null && current == chooser.Source)
+            else if (!offTerminal && view.Chooser != null && current == view.Chooser.Source)
             {
                 e.Handled = true;
                 shortcuts.Claim(27);
                 if (e.KeyStatus.WasKeyDown) return;
-                if (chooser.Editing) chooser.CancelName();
+                if (view.Chooser.Editing) view.Chooser.CancelName();
                 else RequestClose(current);
             }
         };
@@ -148,7 +148,7 @@ public sealed partial class MainWindow
     }
 
     // A floating sidebar covers the work area instead of sharing its edge.
-    private static void SetPaneEdge(Border pane, bool hasLeftPane)
+    internal static void SetPaneEdge(Border pane, bool hasLeftPane)
     {
         pane.CornerRadius = new CornerRadius(hasLeftPane ? 8 : 0, 0, 0, 0);
         pane.BorderThickness = new Thickness(hasLeftPane ? 1 : 0, 1, 0, 0);
@@ -172,10 +172,7 @@ public sealed partial class MainWindow
         bool before = compact;
         compact = narrow ? !expandOnce : collapsed;
         bool docked = !narrow && !compact;
-        SetPaneEdge(TerminalEdge, docked);
-        TerminalPaper.CornerRadius = TerminalEdge.CornerRadius;
-        SetPaneEdge(LoginPane, docked);
-        SetPaneEdge(ChoosePane, docked);
+        view.SetEdge(docked);
         var mode = narrow ? SplitViewDisplayMode.Overlay : SplitViewDisplayMode.Inline;
         if (Workspace.DisplayMode != mode)
         {
@@ -261,8 +258,8 @@ public sealed partial class MainWindow
     private bool RestoreControl(WeakReference<Control>? previous)
     {
         if (previous == null || !previous.TryGetTarget(out var target) || !target.IsLoaded || !target.IsEnabled ||
-            (target == Terminal && !CanType) || !target.Focus(FocusState.Programmatic)) return false;
-        if (target == Terminal) RestoreFocus();
+            (view.IsTerminal(target) && !view.CanType) || !target.Focus(FocusState.Programmatic)) return false;
+        if (view.IsTerminal(target)) view.RestoreFocus();
         return true;
     }
 
@@ -284,7 +281,7 @@ public sealed partial class MainWindow
                 ReturnToPage();
                 return;
             }
-            SetFocus(false);
+            view.SetFocus(false);
             expandOnce = true;
             Layout(Root.ActualWidth);
             FocusSidebar();
@@ -344,21 +341,13 @@ public sealed partial class MainWindow
 
     private readonly WindowShortcuts shortcuts = new();
 
+    internal void ClaimShortcut(uint key) => shortcuts.Claim(key);
+
     private bool RouteKey(Native.Key key)
     {
         if (host.Closing) return false;
         bool down = key.Message is 256 or 260;
-        if (down) CancelDrop();
-        if (key.Vk is 17 or 162 or 163) LinkModifier(down);
-        if (pasteKeys.Contains(key.Vk))
-        {
-            if (!down || (key.Flags & (1u << 30)) != 0)
-            {
-                if (!down) pasteKeys.Remove(key.Vk);
-                return true;
-            }
-            pasteKeys.Remove(key.Vk);
-        }
+        if (view.BeforeKey(key, down)) return true;
         bool repeat = (key.Flags & (1u << 30)) != 0;
         if (shortcuts.ConsumeRemainder(key.Vk, down, repeat)) return true;
         if (discardHost != null) return false;
@@ -374,9 +363,9 @@ public sealed partial class MainWindow
             return true;
         }
         if (RemoteMenuOpen) return false;
-        if (!focus) RestoreFocus();
+        if (!view.HasFocus) view.RestoreFocus();
         uint mods = key.Modifiers & 28;
-        if (down && !shellMenu.IsOpen && !menu.IsOpen && Shortcut(key.Vk, mods) is { } action)
+        if (down && !shellMenu.IsOpen && !view.MenuOpen && Shortcut(key.Vk, mods) is { } action)
         {
             if (settings && SettingsPopupOpen) return false;
             int allowed = Native.moke_shortcut(host.Handle, key);
@@ -388,36 +377,7 @@ public sealed partial class MainWindow
             }
             return true;
         }
-        if (expandOnce || !focus || !active || !CanType || offTerminal || shellMenu.IsOpen || menu.IsOpen) return false;
-        if (pendingPaste is { } prompt && down && !(key.Vk == 115 && mods == 16))
-        {
-            int allowed = Native.moke_shortcut(host.Handle, key);
-            if (allowed == Native.Pass) return false;
-            if (!host.Check(allowed)) return true;
-            pasteKeys.Add(key.Vk);
-            if ((key.Flags & (1u << 30)) == 0)
-            {
-                if (key.Vk == 13 && mods == 0) FinishPaste(prompt, true);
-                else if ((key.Vk == 27 && mods == 0) || (key.Vk == 67 && mods == 8)) FinishPaste(prompt, false);
-            }
-            return true;
-        }
-        if (current?.Remote != null)
-        {
-            // Don't send an orphaned release or auto-repeat after an input boundary.
-            if (!down && !remoteKeys.Remove(key.Vk)) return true;
-            if (down && (key.Flags & (1u << 30)) != 0 && !remoteKeys.Contains(key.Vk)) return true;
-            if (down) remoteKeys.Add(key.Vk);
-        }
-        int status = Native.moke_key(host.Handle, bound, key);
-        if (status == Native.Pass)
-        {
-            // XAML may deliver a character after its original question has gone away.
-            if (down) awaitingTextKey = false;
-            return false;
-        }
-        host.Check(status);
-        return true;
+        return view.HandleKey(key, down, mods);
     }
 
     private Action? Shortcut(uint vk, uint mods)
@@ -425,27 +385,16 @@ public sealed partial class MainWindow
         if (settings && (WindowShortcuts.SettingsBack(vk, mods) ||
             ((mods, vk) == (0, 13) && SettingsBack.FocusState != FocusState.Unfocused))) return BackFromSettings;
         int digit = (int)vk - '1';
-        return WindowShortcuts.For(vk, mods, focus, Finding) switch
+        return WindowShortcuts.For(vk, mods, view.HasFocus, view.Finding) switch
         {
             WindowKey.ChangeFocus => () =>
             {
                 if (expandOnce) ToggleSidebar();
-                else if (focus || (chooser != null && Toggle.FocusState == FocusState.Unfocused)) Toggle.Focus(FocusState.Keyboard);
+                else if (view.HasFocus || (view.Chooser != null && Toggle.FocusState == FocusState.Unfocused)) Toggle.Focus(FocusState.Keyboard);
                 else if (offTerminal && current != null) Switch(current);
                 else FocusTerminal();
             },
-            WindowKey.TerminalMenu => () =>
-            {
-                long epoch = inputEpoch;
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    if (!focus || epoch != inputEpoch || host.Closing || !CanType) return;
-                    double scale = Panel.XamlRoot.RasterizationScale;
-                    var status = Native.moke_menu_point(host.Handle, bound, out int x, out int y);
-                    if (status == Native.Empty) ShowMenu(new Point(Panel.ActualWidth / 2, Panel.ActualHeight / 2));
-                    else if (host.Check(status)) ShowMenu(new Point(x / scale, y / scale));
-                });
-            },
+            WindowKey.TerminalMenu => view.ShowMenu,
             WindowKey.NextSession => () => Cycle(1),
             WindowKey.PreviousSession => () => Cycle(-1),
             WindowKey.NextAttention => () => Cycle(1, true),
@@ -458,8 +407,8 @@ public sealed partial class MainWindow
             WindowKey.CloseSession when !offTerminal => () => { if (current != null) RequestClose(current); },
             WindowKey.Hosts when remoteEnabled => ShowHosts,
             WindowKey.Sidebar => ToggleSidebar,
-            WindowKey.Find when CanFind && !expandOnce && pendingPaste == null && (focus || Finding) => OpenFind,
-            WindowKey.CloseFind when pendingPaste == null => () => CloseFind(true),
+            WindowKey.Find when view.CanFind && !expandOnce && !view.ConfirmingPaste && (view.HasFocus || view.Finding) => view.OpenFind,
+            WindowKey.CloseFind when !view.ConfirmingPaste => () => view.CloseFind(true),
             WindowKey.Settings => () => Settings(appearance),
             WindowKey.LargerFont => () => ChangeFont(font + 1),
             WindowKey.SmallerFont => () => ChangeFont(font - 1),

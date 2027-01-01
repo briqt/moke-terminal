@@ -171,7 +171,7 @@ public sealed partial class MainWindow
         var candidate = package;
         string tag = updateTag;
         host.Phase = ClosePhase.Removing;
-        SetFocus(false);
+        view.SetFocus(false);
         Shield.Visibility = Visibility.Visible;
         Confirm.Visibility = Cancel.Visibility = Visibility.Collapsed;
         PackageState("preparing");

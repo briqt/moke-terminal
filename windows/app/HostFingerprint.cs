@@ -7,10 +7,11 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using static MokeTerminal.MainWindow;
 
 namespace MokeTerminal;
 
-public sealed partial class MainWindow
+public sealed partial class PaneView
 {
     private Action? closeComparison;
 
@@ -19,7 +20,7 @@ public sealed partial class MainWindow
     private void OfferFingerprintClear(SessionRow row, Connection login, string message, Action? restart)
     {
         var shown = pane;
-        string endpoint = KeyOwner(login.Target, shown.Jump);
+        string endpoint = window.KeyOwner(login.Target, shown.Jump);
         string hop = shown.Jump ? Strings.JumpHost : Strings.TargetHost;
         string target = $"{hop} {endpoint}";
         // The settings can cover the form, which then has to go on after them.
@@ -28,7 +29,7 @@ public sealed partial class MainWindow
         bool Active() => Current() && !offTerminal;
 
         void Offer() => NotifySession(row, message, (Strings.CompareKeys, () => Compare()),
-            (Strings.ClosePane, () => { if (Active()) RequestClose(row); }));
+            (Strings.ClosePane, () => { if (Active()) window.RequestClose(row); }));
 
         void Close()
         {
@@ -43,7 +44,7 @@ public sealed partial class MainWindow
 
         void Form(string title, string text, (string Name, string Key)[] keys, string note, string problem, params (string Label, Action Run)[] choices)
         {
-            Withdraw("session");
+            window.Withdraw("session", row);
             LoginFields.Children.Clear();
             void Add(FrameworkElement element) => LoginFields.Children.Add(element);
             Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
@@ -70,11 +71,11 @@ public sealed partial class MainWindow
             }
             Add(actions);
             LoginPane.Visibility = Visibility.Visible;
-            Root.UpdateLayout();
+            UpdateLayout();
             // The harmless choice comes first and takes the keyboard.
             paneFocus = (Button)actions.Children[0];
             if (!offTerminal) paneFocus.Focus(FocusState.Programmatic);
-            UpdateStrip();
+            window.UpdateStrip();
         }
 
         void Compare(string problem = "")

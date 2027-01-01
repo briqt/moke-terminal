@@ -69,9 +69,7 @@
                                TextTrimming="CharacterEllipsis"/>
                 </Grid>
             </Button>
-            <!-- Notices lie over the page. Nothing here may take room from the terminal.
-                 Tab reaches their actions before entering the terminal. -->
-            <Grid x:Name="Strip" Grid.Row="1" Canvas.ZIndex="1" MaxWidth="760" Visibility="Collapsed"
+            <Grid x:Name="PageStrip" Grid.Row="1" Canvas.ZIndex="1" MaxWidth="760" Visibility="Collapsed"
                   HorizontalAlignment="Center" VerticalAlignment="Top" MinHeight="34" ColumnSpacing="4"
                   Background="{ThemeResource StripSurface}" CornerRadius="10"/>
             <SplitView x:Name="Workspace" Grid.Row="1" DisplayMode="Inline"
@@ -213,96 +211,6 @@
                         <ScrollViewer x:Name="NetworkPanel" Canvas.ZIndex="1" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
                         <ScrollViewer x:Name="HostEditor" Background="Transparent" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
                     </Grid>
-                    <ContentControl x:Name="Terminal"
-                        IsTabStop="True" UseSystemFocusVisuals="False"
-                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                        GotFocus="GotTerminal" LostFocus="LostTerminal" CharacterReceived="Character"
-                        AllowDrop="True" DragOver="FilesOver" Drop="FilesDropped"
-                        PointerPressed="Pressed" PointerReleased="Released" PointerMoved="Moved"
-                        PointerWheelChanged="Wheel" PointerCaptureLost="LostPointer">
-                        <Border x:Name="TerminalEdge" Background="Transparent"
-                                BorderBrush="{ThemeResource Edge}">
-                            <Grid>
-                                <Border x:Name="TerminalPaper"/>
-                                <SwapChainPanel x:Name="Panel"/>
-                                <Border x:Name="TerminalPlane" IsHitTestVisible="False"/>
-                            </Grid>
-                        </Border>
-                    </ContentControl>
-                    <Grid x:Name="InterruptedUpload" Visibility="Collapsed" Margin="12" Padding="14,0,6,0"
-                          HorizontalAlignment="Center" VerticalAlignment="Center" MinHeight="34" ColumnSpacing="4"
-                          Background="{ThemeResource StripSurface}" CornerRadius="10">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                    </Grid>
-                    <Grid x:Name="FindBar" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top"
-                          Margin="0,10,16,0" MaxWidth="380" Padding="11,3,5,3" ColumnSpacing="4" CornerRadius="8"
-                          Background="{ThemeResource MenuSurface}" BorderBrush="{ThemeResource Edge}" BorderThickness="1"
-                          TabFocusNavigation="Cycle">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        <FontIcon Glyph="&#xE721;" FontSize="15" Foreground="{ThemeResource Muted}"/>
-                        <TextBox x:Name="FindBox" Grid.Column="1" MinWidth="0" Padding="6,4" MaxLength="32768"
-                                 IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
-                        <TextBlock x:Name="FindCount" Grid.Column="2" Style="{StaticResource Subtle}" Margin="4,0"/>
-                        <Button x:Name="FindPrevious" Grid.Column="3" Style="{StaticResource Tool}">
-                            <FontIcon Glyph="&#xE74A;" FontSize="15"/>
-                        </Button>
-                        <Button x:Name="FindNext" Grid.Column="4" Style="{StaticResource Tool}">
-                            <FontIcon Glyph="&#xE74B;" FontSize="15"/>
-                        </Button>
-                        <Button x:Name="FindDismiss" Grid.Column="5" Style="{StaticResource Tool}">
-                            <FontIcon Glyph="&#xE711;" FontSize="14"/>
-                        </Button>
-                        <TextBlock x:Name="FindScope" Grid.Row="1" Grid.ColumnSpan="6" Margin="0,2,0,4"
-                                   Style="{StaticResource Subtle}" Visibility="Collapsed"/>
-                    </Grid>
-                    <Grid x:Name="PastePane" Visibility="Collapsed" Background="Transparent"
-                          AllowFocusOnInteraction="False">
-                        <Border x:Name="PasteCard" HorizontalAlignment="Left" VerticalAlignment="Top"
-                                Background="{ThemeResource MenuSurface}" CornerRadius="8" BorderThickness="1"
-                                BorderBrush="{ThemeResource Edge}" Margin="14,10">
-                            <ScrollViewer IsTabStop="False" AllowFocusOnInteraction="False"
-                                          HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
-                                <StackPanel Padding="16,14">
-                                    <TextBlock x:Name="PasteTitle" FontSize="14" FontWeight="SemiBold"
-                                               Foreground="{ThemeResource Ink}" TextWrapping="Wrap"/>
-                                    <TextBlock x:Name="PasteNote" Margin="0,2,0,10" Style="{StaticResource Subtle}"
-                                               TextWrapping="Wrap"/>
-                                    <Border Background="{ThemeResource Selected}" CornerRadius="4" Padding="10,8">
-                                        <StackPanel x:Name="PastePreview"/>
-                                    </Border>
-                                    <StackPanel x:Name="PasteButtons" Orientation="Horizontal" Spacing="8"
-                                                Margin="0,12,0,0"/>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </Border>
-                    </Grid>
-                    <Border x:Name="LoginPane" Background="{ThemeResource Paper}"
-                            BorderBrush="{ThemeResource Edge}" Visibility="Collapsed">
-                        <ScrollViewer IsTabStop="False" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
-                            <StackPanel x:Name="LoginFields" Padding="16,28,16,16" Spacing="12" MaxWidth="640"
-                                        HorizontalAlignment="Left"/>
-                        </ScrollViewer>
-                    </Border>
-                    <Border x:Name="ChoosePane" Background="{ThemeResource Paper}"
-                            BorderBrush="{ThemeResource Edge}" Visibility="Collapsed"
-                            Padding="24,28,24,16">
-                        <Grid x:Name="ChooseBody" MaxWidth="480" HorizontalAlignment="Left" VerticalAlignment="Top"/>
-                    </Border>
                 </Grid>
             </SplitView>
             <Grid x:Name="Splitter" Grid.Row="1" HorizontalAlignment="Left" Width="8" Background="Transparent"/>

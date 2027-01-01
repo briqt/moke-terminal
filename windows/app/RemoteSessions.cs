@@ -17,10 +17,10 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, Footer> remoteFooters = [];
     private readonly Dictionary<string, string> openingRemote = [];
     private readonly HashSet<(ulong View, ulong Attempt)> readingRemote = [];
-    private RemoteChoices? chooser, browser;
+    private RemoteChoices? browser;
     private Flyout? remoteMenu;
     private bool allowCreate, allowRename, checkDisconnect;
-    private bool RemoteMenuOpen => remoteMenu?.IsOpen == true;
+    internal bool RemoteMenuOpen => remoteMenu?.IsOpen == true;
 
     // The session event can arrive just before its group count. Keep the same
     // live source enabled. Actions use the exact generation of the displayed list.
@@ -95,7 +95,7 @@ public sealed partial class MainWindow
         };
         browser = choices;
         remoteMenu = flyout;
-        SetFocus(false);
+        view.SetFocus(false);
         UpdateChoices(choices);
         if (draft != null) choices.EditName(draft.Item, draft.Text);
         else if (rename != null) choices.EditName(rename);
@@ -139,7 +139,7 @@ public sealed partial class MainWindow
         UpdateChoices(choices);
     }
 
-    private void UpdateChoices(RemoteChoices choices)
+    internal void UpdateChoices(RemoteChoices choices)
     {
         var row = choices.Source;
         choices.Update(row.Remote!.Catalog, openingRemote.GetValueOrDefault(row.GroupId));
@@ -150,7 +150,7 @@ public sealed partial class MainWindow
         var row = choices.Source;
         if (host.Phase != ClosePhase.Ready || !sessions.Contains(row) || row.Hidden ||
             row.Remote?.Attempt != choices.Attempt) return false;
-        return choices.InPane ? chooser == choices && !offTerminal && current == row && row.Remote.Choosing :
+        return choices.InPane ? view.Chooser == choices && !offTerminal && current == row && row.Remote.Choosing :
             RemoteMenuOpen && browser == choices && remoteGroups.ContainsKey(row.GroupId) &&
             row.Remote.CanRefresh(choices.Attempt);
     }
@@ -165,7 +165,7 @@ public sealed partial class MainWindow
         if (!readingRemote.Add(key)) return;
         void UpdateEditors()
         {
-            if (chooser?.Source == choices.Source) chooser.UpdateEditor();
+            if (view.Chooser?.Source == choices.Source) view.Chooser.UpdateEditor();
             if (browser?.Source == choices.Source) browser.UpdateEditor();
         }
         choices.Error("");
@@ -195,7 +195,7 @@ public sealed partial class MainWindow
         if (host.Closing) return;
         if (!modal && !offTerminal && !source.Hidden && sessions.Contains(source) && draft.Matches(source.Remote!))
         {
-            RemoteChoices? Shown() => chooser?.Source == source ? chooser : browser?.Source == source ? browser : null;
+            RemoteChoices? Shown() => view.Chooser?.Source == source ? view.Chooser : browser?.Source == source ? browser : null;
             if (Shown() is { } open) open.EditName(draft.Item, draft.Text);
             else BrowseRemotes(source.GroupId, compact || folded.Contains(source.GroupId) ? Toggle : source, source, draft: draft);
             if (Shown() is { Editing: true } editor)
