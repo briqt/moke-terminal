@@ -69,9 +69,9 @@
                                TextTrimming="CharacterEllipsis"/>
                 </Grid>
             </Button>
-            <Grid x:Name="PageStrip" Grid.Row="1" Canvas.ZIndex="1" MaxWidth="760" Visibility="Collapsed"
-                  HorizontalAlignment="Center" VerticalAlignment="Top" MinHeight="34" ColumnSpacing="4"
-                  Background="{ThemeResource StripSurface}" CornerRadius="10"/>
+            <!-- Mount the page's own strip here so keyboard and screen reader
+                 navigation reach actions before the sidebar and terminal. -->
+            <Grid x:Name="NoticeLayer" Grid.Row="1" Canvas.ZIndex="1"/>
             <SplitView x:Name="Workspace" Grid.Row="1" DisplayMode="Inline"
                        PaneBackground="Transparent" IsPaneOpen="True" OpenPaneLength="248">
                 <SplitView.Pane>

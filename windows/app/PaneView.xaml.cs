@@ -44,7 +44,8 @@ public sealed partial class PaneView : UserControl
         edge.Tick += (_, _) => { if (attached && !host.Closing) Native.moke_pointer(host.Handle, bound, drag); };
         SetupMenu();
         SetupLogin();
-        strip = new(Strip, window, PlaceStrip);
+        strip = new(window, PlaceStrip);
+        host.Drained += PlaceStrip;
         SizeChanged += (_, _) => PlaceStrip();
         ActualThemeChanged += (_, _) => InvertStrip();
         InvertStrip();
@@ -96,6 +97,7 @@ public sealed partial class PaneView : UserControl
         CancelDrop();
         ClearLogin();
         ClearPaste();
+        host.Drained -= PlaceStrip;
         strip.Stop();
         return surface.Stop();
     }

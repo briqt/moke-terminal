@@ -3,11 +3,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     IsTabStop="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
     <Grid>
-        <!-- Notices lie over the page. Nothing here may take room from the terminal.
-             Tab reaches their actions before entering the terminal. -->
-        <Grid x:Name="Strip" Canvas.ZIndex="1" MaxWidth="760" Visibility="Collapsed"
-              HorizontalAlignment="Center" VerticalAlignment="Top" MinHeight="34" ColumnSpacing="4"
-              Background="{ThemeResource StripSurface}" CornerRadius="10"/>
         <ContentControl x:Name="Terminal"
             IsTabStop="True" UseSystemFocusVisuals="False"
             HorizontalAlignment="Stretch" VerticalAlignment="Stretch"

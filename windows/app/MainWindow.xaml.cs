@@ -115,20 +115,21 @@ public sealed partial class MainWindow : Window
             foreach (var row in sessions)
                 if (!row.Hidden && row.Ticking) row.Tick();
         };
-        pageStrip = new(PageStrip, this, PlacePageStrip);
+        pageStrip = new(this, PlacePageStrip);
+        NoticeLayer.Children.Add(pageStrip.Element);
+        NoticeLayer.Children.Add(view.Strip);
         SetupHostPage();
         Describe(FindButton, $"{Strings.Find} (Ctrl+Shift+F)");
         FindButton.Click += (_, _) => view.OpenFind();
         SetupControls();
         SetupPreferences();
         SetupClosing();
-        void InvertPageStrip() => PageStrip.RequestedTheme =
+        void InvertPageStrip() => pageStrip.Element.RequestedTheme =
             Root.ActualTheme == ElementTheme.Light ? ElementTheme.Dark : ElementTheme.Light;
         Root.ActualThemeChanged += (_, _) => InvertPageStrip();
         Root.SizeChanged += (_, _) => PlacePageStrip();
         PageContent.SizeChanged += (_, _) => PlacePageStrip();
         InvertPageStrip();
-        host.Drained += view.PlaceStrip;
     }
 
     internal void Launch()

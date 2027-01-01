@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Windows.Foundation;
 using static MokeTerminal.MainWindow;
 
 namespace MokeTerminal;
@@ -12,8 +13,8 @@ namespace MokeTerminal;
 internal sealed class NoticeStrip
 {
     private readonly MainWindow window;
-    private readonly Grid Strip;
-    private readonly Action PlaceStrip;
+    internal Grid Element { get; } = new() { Style = StyleFor("NoticeStyle"), Visibility = Visibility.Collapsed };
+    private readonly Action placeStrip;
     private readonly DispatcherTimer passing = new() { Interval = TimeSpan.FromSeconds(5) };
     private Notice? shown;
     private TextBlock? shownText;
@@ -21,25 +22,37 @@ internal sealed class NoticeStrip
 
     internal Notice? Shown => shown;
 
-    internal NoticeStrip(Grid strip, MainWindow window, Action place)
+    internal NoticeStrip(MainWindow window, Action place)
     {
-        Strip = strip;
         this.window = window;
-        PlaceStrip = place;
-        Strip.SizeChanged += (_, _) => PlaceStrip();
+        placeStrip = place;
+        Element.SizeChanged += (_, _) => placeStrip();
         passing.Tick += (_, _) => { if (shown is { Passing: true } done) window.Withdraw(done); };
         // Reading it takes as long as it takes.
-        Strip.PointerEntered += (_, _) => HoldPointer(true);
-        Strip.PointerExited += (_, _) => HoldPointer(false);
-        Strip.GotFocus += (_, _) => Expire();
-        Strip.LostFocus += (_, _) => Expire();
+        Element.PointerEntered += (_, _) => HoldPointer(true);
+        Element.PointerExited += (_, _) => HoldPointer(false);
+        Element.GotFocus += (_, _) => Expire();
+        Element.LostFocus += (_, _) => Expire();
     }
 
     internal void Stop() => passing.Stop();
 
+    // The overlay is outside the page's layout. Changing the strip size must
+    // never resize the terminal or displace any of its controls.
+    internal void PlaceOver(FrameworkElement page, double top, bool low = false)
+    {
+        if (Element.Parent is not FrameworkElement layer || layer.XamlRoot == null ||
+            page.XamlRoot != layer.XamlRoot || page.ActualWidth <= 0) return;
+        double left = page.TransformToVisual(layer).TransformPoint(new Point(0, 0)).X;
+        double right = Math.Max(0, layer.ActualWidth - left - page.ActualWidth);
+        var margin = new Thickness(left + 12, low ? 0 : top, right + 12, low ? 12 : 0);
+        if (Element.Margin != margin) Element.Margin = margin;
+        Element.VerticalAlignment = low ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+    }
+
     internal void Show(Notice? next)
     {
-        if (next == shown) { PlaceStrip(); return; }
+        if (next == shown) { placeStrip(); return; }
         if (shown is { } old && next != null && old.Row == next.Row && old.Key == next.Key && shownText != null &&
             (old.Close == null) == (next.Close == null) && old.Passing == next.Passing &&
             old.Actions.Select(a => a.Label).SequenceEqual(next.Actions.Select(a => a.Label)))
@@ -58,28 +71,28 @@ internal sealed class NoticeStrip
         shown = next;
         passing.Stop();
         shownText = null;
-        Strip.Children.Clear();
-        Strip.ColumnDefinitions.Clear();
-        Strip.Visibility = next == null ? Visibility.Collapsed : Visibility.Visible;
+        Element.Children.Clear();
+        Element.ColumnDefinitions.Clear();
+        Element.Visibility = next == null ? Visibility.Collapsed : Visibility.Visible;
         // It can go from under a resting pointer without any further event.
         pointerHeld = false;
         if (next != null)
         {
             FillStrip(next);
-            Strip.UpdateLayout();
-            PlaceStrip();
+            Element.UpdateLayout();
+            placeStrip();
             Expire();
         }
         if (focused == null) return;
-        var button = Strip.Children.OfType<Button>().FirstOrDefault(b => pressed != null && b.Tag as string == pressed) ?? FirstButton;
+        var button = Element.Children.OfType<Button>().FirstOrDefault(b => pressed != null && b.Tag as string == pressed) ?? FirstButton;
         if (button == null) window.RestorePageFocus();
         else button.Focus(state);
     }
 
-    private Button? StripFocus => Strip.XamlRoot != null && FocusManager.GetFocusedElement(Strip.XamlRoot) is Button at &&
-        Strip.Children.Contains(at) ? at : null;
+    private Button? StripFocus => Element.XamlRoot != null && FocusManager.GetFocusedElement(Element.XamlRoot) is Button at &&
+        Element.Children.Contains(at) ? at : null;
 
-    internal Button? FirstButton => Strip.Children.OfType<Button>().FirstOrDefault();
+    internal Button? FirstButton => Element.Children.OfType<Button>().FirstOrDefault();
 
     internal void HoldPointer(bool on)
     {
@@ -99,9 +112,9 @@ internal sealed class NoticeStrip
     {
         void Cell(FrameworkElement element, GridLength width)
         {
-            Grid.SetColumn(element, Strip.ColumnDefinitions.Count);
-            Strip.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
-            Strip.Children.Add(element);
+            Grid.SetColumn(element, Element.ColumnDefinitions.Count);
+            Element.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+            Element.Children.Add(element);
         }
         shownText = Announced(new TextBlock
         {
@@ -128,7 +141,7 @@ internal sealed class NoticeStrip
             dismiss.Click += (_, _) => shown?.Close?.Invoke();
             Cell(dismiss, GridLength.Auto);
         }
-        Strip.Padding = new Thickness(14, 0, notice.Actions.Length > 0 || notice.Close != null ? 6 : 14, 0);
-        Strip.IsHitTestVisible = notice.Passing || notice.Actions.Length > 0 || notice.Close != null;
+        Element.Padding = new Thickness(14, 0, notice.Actions.Length > 0 || notice.Close != null ? 6 : 14, 0);
+        Element.IsHitTestVisible = notice.Passing || notice.Actions.Length > 0 || notice.Close != null;
     }
 }

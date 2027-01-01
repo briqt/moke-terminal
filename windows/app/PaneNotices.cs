@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using static MokeTerminal.MainWindow;
 
 namespace MokeTerminal;
@@ -9,6 +10,7 @@ namespace MokeTerminal;
 public sealed partial class PaneView
 {
     private readonly NoticeStrip strip;
+    internal Grid Strip => strip.Element;
     private SessionRow? noticeSource;
     private bool? stripBelow;
     private (SessionRow? Row, bool Form, bool Ended) stripPage;
@@ -49,9 +51,7 @@ public sealed partial class PaneView
         bool low = below == true;
         bool moved = low != (stripBelow == true);
         stripBelow = below;
-        var margin = new Thickness(12, low ? 0 : top, 12, low ? 12 : 0);
-        if (Strip.Margin != margin) Strip.Margin = margin;
-        Strip.VerticalAlignment = low ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        strip.PlaceOver(this, top, low);
         if (moved) strip.HoldPointer(false);
     }
 

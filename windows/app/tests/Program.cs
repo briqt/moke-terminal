@@ -117,11 +117,13 @@ internal static unsafe class Program
             .SelectMany(d => d.Elements()))
             if (((string?)size.Attribute("Height") ?? (string?)size.Attribute("Width")) is "Auto")
                 throw new Exception("The terminal shares its room with content of varying size");
-        var strip = Named(pane, "Strip");
+        var layer = Named(page, "NoticeLayer");
+        var workspace = Named(page, "Workspace");
         var terminal = Named(pane, "Terminal");
-        if ((string?)strip.Attribute("Canvas.ZIndex") != "1" || (string?)strip.Attribute("VerticalAlignment") != "Top" ||
-            strip.Parent != terminal.Parent || !strip.ElementsAfterSelf().Contains(terminal))
-            throw new Exception("Notices must overlay the terminal and precede it in tab order");
+        if ((string?)layer.Attribute("Canvas.ZIndex") != "1" ||
+            (string?)layer.Attribute("Grid.Row") != (string?)workspace.Attribute("Grid.Row") ||
+            !layer.ElementsAfterSelf().Contains(workspace))
+            throw new Exception("Notice actions must precede the sidebar and terminal in tab order");
         if ((string?)pane.Root!.Attribute("IsTabStop") != "False" || (string?)terminal.Attribute("IsTabStop") != "True" ||
             (string?)Named(pane, "FindBar").Attribute("TabFocusNavigation") != "Cycle")
             throw new Exception("The pane changed keyboard navigation");

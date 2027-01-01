@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Windows.Foundation;
 
 namespace MokeTerminal;
 
@@ -35,11 +34,7 @@ public sealed partial class MainWindow
     private void PlacePageStrip()
     {
         if (pageStrip.Shown == null || host.Closing || Root.XamlRoot == null) return;
-        FrameworkElement page = settings ? OptionsLayer : PageContent;
-        if (page.ActualWidth <= 0) return;
-        double left = page.TransformToVisual(Root).TransformPoint(new Point(0, 0)).X;
-        var margin = new Thickness(left + 12, 10, Math.Max(0, Root.ActualWidth - left - page.ActualWidth) + 12, 0);
-        if (PageStrip.Margin != margin) PageStrip.Margin = margin;
+        pageStrip.PlaceOver(settings ? OptionsLayer : PageContent, 10);
     }
 
     internal bool Alive(SessionRow row) => !row.Hidden && sessions.Contains(row);

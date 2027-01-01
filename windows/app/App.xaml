@@ -52,6 +52,15 @@
                     <SolidColorBrush x:Key="StripInk" Color="#F2F2F2"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <Style TargetType="Grid" x:Key="NoticeStyle">
+                <Setter Property="MaxWidth" Value="760"/>
+                <Setter Property="MinHeight" Value="34"/>
+                <Setter Property="HorizontalAlignment" Value="Center"/>
+                <Setter Property="VerticalAlignment" Value="Top"/>
+                <Setter Property="ColumnSpacing" Value="4"/>
+                <Setter Property="Background" Value="{ThemeResource StripSurface}"/>
+                <Setter Property="CornerRadius" Value="10"/>
+            </Style>
             <Style TargetType="Grid" x:Key="BarStyle">
                 <Setter Property="MinHeight" Value="48"/>
                 <Setter Property="Background" Value="{ThemeResource MenuSurface}"/>
