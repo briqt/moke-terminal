@@ -133,6 +133,15 @@ impl Item {
     }
 }
 
+impl moke_app::files::SameFile for Item {
+    fn same_file(&self, other: &Self) -> bool {
+        self.directory == other.directory
+            && self.name == other.name
+            && self.kind == other.kind
+            && self.id == other.id
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Name {
     pub name: OsString,

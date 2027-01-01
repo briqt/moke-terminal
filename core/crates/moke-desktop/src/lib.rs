@@ -45,6 +45,8 @@ pub mod diagnostics;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod disk;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub mod file_panel;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod pointer;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod preferences;

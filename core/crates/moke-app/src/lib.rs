@@ -7,6 +7,7 @@ mod id;
 pub use id::new_id;
 pub mod catalog;
 pub mod editor;
+pub mod files;
 pub mod history;
 pub mod identity;
 pub mod list;

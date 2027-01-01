@@ -100,26 +100,70 @@ fn a_path_cannot_climb_out_of_its_root() {
 #[test]
 fn never_run_markup_or_open_special_files() {
     use EntryKind::*;
-    let plan = |path, size, sample| preview(Regular, false, path, size, false, sample);
-    assert!(matches!(plan("x.html", 2, None), Preview::Probe(_)));
-    assert_eq!(plan("x.html", 1_000_000, Some(b"ok")), Preview::Text);
-    assert_eq!(
-        plan("x.md", 1_000_001, Some(b"ok")),
-        Preview::Tail(512 * 1024)
-    );
-    assert_eq!(plan("x", 10_000_000, Some(b"a\0b")), Preview::Info);
-    assert_eq!(plan("a.svg", 5, None), Preview::Info);
-    assert_eq!(plan("a.png", 5, None), Preview::Image);
-    assert_eq!(plan("a.png", 12_000_000, None), Preview::ConfirmImage);
-    assert_eq!(plan("a.png", 101_000_000, None), Preview::Info);
+    let plan = |path, size, sample: &[u8]| preview(Regular, false, path, size, false, sample);
+    assert_eq!(plan("x.html", 2, &[]), Preview::Text);
+    assert_eq!(plan("x.html", 1_000_000, b"ok"), Preview::Text);
+    assert_eq!(plan("x.md", 1_000_001, b"ok"), Preview::Tail(512 * 1024));
+    assert_eq!(plan("x", 10_000_000, b"a\0b"), Preview::Info);
+    assert_eq!(plan("a.svg", 5, &[]), Preview::Info);
+    assert_eq!(plan("a.png", 5, &[]), Preview::Image);
+    assert_eq!(plan("a.png", 12_000_000, &[]), Preview::ConfirmImage);
+    assert_eq!(plan("a.png", 101_000_000, &[]), Preview::Info);
     for kind in [Other, Symlink, Directory] {
         assert_eq!(
-            preview(kind, false, "file.png", 5, true, None),
+            preview(kind, false, "file.png", 5, true, &[]),
             Preview::Info
         );
     }
     assert_eq!(
-        preview(Regular, true, "cloud.jpg", 5, true, None),
+        preview(Regular, true, "cloud.jpg", 5, true, &[]),
         Preview::Info
     );
+}
+
+#[test]
+fn downloads_use_one_safe_local_component() {
+    for system in [Linux, MacOS, Windows] {
+        for name in [
+            "",
+            ".",
+            "..",
+            "../x",
+            r"..\..\evil.exe",
+            "a\0b",
+            "lpt².txt",
+            "con .exe",
+            "a\r\nb",
+            "pic\u{202e}gpj.exe",
+            "trailing . ",
+            "日志.log",
+            &"文".repeat(1024),
+        ] {
+            let leaf = download_name(system, name);
+            assert!(valid_name(system, &leaf), "{leaf:?}");
+            assert!(
+                !leaf.contains(['/', '\\']) && !leaf.contains("..") && !leaf.ends_with(['.', ' '])
+            );
+            assert!(leaf.len() <= 255 && !leaf.chars().any(unsafe_display));
+        }
+    }
+    assert_eq!(download_name(MacOS, "a:b"), "a_b");
+    assert_eq!(download_name(Linux, "a:b"), "a:b");
+    assert_eq!(download_name(Windows, "CON.txt"), "_CON.txt");
+    assert_eq!(display_name("a\nb\u{202e}c"), r"a\nb\u{202e}c");
+}
+
+#[test]
+fn a_tail_keeps_complete_lines_and_never_splits_a_utf8_scalar() {
+    let text = "中🙂文\n下一行\n";
+    for offset in 1..=7 {
+        let bytes = &text.as_bytes()[offset..];
+        assert_eq!(
+            &bytes[tail_start(bytes, offset as u64)..],
+            "下一行\n".as_bytes()
+        );
+    }
+    assert_eq!(tail_start(&"文字".as_bytes()[1..], 1), 2);
+    assert_eq!(tail_start(text.as_bytes(), 0), 0);
+    assert_eq!(tail_start(&[], 1), 0);
 }

@@ -4,6 +4,8 @@
 //! The sentence for each error code of the desktop layer, in one place for
 //! every shell. A shell looks the text up and never words a code itself.
 
+pub mod files;
+
 struct Entry(&'static [&'static str], &'static str, &'static str);
 
 /// The text for `code`, in Chinese or else in English. `None` for a code
@@ -28,6 +30,7 @@ pub fn text(code: &str, chinese: bool) -> Option<&'static str> {
     let find = |code: &str| {
         TEXTS
             .iter()
+            .chain(files::TEXTS)
             .find(|entry| entry.0.contains(&code))
             .or_else(|| network(code))
     };
@@ -879,7 +882,7 @@ const TEXTS: &[Entry] = &[
         "The server couldn't write to /tmp. Nothing was uploaded. Check its free space and permissions.",
     ),
     Entry(
-        &["upload.noSftp"],
+        &["upload.noSftp", "files.noSftp"],
         "此服务器无法使用文件传输（SFTP）。",
         "File transfer (SFTP) is unavailable on this server.",
     ),

@@ -61,6 +61,75 @@ pub fn valid_name(system: System, name: &str) -> bool {
     )
 }
 
+/// The destination's filesystem, independent of the terminal connection.
+pub const fn local_system() -> System {
+    if cfg!(windows) {
+        System::Windows
+    } else if cfg!(target_os = "macos") {
+        System::MacOS
+    } else {
+        System::Linux
+    }
+}
+
+fn unsafe_display(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Keep raw names for file operations. A row or confirmation occupies one line.
+pub fn display_name(name: &str) -> String {
+    let mut text = String::with_capacity(name.len());
+    for c in name.chars() {
+        if unsafe_display(c) {
+            text.extend(c.escape_debug());
+        } else {
+            text.push(c);
+        }
+    }
+    text
+}
+
+/// Only the final local component. Never substitute this for a remote path.
+pub fn download_name(system: System, name: &str) -> String {
+    let mut leaf = String::new();
+    for c in name.chars() {
+        let replace = unsafe_display(c)
+            || matches!(c, '/' | '\\')
+            || system == System::Windows && matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+            || system == System::MacOS && c == ':';
+        leaf.push(if replace { '_' } else { c });
+    }
+    leaf = leaf.replace("..", "_");
+    leaf.truncate(leaf.floor_char_boundary(254));
+    let end = leaf.trim_end_matches(['.', ' ']).len();
+    if end < leaf.len() {
+        leaf.replace_range(end.., "_");
+    }
+    if !valid_name(system, &leaf) {
+        leaf.insert(0, '_');
+    }
+    leaf
+}
+
+/// A tail can start inside a scalar or a line. Keep the remainder if the
+/// entire sample is one line, including when only its last byte is a newline.
+pub fn tail_start(bytes: &[u8], offset: u64) -> usize {
+    if offset == 0 {
+        return 0;
+    }
+    let start = bytes
+        .iter()
+        .take(3)
+        .take_while(|b| **b & 0xc0 == 0x80)
+        .count();
+    bytes[start..]
+        .iter()
+        .take(bytes.len().saturating_sub(start + 1))
+        .position(|b| *b == b'\n')
+        .map_or(start, |i| start + i + 1)
+}
+
 /// Each candidate must still be created exclusively. Keep the original
 /// extension and never split a multibyte character to make room.
 pub fn candidate(name: &str, attempt: u32) -> String {
@@ -167,7 +236,6 @@ pub enum Icon {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Preview {
     Info,
-    Probe(usize),
     Text,
     Tail(usize),
     Image,
@@ -196,19 +264,18 @@ pub fn preview(
     name: &str,
     size: u64,
     confirmed: bool,
-    sample: Option<&[u8]>,
+    sample: &[u8],
 ) -> Preview {
     if kind != EntryKind::Regular || offline {
         return Preview::Info;
     }
     let size = i64::try_from(size).unwrap_or(i64::MAX);
-    let plan = plan_preview(name, size, confirmed, sample);
+    let plan = plan_preview(name, size, confirmed, Some(sample));
     match (plan.format, plan.read) {
         (PreviewFormat::Pdf | PreviewFormat::Svg, _) => Preview::Info,
         (PreviewFormat::BitmapImage, PreviewRead::StreamMedia) => Preview::Image,
         (PreviewFormat::BitmapImage, PreviewRead::Confirm) => Preview::ConfirmImage,
         (PreviewFormat::BitmapImage, _) | (_, PreviewRead::Binary) => Preview::Info,
-        (_, PreviewRead::Probe) => Preview::Probe(plan.probe_bytes as usize),
         _ if size > 1_000_000 => Preview::Tail(plan.tail_read_bytes as usize),
         _ => Preview::Text,
     }
