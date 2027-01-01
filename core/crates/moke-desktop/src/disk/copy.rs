@@ -14,7 +14,7 @@ impl Work {
         mut output: W,
         to: u64,
         sync: impl Fn(&mut W) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         let mut buffer = vec![0u8; 256 * 1024];
         let (mut total, mut dirty) = (0u64, 0u64);
         loop {
@@ -51,6 +51,6 @@ impl Work {
         if dirty != 0 || total == 0 {
             self.commit(|| sync(&mut output))?;
         }
-        Ok(())
+        Ok(total)
     }
 }

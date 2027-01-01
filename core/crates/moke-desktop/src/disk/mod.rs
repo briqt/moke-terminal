@@ -91,6 +91,8 @@ pub struct Item {
     name: OsString,
     id: Identity,
     kind: EntryKind,
+    #[cfg(unix)]
+    version: platform::Version,
 }
 impl Item {
     pub fn directory(&self) -> &Directory {

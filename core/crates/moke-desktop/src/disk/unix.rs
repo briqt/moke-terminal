@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::unix::{directory::Entries, storage::at};
+pub(super) use metadata::Version;
 use metadata::{Stat, stat};
 use std::{
     ffi::{CStr, CString},
@@ -62,6 +63,16 @@ fn verify(dir: &File, name: &CStr, id: Identity) -> Result<Stat> {
     Ok(current)
 }
 
+impl Item {
+    fn checked(&self, parent: &File) -> Result<Stat> {
+        let info = verify(parent, &leaf(&self.name)?, self.id)?;
+        if info.kind() != self.kind || info.version() != self.version {
+            return Err(Error::Changed);
+        }
+        Ok(info)
+    }
+}
+
 pub(super) fn run(op: Operation, work: &Work) -> Result<()> {
     match op {
         Operation::Roots => {
@@ -83,7 +94,7 @@ pub(super) fn run(op: Operation, work: &Work) -> Result<()> {
         Operation::List(path) => list(path, work),
         Operation::Check(item) => {
             let dir = item.directory.checked()?;
-            verify(&dir, &leaf(&item.name)?, item.id)?;
+            item.checked(&dir)?;
             Ok(())
         }
         Operation::Create {
@@ -174,6 +185,7 @@ fn attributes(file: &File, dir: &Directory, name: &OsStr) -> Result<Attributes> 
             directory: dir.clone(),
             name: name.to_owned(),
             id: info.id,
+            version: info.version(),
             kind,
         },
         size: (kind == EntryKind::Regular).then_some(info.size),

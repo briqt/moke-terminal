@@ -57,7 +57,7 @@ pub(super) fn rename(work: &Work, item: Item, name: &OsStr) -> Result<()> {
     let to = new_leaf(name)?;
     work.publish(|| {
         let parent = item.directory.checked()?;
-        verify(&parent, &from, item.id)?;
+        item.checked(&parent)?;
         if from == to {
             return Ok(());
         }
@@ -68,6 +68,7 @@ pub(super) fn rename(work: &Work, item: Item, name: &OsStr) -> Result<()> {
 
 pub(super) fn remove(work: &Work, item: Item) -> Result<()> {
     let parent = item.directory.checked()?;
+    item.checked(&parent)?;
     let check = || item.directory.checked().map(drop);
     remove_at(
         work,
@@ -135,14 +136,19 @@ fn remove_at(
 struct Staging<'a> {
     parent: &'a File,
     name: CString,
-    file: File,
+    file: Option<File>,
+    sealed: Option<Identity>,
     published: bool,
 }
 impl Drop for Staging<'_> {
     fn drop(&mut self) {
         if !self.published
-            && let Ok(id) = stat(&self.file, None)
-            && verify(self.parent, &self.name, id.id).is_ok()
+            && let Some(id) = self.sealed.or_else(|| {
+                self.file
+                    .as_ref()
+                    .and_then(|f| stat(f, None).ok().map(|s| s.id))
+            })
+            && verify(self.parent, &self.name, id).is_ok()
         {
             // SAFETY: remove only the private leaf which still names our file.
             unsafe {
@@ -159,14 +165,32 @@ pub(super) fn copy(
     name: &OsStr,
     replace: Option<Item>,
 ) -> Result<()> {
-    copy_with(
-        work,
-        source,
-        dir,
-        name,
-        replace,
-        |file| Ok(file.sync_all()?),
-    )
+    copy_with(work, source, dir, name, replace, |file| flush(file), close)
+}
+
+fn unsupported(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(),Some(code) if code==libc::EINVAL || code==libc::ENOTSUP || code==libc::EOPNOTSUPP)
+}
+
+fn sync_result(result: io::Result<()>) -> Result<()> {
+    match result {
+        Err(e) if unsupported(&e) => Ok(()),
+        other => Ok(other?),
+    }
+}
+
+fn flush(file: &File) -> Result<()> {
+    // SAFETY: the staging descriptor stays open for the duration of fsync.
+    if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+        return Ok(());
+    }
+    sync_result(Err(io::Error::last_os_error()))
+}
+
+fn close(file: File) -> Result<()> {
+    // Some filesystems report a delayed write error only at close.
+    // Never retry close, even when the descriptor number appears valid.
+    Ok(moke_kernel::files::local::close(file.into())?)
 }
 
 fn copy_with(
@@ -176,6 +200,7 @@ fn copy_with(
     name: &OsStr,
     replace: Option<Item>,
     sync: impl Fn(&mut &File) -> Result<()>,
+    close_file: impl FnOnce(File) -> Result<()>,
 ) -> Result<()> {
     let target = new_leaf(name)?;
     if let Some(old) = &replace
@@ -203,7 +228,7 @@ fn copy_with(
     let dest = dir.checked()?;
     let verify_target = || {
         if let Some(old) = &replace {
-            verify(&dest, &target, old.id)?;
+            old.checked(&dest)?;
         } else {
             match stat(&dest, Some(&target)) {
                 Err(Error::Missing) => (),
@@ -224,18 +249,39 @@ fn copy_with(
         published: false,
         parent: &dest,
         name,
-        file,
+        file: Some(file),
+        sealed: None,
     };
-    work.stage(&input, info.id.volume, &staging.file, dir.id.volume, sync)?;
+    let out = staging.file.as_ref().unwrap();
+    let bytes = work.stage(&input, info.id.volume, out, dir.id.volume, sync)?;
+    let staged = stat(out, None)?;
+    if staged.size != bytes || bytes != info.size {
+        return Err(Error::Changed);
+    }
+    staging.sealed = Some(staged.id);
+    let file = staging.file.take().unwrap();
+    work.commit(|| {
+        #[cfg(target_os = "macos")]
+        if let Err(e) = file.sync_all() {
+            if !unsupported(&e) {
+                return Err(e.into());
+            }
+            flush(&file)?;
+        }
+        close_file(file)
+    })?;
     work.on_volume(info.id.volume)?;
-    let final_source = stat(&input, None)?;
-    if (info.size, info.modified) != (final_source.size, final_source.modified) {
+    let current = stat(&input, None)?;
+    if current.version() != info.version() || current.size != bytes {
         return Err(Error::Changed);
     }
     work.on_volume(dir.id.volume)?;
     work.publish(|| {
         dir.checked()?;
-        verify(&dest, &staging.name, stat(&staging.file, None)?.id)?;
+        let ready = verify(&dest, &staging.name, staged.id)?;
+        if ready.size != bytes || ready.kind() != EntryKind::Regular {
+            return Err(Error::Changed);
+        }
         verify_target()?;
         work.check()?;
         if replace.is_some() {

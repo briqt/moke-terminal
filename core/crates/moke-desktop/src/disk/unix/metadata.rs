@@ -3,16 +3,35 @@
 
 use super::*;
 
+/// The same file number can denote a different file on removable or
+/// network storage. Also retain the facts visible at enumeration time.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::disk) struct Version {
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
 pub(super) struct Stat {
     pub id: Identity,
     pub mode: u32,
     pub size: u64,
     pub modified: i64,
+    pub mtime_nsec: i64,
+    pub changed: (i64, i64),
     pub offline: bool,
     pub hidden: bool,
     pub mount: bool,
 }
 impl Stat {
+    pub fn version(&self) -> Version {
+        Version {
+            size: self.size,
+            modified: (self.modified, self.mtime_nsec),
+            changed: self.changed,
+        }
+    }
+
     pub fn kind(&self) -> EntryKind {
         moke_domain::entry_kind(Some(self.mode))
     }
@@ -66,6 +85,8 @@ pub(super) fn stat(file: &File, name: Option<&CStr>) -> Result<Stat> {
         mode: s.stx_mode.into(),
         size: s.stx_size,
         modified: s.stx_mtime.tv_sec,
+        mtime_nsec: s.stx_mtime.tv_nsec.into(),
+        changed: (s.stx_ctime.tv_sec, s.stx_ctime.tv_nsec.into()),
         offline: false,
         hidden: false,
         // Without mount identity a same-device bind mount cannot be ruled out.
@@ -106,6 +127,8 @@ pub(super) fn stat(file: &File, name: Option<&CStr>) -> Result<Stat> {
         mode: s.st_mode.into(),
         size: s.st_size.max(0) as u64,
         modified: s.st_mtime,
+        mtime_nsec: s.st_mtime_nsec,
+        changed: (s.st_ctime, s.st_ctime_nsec),
         hidden: s.st_flags & libc::UF_HIDDEN != 0,
         offline: s.st_flags & DATALESS != 0,
         mount: false,

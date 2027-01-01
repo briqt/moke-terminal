@@ -283,9 +283,15 @@ async fn partial_staging_is_never_the_destination() {
             else {
                 unreachable!()
             };
-            copy_with(w, &source, directory, &name, replace, |_| {
-                Err(io::Error::from_raw_os_error(code).into())
-            })
+            copy_with(
+                w,
+                &source,
+                directory,
+                &name,
+                replace,
+                |_| Err(io::Error::from_raw_os_error(code).into()),
+                close,
+            )
         });
         assert_eq!(
             finish(fault).await.0,
@@ -396,11 +402,19 @@ async fn replacing_the_target_during_copy_cannot_overwrite_the_new_entry() {
         else {
             unreachable!()
         };
-        copy_with(w, &source, directory, &name, replace, |_| {
-            fs::rename(path.join("target"), path.join("saved"))?;
-            fs::write(path.join("target"), "unrelated")?;
-            Ok(())
-        })
+        copy_with(
+            w,
+            &source,
+            directory,
+            &name,
+            replace,
+            |_| {
+                fs::rename(path.join("target"), path.join("saved"))?;
+                fs::write(path.join("target"), "unrelated")?;
+                Ok(())
+            },
+            close,
+        )
     });
     assert_eq!(finish(req).await.0, Err(Error::Changed));
     assert_eq!(fs::read(root.join("target")).unwrap(), b"unrelated");
@@ -434,11 +448,19 @@ async fn cancelling_during_sync_cleans_staging() {
             unreachable!()
         };
         let signal = Cell::new(Some(flushing));
-        let result = copy_with(w, &source, directory, &name, replace, |_| {
-            signal.take().unwrap().send(()).unwrap();
-            held.recv_timeout(BOUND).unwrap();
-            Ok(())
-        });
+        let result = copy_with(
+            w,
+            &source,
+            directory,
+            &name,
+            replace,
+            |_| {
+                signal.take().unwrap().send(()).unwrap();
+                held.recv_timeout(BOUND).unwrap();
+                Ok(())
+            },
+            close,
+        );
         finished.send(result).unwrap();
         result
     });
@@ -485,4 +507,160 @@ async fn cancelling_a_silent_directory_releases_the_monitor() {
             ..
         }
     ));
+}
+
+#[tokio::test]
+async fn same_second_source_rewrite_never_replaces_the_destination() {
+    use std::time::UNIX_EPOCH;
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let source = root.join("source");
+    let original = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    fs::write(&source, b"AAAA").unwrap();
+    File::open(&source).unwrap().set_modified(original).unwrap();
+    fs::write(root.join("target"), b"keep").unwrap();
+    let (directory, items, _) = listing(root).await;
+    let replace = items.into_iter().find(|i| i.name() == "target");
+    let op = Operation::Copy {
+        source,
+        directory,
+        name: "target".into(),
+        replace,
+    };
+    let request = Disk::default().dispatch(op, BOUND, move |op, w| {
+        let Operation::Copy {
+            source,
+            directory,
+            name,
+            replace,
+        } = op
+        else {
+            unreachable!()
+        };
+        copy_with(
+            w,
+            &source,
+            directory,
+            &name,
+            replace,
+            |_| {
+                fs::write(&source, b"BBBB")?;
+                File::open(&source)?.set_modified(original + Duration::from_nanos(123_000_000))?;
+                Ok(())
+            },
+            close,
+        )
+    });
+    assert_eq!(finish(request).await.0, Err(Error::Changed));
+    assert_eq!(fs::read(root.join("target")).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn a_listed_file_needs_a_fresh_check_after_an_in_place_write() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let path = root.join("item");
+    fs::write(&path, "").unwrap();
+    let (_, mut items, _) = listing(root).await;
+    fs::write(&path, "new data").unwrap();
+    assert_eq!(
+        run(Operation::Check(items.pop().unwrap())).await.0,
+        Err(Error::Changed)
+    );
+    let (_, mut items, _) = listing(root).await;
+    assert_eq!(run(Operation::Check(items.pop().unwrap())).await.0, Ok(()));
+}
+
+#[tokio::test]
+async fn a_short_staged_file_cannot_be_published() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let source = root.join("source");
+    fs::write(&source, b"COMPLETE").unwrap();
+    let (directory, _, _) = listing(root).await;
+    let op = Operation::Copy {
+        source,
+        directory,
+        name: "target".into(),
+        replace: None,
+    };
+    let request = Disk::default().dispatch(op, BOUND, move |op, w| {
+        let Operation::Copy {
+            source,
+            directory,
+            name,
+            replace,
+        } = op
+        else {
+            unreachable!()
+        };
+        copy_with(
+            w,
+            &source,
+            directory,
+            &name,
+            replace,
+            |file| {
+                file.set_len(1)?;
+                Ok(())
+            },
+            close,
+        )
+    });
+    assert_eq!(finish(request).await.0, Err(Error::Changed));
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[test]
+fn sync_errors_are_not_all_unsupported() {
+    for code in [libc::EIO, libc::ENOSPC, libc::EDQUOT, libc::EROFS] {
+        assert!(sync_result(Err(io::Error::from_raw_os_error(code))).is_err());
+    }
+    for code in [libc::ENOTSUP, libc::EOPNOTSUPP, libc::EINVAL] {
+        assert_eq!(sync_result(Err(io::Error::from_raw_os_error(code))), Ok(()));
+    }
+}
+
+#[tokio::test]
+async fn a_late_close_error_keeps_the_original() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let source = root.join("source");
+    fs::write(&source, b"new").unwrap();
+    fs::write(root.join("target"), b"keep").unwrap();
+    let (directory, items, _) = listing(root).await;
+    let replace = items.into_iter().find(|i| i.name() == "target");
+    let op = Operation::Copy {
+        source,
+        directory,
+        name: "target".into(),
+        replace,
+    };
+    let request = Disk::default().dispatch(op, BOUND, move |op, w| {
+        let Operation::Copy {
+            source,
+            directory,
+            name,
+            replace,
+        } = op
+        else {
+            unreachable!()
+        };
+        copy_with(
+            w,
+            &source,
+            directory,
+            &name,
+            replace,
+            |_| Ok(()),
+            |f| {
+                close(f)?;
+                Err(io::Error::from_raw_os_error(libc::ENOSPC).into())
+            },
+        )
+    });
+    assert_eq!(finish(request).await.0, Err(Error::Full));
+    assert_eq!(fs::read(root.join("target")).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
 }
