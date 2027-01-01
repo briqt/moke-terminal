@@ -146,6 +146,11 @@ impl Status {
         directory.unwrap_or(&self.directory)
     }
 
+    /// Only a remote session may use the directory reported by its terminal.
+    pub fn remote_place(&self) -> &str {
+        &self.remote_directory
+    }
+
     pub fn sample(&mut self, current: Foreground, seen: bool) {
         self.met |= seen;
         if current.unknown {

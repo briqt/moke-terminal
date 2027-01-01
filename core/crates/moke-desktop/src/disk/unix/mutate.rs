@@ -18,6 +18,24 @@ pub(super) fn status(rc: libc::c_int) -> Result<()> {
     }
 }
 
+/// User-created files, including downloads, use the normal creation mask.
+pub(super) fn new_file(parent: &File, name: &CStr, mode: i32) -> Result<File> {
+    use std::os::fd::FromRawFd;
+    let flags = mode | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: the live directory and one checked component span the call.
+    let fd = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            flags,
+            0o666 as libc::c_int,
+        )
+    };
+    status(fd)?;
+    // SAFETY: the new descriptor is owned by this caller.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
 pub(super) fn create(work: &Work, folder: Directory, name: &OsStr, directory: bool) -> Result<()> {
     let name = new_leaf(name)?;
     let file = folder.checked()?;
@@ -26,17 +44,7 @@ pub(super) fn create(work: &Work, folder: Directory, name: &OsStr, directory: bo
             // SAFETY: the live descriptor and single leaf name span the call.
             status(unsafe { libc::mkdirat(file.as_raw_fd(), name.as_ptr(), 0o777) })
         } else {
-            use std::os::fd::FromRawFd;
-            let flags =
-                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-            // SAFETY: the name is a single leaf of the verified parent.
-            // User-created files use the normal creation mask.
-            let fd = unsafe {
-                libc::openat(file.as_raw_fd(), name.as_ptr(), flags, 0o666 as libc::c_int)
-            };
-            status(fd)?;
-            // SAFETY: openat returned a new descriptor that we own.
-            close(unsafe { File::from_raw_fd(fd) })
+            close(new_file(&file, &name, libc::O_WRONLY)?)
         }
     })
 }
@@ -219,6 +227,16 @@ fn flush(file: &File) -> Result<()> {
     sync_result(Err(io::Error::last_os_error()))
 }
 
+pub(super) fn sync_file(file: &File) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    match file.sync_all() {
+        Ok(()) => return Ok(()),
+        Err(e) if !unsupported(&e) => return Err(e.into()),
+        Err(_) => (),
+    }
+    flush(file)
+}
+
 fn close(file: File) -> Result<()> {
     // Some filesystems report a delayed write error only at close.
     // Never retry close, even when the descriptor number appears valid.
@@ -316,12 +334,7 @@ fn copy_with(
     let file = staging.file.take().unwrap();
     work.commit(|| {
         #[cfg(target_os = "macos")]
-        if let Err(e) = file.sync_all() {
-            if !unsupported(&e) {
-                return Err(e.into());
-            }
-            flush(&file)?;
-        }
+        sync_file(&file)?;
         close_file(file)
     })?;
     work.on_volume(info.id.volume)?;

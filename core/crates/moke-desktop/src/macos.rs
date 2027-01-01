@@ -28,7 +28,7 @@ impl Wake for Signal {
     }
 }
 type App = Host<Signal>;
-const MAC_ABI: u32 = 13;
+const MAC_ABI: u32 = 14;
 #[repr(C)]
 #[derive(Default)]
 struct BuildInfo {
@@ -196,6 +196,53 @@ unsafe extern "C" fn moke_poll(app: *const App, buf: *mut u8, cap: usize, len: *
         status
     })
 }
+/// Read a panel's immutable preview, or the private path for an external
+/// application. Native paths are byte strings without a trailing NUL.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn moke_file_bytes(
+    app: *const App,
+    view: u64,
+    id: u64,
+    copy: u8,
+    buf: *mut u8,
+    cap: usize,
+    len: *mut usize,
+    is_path: *mut u8,
+) -> i32 {
+    enter(app, |h| {
+        if is_path.is_null()
+            || len.is_null()
+            || (buf.is_null() && cap != 0)
+            || cap > isize::MAX as usize
+            || copy > 1
+        {
+            return INVALID;
+        }
+        let Some((data, path)) = h.file_bytes(view, id, copy != 0) else {
+            // SAFETY: the caller supplies a writable length.
+            unsafe {
+                len.write(0);
+            }
+            return EMPTY;
+        };
+        // SAFETY: data belongs to the shared panel through the copy.
+        unsafe {
+            len.write(data.len());
+            is_path.write(u8::from(path));
+        }
+        if cap < data.len() {
+            return MORE;
+        }
+        if !data.is_empty() {
+            // SAFETY: the caller supplies cap writable bytes.
+            unsafe {
+                std::ptr::copy_nonoverlapping(data.as_ptr(), buf, data.len());
+            }
+        }
+        OK
+    })
+}
+
 #[repr(C)]
 struct Grid {
     cols: u16,

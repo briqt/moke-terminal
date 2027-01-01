@@ -5,6 +5,11 @@ use super::Entry;
 
 pub(super) const TEXTS: &[Entry] = &[
     Entry(
+        &["files.skippedSources"],
+        "已跳过链接和无法读取的文件。",
+        "Links and unreadable files were skipped.",
+    ),
+    Entry(
         &["files.trashUnchanged"],
         "此项目仍在原处。",
         "The item is still in its original location.",
@@ -426,6 +431,21 @@ pub fn prompt(question: &Question, host: &str, zh: bool) -> Prompt {
     let host = display_name(host);
     let mut choices = vec![(Decision::Cancel, text("取消", "Cancel"))];
     let (title, message) = match question {
+        Question::ReplaceDownload { name } => {
+            let name = display_name(&name.to_string_lossy());
+            choices.push((
+                Decision::RestartDownload,
+                text("重新下载", "Download Again"),
+            ));
+            let message = if zh {
+                format!("服务器上的文件已更改，需要从头下载。下载完成后将替换「{name}」。")
+            } else {
+                format!(
+                    "The file on the server has changed and must be downloaded from the beginning. When the download finishes, it will replace “{name}”."
+                )
+            };
+            (text("重新下载？", "Download again?").into(), message)
+        }
         Question::Restart { upload } => {
             let (code, decision, button) = if *upload {
                 (
@@ -745,6 +765,42 @@ pub fn summary(count: usize, active: bool, zh: bool) -> String {
         (false, true) if count == 1 => "Transferring 1 file".into(),
         (false, true) => format!("Transferring {count} files"),
         (false, false) => format!("Transfers · {count}"),
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn saved_beside(
+    original: &std::path::Path,
+    saved: &std::path::Path,
+    zh: bool,
+) -> String {
+    let name =
+        |p: &std::path::Path| display_name(&p.file_name().unwrap_or_default().to_string_lossy());
+    let (old, new) = (name(original), name(saved));
+    if zh {
+        format!("无法替换「{old}」，已另存为「{new}」。")
+    } else {
+        format!("Couldn’t replace “{old}”. The file was saved as “{new}”.")
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn publish_failed(path: &std::path::Path, zh: bool) -> String {
+    let path = display_name(&path.to_string_lossy());
+    if zh {
+        format!("无法保存下载的文件。请检查临时文件「{path}」。")
+    } else {
+        format!("Couldn’t save the download. Check the temporary file at “{path}”.")
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn stage_failed(path: &std::path::Path, zh: bool) -> String {
+    let path = display_name(&path.to_string_lossy());
+    if zh {
+        format!("未能删除临时文件。请检查「{path}」。")
+    } else {
+        format!("Couldn’t remove the temporary file. Check “{path}”.")
     }
 }
 

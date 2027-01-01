@@ -278,7 +278,9 @@ impl Window {
             .map(|s| s.to_string())
             .unwrap_or_default();
         let desktop = crate::storage::desktop_profile(home.as_deref());
-        let host = Host::with_data(Bell(writer), locale, home, Some(desktop), open)?;
+        let host = Host::with_downloads(Bell(writer), locale, home, Some(desktop), open, || {
+            glib::user_special_dir(glib::UserDirectory::Downloads)
+        })?;
         let screen = Terminal::new();
         let grid = screen.grid();
         let window = adw::ApplicationWindow::builder()

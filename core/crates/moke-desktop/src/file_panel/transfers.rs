@@ -18,6 +18,8 @@ use std::{
 /// One owner per running kernel queue, shared across windows. No disk,
 /// network or UI call runs while the Jobs guard is held.
 pub struct Application {
+    #[cfg(unix)]
+    pub(crate) downloads: super::downloads::Downloads,
     registry: Arc<Registry>,
     run: u64,
     cleanup: AtomicBool,
@@ -30,6 +32,8 @@ pub struct Application {
 impl Application {
     pub fn new(registry: Arc<Registry>, run: u64) -> Arc<Self> {
         Arc::new(Self {
+            #[cfg(unix)]
+            downloads: Default::default(),
             registry,
             run,
             jobs: Mutex::new(Jobs::new(run)),
@@ -42,7 +46,7 @@ impl Application {
     pub(super) fn now(&self) -> Duration {
         self.start.elapsed()
     }
-    fn status(&self) -> Result<TransferStatus> {
+    pub(super) fn status(&self) -> Result<TransferStatus> {
         self.registry.transfer_status(self.run).ok_or(STALE)
     }
     pub(super) fn take_cleanup(&self) -> bool {
@@ -309,12 +313,23 @@ impl Window {
                 created(),
             ),
             Admission::Retry(task, attempt, _) => self.connection(pane).and_then(|connection| {
+                #[cfg(unix)]
+                let old = if decision == Decision::RestartDownload {
+                    self.app.download_row(&task)
+                } else {
+                    None
+                };
                 self.app.jobs.lock().unwrap().retry(
                     &self.app.registry,
                     connection,
                     &task,
                     Some((attempt, decision)),
-                )
+                )?;
+                #[cfg(unix)]
+                if let Some(row) = old {
+                    self.app.restarted(&row);
+                }
+                Ok(())
             }),
             _ => unreachable!(),
         };
@@ -568,6 +583,8 @@ impl Window {
         match operation {
             "cancel" => {
                 jobs.lock().unwrap().cancel(registry, task.into());
+                #[cfg(unix)]
+                self.app.cancelled(task);
                 Ok(())
             }
             "remove" => {
@@ -594,6 +611,10 @@ impl Window {
                     Some(Leftover::Deleting) => Err("files.stopping"),
                     other => {
                         jobs.lock().unwrap().remove(registry, task.into())?;
+                        #[cfg(unix)]
+                        if self.app.downloads.release(row) {
+                            return Ok(());
+                        }
                         if other.is_some() {
                             self.discarded(pane, Discarded::Kept);
                         }
@@ -616,6 +637,8 @@ impl Window {
                     if row.host != self.connection(pane)?.target.host.id {
                         return Err(STALE);
                     }
+                    #[cfg(unix)]
+                    let question = self.app.download_question(task, question);
                     self.question(
                         pane,
                         Admission::Retry(task.into(), row.restart.ok_or(STALE)?, question),
@@ -637,6 +660,16 @@ impl Window {
     }
     fn row(&mut self, task: &Task) {
         let current = matches!(self.browser.visible().and_then(|s|self.browser.binding(s.pane)),Some(Binding::Remote{host,..}) if host==&task.host);
+        #[cfg(unix)]
+        let path = self.app.downloads.path(task);
+        #[cfg(unix)]
+        let shown = path.as_ref().map(|path| {
+            let mut item = task.clone();
+            item.destination = path.to_string_lossy().into_owned();
+            item
+        });
+        #[cfg(unix)]
+        let task = shown.as_ref().unwrap_or(task);
         let (name, target) = text::transfer(task, current, self.zh);
         let state = match task.state {
             State::Queued => "queued",
@@ -646,8 +679,19 @@ impl Window {
             State::Done => "done",
         };
         let error = task.error().map(|e| events::message(e, self.zh));
-        self.emit(0,json!({"kind":"transfer","task":task.id,"name":name,"target":target,"upload":task.upload,
-            "done":task.done,"total":task.total,"state":state,"error":error,"draining":task.draining}));
+        let event = json!({"kind":"transfer","task":task.id,"name":name,"target":target,"upload":task.upload,
+            "done":task.done,"total":task.total,"state":state,"error":error,"draining":task.draining});
+        #[cfg(unix)]
+        let event = if let Some(path) = path
+            && task.state == State::Done
+        {
+            let mut event = event;
+            event["path"] = events::key(path.as_os_str());
+            event
+        } else {
+            event
+        };
+        self.emit(0, event);
     }
     pub(super) fn show_transfers(&mut self) {
         let rows = self
@@ -676,7 +720,11 @@ impl Window {
         for event in events {
             match event {
                 TransferEvent::Row(task)=>self.row(task),
-                TransferEvent::Remove(task)=>self.emit(0,json!({"kind":"removeTransfer","task":task})),
+                TransferEvent::Remove(task)=>{
+                    #[cfg(unix)]
+                    self.app.downloads.forget(task);
+                    self.emit(0,json!({"kind":"removeTransfer","task":task}));
+                }
                 TransferEvent::Drained(task)=>self.emit(0,json!({"kind":"drained","task":task})),
                 TransferEvent::Refresh{pane,directory}=>{
                     if self.browser.scope(*pane).and_then(|s|self.browser.directory(s)).is_some_and(|dir|matches!(dir,files::Directory::Remote{directory:d,..} if &d.path==directory)){self.refresh(*pane);}

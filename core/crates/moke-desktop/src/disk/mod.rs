@@ -19,6 +19,8 @@ mod tests;
 pub(crate) use tests::fake_list;
 mod volume;
 mod worker;
+#[cfg(unix)]
+pub(crate) use platform::grant;
 use worker::Work;
 pub use worker::{Disk, Request};
 

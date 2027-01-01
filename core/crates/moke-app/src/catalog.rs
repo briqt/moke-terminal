@@ -245,6 +245,11 @@ impl Catalog {
             agent,
         })
     }
+    /// Admission stamps for work using this profile share its network fence.
+    pub fn store_binding(&self) -> OperationId {
+        self.root
+    }
+
     pub fn directory(&self) -> watch::Receiver<Directory> {
         self.directory.subscribe()
     }

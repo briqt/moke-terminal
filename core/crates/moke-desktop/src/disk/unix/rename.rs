@@ -22,7 +22,7 @@ pub(super) fn replace(parent: &File, from: &CStr, to: &CStr) -> Result<()> {
     super::mutate::status(unsafe { libc::renameat(fd, from.as_ptr(), fd, to.as_ptr()) })
 }
 
-fn exclusive(parent: &File, from: &CStr, to: &CStr) -> Result<()> {
+pub(super) fn exclusive(parent: &File, from: &CStr, to: &CStr) -> Result<()> {
     let fd = parent.as_raw_fd();
     // SAFETY: both names are live single components, relative to fd.
     unsafe {
@@ -32,6 +32,33 @@ fn exclusive(parent: &File, from: &CStr, to: &CStr) -> Result<()> {
         let rc = libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_EXCL);
         supported(rc)
     }
+}
+
+/// On a volume without exclusive rename, claim the name with O_EXCL
+/// before doing an ordinary rename. Recheck both files and only clean up
+/// our own unchanged reservation on failure.
+pub(super) fn reserved(
+    dir: &File,
+    from: &CStr,
+    to: &CStr,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let reservation = mutate::new_file(dir, to, libc::O_WRONLY)?;
+    let empty = stat(&reservation, None)?;
+    let ours = || verify(dir, to, empty.id).is_ok_and(|f| f.version() == empty.version());
+    let result = check().and_then(|()| {
+        if !ours() {
+            return Err(Error::Exists);
+        }
+        replace(dir, from, to)
+    });
+    if result.is_err() && ours() {
+        // SAFETY: the verified empty reservation is a single component.
+        unsafe {
+            libc::unlinkat(dir.as_raw_fd(), to.as_ptr(), 0);
+        }
+    }
+    result
 }
 
 struct Change<'a> {

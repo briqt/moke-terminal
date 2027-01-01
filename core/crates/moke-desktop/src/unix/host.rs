@@ -9,6 +9,7 @@ mod choices;
 mod clipboard;
 mod content;
 mod defaults;
+mod files;
 mod find;
 mod links;
 mod mouse;
@@ -111,6 +112,7 @@ struct Shared<W> {
     activity: Mutex<clipboard::Activity>,
     board_version: std::sync::OnceLock<extern "C" fn() -> u64>,
     reads: Mutex<HashMap<u64, oneshot::Sender<Result<ClipboardData>>>>,
+    files: std::sync::OnceLock<files::Data>,
     input_epoch: crate::transfer::InputEpoch,
     sending: Mutex<Vec<(Focus, Weak<AtomicBool>)>>,
 }
@@ -124,6 +126,7 @@ impl<W: Wake> Shared<W> {
             input_epoch: Default::default(),
             sending: Mutex::default(),
             reads: Mutex::default(),
+            files: Default::default(),
             activity: Mutex::default(),
             board_version: Default::default(),
             until: watch::channel(None).0,
@@ -223,6 +226,7 @@ enum Work {
     Prepared(Focus, Flag, Result<(Paste, Option<super::images::Pending>)>),
     Pasted(Focus, Flag, Result<()>),
     Check,
+    Files(Box<files::Message>),
 }
 
 /// What a command has come to.
@@ -273,6 +277,19 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         profile: Option<Profile>,
         open: impl Fn() -> Option<ProfileData> + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
+        Self::with_downloads(wake, locale, isolated_home, profile, open, || None)
+    }
+
+    /// Resolve the system download directory on the host worker only when
+    /// files are enabled. An isolated profile never consults the system.
+    pub fn with_downloads(
+        wake: W,
+        locale: String,
+        isolated_home: Option<PathBuf>,
+        profile: Option<Profile>,
+        open: impl Fn() -> Option<ProfileData> + Send + Sync + 'static,
+        downloads: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+    ) -> std::io::Result<Self> {
         moke_pty::raise_file_limit();
         let data = Access::new(open);
         let shared = Arc::new(Shared::new(wake));
@@ -299,10 +316,31 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                     (options, desktop, home)
                 });
                 let outcome =
-                    std::panic::catch_unwind(guard).and_then(|(options, desktop, home)| {
+                    std::panic::catch_unwind(guard).and_then(|(options, mut desktop, home)| {
                         let runtime = desktop.handle().clone();
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let mut panel = crate::file_panel::enabled()
+                                .then(|| {
+                                    let path = if isolated_home.is_none() {
+                                        downloads()
+                                    } else {
+                                        None
+                                    }
+                                    .filter(|p| p.is_absolute())
+                                    .unwrap_or_else(|| PathBuf::from(&home).join("Downloads"));
+                                    files::Bridge::start(
+                                        &mut desktop,
+                                        &shared,
+                                        &tx,
+                                        path,
+                                        isolated_home.clone(),
+                                        locale.starts_with("zh"),
+                                    )
+                                })
+                                .flatten();
+                            let retired = panel.as_mut().and_then(|f| f.reaper.take());
                             let mut window = Window::new(&desktop, &shared, tx, options, data);
+                            window.files = panel;
                             window.home = home;
                             desktop.catalog.set_chinese(locale.starts_with("zh"));
                             window.locale = locale;
@@ -310,6 +348,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                             runtime.block_on(async {
                                 tokio::select! {
                                     () = shared.expired() => {}
+                                    () = files::reap(&desktop,retired) => {}
                                     () = async {
                                         window.run(rx).await;
                                         window.close().await;
@@ -479,6 +518,7 @@ struct Window<'a, W> {
     locale: String,
     isolated_home: Option<PathBuf>,
     hidden: HashMap<u64, Instant>,
+    files: Option<Box<files::Bridge>>,
     high: u64,
     attempt: u64,
     failed: HashMap<u64, Value>,
@@ -526,6 +566,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             locale: String::new(),
             isolated_home: None,
             hidden: HashMap::new(),
+            files: None,
             high: 0,
             attempt: 0,
             failed: HashMap::new(),
@@ -626,9 +667,19 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         let revision = self.workspace.revision();
         let mut save = false;
         let mut ready = rx.len();
+        // Batches only combine display updates. Observe the final state once.
+        let file_update = matches!(
+            &work,
+            Work::Command(Command { op: Op::Files, .. }) | Work::Update(..) | Work::Files(..)
+        );
         let pending = loop {
             save |= match &work {
-                Work::Text(..)
+                Work::Command(Command {
+                    op: Op::Files | Op::Info,
+                    ..
+                })
+                | Work::Files(..)
+                | Work::Text(..)
                 | Work::Key(..)
                 | Work::Presented(..)
                 | Work::Pointer(..)
@@ -662,7 +713,11 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             ready -= 1;
         };
         self.refresh().await;
-        if save || self.workspace.revision() != revision {
+        let changed = save || self.workspace.revision() != revision;
+        if self.files.is_some() && (changed || file_update) {
+            self.sync_files();
+        }
+        if changed {
             self.remember_window();
         }
         pending
@@ -691,6 +746,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         let events = &self.shared.events;
         match work {
             Work::Check | Work::Refused(..) => {}
+            Work::Files(message) => self.file_message(*message),
             Work::Appearance(dark, system_high) => {
                 let old = self.colors();
                 self.look = Some((dark, system_high));
@@ -803,6 +859,13 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     if let Some(s) = snap.as_ref() {
                         p.program_copy(self.shared, self.current, s).await;
                         let (remote, seen) = (p.remote.is_some(), p.seen());
+                        if let Some(f) = &self.files
+                            && s.update.programs.iter().any(|signal| {
+                                matches!(signal, moke_vt::status::ProgramSignal::Prompt)
+                            })
+                        {
+                            let _ = f.panel.submit(crate::file_panel::Input::Refresh(view));
+                        }
                         if p.status.observe(s, remote, seen) || opened {
                             p.inspect(&self.tx);
                         }
@@ -836,6 +899,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             return Err("closed");
         }
         match c.op {
+            Op::Info => Ok(Reply::Now(Some(
+                json!({"files":self.files.as_ref().is_some_and(|f| !f.unavailable)}),
+            ))),
+            Op::Files => self.file_command(c),
             Op::TelnetCoding => self.telnet_coding(&c),
             Op::ControlLogin => self.login_control(c),
             Op::TransportEvent => self.transport_event(&c).await,
@@ -961,9 +1028,29 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             Op::Upload => self.upload_command(&c).await,
             Op::Link | Op::CopyLink => self.link_command(&c).await.map(Reply::Now),
             Op::SelectAll | Op::Copy | Op::CopyDone => self.copy_command(&c).await.map(Reply::Now),
-            Op::Foreground => self.foreground(&c).map(|()| Reply::Later),
-            Op::Close => self.close_tab(c).await,
-            Op::Undo => self.undo_close(view),
+            Op::Foreground => {
+                if let Some(f) = &self.files
+                    && let Some(v) = f.showing
+                {
+                    let _ = f.panel.submit(crate::file_panel::Input::Refresh(v));
+                }
+                self.foreground(&c).map(|()| Reply::Later)
+            }
+            Op::Close => {
+                if let Some(reply) = self.files_before_close(&c)? {
+                    return Ok(reply);
+                }
+                let result = self.close_tab(c).await;
+                if result.is_err() {
+                    self.files_reopened(view);
+                }
+                result
+            }
+            Op::Undo => {
+                let reply = self.undo_close(view)?;
+                self.files_reopened(view);
+                Ok(reply)
+            }
             Op::PasteDecision => self.decide_paste(&c).await.map(|()| Reply::Now(None)),
             _ => Err("unsupported"),
         }
@@ -1156,7 +1243,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         if let Some((id, _)) = pane.opening.as_ref() {
             events.finish(*id, Err(why));
         }
-        self.retire(pane, command);
+        self.files_end(pane, command);
     }
 
     /// Everything ends side by side, and whoever does not by the deadline is left behind.
@@ -1166,6 +1253,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         // Refuse new connections now, but keep the live ones and the
         // helper until their uploads have had a chance to clean up.
         self.desktop.networks.seal();
+        self.close_files().await;
         self.layout.finish().await;
         self.cancel_choices(true).await;
         for s in self.starting.values() {

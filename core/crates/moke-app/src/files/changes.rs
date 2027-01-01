@@ -71,6 +71,9 @@ pub enum Question {
     Restart {
         upload: bool,
     },
+    ReplaceDownload {
+        name: Key,
+    },
     Conflicts {
         upload: bool,
         count: usize,

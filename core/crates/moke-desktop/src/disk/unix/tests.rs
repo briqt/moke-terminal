@@ -1235,3 +1235,218 @@ async fn preview_explicit_file_links_and_keep_directory_link_paths() {
     let tmp = Scratch::new();
     read::check_links(tmp.path()).await;
 }
+
+#[test]
+fn a_save_grant_does_not_replace_a_changed_or_swapped_target() {
+    use grant::Grant;
+    use std::io::Write;
+    let home = Scratch::new();
+    let path = home.path().join("chosen");
+    for swap in [false, true] {
+        fs::write(&path, b"original").unwrap();
+        let choice = Grant::capture(&path, true).unwrap().encode().unwrap();
+        let (stage, mut output) = Grant::download(home.path(), "remote", Some(&choice)).unwrap();
+        output.write_all(b"new").unwrap();
+        drop(output);
+        assert_eq!(stage.publish(8), Err(Error::Changed));
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        if swap {
+            fs::rename(&path, home.path().join("moved")).unwrap();
+            fs::write(&path, b"swapped!").unwrap();
+        } else {
+            OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .write_all(b"!")
+                .unwrap();
+        }
+        let actual = stage.publish(3).unwrap();
+        assert_ne!(actual, path);
+        assert_eq!(fs::read(&actual).unwrap(), b"new");
+        assert!(!stage.stage_path().exists());
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            if swap {
+                &b"swapped!"[..]
+            } else {
+                &b"original!"[..]
+            }
+        );
+        assert_eq!(stage.abandon(), Err(Error::Changed));
+    }
+}
+
+#[test]
+fn transfers_preserve_native_names_and_reopen_only_the_granted_file() {
+    use grant::Grant;
+    use std::io::Write;
+    let home = Scratch::new();
+    let dir = home.path().join(OsStr::from_bytes(b"d\xff"));
+    if let Err(e) = fs::create_dir(&dir) {
+        // Some volumes allow only Unicode names.
+        assert!(
+            cfg!(target_os = "macos")
+                && matches!(e.raw_os_error(), Some(libc::EILSEQ | libc::EINVAL))
+        );
+        fs::create_dir(home.path().join("folder")).unwrap();
+    }
+    let dir = if dir.is_dir() {
+        dir
+    } else {
+        home.path().join("folder")
+    };
+    let plain = File::create_new(dir.join("plain")).unwrap();
+    let (first, mut file) = Grant::download(&dir, "log", None).unwrap();
+    assert_eq!(
+        plain.metadata().unwrap().mode() & 0o777,
+        file.metadata().unwrap().mode() & 0o777
+    );
+    file.write_all(b"contents").unwrap();
+    drop(file);
+    let (second, _) = Grant::download(&dir, "log", None).unwrap();
+    assert_ne!(first.path(), second.path());
+    second.abandon().unwrap();
+    assert!(!second.path().exists());
+    let restored = Grant::decode(&first.encode().unwrap()).unwrap();
+    assert_eq!(restored.path(), dir.join("log"));
+    assert_eq!(
+        restored
+            .open(false, false)
+            .unwrap()
+            .metadata()
+            .unwrap()
+            .len(),
+        8
+    );
+    let upload = Grant::capture(&first.path(), false).unwrap();
+    assert!(upload.open(true, true).is_err());
+    assert_eq!(upload.inspect().unwrap().0, 8);
+    fs::rename(first.path(), dir.join("original")).unwrap();
+    symlink("original", first.path()).unwrap();
+    assert!(upload.open(true, false).is_err());
+    assert!(restored.open(false, true).is_err());
+    assert_eq!(fs::read(first.path()).unwrap(), b"contents");
+}
+
+#[test]
+fn staging_cleanup_never_removes_the_original_or_a_substitution() {
+    use grant::Grant;
+    use std::io::Write;
+    let dir = Scratch::new();
+    let chosen = dir.path().join("chosen");
+    fs::write(&chosen, b"original").unwrap();
+    let save = Grant::capture(&chosen, true).unwrap().encode().unwrap();
+    let (grant, mut output) = Grant::download(dir.path(), "remote", Some(&save)).unwrap();
+    output.write_all(b"partial").unwrap();
+    drop(output);
+    let stage = grant.stage_path();
+    let moved = dir.path().join("moved");
+    fs::rename(&stage, &moved).unwrap();
+    fs::write(&stage, b"another").unwrap();
+    assert_eq!(grant.remove_stage(), Err(Error::Changed));
+    assert_eq!(fs::read(&stage).unwrap(), b"another");
+    fs::remove_file(&stage).unwrap();
+    fs::rename(&moved, &stage).unwrap();
+    grant.remove_stage().unwrap();
+    grant.remove_stage().unwrap();
+    assert!(!stage.exists());
+    assert_eq!(fs::read(chosen).unwrap(), b"original");
+}
+
+fn replacement(dir: &Path, target: &Path) -> grant::Grant {
+    use std::io::Write;
+    let choice = grant::Grant::capture(target, true)
+        .unwrap()
+        .encode()
+        .unwrap();
+    let (stage, mut file) = grant::Grant::download(dir, "remote", Some(&choice)).unwrap();
+    file.write_all(b"new").unwrap();
+    stage
+}
+
+#[test]
+fn a_vacated_save_name_is_reused_even_without_exclusive_rename() {
+    for fallback in [false, true] {
+        let root = Scratch::new();
+        let chosen = root.path().join("chosen");
+        fs::write(&chosen, "old").unwrap();
+        let stage = replacement(root.path(), &chosen);
+        fs::remove_file(&chosen).unwrap();
+        let saved = if fallback {
+            stage.publish_with(3, |_, _, _| Err(Error::Unsupported))
+        } else {
+            stage.publish(3)
+        };
+        assert_eq!(saved.unwrap(), chosen);
+        assert_eq!(fs::read(&chosen).unwrap(), b"new");
+        assert!(!stage.stage_path().exists());
+    }
+}
+
+#[test]
+fn an_unreadable_target_is_preserved_and_the_download_gets_a_free_name() {
+    let root = Scratch::new();
+    let chosen = root.path().join("chosen");
+    fs::write(&chosen, b"old").unwrap();
+    fs::write(root.path().join("chosen-1"), b"taken").unwrap();
+    fs::set_permissions(&chosen, fs::Permissions::from_mode(0o000)).unwrap();
+    let stage = replacement(root.path(), &chosen);
+    if File::open(&chosen).is_ok() {
+        // A privileged account can still read a mode-zero file.
+        fs::set_permissions(&chosen, fs::Permissions::from_mode(0o200)).unwrap();
+    }
+    let actual = stage.publish(3).unwrap();
+    fs::set_permissions(&chosen, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(actual, root.path().join("chosen-2"));
+    assert_eq!(fs::read(&chosen).unwrap(), b"old");
+    assert_eq!(fs::read(root.path().join("chosen-1")).unwrap(), b"taken");
+    assert_eq!(fs::read(&actual).unwrap(), b"new");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_locked_target_cannot_prevent_saving_the_completed_download() {
+    struct Unlock(File);
+    impl Drop for Unlock {
+        fn drop(&mut self) {
+            // SAFETY: this descriptor owns the test file until it is unlocked.
+            unsafe {
+                libc::fchflags(self.0.as_raw_fd(), 0);
+            }
+        }
+    }
+    let root = Scratch::new();
+    let chosen = root.path().join("chosen");
+    fs::write(&chosen, b"old").unwrap();
+    let original = Unlock(File::open(&chosen).unwrap());
+    // SAFETY: lock only the new file in this test directory.
+    if unsafe { libc::fchflags(original.0.as_raw_fd(), libc::UF_IMMUTABLE) } != 0 {
+        return;
+    }
+    let stage = replacement(root.path(), &chosen);
+    let actual = stage.publish(3).unwrap();
+    assert_eq!(actual, root.path().join("chosen-1"));
+    assert_eq!(fs::read(&chosen).unwrap(), b"old");
+    assert_eq!(fs::read(actual).unwrap(), b"new");
+    assert!(!stage.stage_path().exists());
+}
+
+#[test]
+fn a_failed_reservation_cannot_remove_a_racing_writer() {
+    let root = Scratch::new();
+    let chosen = root.path().join("chosen");
+    fs::write(&chosen, b"old").unwrap();
+    let stage = replacement(root.path(), &chosen);
+    fs::remove_file(&chosen).unwrap();
+    let saved = stage
+        .publish_with(3, |_, _, _| {
+            if !chosen.exists() {
+                fs::write(&chosen, b"racing").unwrap();
+            }
+            Err(Error::Unsupported)
+        })
+        .unwrap();
+    assert_eq!(fs::read(chosen).unwrap(), b"racing");
+    assert_eq!(fs::read(saved).unwrap(), b"new");
+}

@@ -22,6 +22,8 @@ use std::{
 
 #[path = "unix/attributes.rs"]
 mod attributes;
+#[path = "unix/grant.rs"]
+pub(crate) mod grant;
 #[path = "unix/metadata.rs"]
 mod metadata;
 #[path = "unix/mutate.rs"]

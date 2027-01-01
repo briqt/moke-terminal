@@ -5,7 +5,7 @@ use super::*;
 
 /// The same file number can denote a different file on removable or
 /// network storage. Also retain the facts visible at enumeration time.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(in crate::disk) struct Version {
     size: u64,
     modified: (i64, i64),
