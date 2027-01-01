@@ -670,6 +670,18 @@ fn unverified() -> Error {
 fn changed() -> Error {
     Error::Reason(Failure::Result(ResultKind::Changed))
 }
+/// Whether this is what comes of a lost connection, also where it is asked for
+/// what there is then. What else was found does not change with the next one.
+fn cut_short(error: &Error) -> bool {
+    use ResultKind::{Failed, NeedsConfirmation, Unverifiable};
+    matches!(
+        error,
+        Error::File(FileError::Operation { .. })
+            | Error::Reason(Failure::Result(
+                Failed { .. } | NeedsConfirmation | Unverifiable
+            ))
+    )
+}
 /// There is no terminal session to go beside, or it has no connection.
 fn unconnected() -> Error {
     Error::File(FileError::Connect {
@@ -1228,10 +1240,11 @@ impl Attempt<'_> {
                 // The terminal took its connection along. What the server
                 // confirmed until then is kept to go on from.
                 let taken = connection.shared() && !connection.alive();
+                // Whoever gets the file next must not find this one writing.
+                connection.finish().await;
                 return match ended.0 {
-                    Ok(_) | Err(Error::Lost(_)) => ended,
-                    Err(_) if taken => (Err(interrupted()), None),
-                    Err(_) => ended,
+                    Err(error) if taken && cut_short(&error) => (Err(interrupted()), None),
+                    _ => ended,
                 };
             }
             Err(Dialed {
@@ -1703,19 +1716,19 @@ impl Attempt<'_> {
                 let later = rest.split_off(pace.size());
                 sent.push(&rest);
                 let length = rest.len();
-                let began = Instant::now();
-                self.write_batch(file, purpose, pos, rest.into(), false, sent)
+                let took = self
+                    .write_batch(file, purpose, pos, rest.into(), false, sent)
                     .await?;
-                pace.took(length, began.elapsed());
+                pace.took(length, took);
                 pos += length as i64;
                 rest = later;
             }
             *sent = block.sent;
             let length = rest.len();
-            let began = Instant::now();
-            self.write_batch(file, purpose, pos, rest.into(), false, sent)
+            let took = self
+                .write_batch(file, purpose, pos, rest.into(), false, sent)
                 .await?;
-            pace.took(length, began.elapsed());
+            pace.took(length, took);
             pos = end;
             let broken = failed(TransferStage::Read, pos, TransferEffect::PossiblyPartial);
             next = match block.input {
@@ -1806,6 +1819,7 @@ impl Attempt<'_> {
             sent,
         }))
     }
+    /// Returns how long the server took, without what the host was asked.
     async fn write_batch(
         &self,
         file: &impl RemoteFile,
@@ -1814,12 +1828,14 @@ impl Attempt<'_> {
         bytes: Arc<[u8]>,
         replay: bool,
         sent: &Sent,
-    ) -> ResultOf<()> {
+    ) -> ResultOf<Duration> {
         self.destination().await?;
         let t = self.ticket();
+        let began;
         let result = if p == Purpose::Replace {
             // This descriptor can affect only the fresh exclusive temporary file.
             self.evidence(|e| Ok(e.guard(t, p)?))?;
+            began = Instant::now();
             file.write_at(pos as u64, &bytes).await
         } else {
             let proof = {
@@ -1831,9 +1847,11 @@ impl Attempt<'_> {
                 b.targets.batch(t, p, pos as u64, bytes.clone(), replay)?;
                 b.targets.held(t)?.proof(pos as u64)
             };
+            began = Instant::now();
             file.upload_batch(&proof, &self.job.row.path, pos as u64)
                 .await
         };
+        let took = began.elapsed();
         let mut b = self.files.book.lock().unwrap();
         if p != Purpose::Replace {
             let e = b.targets.held(t)?;
@@ -1849,7 +1867,7 @@ impl Attempt<'_> {
         if p != Purpose::Replace && b.queue.confirm(t, sent.clone(), self.started.elapsed()) {
             self.files.notify()
         }
-        Ok(())
+        Ok(took)
     }
 }
 

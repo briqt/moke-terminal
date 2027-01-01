@@ -75,6 +75,8 @@ struct State {
     shared: bool,
     /// Bytes a second that reads and writes get, and the time a question takes.
     link: Option<(u32, Duration)>,
+    /// What the next one of an operation takes longer.
+    lags: HashMap<&'static str, Duration>,
     heaviest: usize,
     log: Vec<String>,
 }
@@ -237,6 +239,10 @@ impl Fs {
             h.remove(op);
         });
     }
+    /// The next `op` takes that much longer.
+    pub(crate) fn lag(&self, op: &'static str, lag: Duration) {
+        self.state.lock().unwrap().lags.insert(op, lag);
+    }
     /// The next `op` runs `stall` on its own thread once released, before it
     /// completes: inside the poll of whatever awaits it.
     pub(crate) fn stall(&self, op: &'static str, stall: impl FnOnce() + Send + 'static) {
@@ -297,6 +303,10 @@ impl Fs {
                 true
             }
         };
+        let lag = self.state.lock().unwrap().lags.remove(op);
+        if let Some(lag) = lag {
+            tokio::time::sleep(lag).await;
+        }
         let stall = self.stalls.lock().unwrap().remove(op);
         if let Some(stall) = stall {
             stall();
@@ -714,6 +724,9 @@ impl Remote for FakeRemote {
             self.fs.state.lock().unwrap().aborts += 1;
         }
         self.dead.send_replace(true);
+    }
+    async fn ended(&self) {
+        self.fs.barrier("ended", None).await;
     }
 }
 

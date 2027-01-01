@@ -1711,11 +1711,13 @@ impl Lend for Lending {
         Box::pin(async move { Err(reason) })
     }
 }
-/// A ready terminal at `target`, whose connection cannot be had for `reason`.
+/// A ready terminal at `target` on `server`, whose connection cannot be had
+/// for `reason`.
 pub(crate) async fn unlent(
     port: &Port,
     op: OperationId,
     target: EffectiveTarget,
+    server: Option<HostKeys>,
     reason: Unreached,
 ) -> (Session, Arc<Lending>) {
     let lend = Arc::new(Lending {
@@ -1724,6 +1726,7 @@ pub(crate) async fn unlent(
     });
     let mut live = Fake::new().live();
     live.lend = Some(Lender::Pool(lend.clone()));
+    live.server = server;
     let link = connector(async move { Ok(live) });
     let seed = Seed { target, ..seed() };
     let opened = port.open_session(op, seed, Membership::Absent, link).await;

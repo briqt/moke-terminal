@@ -63,6 +63,8 @@ struct Fixture {
     meanwhile: std::cell::Cell<Option<fn(&Fs)>>,
     /// How much a stream in trouble sends.
     sent: std::cell::Cell<usize>,
+    /// How long the host takes to tell the destination.
+    slow: std::cell::Cell<Duration>,
 }
 #[derive(PartialEq, Eq, Copy, Clone, Debug)]
 enum Trouble {
@@ -144,6 +146,7 @@ impl Fixture {
             broken_after: Default::default(),
             meanwhile: Default::default(),
             sent: std::cell::Cell::new(100),
+            slow: Default::default(),
         }
     }
     fn task(&self, upload: bool) -> Row {
@@ -460,6 +463,7 @@ impl Fixture {
                             if change == Change::Replace {
                                 self.fs.file("/item", b"third party");
                             }
+                            tokio::time::sleep(self.slow.get()).await;
                             let asked = self.asked.get() + 1;
                             self.asked.set(asked);
                             if asked == self.broken_after.get() {
@@ -714,9 +718,21 @@ async fn an_older_record_goes_on_only_where_everything_it_says_still_holds() {
             (appends, r#""x":0"#, "ab", Change::None, true),
             // The file that is opened decides whether it can be added to.
             (appends, r#""x":0"#, "ab", Change::Unseekable, false),
-            (appends, r#""appendSupported":false"#, "ab", Change::None, false),
+            (
+                appends,
+                r#""appendSupported":false"#,
+                "ab",
+                Change::None,
+                false,
+            ),
             // Another source, or none that was ever seen.
-            (r#""remoteSize":4"#, r#""remoteSize":5"#, "ab", Change::None, false),
+            (
+                r#""remoteSize":4"#,
+                r#""remoteSize":5"#,
+                "ab",
+                Change::None,
+                false,
+            ),
             (time, r#""remoteMtime":99"#, "ab", Change::None, false),
             (time, r#""remoteMtime":-1"#, "ab", Change::None, false),
             // Another file, or none of it.
@@ -724,7 +740,13 @@ async fn an_older_record_goes_on_only_where_everything_it_says_still_holds() {
             ("", "", "abcde", Change::None, false),
             ("", "", "", Change::None, false),
             // A later version did say, and it was not.
-            (time, r#""remoteMtime":100,"sourceVerified":false"#, "ab", Change::None, false),
+            (
+                time,
+                r#""remoteMtime":100,"sourceVerified":false"#,
+                "ab",
+                Change::None,
+                false,
+            ),
         ] {
             let case = format!("{instead} {local:?} {}", change == Change::None);
             let f = Fixture::new();
@@ -2829,8 +2851,36 @@ async fn a_transfer_that_cannot_go_beside_its_terminal_goes_nowhere() {
             // it was asked and what is told.
             for (case, at, reason, asked, told) in [
                 ("lost", target(), Unreached::Failed, 2, Ok(lost())),
-                ("asks", target(), Unreached::Asks, 1, Ok(SshError::AuthInput)),
-                ("server", target(), Unreached::OtherServer, 1, Err(Failure::OtherServer)),
+                (
+                    "asks",
+                    target(),
+                    Unreached::Asks,
+                    1,
+                    Ok(SshError::AuthInput),
+                ),
+                (
+                    "server",
+                    target(),
+                    Unreached::OtherServer,
+                    1,
+                    Err(Failure::OtherServer),
+                ),
+                // To ask for its connection could sign in on that server, and
+                // stop the terminal from trying by itself from then on.
+                (
+                    "another",
+                    target(),
+                    Unreached::Asks,
+                    0,
+                    Err(Failure::OtherServer),
+                ),
+                (
+                    "unshown",
+                    target(),
+                    Unreached::Asks,
+                    0,
+                    Err(Failure::OtherServer),
+                ),
                 (
                     "account",
                     account(),
@@ -2845,14 +2895,20 @@ async fn a_transfer_that_cannot_go_beside_its_terminal_goes_nowhere() {
                 ("unknown", target(), Unreached::Failed, 0, Ok(lost())),
             ] {
                 let (f, _) = fresh(upload);
-                let (session, lend) = unlent(&f.local.port, root(50), at, reason).await;
+                let here = match case {
+                    "another" => Some(server("second")),
+                    "unshown" => None,
+                    _ => Some(server("first")),
+                };
+                let (session, lend) = unlent(&f.local.port, root(50), at, here, reason).await;
                 if case == "ended" {
                     session.stop();
                     while session.turn(|_| ()).await.is_ok() {
                         tokio::task::yield_now().await;
                     }
                 }
-                let (job, owner) = f.next(2);
+                let (mut job, owner) = f.next(2);
+                job.row.server = Some(server("first"));
                 let attempt = f.attempt(&job, &owner);
                 let beside = root(if case == "unknown" { 51 } else { 50 });
                 // Any request to dial or to open something here fails this.
@@ -2929,6 +2985,137 @@ async fn a_transfer_ends_with_the_connection_of_its_terminal_and_goes_on_over_th
                 matches!(f.fs.node("/item"), Some(Node::File { bytes: there, .. }) if there == bytes),
                 "{case}"
             );
+        }
+    })
+    .await;
+}
+
+/// A cancelled one shows that at once, whatever the server still has to do.
+#[tokio::test(start_paused = true)]
+async fn a_file_is_free_again_only_once_nothing_of_the_last_upload_can_be_written() {
+    bounded(async {
+        let f = Fixture::new();
+        f.fs.share();
+        fs::write(&f.path, vec![7; 100_000]).unwrap();
+        f.files
+            .enqueue(1, vec![(f.task(true), None)], None)
+            .unwrap();
+        let (job, owner) = f.next(2);
+        let attempt = f.attempt(&job, &owner);
+        let next = Ticket {
+            task: "next".into(),
+            ..job.ticket.clone()
+        };
+        let claim = || {
+            let to = transfer_destination(target().host.endpoint, None, None);
+            let key = Key::remote(to, server("first").target, "/item");
+            f.files.book.lock().unwrap().targets.claim(&key, &next)
+        };
+        f.fs.hold("write");
+        f.fs.hold("ended");
+        let connector = f.fs.connector();
+        let work = f.drive(Change::None, attempt.run(&connector));
+        tokio::pin!(work);
+        let cancel = async {
+            f.fs.entered("write", 1).await;
+            let cancel = super::super::queue::Command::Cancel { id: "id".into() };
+            f.files.command(1, cancel);
+            f.fs.entered("ended", 1).await;
+        };
+        tokio::select! {
+            ended = &mut work => panic!("{:?}", ended.0),
+            () = cancel => (),
+        }
+        assert_eq!(f.fs.aborts(), 1);
+        let row = f.files.snapshot(1).unwrap().rows.remove(0);
+        assert_eq!(row.state, moke_domain::CheckpointState::Cancelled);
+        for _ in 0..100 {
+            tokio::select! {
+                biased;
+                ended = &mut work => panic!("{:?}", ended.0),
+                () = tokio::task::yield_now() => (),
+            }
+        }
+        assert_eq!(claim(), Err(Refused::Wait));
+        f.fs.release("ended");
+        let ended = work.await;
+        f.finish(&job, ended.0, ended.1).await;
+        leave(&f.files, &job.ticket, &attempt.written);
+        assert_eq!(claim(), Ok(()));
+    })
+    .await;
+}
+
+/// That the terminal went too does not hide what else was wrong.
+#[tokio::test(start_paused = true)]
+async fn only_what_a_lost_connection_causes_is_told_as_one() {
+    bounded(async {
+        for upload in [false, true] {
+            let (f, _) = fresh(upload);
+            f.fs.share();
+            f.meanwhile.set(Some(|fs| fs.cut()));
+            let row = f.dial_once(Change::Moved).await;
+            let moved = Failure::Destination {
+                upload,
+                missing: false,
+            };
+            assert_eq!(row.error, Some(moved));
+        }
+    })
+    .await;
+    let reset = || SshError::Io {
+        kind: moke_ssh::IoKind::Reset,
+    };
+    assert!(cut_short(&reset().into()));
+    assert!(cut_short(&confirm()) && cut_short(&unverified()));
+    let write = failed(TransferStage::Write, 1, TransferEffect::Unknown);
+    assert!(cut_short(&write));
+    let mismatch = ResultKind::LengthMismatch {
+        expected: 2,
+        actual: 1,
+    };
+    for error in [
+        Error::Reason(Failure::OtherServer),
+        Error::Reason(Failure::OtherFolder),
+        Error::Reason(Failure::Result(mismatch)),
+        changed(),
+        unreadable(),
+        unconnected(),
+    ] {
+        assert!(!cut_short(&error), "{error:?}");
+    }
+}
+
+/// One question that takes long says nothing about the link, nor does a host
+/// that takes long to say where the file goes.
+#[tokio::test(start_paused = true)]
+async fn a_transfer_finds_its_pace_whatever_else_takes_long() {
+    use moke_domain::CheckpointState::Done;
+    const K: usize = 1024;
+    let trip = Duration::from_millis(40);
+    bounded(async {
+        // What a second carries, what goes wrong, and the most that is then
+        // on the way at once.
+        for (rate, case, most) in [
+            (600_000, "slow question", 64 * K),
+            (600_000, "no question", 32 * K),
+            (50_000_000, "slow host", 512 * K),
+        ] {
+            let f = Fixture::new();
+            f.fs.share();
+            f.fs.carries(rate, trip);
+            fs::write(&f.path, vec![7; 2_000_000]).unwrap();
+            match case {
+                "slow question" => f.fs.lag("fstat", Duration::from_millis(800)),
+                "no question" => f.fs.fail("fstat", SshError::Sftp { status: 8 }),
+                _ => f.slow.set(Duration::from_millis(300)),
+            }
+            f.files
+                .enqueue(1, vec![(f.task(true), None)], None)
+                .unwrap();
+            let row = f.dial_once(Change::None).await;
+            assert_eq!(row.state, Done, "{case} {row:?}");
+            assert_eq!(f.fs.heaviest(), most, "{case}");
         }
     })
     .await;

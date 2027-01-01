@@ -98,6 +98,10 @@ pub trait Remote: Send + Sync + 'static {
     fn host_keys(&self) -> HostKeys;
     /// Signals the route to end without waiting for it.
     fn abort(&self);
+    /// Resolves once the server is through with whatever an
+    /// [aborted](Self::abort) connection still had on its way, so that it
+    /// writes nothing more, or did not show that within a short time.
+    fn ended(&self) -> impl Future<Output = ()> + Send;
 }
 
 /// One write to a connection of its own.
@@ -143,8 +147,14 @@ impl<'a, F: RemoteFile> Pace<'a, F> {
     ) -> Result<Self, SshError> {
         let (size, trip) = if remote.shared() {
             let asked = Instant::now();
-            file.stat().await?;
-            (WRITE, Some(asked.elapsed()))
+            let trip = match file.stat().await {
+                Ok(_) => asked.elapsed(),
+                // Counting the whole time leaves too much to the terminal
+                // rather than too little.
+                Err(error) if refused(&error) => Duration::ZERO,
+                Err(error) => return Err(error),
+            };
+            (WRITE, Some(trip))
         } else {
             (largest, None)
         };
@@ -159,8 +169,11 @@ impl<'a, F: RemoteFile> Pace<'a, F> {
         self.size
     }
     pub(super) fn took(&mut self, bytes: usize, time: Duration) {
-        if let Some(trip) = self.trip {
-            let took = time.saturating_sub(trip);
+        if let Some(trip) = &mut self.trip {
+            // Nothing that carries bytes is back sooner than a question that
+            // carries none, so that one was held up.
+            *trip = time.min(*trip);
+            let took = time - *trip;
             self.size = next_size(self.size, bytes, took, Self::WAIT, self.largest);
         }
     }
@@ -234,6 +247,12 @@ impl<R: Remote> Connection<R> {
     /// Never the number of another connection of this process, nor zero.
     pub fn number(&self) -> u64 {
         self.1
+    }
+    /// Ends it, and waits until nothing of it can be written any more.
+    pub async fn finish(self) {
+        let remote = self.remote();
+        drop(self);
+        remote.ended().await;
     }
 }
 impl<R: Remote> Deref for Connection<R> {
@@ -647,6 +666,9 @@ impl Remote for Sftp {
         self.client.abort();
         self.route.close();
     }
+    async fn ended(&self) {
+        self.client.ended().await;
+    }
 }
 
 /// Files over the connection a terminal session already has, so that nobody
@@ -669,21 +691,24 @@ impl Connector for Beside {
             host: false,
             dial: None,
         };
+        let lost = || SshError::Io {
+            kind: moke_ssh::IoKind::Reset,
+        };
         let opening = async {
-            let Borrowed { route, hold } =
-                self.session.borrow().await.map_err(|reason| match reason {
-                    Unreached::OtherServer => SshError::OtherHostKey,
-                    Unreached::Asks => SshError::AuthInput,
-                    Unreached::Failed | Unreached::Unfinished => SshError::Io {
-                        kind: moke_ssh::IoKind::Reset,
-                    },
-                })?;
+            let borrowed = self.session.borrow(server).await;
+            let Borrowed { route, hold } = borrowed.map_err(|reason| match reason {
+                Unreached::OtherServer => SshError::OtherHostKey,
+                Unreached::Asks => SshError::AuthInput,
+                Unreached::Failed | Unreached::Unfinished => lost(),
+            })?;
             // A channel that was just given back still counts for a moment at
             // a server that allows few of them.
             let mut pauses = [100, 400, 1600].map(Duration::from_millis).into_iter();
             let client = loop {
                 let full = match route.open_sftp(server).await {
                     Err(error @ SshError::NoChannel { .. }) => error,
+                    // The session ended its connection, and nobody this.
+                    Err(SshError::Cancelled) => return Err(lost()),
                     result => break result?,
                 };
                 tokio::time::sleep(pauses.next().ok_or(full)?).await;

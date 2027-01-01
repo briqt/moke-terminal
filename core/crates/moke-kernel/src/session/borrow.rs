@@ -52,8 +52,10 @@ pub(crate) struct Borrowed {
     pub(crate) hold: Option<Hold>,
 }
 impl Session {
-    /// Never asks the user to sign in.
-    pub(crate) async fn borrow(&self) -> Result<Borrowed, Unreached> {
+    /// Never asks the user to sign in. With `server`, a session on any other
+    /// one lends nothing: a pooled connection may first have to be made, which
+    /// signs in there.
+    pub(crate) async fn borrow(&self, server: Option<&HostKeys>) -> Result<Borrowed, Unreached> {
         let lender = self
             .turn(|d| {
                 let access = d.access.as_ref()?;
@@ -63,6 +65,11 @@ impl Session {
             .ok()
             .flatten()
             .ok_or(Unreached::Failed)?;
+        if let Some(server) = server
+            && !self.server().is_some_and(|here| server.same_servers(&here))
+        {
+            return Err(Unreached::OtherServer);
+        }
         match lender {
             Lender::Route(route) => Ok(Borrowed { route, hold: None }),
             Lender::Pool(pool) => {
