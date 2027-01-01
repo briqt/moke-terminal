@@ -117,23 +117,23 @@ impl Window {
         state: gdk::ModifierType,
     ) -> bool {
         use gdk::{Key, ModifierType as M};
-        if !self.can_edit() || state.intersects(M::SUPER_MASK | M::META_MASK) {
+        let pane = self.pane();
+        if !self.can_edit()
+            || pane.screen.composing()
+            || state.intersects(M::SUPER_MASK | M::META_MASK)
+        {
             return false;
         }
         if key == Key::Escape && self.cancel_drag() {
             return true;
         }
-        let pane = self.pane();
         let mods = state & (M::ALT_MASK | M::CONTROL_MASK | M::SHIFT_MASK);
         let shift = mods.contains(M::SHIFT_MASK);
         let id = pane.focus.get().view;
         let Some(tab) = self.tab(id) else {
             return false;
         };
-        if mods == M::ALT_MASK | M::SHIFT_MASK
-            && pane.screen.has_focus()
-            && !pane.screen.composing()
-        {
+        if mods == M::ALT_MASK | M::SHIFT_MASK && pane.screen.has_focus() {
             let side = match key {
                 Key::plus | Key::equal | Key::KP_Add => "right",
                 Key::minus | Key::underscore | Key::KP_Subtract => "bottom",
@@ -150,7 +150,6 @@ impl Window {
             return false;
         }
         if mods == M::CONTROL_MASK | M::SHIFT_MASK
-            && !pane.screen.composing()
             && crate::input::shortcut_key(&pane.screen.display(), key, code).to_lower() == Key::z
         {
             if !self.shortcuts.repeat(code) {

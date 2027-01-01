@@ -129,8 +129,10 @@ extension Check {
         let input = right.terminal
         input.setMarkedText("draft", selectedRange:NSRange(location:5,length:0),
                             replacementRange:NSRange(location:NSNotFound,length:0))
-        try require(try key(123,"",[.command,.option]) && w.current === first && !input.hasMarkedText(),
-                    "change pane during composition")
+        try require(try !key(123,"",[.command,.option]) && !key(123,"",[.command,.option,.shift])
+                    && w.current === second && input.hasMarkedText(), "composition keeps the pane and its text")
+        input.unmarkText()
+        try require(try key(123,"",[.command,.option]) && w.current === first, "change pane after composition")
         try firstInput(w, after:"pane direction")
         try require(!input.acceptsInput && left.terminal.acceptsInput, "only one input client")
         try checkPanePointer(w, right)

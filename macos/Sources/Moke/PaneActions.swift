@@ -45,12 +45,12 @@ extension Workspace {
     }
 
     func paneShortcut(_ event: NSEvent) -> Bool {
-        guard Self.splits, canOperate, hostsPage == nil, window.attachedSheet == nil,
+        guard Self.splits, canOperate, !composing, hostsPage == nil, window.attachedSheet == nil,
               let row = current, let tab = tabs.tab(row.id), event.windowNumber == window.windowNumber else { return false }
         let mods = event.modifierFlags.intersection([.control,.command,.shift,.option])
         if event.charactersIgnoringModifiers?.lowercased() == "d" &&
             (mods == .command || mods == [.command,.shift]) {
-            guard pane.terminal.keyboardFocus, !composing else { return false }
+            guard pane.terminal.keyboardFocus else { return false }
             if !event.isARepeat { splitPane(row, side:mods.contains(.shift) ? "bottom" : "right") }
             return true
         }

@@ -572,6 +572,10 @@ fn split_terminals() {
     ready(2);
     let old = second.screen.context().unwrap();
     second.screen.preedit("draft");
+    assert!(!ui.pane_shortcut(Key::Left, 0, M::ALT_MASK));
+    assert!(!ui.pane_shortcut(Key::Left, 0, M::ALT_MASK | M::SHIFT_MASK));
+    assert!(second.current() && second.screen.composed() == "draft");
+    second.screen.preedit("");
     assert!(ui.pane_shortcut(Key::Left, 0, M::ALT_MASK));
     assert!(!second.screen.composing() && left.screen.context().is_some());
     old.emit_by_name::<()>("commit", &[&"stale"]);
