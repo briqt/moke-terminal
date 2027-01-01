@@ -56,87 +56,102 @@ pub(super) fn remove(work: &Work, item: Item) -> Result<()> {
     let parent = item.directory.checked()?;
     let entry = item.checked(&parent)?;
     let check = || item.directory.checked().map(drop);
-    remove_at(
+    Removal {
         work,
-        &parent,
-        &leaf(&item.name)?,
-        entry,
-        item.directory.id.volume,
-        &check,
-        0,
-    )
+        volume: item.directory.id.volume,
+        read: read_batch,
+    }
+    .remove_at(&parent, &leaf(&item.name)?, entry, &check, 0)
 }
 
-fn remove_at(
-    work: &Work,
-    parent: &File,
-    name: &CStr,
-    entry: Stat,
+struct Removal<'a> {
+    work: &'a Work,
     volume: u64,
-    check: &dyn Fn() -> Result<()>,
-    depth: u8,
-) -> Result<()> {
-    work.check()?;
-    if entry.mount || volume != entry.id.volume {
-        return Err(Error::Mount);
-    }
-    let directory = entry.kind() == EntryKind::Directory;
-    let here = || {
-        check()?;
-        stat(parent, Some(name))?.verify(entry.id)
-    };
-    if directory {
-        if depth >= 64 {
-            return Err(Error::Unsupported);
+    read: fn(&Work, &File) -> Result<Vec<CString>>,
+}
+
+fn read_batch(work: &Work, child: &File) -> Result<Vec<CString>> {
+    // Deletion invalidates directory offsets on some volumes. Open
+    // "." again: duplicating a descriptor shares its old offset.
+    let mut entries = Entries::open(at(child, c".", libc::O_RDONLY | libc::O_DIRECTORY)?)?;
+    let mut batch = Vec::new();
+    while batch.len() < BLOCK {
+        let Some(next) = entries.next()? else { break };
+        if matches!(next.to_bytes(), b"." | b"..") {
+            continue;
         }
-        let child = at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY)?;
-        stat(&child, None)?.verify(entry.id)?;
-        loop {
-            // Deletion invalidates directory offsets on some volumes. Open
-            // "." again: duplicating a descriptor shares its old offset.
-            let mut entries = Entries::open(at(&child, c".", libc::O_RDONLY | libc::O_DIRECTORY)?)?;
-            let mut batch = Vec::new();
-            while batch.len() < BLOCK {
-                let Some(next) = entries.next()? else { break };
-                if matches!(next.to_bytes(), b"." | b"..") {
-                    continue;
+        work.progress()?;
+        batch.push(next.to_owned());
+    }
+    Ok(batch)
+}
+
+impl Removal<'_> {
+    fn remove_at(
+        &self,
+        parent: &File,
+        name: &CStr,
+        entry: Stat,
+        check: &dyn Fn() -> Result<()>,
+        depth: u8,
+    ) -> Result<()> {
+        let work = self.work;
+        work.check()?;
+        if entry.mount || self.volume != entry.id.volume {
+            return Err(Error::Mount);
+        }
+        let directory = entry.kind() == EntryKind::Directory;
+        let here = || {
+            check()?;
+            stat(parent, Some(name))?.verify(entry.id)
+        };
+        if directory {
+            if depth >= 64 {
+                return Err(Error::Unsupported);
+            }
+            let child = at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY)?;
+            stat(&child, None)?.verify(entry.id)?;
+            loop {
+                let batch = (self.read)(work, &child)?;
+                let mut removed = false;
+                // Consent covers the contents of this directory, including
+                // changes since enumeration. Inspect each name only as we reach it.
+                for next in batch {
+                    work.check()?;
+                    let result = stat(&child, Some(&next))
+                        .and_then(|now| self.remove_at(&child, &next, now, &here, depth + 1));
+                    match result {
+                        Ok(()) => removed = true,
+                        Err(Error::Missing) => (),
+                        Err(error) => return Err(error),
+                    }
                 }
-                work.progress()?;
-                batch.push(next.to_owned());
-            }
-            drop(entries);
-            if batch.is_empty() {
-                break;
-            }
-            // Consent covers the contents of this directory, including
-            // changes since enumeration. Inspect each name only as we reach it.
-            for next in batch {
-                work.check()?;
-                let result = stat(&child, Some(&next))
-                    .and_then(|now| remove_at(work, &child, &next, now, volume, &here, depth + 1));
-                match result {
-                    Ok(()) | Err(Error::Missing) => (),
-                    Err(error) => return Err(error),
+                // Some volumes keep listing names that no longer resolve.
+                // Let rmdir decide whether the directory is actually empty.
+                if !removed {
+                    break;
                 }
+                here()?;
             }
+        }
+        if directory || depth == 0 {
             here()?;
+        } else {
+            check()?;
         }
-        here()?;
-    } else {
-        check()?;
-    }
-    work.check()?;
-    let unlink = || {
-        let flags = if directory { libc::AT_REMOVEDIR } else { 0 };
-        // SAFETY: unlinkat never follows the final symlink. AT_REMOVEDIR
-        // also requires a real directory which is now empty.
-        status(unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) })?;
-        work.removed()
-    };
-    if depth == 0 {
-        work.publish(unlink)
-    } else {
-        unlink()
+        work.check()?;
+        let unlink = || {
+            let flags = if directory { libc::AT_REMOVEDIR } else { 0 };
+            // SAFETY: unlinkat never follows the final symlink. AT_REMOVEDIR
+            // also requires a real directory which is now empty.
+            status(unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) })?;
+            work.removed()
+        };
+        if depth == 0 {
+            work.publish(unlink)
+        } else {
+            unlink()
+        }
     }
 }
 

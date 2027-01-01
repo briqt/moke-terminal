@@ -204,6 +204,14 @@ async fn no_clobber_and_case_only_rename() {
     assert_eq!(fs::read(root.join("LOWER")).unwrap(), b"a");
 }
 
+fn removal(work: &Work, volume: u64) -> Removal<'_> {
+    Removal {
+        work,
+        volume,
+        read: read_batch,
+    }
+}
+
 #[tokio::test]
 async fn deletion_stops_at_a_mount_or_a_swapped_ancestor() {
     let tmp = Scratch::new();
@@ -220,12 +228,10 @@ async fn deletion_stops_at_a_mount_or_a_swapped_ancestor() {
     let entry = item.checked(&dir.checked().unwrap()).unwrap();
     let volume = dir.id.volume;
     let mount = Disk::default().dispatch(op.clone(), BOUND, move |_, w| {
-        remove_at(
-            w,
+        removal(w, volume.wrapping_add(1)).remove_at(
             &dir.checked()?,
             c"tree",
             stat(&dir.checked()?, Some(c"tree"))?,
-            volume.wrapping_add(1),
             &|| Ok(()),
             0,
         )
@@ -241,15 +247,7 @@ async fn deletion_stops_at_a_mount_or_a_swapped_ancestor() {
             }
             Ok(())
         };
-        remove_at(
-            w,
-            &item.directory.checked()?,
-            c"tree",
-            entry,
-            volume,
-            &before,
-            0,
-        )
+        removal(w, volume).remove_at(&item.directory.checked()?, c"tree", entry, &before, 0)
     });
     assert_eq!(finish(swap).await, (Err(Error::Changed), 1));
     assert_eq!(fs::read_dir(root.join("moved")).unwrap().count(), 1);
@@ -848,15 +846,7 @@ async fn removal_reopens_after_a_nonempty_pass() {
             }
             Ok(())
         };
-        remove_at(
-            w,
-            &dir.checked()?,
-            c"tree",
-            entry,
-            dir.id.volume,
-            &before,
-            0,
-        )
+        removal(w, dir.id.volume).remove_at(&dir.checked()?, c"tree", entry, &before, 0)
     });
     assert_eq!(finish(req).await, (Ok(()), 3));
 }
@@ -1032,15 +1022,7 @@ async fn a_missing_child_and_a_late_arrival_do_not_abort_removal() {
             }
             Ok(())
         };
-        remove_at(
-            w,
-            &dir.checked()?,
-            c"tree",
-            entry,
-            dir.id.volume,
-            &before,
-            0,
-        )
+        removal(w, dir.id.volume).remove_at(&dir.checked()?, c"tree", entry, &before, 0)
     });
     assert_eq!(finish(req).await, (Ok(()), 5));
 }
@@ -1118,12 +1100,10 @@ async fn a_replaced_subdirectory_stops_the_walk_before_unlinking() {
             Ok(())
         };
         let parent = dir.checked()?;
-        remove_at(
-            w,
+        removal(w, dir.id.volume).remove_at(
             &parent,
             c"tree",
             stat(&parent, Some(c"tree"))?,
-            dir.id.volume,
             &before,
             0,
         )
@@ -1132,4 +1112,70 @@ async fn a_replaced_subdirectory_stops_the_walk_before_unlinking() {
     for dir in ["moved", "elsewhere"] {
         assert_eq!(fs::read(root.join(dir).join("file")).unwrap(), b"keep");
     }
+}
+
+#[tokio::test]
+async fn removal_stops_when_every_listed_name_is_missing() {
+    for occupied in [false, true] {
+        let tmp = Scratch::new();
+        let tree = tmp.path().join("tree");
+        fs::create_dir(&tree).unwrap();
+        if occupied {
+            fs::write(tree.join("other"), b"keep").unwrap();
+        }
+        let (dir, mut items, _) = listing(tmp.path()).await;
+        let item = items.pop().unwrap();
+        let entry = item.checked(&dir.checked().unwrap()).unwrap();
+        let req = Disk::default().dispatch(Operation::Remove(item), BOUND, move |_, work| {
+            let checks = Cell::new(0);
+            // Bound the number of passes even if reading a stale name keeps
+            // extending the worker's deadline.
+            let check = || {
+                checks.set(checks.get() + 1);
+                if checks.get() > 2 {
+                    return Err(Error::Timeout);
+                }
+                Ok(())
+            };
+            Removal {
+                work,
+                volume: dir.id.volume,
+                read: |work, _| {
+                    work.progress()?;
+                    Ok(vec![c"gone".to_owned()])
+                },
+            }
+            .remove_at(&dir.checked()?, c"tree", entry, &check, 0)
+        });
+        let result = finish(req).await;
+        if occupied {
+            assert_eq!(result, (Err(Error::Changed), 0));
+            assert_eq!(fs::read(tree.join("other")).unwrap(), b"keep");
+        } else {
+            assert_eq!(result, (Ok(()), 1));
+            assert!(!tree.exists());
+        }
+    }
+}
+
+#[tokio::test]
+async fn removal_rechecks_the_selected_file_before_unlinking() {
+    let tmp = Scratch::new();
+    let file = tmp.path().join("file");
+    fs::write(&file, b"selected").unwrap();
+    let (dir, mut items, _) = listing(tmp.path()).await;
+    let item = items.pop().unwrap();
+    let req = Disk::default().dispatch(Operation::Remove(item.clone()), BOUND, move |_, work| {
+        let parent = dir.checked()?;
+        let entry = item.checked(&parent)?;
+        let check = || {
+            fs::rename(dir.path.join("file"), dir.path.join("moved"))?;
+            fs::write(dir.path.join("file"), b"other")?;
+            dir.checked().map(drop)
+        };
+        removal(work, dir.id.volume).remove_at(&parent, c"file", entry, &check, 0)
+    });
+    assert_eq!(finish(req).await, (Err(Error::Changed), 0));
+    assert_eq!(fs::read(file).unwrap(), b"other");
+    assert_eq!(fs::read(tmp.path().join("moved")).unwrap(), b"selected");
 }
