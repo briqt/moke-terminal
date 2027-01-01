@@ -12,10 +12,12 @@ use moke_domain::{
 use moke_kernel::{
     Kernel,
     control::{Admission, Notice, OperationId},
+    executor::Owner,
     files::{
-        FileError,
+        FileError, attach,
         local::{CreateKind, HostFd, OpenMode, OwnedFd},
         queue::{Command, Failure, Row},
+        remote::Beside,
         transfer::{TransferCall, Transfers},
     },
     forward::{Conclusion, Target},
@@ -39,8 +41,13 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::{mpsc, watch},
-    time::{Instant, sleep, sleep_until, timeout},
+    time::{Instant, sleep, sleep_until, timeout, timeout_at},
 };
+
+#[allow(dead_code, reason = "Other tests use the rest of it.")]
+#[path = "support/front.rs"]
+mod front;
+use front::front_with_cut;
 
 const MIB: usize = 1 << 20;
 /// Serials of transfer attempts start here, those of terminals are below.
@@ -338,14 +345,16 @@ impl Rig {
     }
     async fn shows(&self, session: &Session, what: impl Fn(&str) -> bool) -> String {
         let end = Instant::now() + Duration::from_secs(20);
+        let mut seen = 0;
         loop {
             let text = session.turn(|d| d.terminal().transcript_text().unwrap());
             let text = text.await.unwrap();
             if what(&text) {
                 return text;
             }
-            assert!(Instant::now() < end, "the terminal shows\n{text}");
-            sleep(Duration::from_millis(1)).await;
+            let next = timeout_at(end, session.next(seen)).await;
+            let next = next.unwrap_or_else(|_| panic!("the terminal shows\n{text}"));
+            seen = next.unwrap().through;
         }
     }
     /// What the command prints.
@@ -364,7 +373,9 @@ impl Rig {
     /// Starts a server with `options` from `session`, and the address at
     /// which it is reached here.
     async fn server(&self, session: &Session, options: &str) -> String {
-        let port = 20_000 + (self.kernel.port.instance() % 20_000) as u16;
+        static STARTED: AtomicUsize = AtomicUsize::new(1);
+        let started = STARTED.fetch_add(1, Ordering::Relaxed) as u64;
+        let port = 20_000 + ((self.kernel.port.instance() + started) % 20_000) as u16;
         let key = format!("/tmp/key-{port}");
         // Short lines only, as one that wraps is not found again.
         for line in [
@@ -381,9 +392,9 @@ impl Rig {
             host: "127.0.0.1".into(),
             port,
         };
-        let asked = session.forward_start(1, target, None);
+        let asked = session.forward_start(started, target, None);
         assert_eq!(asked, Admission::Accepted);
-        match session.forward_outcome(1).await {
+        match session.forward_outcome(started).await {
             Some(Conclusion::Started { local_port, .. }) => format!("127.0.0.1:{local_port}"),
             other => panic!("{other:?}"),
         }
@@ -537,6 +548,16 @@ fn refused(errors: &[FileError]) -> bool {
     )
 }
 
+/// What is told where a transfer has no terminal to go beside.
+fn gone() -> FileError {
+    FileError::Connect {
+        error: SshError::Io {
+            kind: IoKind::Reset,
+        },
+        dial: None,
+    }
+}
+
 #[test]
 #[ignore = "requires a local secure shell fixture"]
 fn transfers_go_over_the_connection_of_their_terminal_and_give_back_their_channels() {
@@ -575,26 +596,20 @@ fn a_server_that_allows_no_further_channel_is_not_signed_in_to_again() {
             .shell(&session, &format!("ls {} 2>&1", rig.path("full")))
             .await;
         assert!(there.contains("No such file"), "{there}");
+        // The terminal ends while the transfer waits to ask once more.
+        let log = rig.path("log");
+        let options = format!("-o MaxSessions=1 -o LogLevel=DEBUG1 -E {log}");
+        let addr = rig.server(&first, &options).await;
+        let session = rig.terminal(3, &addr, false).await;
+        rig.enqueue("full.back", false, &session).await;
+        let refused = format!("until grep -q 'open failed' {log}; do sleep .02; done");
+        rig.shell(&first, &refused).await;
         session.stop();
+        rig.ended("full.back").await;
+        assert_eq!(rig.errors().last(), Some(&gone()));
+        rig.shell(&first, &format!("rm -- {log}")).await;
         first.stop();
     });
-}
-
-/// Stands for the name of a host: new connections go on to wherever it
-/// `leads` at the time.
-async fn front(leads: watch::Receiver<String>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap().to_string();
-    tokio::spawn(async move {
-        while let Ok((mut near, _)) = listener.accept().await {
-            let leads = leads.borrow().clone();
-            tokio::spawn(async move {
-                let mut far = TcpStream::connect(leads).await.unwrap();
-                let _ = tokio::io::copy_bidirectional(&mut near, &mut far).await;
-            });
-        }
-    });
-    addr
 }
 
 #[test]
@@ -602,7 +617,7 @@ async fn front(leads: watch::Receiver<String>) -> String {
 fn a_transfer_goes_to_no_other_server_and_to_no_other_account() {
     run(async |rig| {
         let (lead, leads) = watch::channel(fixture());
-        let name = front(leads).await;
+        let name = format!("127.0.0.1:{}", front_with_cut(leads, None).await);
         let first = rig.terminal(1, &name, false).await;
         // The same address is another machine from now on. That refuses any
         // channel beside the terminal, so even asking for one would show.
@@ -645,8 +660,9 @@ fn a_transfer_goes_to_no_other_server_and_to_no_other_account() {
 #[ignore = "requires a local secure shell fixture"]
 fn a_transfer_ends_with_its_terminal_and_goes_on_beside_the_next() {
     run(async |rig| {
-        let mut session = rig.terminal(1, &fixture(), false).await;
-        let size = 120 * MIB;
+        let addr = link(SLOW, Duration::ZERO).await;
+        let mut session = rig.terminal(1, &addr, false).await;
+        let size = 10 * MIB;
         let bytes = rig.write("large", size);
         let sent = rig.path("large");
         for (n, upload) in [(0, true), (1, false)] {
@@ -654,7 +670,7 @@ fn a_transfer_ends_with_its_terminal_and_goes_on_beside_the_next() {
             rig.enqueue(name, upload, &session).await;
             let mut before = 0;
             for (step, end) in ["lost", "closed", "left"].into_iter().enumerate() {
-                let more = before + 5 * MIB as i64;
+                let more = before + MIB as i64;
                 rig.row(name, |r| r.done >= more).await;
                 match end {
                     "lost" => rig.put(&session, "kill -9 $PPID\r").await,
@@ -669,16 +685,10 @@ fn a_transfer_ends_with_its_terminal_and_goes_on_beside_the_next() {
                 rig.retry(name);
                 let row = rig.ended(name).await;
                 assert_eq!((row.state, row.done), (State::Failed, before));
-                let gone = FileError::Connect {
-                    error: SshError::Io {
-                        kind: IoKind::Reset,
-                    },
-                    dial: None,
-                };
-                assert_eq!(rig.errors().last(), Some(&gone), "{end}");
+                assert_eq!(rig.errors().last(), Some(&gone()), "{end}");
                 session.stop();
                 let serial = 2 + 3 * n + step as u64;
-                session = rig.terminal(serial, &fixture(), false).await;
+                session = rig.terminal(serial, &addr, false).await;
                 rig.retry(name);
                 rig.row(name, |r| r.done >= before).await;
             }
@@ -695,12 +705,13 @@ fn a_transfer_ends_with_its_terminal_and_goes_on_beside_the_next() {
 #[ignore = "requires a local secure shell fixture"]
 fn an_interrupted_transfer_leaves_the_connection_to_its_terminal() {
     run(async |rig| {
-        let session = rig.terminal(1, &fixture(), false).await;
-        let bytes = rig.write("large", 120 * MIB);
+        let addr = link(SLOW, Duration::ZERO).await;
+        let session = rig.terminal(1, &addr, false).await;
+        let bytes = rig.write("large", 10 * MIB);
         for upload in [true, false] {
             let name = if upload { "large" } else { "large.back" };
             rig.enqueue(name, upload, &session).await;
-            rig.row(name, |r| r.done >= 5 * MIB as i64).await;
+            rig.row(name, |r| r.done >= MIB as i64).await;
             rig.kernel.files.command(rig.queue.run, Command::Interrupt);
             let row = rig.ended(name).await;
             assert_eq!(row.error, Some(Failure::Interrupted));
@@ -744,14 +755,16 @@ fn new_keys_are_agreed_on_while_a_transfer_runs() {
 #[ignore = "requires a local secure shell fixture with a mosh server"]
 fn a_transfer_goes_over_the_control_connection_of_a_mosh_terminal() {
     run(async |rig| {
-        let session = rig.terminal(1, &fixture(), true).await;
+        let (_lead, leads) = watch::channel(link(SLOW, Duration::ZERO).await);
+        let (cut, cuts) = watch::channel(());
+        let name = format!("127.0.0.1:{}", front_with_cut(leads, Some(cuts)).await);
+        let session = rig.terminal(1, &name, true).await;
         rig.there_and_back("mosh", &session, 3 * MIB).await;
-        let bytes = rig.write("large", 120 * MIB);
+        let bytes = rig.write("large", 10 * MIB);
         rig.enqueue("large", true, &session).await;
-        rig.row("large", |r| r.done >= 5 * MIB as i64).await;
+        rig.row("large", |r| r.done >= MIB as i64).await;
         // Only that connection is lost, which the terminal gets again itself.
-        rig.shell(&session, "kill $(pgrep -f 'sshd: dev@notty')")
-            .await;
+        cut.send_replace(());
         let row = rig.ended("large").await;
         assert_eq!(row.error, Some(Failure::Interrupted));
         rig.retry("large");
@@ -765,6 +778,10 @@ fn a_transfer_goes_over_the_control_connection_of_a_mosh_terminal() {
         session.stop();
     });
 }
+
+/// Slow enough that a few megabytes are still on their way when a test sees
+/// the first of them arrive.
+const SLOW: f64 = 5e6;
 
 /// A link that carries `rate` bytes a second each way, whatever the number of
 /// connections, and takes `delay` one way.
@@ -869,12 +886,109 @@ fn what_is_typed_does_not_wait_long_behind_a_transfer() {
                     at(&busy, 50),
                     at(&busy, 95),
                 );
-                assert!(at(&busy, 95) < at(&idle, 95) + Duration::from_millis(150));
+                assert!(at(&busy, 50) < at(&idle, 50) + Duration::from_millis(100));
                 rig.done(name).await;
             }
             rig.shell(&session, &format!("rm -- {}", rig.path(&name)))
                 .await;
             session.stop();
         }
+    });
+}
+
+/// A terminal on a link that lets batches grow, and a file to send over it.
+async fn batches(rig: &Rig) -> Session {
+    rig.write("queued", 40 * MIB);
+    let addr = link(20e6, Duration::ZERO).await;
+    rig.terminal(1, &addr, false).await
+}
+/// How much was sent when an upload is given up.
+const SENT: u64 = 4 * MIB as u64;
+
+impl Rig {
+    /// Stops the program that serves the files of this very connection. A
+    /// shell may have started it.
+    async fn stop_serving(&self, session: &Session) {
+        let find = "p=$(pgrep -P $PPID,$(pgrep -d, -P $PPID) sftp-server)";
+        let stopped = format!("{find} && kill -STOP $p && echo stopped");
+        assert_eq!(self.shell(session, &stopped).await, "stopped");
+    }
+    /// Lets it go on with what it got before the upload was given up. Of a
+    /// batch that is not `confirmed`, only the part that was on its way may be
+    /// in the file at `path` once it ends.
+    async fn nothing_follows(&self, session: &Session, path: &str, confirmed: u64) {
+        let go_on = "kill -CONT $p; while kill -0 $p 2>/dev/null; do sleep .02; done";
+        self.shell(session, go_on).await;
+        let size = self.shell(session, &format!("stat -c %s {path}")).await;
+        let more = size.trim().parse::<u64>().unwrap() - confirmed;
+        assert!(more < 256 * 1024, "{more} bytes after the cancel");
+        self.shell(session, &format!("rm -- {path}")).await;
+        self.types(session).await;
+        assert_eq!((self.logins(), self.errors()), ((1, 0), vec![]));
+    }
+}
+
+/// An upload puts a batch on the way at once. What the server did not take of
+/// it must not arrive after the cancel, when the next one may already write.
+#[test]
+#[ignore = "requires a local secure shell fixture with a window well below a batch"]
+fn a_cancelled_transfer_leaves_nothing_to_be_written() {
+    run(async |rig| {
+        let session = batches(rig).await;
+        rig.enqueue("queued", true, &session).await;
+        rig.row("queued", |r| r.done >= SENT as i64).await;
+        rig.stop_serving(&session).await;
+        let id = "queued".into();
+        let queue = rig.queue.run;
+        rig.kernel.files.command(queue, Command::Cancel { id });
+        let row = rig.ended("queued").await;
+        assert_eq!(row.state, State::Cancelled);
+        let path = rig.path("queued");
+        rig.nothing_follows(&session, &path, row.done as u64).await;
+        session.stop();
+    });
+}
+
+#[test]
+#[ignore = "requires a local secure shell fixture with a window well below a batch"]
+fn a_cancelled_paste_leaves_nothing_to_be_written() {
+    run(async |rig| {
+        let session = batches(rig).await;
+        let user = env::var("MOKE_SSH_IT_USER").unwrap();
+        let name = format!("pasted-{}", rig.kernel.port.instance());
+        let (sent, mut progress) = watch::channel(0);
+        let (owner, lane) = (Owner::default(), rig.kernel.lane.clone());
+        let batch = attach::Attachment {
+            owner: owner.clone(),
+            connector: Beside {
+                session: session.clone(),
+            },
+            local: attach::LocalPaths { lane: lane.clone() },
+            lane,
+            pools: &rig.kernel.pools,
+            progress: sent,
+            left: attach::Left::default(),
+        };
+        let source = attach::Source {
+            uri: rig.dir.join("queued").display().to_string(),
+            name: Some(name.clone()),
+            mime: None,
+            fallback: name.clone(),
+        };
+        let server = session.server_once_ready();
+        let pasting = batch.upload(&user, server, vec![source], std::future::pending());
+        let cancel = async {
+            progress.wait_for(|sent| *sent >= SENT).await.unwrap();
+            rig.stop_serving(&session).await;
+            owner.revoke();
+        };
+        let (pasted, ()) = tokio::join!(pasting, cancel);
+        let cancelled = attach::Error::File(FileError::Cancelled);
+        assert_eq!(pasted.err(), Some(cancelled));
+        let folder = moke_domain::attachment_directory(&user).unwrap();
+        let confirmed = *progress.borrow();
+        rig.nothing_follows(&session, &format!("{folder}/{name}"), confirmed)
+            .await;
+        session.stop();
     });
 }
