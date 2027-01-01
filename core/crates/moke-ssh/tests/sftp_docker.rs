@@ -67,7 +67,7 @@ async fn connect_at(addr: &str) -> (SshSession, SftpClient) {
             .connect(common::executor())
             .await
             .unwrap();
-    let client = session.open_sftp().await.unwrap();
+    let client = session.open_sftp(None).await.unwrap();
     (session, client)
 }
 

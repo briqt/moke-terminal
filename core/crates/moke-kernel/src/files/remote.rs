@@ -455,7 +455,7 @@ impl Handshake for SshHandshake {
         halt: watch::Receiver<bool>,
     ) -> Result<Sftp, SshError> {
         let opened = tokio::select! {
-            client = route.open_sftp() => client,
+            client = route.open_sftp(None) => client,
             _ = halted(halt) => Err(SshError::Cancelled),
         };
         match opened {
@@ -607,39 +607,37 @@ impl Connector for Beside {
             host: false,
             dial: None,
         };
-        let session = self.session.clone();
-        let (wanted, halt) = (owner.clone(), stop.clone());
-        // A channel can still open after nobody waits for it. Let that end in
-        // a client which closes it.
-        let opening = tokio::spawn(async move {
+        let opening = async {
             let Borrowed { route, hold } =
-                session.borrow().await.map_err(|reason| match reason {
+                self.session.borrow().await.map_err(|reason| match reason {
                     Unreached::OtherServer => SshError::OtherHostKey,
                     Unreached::Asks => SshError::AuthInput,
                     Unreached::Failed | Unreached::Unfinished => SshError::Io {
                         kind: moke_ssh::IoKind::Reset,
                     },
                 })?;
-            if wanted.phase() != Phase::Open || halt.requested() {
-                return Err(SshError::Cancelled);
-            }
-            let client = route.open_sftp().await?;
+            // A channel that was just given back still counts for a moment at
+            // a server that allows few of them.
+            let mut pauses = [100, 400, 1600].map(Duration::from_millis).into_iter();
+            let client = loop {
+                let full = match route.open_sftp(server).await {
+                    Err(error @ SshError::NoChannel { .. }) => error,
+                    result => break result?,
+                };
+                tokio::time::sleep(pauses.next().ok_or(full)?).await;
+            };
             Ok(Sftp {
                 client,
                 route,
                 borrowed: Some(hold),
             })
-        });
-        let remote = tokio::select! {
-            biased;
-            _ = owner.cancelled() => return Err(failed(SshError::Cancelled)),
-            _ = stop.wait() => return Err(failed(SshError::Cancelled)),
-            remote = opening => remote.map_err(|_| failed(SshError::Callback))?.map_err(failed)?,
         };
-        if server.is_some_and(|server| *server != remote.host_keys()) {
-            return Err(failed(SshError::OtherHostKey));
+        tokio::select! {
+            biased;
+            _ = owner.cancelled() => Err(failed(SshError::Cancelled)),
+            _ = stop.wait() => Err(failed(SshError::Cancelled)),
+            remote = opening => remote.map_err(failed),
         }
-        Ok(remote)
     }
 }
 

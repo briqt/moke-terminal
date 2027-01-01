@@ -1183,28 +1183,47 @@ impl SshSession {
             .map_err(|_| SshError::protocol("direct channel task failed"))?
     }
 
-    pub async fn open_sftp(&self) -> Result<crate::SftpClient, SshError> {
-        let open = async {
-            let channel = self.target.handle.channel_open_session().await?;
-            crate::SftpClient::start(
-                channel,
-                self.executor.clone(),
-                self.route.target.clone(),
-                self.route.jump.clone(),
-            )
-            .await
-        };
-        tokio::select! {
-            biased;
-            _ = self.route.target.cancelled() => Err(SshError::Cancelled),
-            result = timeout(HANDSHAKE_TIMEOUT, open) => match result? {
-                // The server ended the channel, as when it has no program to
-                // serve it. A lost connection is known before its channels end.
-                Err(SshError::Io { kind: IoKind::Reset }) if self.alive() => {
-                    Err(SshError::NoSftp)
-                }
-                result => result,
-            },
+    /// Opens a channel for files. With `server`, any other one is asked for
+    /// nothing. This connection may be that of a terminal: a channel that
+    /// opens after the caller left is closed.
+    pub async fn open_sftp(
+        &self,
+        server: Option<&HostKeys>,
+    ) -> Result<crate::SftpClient, SshError> {
+        if server.is_some_and(|server| !server.same_servers(&self.host_keys())) {
+            return Err(SshError::OtherHostKey);
+        }
+        let handle = self.target.handle.clone();
+        let (stop, jump) = (self.route.target.clone(), self.route.jump.clone());
+        let executor = self.executor.clone();
+        let open = self.executor.spawn(async move {
+            let ended = stop.clone();
+            let open = async {
+                let opened = handle.channel_open_session().await;
+                let channel = opened.map_err(|error| match error {
+                    russh::Error::ChannelOpenFailure(_) => SshError::NoChannel {
+                        reason: error.to_string(),
+                    },
+                    error => error.into(),
+                })?;
+                crate::SftpClient::start(channel, executor, stop, jump).await
+            };
+            tokio::select! {
+                biased;
+                _ = ended.cancelled() => Err(SshError::Cancelled),
+                result = open => result,
+            }
+        });
+        let opened = timeout(HANDSHAKE_TIMEOUT, open)
+            .await?
+            .map_err(|_| SshError::protocol("file channel task failed"))?;
+        match opened {
+            // The server ended the channel, as when it has no program to
+            // serve it. A lost connection is known before its channels end.
+            Err(SshError::Io {
+                kind: IoKind::Reset,
+            }) if self.alive() => Err(SshError::NoSftp),
+            result => result,
         }
     }
 

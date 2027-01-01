@@ -212,7 +212,7 @@ impl Drop for ExecChannel {
     }
 }
 
-fn close_channel(executor: &SshExecutor, channel: Channel<client::Msg>) {
+pub(crate) fn close_channel(executor: &SshExecutor, channel: Channel<client::Msg>) {
     // Unblock the session reader before queuing CLOSE on a busy connection.
     let (reader, writer) = channel.split();
     drop(reader);

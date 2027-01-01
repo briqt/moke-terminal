@@ -86,6 +86,7 @@ pub fn browse_retry(error: &SshError, host_reported: bool) -> bool {
         SshError::Callback => !host_reported,
         SshError::Sftp { status } => matches!(*status, NO_CONNECTION | CONNECTION_LOST),
         SshError::Io { .. }
+        | SshError::NoChannel { .. }
         | SshError::NoCommonAlgorithm { .. }
         | SshError::Protocol { .. } => true,
     }
@@ -111,6 +112,7 @@ pub fn network_lost(error: &SshError) -> bool {
         | SshError::OtherHostKey
         | SshError::AuthFailed
         | SshError::NoSftp
+        | SshError::NoChannel { .. }
         | SshError::AuthInput
         | SshError::TailscaleAuth { .. }
         | SshError::Callback
@@ -236,6 +238,9 @@ mod tests {
             SshError::Callback,
             SshError::Cancelled,
             SshError::NoSftp,
+            SshError::NoChannel {
+                reason: String::new(),
+            },
             SshError::Protocol {
                 reason: "unexpected packet".into(),
             },

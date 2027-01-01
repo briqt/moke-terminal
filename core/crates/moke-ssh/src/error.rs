@@ -55,6 +55,9 @@ pub enum SshError {
     /// read: it refuses SFTP, something else answers in its place, or it speaks
     /// another version. Another connection changes nothing.
     NoSftp,
+    /// The server opens no further channel for files on this connection, as
+    /// when it has as many as it allows. What is on it goes on.
+    NoChannel { reason: String },
     /// The operation was cancelled by the caller.
     Cancelled,
     /// A host callback failed; the host keeps its own exception and rethrows it.
@@ -82,7 +85,9 @@ impl fmt::Display for SshError {
             Self::NoSftp => f.write_str("no usable SFTP on this server"),
             Self::Cancelled => f.write_str("cancelled"),
             Self::Callback => f.write_str("host callback failed"),
-            Self::NoCommonAlgorithm { reason } | Self::Protocol { reason } => {
+            Self::NoCommonAlgorithm { reason }
+            | Self::NoChannel { reason }
+            | Self::Protocol { reason } => {
                 write!(f, "SSH protocol error: {reason}")
             }
             Self::AuthInput => f.write_str("the server asks for input to sign in"),

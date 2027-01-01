@@ -83,7 +83,9 @@ impl From<ssh::SshError> for SshError {
             },
             E::Cancelled => Self::Cancelled,
             E::Callback => Self::Callback,
-            E::NoCommonAlgorithm { reason } | E::Protocol { reason } => Self::Protocol { reason },
+            E::NoCommonAlgorithm { reason } | E::NoChannel { reason } | E::Protocol { reason } => {
+                Self::Protocol { reason }
+            }
             E::Sftp { status } => Self::Sftp { status },
             E::NoSftp => Self::NoSftp,
             E::AuthInput => Self::AuthInput,

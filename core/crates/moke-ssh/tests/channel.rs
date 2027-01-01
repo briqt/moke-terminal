@@ -99,6 +99,10 @@ struct Server {
     grants: Option<usize>,
     /// Forwarding opens to `unanswered` and silent ones, without a reply.
     unanswered: Vec<server::ChannelOpenHandle>,
+    /// Holds up the reply to the next open for a terminal or a command.
+    late: Option<tokio::sync::oneshot::Receiver<()>>,
+    /// Told of every channel the client closes.
+    closed: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     /// How each request for a subsystem ends, the last one first.
     subsystems: Vec<Subsystem>,
     /// The channel whose menu waits for a choice, whatever is typed.
@@ -134,6 +138,13 @@ impl server::Handler for Server {
         reply: server::ChannelOpenHandle,
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        if let Some(late) = self.late.take() {
+            tokio::spawn(async move {
+                late.await.unwrap();
+                reply.accept().await;
+            });
+            return Ok(());
+        }
         let granted = match &mut self.grants {
             Some(left) => {
                 let granted = *left > 0;
@@ -338,6 +349,9 @@ impl server::Handler for Server {
         id: ChannelId,
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        if let Some(closed) = &self.closed {
+            let _ = closed.send(());
+        }
         if let Some(echo) = self.echo
             && echo != id
         {
@@ -507,16 +521,84 @@ fn a_server_without_sftp_is_not_a_lost_connection() {
                 Subsystem::Menu,
                 Subsystem::Old,
             ] {
-                let error = session.open_sftp().await.err().unwrap();
+                let error = session.open_sftp(None).await.err().unwrap();
                 assert_eq!(error, SshError::NoSftp, "{case:?}");
                 assert!(session.alive());
             }
             let reset = SshError::Io {
                 kind: IoKind::Reset,
             };
-            assert_eq!(session.open_sftp().await.err(), Some(reset), "{lost:?}");
+            assert_eq!(session.open_sftp(None).await.err(), Some(reset), "{lost:?}");
         });
     }
+}
+
+#[test]
+fn another_server_is_asked_for_no_files_and_a_full_one_says_so() {
+    // The only channel it grants shows whether it was asked for one before.
+    let server = Server {
+        grants: Some(1),
+        subsystems: vec![Subsystem::Refused],
+        ..Default::default()
+    };
+    with_server(server, async |session| {
+        let here = session.host_keys();
+        let other = HostKeys {
+            target: format!("{}x", here.target),
+            jump: None,
+        };
+        let behind = HostKeys {
+            jump: Some(here.target.clone()),
+            ..here.clone()
+        };
+        let unknown = HostKeys {
+            target: String::new(),
+            jump: None,
+        };
+        for server in [other, behind, unknown] {
+            let refused = session.open_sftp(Some(&server)).await.err();
+            assert_eq!(refused, Some(SshError::OtherHostKey), "{server:?}");
+        }
+        let asked = session.open_sftp(Some(&here)).await.err();
+        assert_eq!(asked, Some(SshError::NoSftp));
+        for server in [Some(&here), None] {
+            let full = session.open_sftp(server).await.err();
+            assert!(matches!(full, Some(SshError::NoChannel { .. })), "{full:?}");
+        }
+        assert!(session.alive());
+        session.close();
+    });
+}
+
+/// On a connection that goes on, as that of a terminal, whatever is left open
+/// counts towards what the server allows.
+#[test]
+fn channels_that_serve_no_files_are_closed() {
+    let (release, late) = tokio::sync::oneshot::channel();
+    let (closed, mut closes) = tokio::sync::mpsc::unbounded_channel();
+    let server = Server {
+        late: Some(late),
+        closed: Some(closed),
+        subsystems: vec![Subsystem::Menu, Subsystem::Refused, Subsystem::Refused],
+        ..Default::default()
+    };
+    with_server(server, async |session| {
+        let mut close = async || {
+            let closed = timeout(Duration::from_secs(5), closes.recv()).await;
+            closed.expect("the channel stays open").unwrap();
+        };
+        // Nobody waits any more when the server answers.
+        let left = timeout(Duration::from_millis(50), session.open_sftp(None)).await;
+        assert!(left.is_err());
+        release.send(()).unwrap();
+        close().await;
+        for _ in 0..2 {
+            assert_eq!(session.open_sftp(None).await.err(), Some(SshError::NoSftp));
+            close().await;
+        }
+        assert!(session.alive());
+        session.close();
+    });
 }
 
 /// A gateway may grant one channel in all, whatever is done with it, and a menu

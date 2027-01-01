@@ -137,6 +137,23 @@ impl State {
     }
 }
 
+async fn request(channel: &mut Channel<Msg>) -> Result<(), SshError> {
+    channel.request_subsystem(true, "sftp").await?;
+    loop {
+        match channel.wait().await {
+            Some(ChannelMsg::Success) => return Ok(()),
+            Some(ChannelMsg::WindowAdjusted { .. }) => continue,
+            Some(_) => return Err(SshError::NoSftp),
+            // Without an answer, the connection ended.
+            None => {
+                return Err(SshError::Io {
+                    kind: IoKind::Reset,
+                });
+            }
+        }
+    }
+}
+
 pub struct SftpClient(Arc<State>);
 
 impl SftpClient {
@@ -146,19 +163,9 @@ impl SftpClient {
         connection: Stop,
         jump: Stop,
     ) -> Result<Self, SshError> {
-        channel.request_subsystem(true, "sftp").await?;
-        loop {
-            match channel.wait().await {
-                Some(ChannelMsg::Success) => break,
-                Some(ChannelMsg::WindowAdjusted { .. }) => continue,
-                Some(_) => return Err(SshError::NoSftp),
-                // Without an answer, the connection ended.
-                None => {
-                    return Err(SshError::Io {
-                        kind: IoKind::Reset,
-                    });
-                }
-            }
+        if let Err(error) = request(&mut channel).await {
+            crate::exec::close_channel(&executor, channel);
+            return Err(error);
         }
         let (stream, transport) = SftpTransport::new(channel.into_stream());
         let mut raw = RawSftpSession::new(stream);
