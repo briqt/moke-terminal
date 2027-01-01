@@ -19,8 +19,9 @@ async fn fixture() -> (SftpClient, SftpFile, DuplexStream) {
 }
 
 async fn fixture_with_limits(posix: bool, limit: u64) -> (SftpClient, SftpFile, DuplexStream) {
-    let (stream, mut peer) = duplex(128 * 1024);
-    let (stream, transport) = SftpTransport::new(stream);
+    let (stream, mut peer) = duplex(WAY);
+    let executor = SshExecutor::new(tokio::runtime::Handle::current());
+    let (stream, transport) = SftpTransport::new(stream, executor.clone(), Stop::new());
     let raw = RawSftpSession::new(stream);
     raw.set_timeout(2);
     let (version, ()) = tokio::join!(raw.init(), async {
@@ -29,7 +30,7 @@ async fn fixture_with_limits(posix: bool, limit: u64) -> (SftpClient, SftpFile, 
     });
     assert_eq!(version.unwrap().version, VERSION);
     let state = Arc::new(State::new(
-        SshExecutor::new(tokio::runtime::Handle::current()),
+        executor,
         raw,
         transport,
         (Stop::new(), Stop::new()),
@@ -159,6 +160,75 @@ fn abort_wakes_an_unacknowledged_write() {
         });
         assert_eq!(result, Err(SshError::Cancelled));
         assert_eq!(file.stat().await, Err(SshError::Cancelled));
+    });
+}
+
+/// How much fits between the client and its peer.
+const WAY: usize = 128 * 1024;
+
+/// A batch of which the peer got the first block, with its way full behind it.
+async fn stuck(peer: &mut DuplexStream, file: SftpFile) -> tokio::task::JoinHandle<SftpFile> {
+    let writing = tokio::spawn(async move {
+        let result = file.write_at(0, &[7; WINDOW * BLOCK]).await;
+        assert_eq!(result, Err(SshError::Cancelled));
+        file
+    });
+    assert!(matches!(request(peer).await, Packet::Write(_)));
+    writing
+}
+
+/// The next owner of a file may already write to it.
+#[test]
+fn closing_sends_nothing_more_and_ends_with_the_server() {
+    block_on(async {
+        let (client, file, mut peer) = fixture_with_limits(false, BLOCK as u64).await;
+        let writing = stuck(&mut peer, file).await;
+        client.close();
+        let _file = writing.await.unwrap();
+        let mut rest = Vec::new();
+        peer.read_to_end(&mut rest).await.unwrap();
+        assert!(rest.len() <= WAY, "{} bytes after the end", rest.len());
+        // The peer may still be writing what it got.
+        let ended = client.ended();
+        tokio::pin!(ended);
+        let now = poll_fn(|cx| Poll::Ready(ended.as_mut().poll(cx).is_ready())).await;
+        assert!(!now, "ended before the server did");
+        drop(peer);
+        timeout(Duration::from_secs(1), ended).await.unwrap();
+    });
+}
+
+#[test]
+fn closing_gives_back_the_channel_of_a_server_that_reads_no_more() {
+    block_on(async {
+        let (client, file, mut peer) = fixture_with_limits(false, BLOCK as u64).await;
+        let writing = stuck(&mut peer, file).await;
+        client.close();
+        drop((client, writing.await.unwrap()));
+        // Only a stream that is gone refuses what is written to it.
+        let gone = async { while peer.write_all(&[0; 1024]).await.is_ok() {} };
+        timeout(Duration::from_secs(5), gone).await.unwrap();
+    });
+}
+
+/// Nothing that was asked can still happen, so nobody has to wait.
+#[test]
+fn closing_an_idle_client_waits_for_no_server() {
+    block_on(async {
+        let (client, file, mut peer) = fixture().await;
+        for code in [0, 3] {
+            let (answered, ()) = tokio::join!(client.remove("entry"), async {
+                let Packet::Remove(packet) = request(&mut peer).await else {
+                    panic!()
+                };
+                status(&mut peer, packet.id, code).await;
+            });
+            assert_eq!(answered.is_ok(), code == 0);
+        }
+        drop(file.handle.try_lock().unwrap().take());
+        let ended = client.ended();
+        drop(client);
+        timeout(protocol::SETTLE / 2, ended).await.unwrap();
     });
 }
 

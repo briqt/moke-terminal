@@ -340,6 +340,7 @@ fn a_missed_heartbeat_during_a_probe_is_not_a_refused_command() {
             target,
             peer: Some("127.0.0.1:22".parse().unwrap()),
             jump: None,
+            file_openings: Arc::new(Semaphore::new(1)),
         };
         let result = session.probe("pending", Duration::from_secs(4)).await;
         release.notify_one();

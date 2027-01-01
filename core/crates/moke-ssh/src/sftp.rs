@@ -84,7 +84,6 @@ struct State {
     raw: RawSftpSession,
     connection: Stop,
     jump: Stop,
-    closed: Stop,
     limits: Limits,
     posix_rename: bool,
     idle: Duration,
@@ -109,7 +108,6 @@ impl State {
             transport,
             connection: route.0,
             jump: route.1,
-            closed: Stop::new(),
             limits,
             posix_rename,
             idle: Duration::from_secs(idle_secs),
@@ -120,8 +118,15 @@ impl State {
         &self,
         operation: impl Future<Output = Result<T, SshError>>,
     ) -> Result<T, SshError> {
-        self.cancellable(async { timeout(self.idle, operation).await? })
-            .await
+        self.cancellable(async {
+            self.transport.asked();
+            let result = timeout(self.idle, operation).await?;
+            if matches!(result, Ok(_) | Err(SshError::Sftp { .. })) {
+                self.transport.answered();
+            }
+            result
+        })
+        .await
     }
 
     async fn cancellable<T>(
@@ -131,7 +136,7 @@ impl State {
         tokio::select! {
             biased;
             _ = self.connection.cancelled() => Err(SshError::Cancelled),
-            _ = self.closed.cancelled() => Err(SshError::Cancelled),
+            _ = self.transport.closed.cancelled() => Err(SshError::Cancelled),
             result = operation => result.map_err(|error| self.transport.classify(error)),
         }
     }
@@ -157,17 +162,24 @@ async fn request(channel: &mut Channel<Msg>) -> Result<(), SshError> {
 pub struct SftpClient(Arc<State>);
 
 impl SftpClient {
+    /// `closed` ends the channel at any time, before the server answers too.
     pub(crate) async fn start(
         mut channel: Channel<Msg>,
         executor: SshExecutor,
-        connection: Stop,
-        jump: Stop,
+        route: (Stop, Stop),
+        closed: Stop,
     ) -> Result<Self, SshError> {
-        if let Err(error) = request(&mut channel).await {
+        let served = tokio::select! {
+            biased;
+            _ = closed.cancelled() => Err(SshError::Cancelled),
+            served = request(&mut channel) => served,
+        };
+        if let Err(error) = served {
             crate::exec::close_channel(&executor, channel);
             return Err(error);
         }
-        let (stream, transport) = SftpTransport::new(channel.into_stream());
+        let (stream, transport) =
+            SftpTransport::new(channel.into_stream(), executor.clone(), closed);
         let mut raw = RawSftpSession::new(stream);
         raw.set_timeout(TIMEOUT_SECS);
         // A login that shows a menu answers with its text, and one without the
@@ -198,7 +210,7 @@ impl SftpClient {
             executor,
             raw,
             transport,
-            (connection, jump),
+            route,
             limits,
             supports(extensions::POSIX_RENAME),
             TIMEOUT_SECS,
@@ -358,11 +370,18 @@ impl SftpClient {
         self.close();
     }
 
+    /// Nothing is sent from here on, not even what was queued before. The
+    /// connection goes on.
     pub fn close(&self) {
-        if !self.0.closed.stopped() {
-            self.0.closed.cancel();
-            let _ = self.0.raw.close_session();
-        }
+        self.0.transport.closed.cancel();
+    }
+
+    /// Resolves once a [closed](Self::close) client gave its channel back. By
+    /// then the server is through with what it was asked and changes nothing
+    /// any more, unless it did not show that within a short time.
+    pub fn ended(&self) -> impl Future<Output = ()> + Send + 'static {
+        let ended = self.0.transport.ended.clone();
+        async move { ended.cancelled().await }
     }
 }
 
@@ -560,6 +579,7 @@ impl SftpFile {
                     21 + file.as_bytes().len(),
                 )?;
                 let mut next = offset;
+                self.state.transport.asked();
                 for window in data.chunks(WINDOW * block) {
                     let mut acks = Window::new(self.state.idle);
                     for chunk in window.chunks(block) {
@@ -568,6 +588,7 @@ impl SftpFile {
                     }
                     while acks.next().await?.is_some() {}
                 }
+                self.state.transport.answered();
                 Ok(())
             })
             .await
@@ -591,9 +612,10 @@ impl Drop for SftpFile {
         if let Some(handle) = self.handle.get_mut().take() {
             let state = self.state.clone();
             self.state.executor.spawn(async move {
+                // Nothing in the file depends on the answer.
                 let _ = state
-                    .run(async {
-                        state.raw.close(handle).await?;
+                    .cancellable(async {
+                        timeout(state.idle, state.raw.close(handle)).await??;
                         Ok(())
                     })
                     .await;

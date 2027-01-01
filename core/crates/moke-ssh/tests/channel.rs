@@ -9,7 +9,7 @@ use moke_ssh::DialTicket;
 use moke_ssh::hooks::{AsyncHooks, Expecting, GatewayLease, Hook};
 use moke_ssh::session::Probe;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -99,16 +99,30 @@ struct Server {
     grants: Option<usize>,
     /// Forwarding opens to `unanswered` and silent ones, without a reply.
     unanswered: Vec<server::ChannelOpenHandle>,
-    /// Holds up the reply to the next open for a terminal or a command.
-    late: Option<tokio::sync::oneshot::Receiver<()>>,
-    /// Told of every channel the client closes.
-    closed: Option<tokio::sync::mpsc::UnboundedSender<()>>,
+    /// Holds up the replies to opens for a terminal or a command until it
+    /// turns true.
+    late: Option<tokio::sync::watch::Receiver<bool>>,
+    /// Stops reading at the first write to a file until it turns true.
+    slow: Option<tokio::sync::watch::Receiver<bool>>,
+    /// Told of what the client does.
+    seen: Option<tokio::sync::mpsc::UnboundedSender<Seen>>,
     /// How each request for a subsystem ends, the last one first.
     subsystems: Vec<Subsystem>,
     /// The channel whose menu waits for a choice, whatever is typed.
     menu: Option<ChannelId>,
     /// The channel that is served by version 2.
     old: Option<ChannelId>,
+    /// The channel that serves files, and how much it got for them.
+    files: Option<ChannelId>,
+    written: Arc<AtomicUsize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seen {
+    Open,
+    Subsystem,
+    Write,
+    Close,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,9 +134,50 @@ enum Subsystem {
     Menu,
     /// It speaks version 2.
     Old,
+    /// The request gets no answer.
+    Silent,
+    /// The program that should serve it says nothing.
+    Mute,
+    /// Files can be opened and written to, but no write is confirmed.
+    Files,
     Lost,
     /// The connection is lost at the first byte.
     LostLater,
+}
+
+impl Server {
+    fn saw(&self, what: Seen) {
+        if let Some(seen) = &self.seen {
+            let _ = seen.send(what);
+        }
+    }
+
+    async fn serve(
+        &mut self,
+        id: ChannelId,
+        data: &[u8],
+        session: &mut server::Session,
+    ) -> Result<(), russh::Error> {
+        const INIT: u8 = 1;
+        const OPEN: u8 = 3;
+        if self.written.load(Ordering::Acquire) == 0 {
+            match data[4] {
+                INIT => return session.data(id, [0, 0, 0, 5, 2, 0, 0, 0, 3].as_slice()),
+                OPEN => {
+                    let handle = [&[0, 0, 0, 10, 102], &data[5..9], &[0, 0, 0, 1, 7]].concat();
+                    return session.data(id, handle);
+                }
+                _ => self.saw(Seen::Write),
+            }
+            self.written.store(data.len(), Ordering::Release);
+            if let Some(mut slow) = self.slow.take() {
+                let _ = slow.wait_for(|read| *read).await;
+            }
+            return Ok(());
+        }
+        self.written.fetch_add(data.len(), Ordering::AcqRel);
+        Ok(())
+    }
 }
 
 impl server::Handler for Server {
@@ -138,9 +193,10 @@ impl server::Handler for Server {
         reply: server::ChannelOpenHandle,
         _: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        if let Some(late) = self.late.take() {
+        self.saw(Seen::Open);
+        if let Some(mut late) = self.late.clone() {
             tokio::spawn(async move {
-                late.await.unwrap();
+                let _ = late.wait_for(|open| *open).await;
                 reply.accept().await;
             });
             return Ok(());
@@ -283,6 +339,7 @@ impl server::Handler for Server {
         _: &str,
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        self.saw(Seen::Subsystem);
         match self.subsystems.pop().unwrap() {
             Subsystem::Refused => session.channel_failure(id),
             Subsystem::Ended => {
@@ -300,6 +357,15 @@ impl server::Handler for Server {
                 self.old = Some(id);
                 session.channel_success(id)
             }
+            Subsystem::Silent => Ok(()),
+            Subsystem::Mute => {
+                self.menu = Some(id);
+                session.channel_success(id)
+            }
+            Subsystem::Files => {
+                self.files = Some(id);
+                session.channel_success(id)
+            }
             Subsystem::Lost => session.disconnect(russh::Disconnect::ByApplication, "", "en"),
             Subsystem::LostLater => session.channel_success(id),
         }
@@ -313,6 +379,9 @@ impl server::Handler for Server {
     ) -> Result<(), Self::Error> {
         if self.commands.is_some() {
             return Ok(());
+        }
+        if self.files == Some(id) {
+            return self.serve(id, data, session).await;
         }
         const SFTP_INIT: &[u8] = &[0, 0, 0, 5, 1, 0, 0, 0, 3];
         match data {
@@ -344,14 +413,24 @@ impl server::Handler for Server {
         }
     }
 
+    async fn channel_eof(
+        &mut self,
+        id: ChannelId,
+        session: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        // The program that serves files ends with its input.
+        if self.files == Some(id) {
+            session.close(id)?;
+        }
+        Ok(())
+    }
+
     async fn channel_close(
         &mut self,
         id: ChannelId,
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        if let Some(closed) = &self.closed {
-            let _ = closed.send(());
-        }
+        self.saw(Seen::Close);
         if let Some(echo) = self.echo
             && echo != id
         {
@@ -570,33 +649,139 @@ fn another_server_is_asked_for_no_files_and_a_full_one_says_so() {
     });
 }
 
+/// A server that tells what the client does, and the end of that.
+fn watched(server: Server) -> (Server, tokio::sync::mpsc::UnboundedReceiver<Seen>) {
+    let (seen, sees) = tokio::sync::mpsc::unbounded_channel();
+    let server = Server {
+        seen: Some(seen),
+        ..server
+    };
+    (server, sees)
+}
+
+async fn until(sees: &mut tokio::sync::mpsc::UnboundedReceiver<Seen>, what: Seen) {
+    let seen = async { while sees.recv().await.unwrap() != what {} };
+    let seen = timeout(Duration::from_secs(5), seen).await;
+    seen.unwrap_or_else(|_| panic!("no {what:?}"));
+}
+
+/// Asks for files, and leaves once the server saw `what`.
+async fn leave_at(
+    session: &SshSession,
+    sees: &mut tokio::sync::mpsc::UnboundedReceiver<Seen>,
+    what: Seen,
+) {
+    tokio::select! {
+        opened = session.open_sftp(None) => panic!("{:?}", opened.err()),
+        () = until(sees, what) => {}
+    }
+}
+
 /// On a connection that goes on, as that of a terminal, whatever is left open
 /// counts towards what the server allows.
 #[test]
 fn channels_that_serve_no_files_are_closed() {
-    let (release, late) = tokio::sync::oneshot::channel();
-    let (closed, mut closes) = tokio::sync::mpsc::unbounded_channel();
-    let server = Server {
-        late: Some(late),
-        closed: Some(closed),
-        subsystems: vec![Subsystem::Menu, Subsystem::Refused, Subsystem::Refused],
+    let (server, mut sees) = watched(Server {
+        subsystems: vec![Subsystem::Menu, Subsystem::Refused],
         ..Default::default()
-    };
+    });
     with_server(server, async |session| {
-        let mut close = async || {
-            let closed = timeout(Duration::from_secs(5), closes.recv()).await;
-            closed.expect("the channel stays open").unwrap();
-        };
-        // Nobody waits any more when the server answers.
-        let left = timeout(Duration::from_millis(50), session.open_sftp(None)).await;
-        assert!(left.is_err());
-        release.send(()).unwrap();
-        close().await;
         for _ in 0..2 {
             assert_eq!(session.open_sftp(None).await.err(), Some(SshError::NoSftp));
-            close().await;
+            until(&mut sees, Seen::Close).await;
         }
         assert!(session.alive());
+        session.close();
+    });
+}
+
+/// Nobody is there any more to close it later, and the terminal goes on.
+#[test]
+fn a_channel_for_files_is_closed_as_soon_as_nobody_waits_for_it() {
+    let (server, mut sees) = watched(Server {
+        subsystems: vec![Subsystem::Mute, Subsystem::Silent],
+        ..Default::default()
+    });
+    with_server(server, async |session| {
+        for _ in 0..2 {
+            leave_at(&session, &mut sees, Seen::Subsystem).await;
+            until(&mut sees, Seen::Close).await;
+        }
+        assert!(session.alive());
+        session.close();
+    });
+}
+
+/// A late answer leads to no request, which would start a program there. And
+/// the opens that wait for one are few, however often somebody tries.
+#[test]
+fn channels_that_open_late_are_closed_and_few_are_asked_for_at_once() {
+    let (answer, late) = tokio::sync::watch::channel(false);
+    let (server, mut sees) = watched(Server {
+        late: Some(late),
+        // The handler ends the connection at any further request.
+        subsystems: vec![Subsystem::Refused],
+        ..Default::default()
+    });
+    with_server(server, async |session| {
+        for _ in 0..4 {
+            leave_at(&session, &mut sees, Seen::Open).await;
+        }
+        let next = session.open_sftp(None);
+        tokio::pin!(next);
+        let pinged = tokio::select! {
+            biased;
+            opened = &mut next => panic!("{:?}", opened.err()),
+            pinged = session.ping() => pinged,
+        };
+        assert!(pinged);
+        assert!(sees.try_recv().is_err(), "a fifth channel was asked for");
+        answer.send_replace(true);
+        assert_eq!(next.await.err(), Some(SshError::NoSftp));
+        let mut closed = 0;
+        while closed < 5 {
+            let seen = timeout(Duration::from_secs(5), sees.recv()).await;
+            closed += usize::from(seen.unwrap().unwrap() == Seen::Close);
+        }
+        assert!(session.alive());
+        session.close();
+    });
+}
+
+/// What is still queued when an upload is given up may not reach the file any
+/// more: the next one to write to it may already have begun.
+#[test]
+fn a_closed_upload_sends_only_what_was_on_its_way_and_keeps_the_connection() {
+    const WINDOW: usize = 64 * 1024;
+    let (answer, late) = tokio::sync::watch::channel(false);
+    let written = Arc::new(AtomicUsize::new(0));
+    let (server, mut sees) = watched(Server {
+        subsystems: vec![Subsystem::Files],
+        written: written.clone(),
+        slow: Some(late),
+        ..Default::default()
+    });
+    let config = server::Config {
+        window_size: WINDOW as u32,
+        ..Arc::into_inner(peer_config()).unwrap()
+    };
+    with_config(Arc::new(config), server, async |session| {
+        let client = session.open_sftp(None).await.unwrap();
+        let file = client.open("file", 2, None).await.unwrap();
+        let sent = vec![7; 16 * BLOCK];
+        tokio::select! {
+            result = file.write_at(0, &sent) => panic!("{result:?}"),
+            () = until(&mut sees, Seen::Write) => {}
+        }
+        client.close();
+        answer.send_replace(true);
+        timeout(Duration::from_secs(5), client.ended())
+            .await
+            .unwrap();
+        let written = written.load(Ordering::Acquire);
+        // The server had granted its window once more before it paused.
+        assert!(written <= 3 * WINDOW, "{written} bytes of {}", sent.len());
+        assert!(session.ping().await);
         session.close();
     });
 }
@@ -900,7 +1085,10 @@ fn a_pending_forward_open_keeps_its_hold_after_the_caller_leaves_until_the_route
         drop(answered);
         assert!(released.try_recv().is_err());
         session.close();
-        timeout(Duration::from_secs(5), released).await.unwrap().unwrap();
+        timeout(Duration::from_secs(5), released)
+            .await
+            .unwrap()
+            .unwrap();
     });
 }
 
@@ -1670,7 +1858,8 @@ fn pressure(grant: Grant) {
                         // The route was closed or reset; let client reads surface
                         // the client-side error instead of waiting on the mock server.
                         for stream in &streams {
-                            while matches!(stream.read(BLOCK as u32).await?, ChannelRead::Data(_)) {}
+                            while matches!(stream.read(BLOCK as u32).await?, ChannelRead::Data(_)) {
+                            }
                         }
                         panic!("target send failed without closing client streams");
                     }
