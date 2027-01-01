@@ -31,7 +31,7 @@ Running as administrator opens a separate window with its own saved layout.
 
 ## Transparency and contrast
 
-**Settings → Appearance → Transparency effects** changes the window background. For the effect to appear, Windows must support transparency and have it turned on.
+**Settings → Appearance → Transparency effects** changes the window background. For the effect to appear, Windows must support transparency and have it turned on. With it on, you can also turn on **Transparent terminal background**, which is off by default, and adjust its opacity.
 
 If text blends into the background, turn on **High contrast**. A Windows contrast theme overrides terminal colors.
 

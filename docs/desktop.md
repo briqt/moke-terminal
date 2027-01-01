@@ -8,11 +8,23 @@ For installation, updates and data locations, see the [Windows](windows.md), [ma
 
 Click **+** to open the default session. The menu beside it lists local shells and recent hosts. On macOS and Linux, its only shells are your login shell and the default one. Open others from **Hosts**. To change the default, right-click a shell or host under **Hosts** and choose **Set as default**.
 
-Right-click a local session and choose **Duplicate session** to start another with the same shell. You have five seconds to undo closing a session, unless it was the last one.
+Right-click a session in the sidebar or the terminal itself to edit its title, duplicate a local session or close it. If a program in the terminal is using the mouse, hold Shift while you right-click. You have five seconds to undo closing a session, unless it was the last one.
 
 **Restore last window** (**Restore previous window** on Windows) is on by default. The app restores the session list and titles. Local shells restart in their previous folders when available. Local programs and terminal contents aren’t restored.
 
 Only the last selected remote session connects at startup. The others connect when selected. Restored connections skip startup and post-login commands.
+
+### Opening a folder from the file manager
+
+**Open in Moke Terminal** starts a local session in the selected folder. If the app is already open, it uses the existing window.
+
+| Platform | Where to find it |
+|---|---|
+| Windows | Right-click a folder, or the empty space in one, in File Explorer. On Windows 11 it is under **Show more options** |
+| macOS | Select a folder in Finder and open **Services** in its context menu |
+| Linux | In Dolphin, Nemo, Thunar or PCManFM, use the folder’s context menu or **Send To** |
+
+On Windows, change **Show in the context menu** under **Settings → Terminal and input**. The GNOME file manager has no such option. Run `moke-terminal <folder>` in a terminal instead.
 
 ## Connecting to a host
 
@@ -44,7 +56,7 @@ To store private keys on this computer, choose **Also import private keys** (on 
 
 If the server has tmux, set **Terminal multiplexer** to **tmux** on the SSH or mosh host. Choose or create a remote session after login. Its programs keep running when you disconnect.
 
-To switch sessions, choose **Other remote sessions** under the host in the sidebar.
+To switch sessions, choose **Other remote sessions** under the host in the sidebar, or **Remote sessions on this host** in the terminal’s context menu.
 
 **Edit title** changes the label on this computer. **Rename remote session** changes the name on the server.
 
