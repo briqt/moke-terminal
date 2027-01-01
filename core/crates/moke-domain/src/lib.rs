@@ -6,6 +6,7 @@ pub mod colors;
 pub mod crash;
 pub mod desktop_session;
 mod extra_keys;
+pub mod files;
 mod host_form;
 mod host_trust;
 mod identity;
