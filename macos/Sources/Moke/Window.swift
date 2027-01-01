@@ -22,6 +22,7 @@ import CMoke
     private(set) var rows = [SessionRow]()
     private(set) var current: SessionRow?
     var sections = [Section]()
+    var tabs = TabList()
     /// The window is minimized, hidden, on another desktop or behind others.
     private(set) var covered = false
     private var sideWatch: NSKeyValueObservation?
@@ -191,9 +192,9 @@ import CMoke
         rows = entries.map { restoredRow($0) }
         nextView = rows.map(\.id).max() ?? 0
         let selected = rows[rows.indices.contains(active) ? active : 0]
-        for (entry,row) in zip(entries,rows) where entry["start"] as? Bool == true {
+        for (entry,row) in zip(entries,rows) where entry["start"] as? Bool == true && entry["manual"] as? Bool != true {
             if row === selected { row.deferred = true; continue }
-            // A restored shell starts even if its tab is not selected.
+            // The plan can also start a visible remote sibling.
             pane.prepare(row) { resume(row) }
         }
         select(selected)
@@ -295,7 +296,9 @@ import CMoke
         }
     }
 
-    func select(_ row: SessionRow) {
+    func select(_ requested: SessionRow) {
+        let visible = tabs.visible(requested.id)
+        let row = rows.first { $0.id == visible } ?? requested
         guard !checking, !closing, rows.contains(row) else { return }
         if hostsPage?.deferLeaving(cancelled: { [weak self] in self?.updateSidebar() }, then: { [weak self, weak row] in
             if let row { self?.select(row) }
@@ -360,6 +363,10 @@ import CMoke
             if !pane.inactive && !checking && !closing { hostsPage?.refreshSource() }
             return
         }
+        if message.string("event") == "tabs" {
+            if !closing, let value = message["value"] as? Payload { tabs.receive(value) }
+            return
+        }
         if message.string("event") == "sections" {
             if !closing { arrange(message["value"]) }
             return
@@ -396,7 +403,7 @@ import CMoke
                 closed.hide(row, at: index)
             }
             if let picker = remotePopup?.contentViewController?.view as? RemotePicker, picker.source === row { remotePopup?.close() }
-            let next = neighbor(of: row)
+            let next = neighbor(of: row, change: value)
             rows.removeAll { $0 === row }
             if current === row {
                 current = nil
@@ -703,6 +710,7 @@ extension Workspace {
         row.disconnecting = true
         if current === row { pane.terminal.acceptsInput = false }
         var command: Payload = ["op":"close", "view":row.id, "requireUndo":requireUndo, "attempt":attempt]
+        command["folded"] = sidebar.foldedHosts
         if let token { command["closeToken"] = token }
         let done: (Payload) -> Void = { [weak self, weak row] result in
             guard let self, let row else { return }

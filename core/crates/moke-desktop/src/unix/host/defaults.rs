@@ -96,6 +96,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     json!({"name":shell.name,"remote":target.is_object(),"missing":name}),
                 );
             }
+            Err(_) if target.is_string() => s.reference = target,
             Err(_) if target.is_object() => {
                 // This is display information only. A retry must resolve the original identity.
                 // An entry of the configuration goes by its alias as long as it isn't found.

@@ -50,7 +50,7 @@ extension Workspace {
         row.title = !name.isEmpty ? name : label(row.target == nil ? "shell" : "unavailableHost")
         // Its host was deleted before the window was opened again.
         if row.group.isEmpty { row.group = label("unavailableHost") }
-        row.deferred = row.target != nil && entry["start"] as? Bool != true
+        row.deferred = row.target != nil && entry["start"] as? Bool != true && entry["manual"] as? Bool != true
         row.phase = "failed"
         row.stage = "disconnected"
         row.reason = entry["manual"] as? Bool == true ? "manual" : ""

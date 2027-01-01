@@ -23,6 +23,7 @@ mod restore;
 mod rows;
 mod sections;
 mod surface;
+mod tabs;
 mod transport;
 pub use reads::ClipboardData;
 mod uploads;
@@ -455,7 +456,9 @@ struct Window<'a, W> {
     ending: tokio::task::JoinSet<()>,
     starting: HashMap<u64, open::Starting>,
     marks: moke_domain::SessionRowMarks,
-    order: sections::Order,
+    workspace: crate::layout::Workspace,
+    sections: crate::session::list::Sections,
+    delivered: Option<u64>,
     home: String,
     /// Whether the window is dark, and whether the system asks for high contrast. Unknown until
     /// the window reports it. No session starts before that, as its program can ask for the
@@ -498,7 +501,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             look: None,
             prepared: vec![],
             marks: Default::default(),
-            order: Default::default(),
+            workspace: Default::default(),
+            sections: Default::default(),
+            delivered: None,
             home: String::new(),
             options,
             data,
@@ -598,9 +603,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 }),
                 _ => true,
             };
+            let revision = self.workspace.revision();
             self.handle(work).await;
             self.refresh().await;
-            if changed {
+            if changed || self.workspace.revision() != revision {
                 self.remember_window();
             }
         }
@@ -761,7 +767,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
 
     async fn execute(&mut self, c: Command) -> Result<Reply> {
         let view = c.view;
-        if c.op != Op::Undo && self.hidden.contains_key(&view) {
+        if !matches!(c.op, Op::Undo | Op::Layout) && self.hidden.contains_key(&view) {
             return Err("closed");
         }
         match c.op {
@@ -782,8 +788,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 self.network(c);
                 Ok(Reply::Later)
             }
+            Op::Layout => self.layout_command(&c).await,
             Op::RestoreWindow => self.restore_window(&c).await,
-            Op::Open | Op::Restart => self.begin(c).map(|()| Reply::Later),
+            Op::Open | Op::Restart => self.begin(c).await.map(|()| Reply::Later),
             Op::Rename => {
                 let p = self.panes.get_mut(&view).ok_or("missing")?;
                 if c.args.get("attempt").is_some_and(|a| *a != p.attempt) {
@@ -1043,24 +1050,30 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         }
     }
 
-    /// Takes a view away. False if there is none. The command is answered when nothing is left.
-    async fn remove(&mut self, view: u64, why: &str, command: Option<u64>) -> bool {
+    /// Spontaneous exits and cancelled provisional views use the same
+    /// teardown as an approved, irreversible close.
+    async fn remove(&mut self, view: u64, why: &str) {
+        // Destruction has already happened. A missing slot must not
+        // leave a cancelled or expired connection in the next sweep.
+        let next = self
+            .change(crate::layout::Change::Remove(view), &Value::Null)
+            .unwrap_or_default();
+        self.retire_view(view, why, None, next).await;
+    }
+
+    async fn retire_view(&mut self, view: u64, why: &str, command: Option<u64>, next: Value) {
         self.layout.kept.remove(&view);
-        self.layout.pending = false;
         self.hidden.remove(&view);
         if let Some(slot) = self.uploads.remove(&view) {
             crate::remote::upload::Uploads::finish(&[slot.uploads]).await;
         }
         let starting = self.starting.remove(&view);
-        let failed = self.failed.remove(&view).is_some();
+        self.failed.remove(&view);
         self.hide(view).await;
         let pane = self.panes.remove(&view);
-        if starting.is_none() && !failed && pane.is_none() {
-            return false;
-        }
         let events = &self.shared.events;
         events.forget(view);
-        events.notify(view, "exit", Value::Null);
+        events.notify(view, "exit", next);
         if let Some(s) = starting {
             s.cancel.store(true, Ordering::Release);
             events.finish(s.id, Err(why));
@@ -1069,13 +1082,12 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             if let Some(id) = command {
                 events.complete(id, Ok(Some(json!({"undo":false}))));
             }
-            return true;
+            return;
         };
         if let Some((id, _)) = pane.opening.as_ref() {
             events.finish(*id, Err(why));
         }
         self.retire(pane, command);
-        true
     }
 
     /// Everything ends side by side, and whoever does not by the deadline is left behind.

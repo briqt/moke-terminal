@@ -12,6 +12,26 @@ extension Dictionary where Key == String, Value == Any {
     var data: Payload { self["data"] as? Payload ?? [:] }
 }
 
+func nativeAnswer(_ question: Payload, _ query: (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<UInt8>?, Int, UnsafeMutablePointer<Int>?) -> Int32) -> Payload {
+    guard let bytes = try? JSONSerialization.data(withJSONObject: question) else { return [:] }
+    return bytes.withUnsafeBytes { input in
+        var output = [UInt8](repeating: 0, count: 4096)
+        var size = 0
+        func ask() -> Int32 {
+            output.withUnsafeMutableBufferPointer {
+                query(input.bindMemory(to: UInt8.self).baseAddress, input.count, $0.baseAddress, $0.count, &size)
+            }
+        }
+        var status = ask()
+        if status == MOKE_MORE {
+            output = [UInt8](repeating: 0, count: size)
+            status = ask()
+        }
+        guard status == MOKE_OK else { return [:] }
+        return (try? JSONSerialization.jsonObject(with: Data(output.prefix(size))) as? Payload) ?? [:]
+    }
+}
+
 private final class Doorbell: @unchecked Sendable {
     let source = DispatchSource.makeUserDataAddSource(queue: .main)
     var profile: Profile?

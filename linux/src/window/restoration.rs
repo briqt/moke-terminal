@@ -92,12 +92,13 @@ impl Window {
                     } else {
                         "Shell"
                     });
-            let open = entry["start"] == true;
+            let manual = entry["manual"] == true;
+            let open = !manual && entry["start"] == true;
             let mut panes = self.panes.borrow_mut();
             let p = panes.iter_mut().find(|p| p.view == view).unwrap();
-            p.deferred = (card.is_some() && !open) || (open && selected == Some(view));
+            p.deferred = (!manual && card.is_some() && !open) || (open && selected == Some(view));
             p.session = json!({"title":name,"userTitle":entry["title"],"stage":"disconnected","phase":"failed","attempt":0,"host":card});
-            if entry["manual"] == true {
+            if manual {
                 p.failure = Some(message("manual"));
             }
             p.display();
@@ -106,7 +107,7 @@ impl Window {
             }
         }
         for view in start {
-            // Restored background shells start at their own initial size.
+            // The plan can also start visible remote siblings.
             let focus = Focus {
                 view,
                 binding: self.next(),

@@ -3,19 +3,21 @@
 
 use super::*;
 use crate::unix::window_file::WindowFile;
-use crate::window::{self, Action, Open, Recorder};
+use crate::window::{self, Open, Recorder, Source};
 use std::collections::BTreeMap;
 
 /// Keys are view identities, including tabs which have never connected.
 #[derive(Default)]
 pub(super) struct Layout {
     pub kept: BTreeMap<u64, window::Pane>,
-    pub selected: u64,
-    pub pending: bool,
+    pub selected: Option<u64>,
     writer: Option<Recorder>,
 }
 
 impl Layout {
+    pub(super) fn loaded(&self) -> bool {
+        self.writer.is_some()
+    }
     pub(super) async fn finish(&mut self) {
         if let Some(writer) = self.writer.take() {
             writer.finish().await;
@@ -40,50 +42,36 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         } else {
             window::Window::default()
         };
-        let active = saved.active;
-        let tabs = saved.startup(&self.desktop.catalog).await;
+        let plan = saved
+            .prepare(&self.desktop.catalog)
+            .await
+            .map_err(|_| "read")?;
         if c.cancel.load(Ordering::Acquire) || self.shared.events.closing.load(Ordering::Acquire) {
             return Err("cancelled");
         }
-        let mut entries = Vec::with_capacity(tabs.len());
-        for tab in tabs {
-            self.high += 1;
-            let id = self.high;
-            let mut row = json!({"view":id,"title":tab.pane.title,"start":tab.action==Action::Start,
-                "label":tab.pane.label(tab.card.as_ref())});
-            let reference = match &tab.pane.open {
-                Open::Shell(shell) => {
-                    row["shell"] = shell.clone().into();
-                    row["manual"] = (tab.action == Action::Manual).into();
-                    Value::Null
-                }
-                Open::Host(remote) => {
-                    let card = tab.card.unwrap_or_else(
-                        || json!({"source":remote.source,"id":remote.id,"name":""}),
-                    );
-                    row["host"] = card.clone();
-                    card
-                }
-            };
-            self.order.follow(id, None);
-            self.failed.insert(id, reference);
-            self.layout.kept.insert(id, tab.pane);
-            entries.push(row);
+        // There is no suspension between the cancellation check and the
+        // complete installation of the workspace, its rows and the writer.
+        let mut reply = plan.reply();
+        self.high = plan.rows.len() as u64;
+        self.layout.selected = plan.current;
+        self.workspace = plan.workspace;
+        for (id, initial) in plan.rows {
+            self.failed
+                .insert(id, reply["tabs"][id as usize - 1]["host"].clone());
+            self.layout.kept.insert(id, initial.pane);
         }
         let mut titles = self.deferred_titles();
         self.marks.apply(&mut titles);
         for (id, _, text) in titles {
-            entries[id as usize - 1]["label"] = text.title.into();
+            reply["tabs"][id as usize - 1]["label"] = text.title.into();
         }
-        self.layout.selected = active as u64 + 1;
-        self.layout.pending = !entries.is_empty();
         let shared = self.shared.clone();
         self.layout.writer = Some(Recorder::new(
             shared.fence.clone(),
             move |bytes, current| file.save(bytes, current),
             move || shared.events.notify(0, "storage", json!("layoutWrite")),
         ));
-        Ok(Reply::Now(Some(json!({"active":active,"tabs":entries}))))
+        Ok(Reply::Now(Some(reply)))
     }
 
     pub(super) fn remember_window(&mut self) {
@@ -94,49 +82,57 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             writer.record(window::Window::default());
             return;
         }
-        if self.layout.pending {
-            return;
+        match self.snapshot() {
+            Ok(snapshot) => writer.record(snapshot),
+            Err(_) => self
+                .shared
+                .events
+                .notify(0, "storage", json!("layoutWrite")),
         }
-        let mut tabs = BTreeMap::new();
-        for (&id, saved) in &self.layout.kept {
-            if !self.hidden.contains_key(&id) {
-                tabs.insert(id, saved.clone());
-            }
+    }
+
+    pub(super) fn snapshot(&self) -> std::result::Result<window::Window, window::Invalid> {
+        // The file follows sidebar order, which can differ from insertion
+        // order when hosts are interleaved. Reorder whole tabs only.
+        let listed = self
+            .sections
+            .last()
+            .iter()
+            .flat_map(|s| s["views"].as_array().into_iter().flatten())
+            .filter_map(Value::as_u64);
+        let tabs = self.workspace.tabs();
+        let source = |view| self.source(view);
+        let positions: BTreeMap<_, _> = listed.enumerate().map(|(i, id)| (id, i)).collect();
+        let mut order: Vec<_> = tabs.iter().collect();
+        order.sort_by_cached_key(|tab| {
+            positions
+                .get(&tab.panes()[0])
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+        window::Window::capture_ordered(order, self.layout.selected, source)
+    }
+
+    fn source(&self, view: u64) -> Source<'_> {
+        let previous = self.layout.kept.get(&view);
+        let Some(pane) = self.panes.get(&view) else {
+            return previous.map_or(Source::Unwitnessed, Source::Saved);
+        };
+        // A reconnect must not replace a witnessed destination until it succeeds.
+        let pane = pane.previous.as_deref().unwrap_or(pane);
+        if pane.opening.is_some() {
+            return previous.map_or(Source::Unwitnessed, |previous| Source::Opening {
+                previous,
+                title: &pane.row.custom,
+            });
         }
-        for p in self.visible_panes() {
-            // While a reconnect is in flight the previous session still owns this tab.
-            let p = p.previous.as_deref().unwrap_or(p);
-            if p.opening.is_some() {
-                if let Some(old) = tabs.get_mut(&p.view) {
-                    old.title.clone_from(&p.row.custom);
-                }
-                continue;
-            }
-            let old = tabs.get(&p.view);
-            let dir = p
-                .last_directory
-                .as_deref()
-                .or_else(|| old.map(|s| s.dir.as_str()))
-                .unwrap_or_default();
-            let Some(saved) = window::Pane::snapshot(
-                old,
-                p.link().map(AsRef::as_ref),
-                p.shell.as_deref(),
-                &p.row.custom,
-                dir,
-            ) else {
-                return;
-            };
-            tabs.insert(p.view, saved);
+        Source::Session {
+            previous,
+            link: pane.link().map(AsRef::as_ref),
+            shell: pane.shell.as_deref(),
+            title: &pane.row.custom,
+            directory: pane.last_directory.as_deref().filter(|s| !s.is_empty()),
         }
-        let mut ordered = Vec::new();
-        for id in self.order.listed() {
-            if let Some(tab) = tabs.remove(&id) {
-                ordered.push((id, tab));
-            }
-        }
-        ordered.extend(tabs);
-        writer.record(window::Window::ordered(self.layout.selected, ordered));
     }
 
     pub(super) fn restore_target(&self, view: u64) -> Option<&window::Remote> {
@@ -146,12 +142,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
     }
 
-    pub(super) fn restart_saved(&self, c: &mut Command) {
-        if !self.panes.contains_key(&c.view)
-            && let Some(saved) = self.layout.kept.get(&c.view)
-            && let Open::Shell(id) = &saved.open
-        {
-            c.args["shell"] = id.clone().into();
+    pub(super) fn deferred_shell(&self, view: u64) -> Option<&str> {
+        let reference = self.failed.get(&view)?;
+        match self.layout.kept.get(&view).map(|p| &p.open) {
+            Some(Open::Shell(id)) => Some(id),
+            Some(Open::Host(_)) => None,
+            None => reference.as_str(),
         }
     }
 }

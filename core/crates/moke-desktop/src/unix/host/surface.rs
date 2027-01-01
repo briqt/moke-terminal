@@ -213,7 +213,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
     }
 
-    async fn leave_current(&mut self) {
+    pub(super) async fn leave_current(&mut self) {
         let old = std::mem::take(&mut self.current);
         self.finish_input(old.view, paste::End::Replace).await;
         if let Some(p) = self.panes.get_mut(&old.view) {
@@ -226,14 +226,21 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let Some(index) = self.surfaces.iter().position(|s| s.focus.matches(focus)) else {
             return;
         };
+        if let Some(tab) = self.workspace.tab(focus.view) {
+            if tab.visible(Some(focus.view)) != focus.view {
+                return;
+            }
+            self.layout.selected = Some(focus.view);
+        } else if focus.view <= self.high {
+            return;
+        }
+        // A new surface can precede admission. It is not a saved selection yet.
         if self.current.matches(focus) {
             return;
         }
         self.leave_current().await;
         self.surfaces.swap(0, index);
         self.current = focus;
-        self.layout.selected = focus.view;
-        self.layout.pending = false;
         // Invalidate clipboard escapes begun while another pane had the keyboard.
         if let Some(p) = self.panes.get_mut(&focus.view)
             && p.window_epoch.is_some()

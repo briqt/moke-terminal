@@ -459,6 +459,35 @@ fn session_sections() {
     });
     assert_ne!(hint.text.text(), message("session.missing"));
     assert_eq!(hint.action.label().unwrap(), tr("Hosts", "主机"));
+    // The row left before the next sections event. A stale list must
+    // not leave an empty heading while we wait.
+    ui.sections(&json!([
+        {"host":"","views":[first,third]},
+        {"host":"one","views":[one],"remote":{"view":one,"state":"idle"}}
+    ]));
+    assert_eq!(lines(), [0, first, third, 0, ui.pane.focus.get().view]);
+    // The remote member stands under the local heading. Its own host
+    // still offers a list of remote sessions, without a second copy of it.
+    use moke_desktop::layout::{Layout, Side};
+    let remote = ui.pane.focus.get().view;
+    let tree = Layout::single(first)
+        .split(first, Side::Right, remote)
+        .zoom(Some(remote));
+    ui.tabs(&json!({"revision":100,"tabs":[tree,Layout::single(third)]}));
+    for old in [99, 100] {
+        ui.tabs(&json!({"revision":old,"tabs":[]}));
+    }
+    ui.sections(&json!([
+        {"host":"","views":[first,remote,third]},
+        {"host":"gone","views":[],"remote":{"view":remote,"state":"idle"}}
+    ]));
+    assert_eq!(lines(), [0, first, remote, third, 0, 0]);
+    assert_eq!(ui.first_view(remote), first);
+    assert_eq!(ui.neighbor(third, &json!({"tabClosed":true})), Some(remote));
+    assert_eq!(
+        ui.neighbor(remote, &json!({"tabClosed":false,"recipients":[first]})),
+        Some(first)
+    );
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }
@@ -486,6 +515,16 @@ fn current_session_in_view() {
     let shows = |view: u64| ui.pane.focus.get().view == view && hidden() <= 0.5;
     until("the new one in view", || {
         place.upper() > place.page_size() && shows(last)
+    });
+    // Scrolling to the new row can finish before the shell has drawn
+    // anything. Compare the list with all titles and the prompt in place.
+    until("last prompt", || {
+        ui.panes
+            .borrow()
+            .iter()
+            .all(|p| p.session["stage"] == "ready")
+            && ui.pane.screen.presented().is_some()
+            && !ui.pane.screen.output().trim().is_empty()
     });
     capture(&ui, &dir, "current-in-view.png");
     let frames = |n: u32| {

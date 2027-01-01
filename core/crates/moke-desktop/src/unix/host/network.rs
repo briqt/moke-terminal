@@ -72,7 +72,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             .map(|p| p.view)
             .collect::<Vec<_>>();
         for view in views {
-            self.remove(view, "ROUTE_CHANGED", None).await;
+            self.remove(view, "ROUTE_CHANGED").await;
         }
     }
 }

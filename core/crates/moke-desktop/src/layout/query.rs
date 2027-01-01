@@ -105,6 +105,14 @@ fn preview(value: &Value, target: &Layout, view: &View<'_>) -> Result<Value> {
 }
 
 fn answer(value: &Value) -> Result<Value> {
+    if value["ask"] == "members" {
+        let mut tabs = Vec::new();
+        for input in value["tabs"].as_array().ok_or(Error::Invalid)? {
+            let layout = tree(input)?;
+            tabs.push(json!({"views":layout.panes(), "zoom":layout.zoomed()}));
+        }
+        return Ok(json!({"tabs":tabs}));
+    }
     let layout = tree(&value["tree"])?;
     let frame = frame(value)?;
     let view = frame.view(&layout);
@@ -135,7 +143,8 @@ fn answer(value: &Value) -> Result<Value> {
     }
 }
 
-/// Stateless UI query. Pass a single tree from the latest tabs event and
+/// Stateless UI query. For membership pass the entire tabs array without
+/// measurements. For geometry pass a single tree from that array and
 /// physical client measurements. Divider indices refer to this exact view.
 pub fn query(value: &Value) -> Value {
     answer(value).unwrap_or_else(failure)

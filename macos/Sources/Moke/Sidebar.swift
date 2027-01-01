@@ -166,6 +166,10 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         var rows = [SessionRow]()
         var section: Section?
         let other = Other()
+        var title: String {
+            if let name = section?.name, !name.isEmpty { return name }
+            return rows.first?.group ?? label("unavailableHost")
+        }
         var hasOthers: Bool { section.map { $0.source != 0 } == true }
         init(_ id: String?) { self.hostID = id }
     }
@@ -356,15 +360,31 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         hosts.state = showingHosts ? .on : .off
         let previous = groups, before = shape
         groups = []
+        func group(_ id: String?) -> Group {
+            if let group = groups.first(where: { $0.hostID == id }) { return group }
+            let group = previous.first { $0.hostID == id } ?? Group(id)
+            group.rows = []
+            group.section = nil
+            groups.append(group)
+            return group
+        }
+        // A tab belongs to the host of its first pane. A remote session
+        // list may also have a heading of its own with no rows below it.
+        var placed = [UInt64: Section]()
+        for section in sections {
+            for view in section.views { placed[view] = section }
+        }
         for row in rows {
-            if let group = groups.first(where: { $0.hostID == row.hostID }) { group.rows.append(row) }
-            else {
-                let group = previous.first { $0.hostID == row.hostID } ?? Group(row.hostID)
-                group.rows = [row]
-                groups.append(group)
+            if let section = placed[row.id] {
+                group(section.host.isEmpty ? nil : section.host).rows.append(row)
+            } else {
+                group(row.hostID).rows.append(row)
             }
         }
-        for group in groups { group.section = sections.first { $0.host == group.hostID ?? "" } }
+        for section in sections where section.views.isEmpty && section.source != 0 {
+            _ = group(section.host)
+        }
+        for heading in groups { heading.section = sections.first { $0.host == heading.hostID ?? "" } }
         shape = groups.map { group in
             [ObjectIdentifier(group)] + group.rows.map(ObjectIdentifier.init) + (group.hasOthers ? [ObjectIdentifier(group.other)] : [])
         }
@@ -390,7 +410,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             guard let view = outline.view(atColumn: 0, row: index, makeIfNecessary: false) else { continue }
             switch outline.item(atRow: index) {
             case let row as SessionRow: if fits(row) { (view as? Cell)?.show(row) }
-            case let group as Group: (view as? SectionHeader)?.show(group.rows.first?.group ?? "", group.rows, folded: !outline.isItemExpanded(group))
+            case let group as Group: (view as? SectionHeader)?.show(group.title, group.rows, folded: !outline.isItemExpanded(group))
             case let other as Other: if let section = other.group?.section { (view as? OtherLine)?.show(section) }
             default: break
             }
@@ -415,6 +435,10 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         }
     }
 
+    var foldedHosts: [String] {
+        groups.filter { !outline.isItemExpanded($0) }.map { $0.hostID ?? "" }
+    }
+
     /// Whether the section of a session is folded away.
     func folds(_ row: SessionRow) -> Bool {
         groups.first { $0.rows.contains(row) }.map { !outline.isItemExpanded($0) } ?? false
@@ -422,7 +446,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
 
     /// Where the list of other remote sessions of a host opens.
     func others(of row: SessionRow) -> NSView? {
-        guard let group = groups.first(where: { $0.rows.contains(row) }), group.hasOthers else { return nil }
+        guard let group = groups.first(where: { $0.hasOthers && $0.hostID == row.hostID }) else { return nil }
         let index = outline.row(forItem: group.other)
         return index < 0 ? nil : outline.view(atColumn: 0, row: index, makeIfNecessary: true)
     }
@@ -445,13 +469,13 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     func outlineView(_ outlineView: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
         if let group = item as? Group {
             let header = SectionHeader()
-            header.show(group.rows.first?.group ?? "", group.rows, folded: !outline.isItemExpanded(group))
+            header.show(group.title, group.rows, folded: !outline.isItemExpanded(group))
             return header
         }
         if let other = item as? Other {
             let line = OtherLine { [weak self, weak other] line in
                 guard let id = other?.group?.section?.source,
-                      let source = other?.group?.rows.first(where: { $0.id == id }) else { return }
+                      let source = self?.groups.lazy.flatMap(\.rows).first(where: { $0.id == id }) else { return }
                 self?.otherSessions?(source, line)
             }
             if let section = other.group?.section { line.show(section) }

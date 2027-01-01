@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::layout::Change;
 use crate::operations::{self, Source};
 
 impl<W> Window<'_, W> {
@@ -23,16 +24,24 @@ impl<W> Window<'_, W> {
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     pub(super) fn copy_shell(&self, args: &mut Value) -> Result<()> {
         let id = args["duplicate"].as_u64().ok_or("invalid")?;
-        let source = self
-            .visible_pane(id)
-            .filter(|p| args.get("sourceAttempt").is_none_or(|a| *a == p.attempt));
-        operations::open_from(
-            args,
-            source.map(|p| Source {
-                remote: p.remote.is_some(),
-                shell: p.shell.as_deref(),
-            }),
-        )?;
+        let source = if let Some(p) = self.visible_pane(id) {
+            args.get("sourceAttempt")
+                .is_none_or(|a| *a == p.attempt)
+                .then_some(Source {
+                    remote: p.remote.is_some(),
+                    shell: p.shell.as_deref(),
+                })
+        } else if self.workspace.tab(id).is_some()
+            && args.get("sourceAttempt").is_none_or(|a| *a == 0)
+        {
+            self.deferred_shell(id).map(|shell| Source {
+                remote: false,
+                shell: Some(shell),
+            })
+        } else {
+            None
+        };
+        operations::open_from(args, source)?;
         args["after"] = id.into();
         Ok(())
     }
@@ -51,45 +60,44 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             other,
             c.args["requireUndo"] == true && reversible,
         )? && reversible;
-        if let Some(p) = self.panes.get_mut(&view) {
-            if let Some(l) = p.link().filter(|l| l.enabled && !l.pending()).cloned() {
-                let token = c.args["closeToken"].as_str().ok_or("stale")?;
-                if c.args["attempt"] != p.attempt
-                    || !p.proof.take().is_some_and(|proof| proof.accepts(token, &l))
-                {
-                    return Err("stale");
-                }
-            }
-            if undo {
-                if let Some(l) = p.link() {
-                    l.visibility(&self.desktop.port, false, false).await;
-                }
-                let events = &self.shared.events;
-                // Complete the cancellation while the row can still receive its reply.
-                // This also covers a spawned login that has not registered its prompt yet.
-                if let Some((id, weak)) = p.control_request.take()
-                    && let Some(cancel) = weak.upgrade()
-                    && let Some((login, _)) = &p.remote
-                {
-                    cancel.store(true, Ordering::Release);
-                    login.cancel_control();
-                    events.finish(id, Err("cancelled"));
-                }
-                self.hide(view).await;
-                self.hidden.insert(view, operations::deadline());
-                self.cancel_choices(false).await;
-                for other in self.panes.values_mut() {
-                    other.status.changed = true;
-                }
-                events.notify(view, "hidden", Value::Null);
-                return Ok(Reply::Now(Some(json!({"undo":true}))));
+        if let Some(p) = self.panes.get_mut(&view)
+            && let Some(l) = p.link().filter(|l| l.enabled && !l.pending()).cloned()
+        {
+            let token = c.args["closeToken"].as_str().ok_or("stale")?;
+            if c.args["attempt"] != p.attempt
+                || !p.proof.take().is_some_and(|proof| proof.accepts(token, &l))
+            {
+                return Err("stale");
             }
         }
-        if self.remove(view, "closed", Some(c.id)).await {
-            Ok(Reply::Later)
-        } else {
-            Err("missing")
+        let next = self.change(Change::Close { view, keep: undo }, &c.args["folded"])?;
+        if undo {
+            let p = self.panes.get_mut(&view).expect("reversible session");
+            if let Some(l) = p.link() {
+                l.visibility(&self.desktop.port, false, false).await;
+            }
+            let events = &self.shared.events;
+            // Complete the cancellation while the row can still receive its reply.
+            // This also covers a spawned login that has not registered its prompt yet.
+            if let Some((id, weak)) = p.control_request.take()
+                && let Some(cancel) = weak.upgrade()
+                && let Some((login, _)) = &p.remote
+            {
+                cancel.store(true, Ordering::Release);
+                login.cancel_control();
+                events.finish(id, Err("cancelled"));
+            }
+            self.hide(view).await;
+            self.hidden.insert(view, operations::deadline());
+            self.cancel_choices(false).await;
+            for other in self.panes.values_mut() {
+                other.status.changed = true;
+            }
+            events.notify(view, "hidden", next);
+            return Ok(Reply::Now(Some(json!({"undo":true}))));
         }
+        self.retire_view(view, "closed", Some(c.id), next).await;
+        Ok(Reply::Later)
     }
 
     pub(super) fn undo_close(&mut self, view: u64) -> Result<Reply> {
@@ -101,6 +109,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         {
             return Err("expired");
         }
+        self.change(Change::Reopen(view), &Value::Null)?;
+        let p = self.panes.get_mut(&view).expect("admitted hidden session");
         self.hidden.remove(&view);
         self.shared.events.notify(view, "reopened", Value::Null);
         p.status.changed = true;
@@ -117,7 +127,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     pub(super) async fn expire_tabs(&mut self) {
         let now = Instant::now();
         while let Some((&id, _)) = self.hidden.iter().find(|(_, at)| **at <= now) {
-            self.remove(id, "closed", None).await;
+            self.remove(id, "closed").await;
         }
     }
 }

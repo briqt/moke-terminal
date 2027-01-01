@@ -30,9 +30,14 @@ pub(super) struct Choice {
 }
 
 impl Choice {
+    pub(super) fn provisional(&self) -> Option<u64> {
+        self.original.is_none().then_some(self.command.view)
+    }
+
     fn current<W>(&self, window: &Window<'_, W>) -> bool {
         let source = window.visible_pane(self.source);
-        !self.request.cancelled()
+        window.workspace.tab(self.command.view).is_some()
+            && !self.request.cancelled()
             && !self.request.source().changed()
             && source.is_some_and(|p| {
                 p.link()
@@ -125,7 +130,6 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     return Err("stale");
                 }
                 self.high = c.view;
-                self.order.follow(c.view, Some(source));
                 replace = true;
                 original = None;
             } else {
@@ -183,6 +187,21 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 return Err(e);
             }
         };
+        if original.is_none()
+            && let Err(e) = self.change(
+                crate::layout::Change::Open {
+                    view,
+                    after: Some(source),
+                },
+                &Value::Null,
+            )
+        {
+            manager.cancel(&request).await;
+            if let Some(login) = login {
+                self.desktop.unregister(login.attempt);
+            }
+            return Err(e);
+        }
         self.choices.insert(
             id,
             Choice {
@@ -223,10 +242,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             self.shared
                 .events
                 .finish(id, Err(if all { "closed" } else { "cancelled" }));
-            if c.original.is_none() {
-                self.shared
-                    .events
-                    .notify(c.command.view, "exit", Value::Null);
+            if c.original.is_none() && self.workspace.tab(c.command.view).is_some() {
+                self.remove(c.command.view, "cancelled").await;
             }
         }
     }
@@ -319,8 +336,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         self.shared
             .events
             .complete(id, reply.map(|view| Some(json!({"view":view}))));
+        if let Ok(actual) = reply
+            && c.target.is_some()
+        {
+            self.redirect(view, actual);
+            self.redirect(c.source, actual);
+        }
         if c.original.is_none() {
-            self.shared.events.notify(view, "exit", Value::Null)
+            self.remove(view, "cancelled").await;
         }
         if reply.is_ok_and(|actual| actual != c.source) && c.target.is_some() {
             self.retire_picker(c.source, c.request.source()).await;
@@ -331,7 +354,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         if self.panes.get(&view).is_some_and(|p| {
             p.selectable() && link.pending() && p.link().is_some_and(|l| Arc::ptr_eq(l, link))
         }) {
-            self.remove(view, "closed", None).await;
+            self.remove(view, "closed").await;
         }
     }
 
@@ -448,8 +471,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         for (id, command, result) in completed {
             self.shared.events.complete_open(id, command, result);
         }
-        for (view, link) in retire {
-            self.retire_picker(view, &link).await;
+        if !retire.is_empty() {
+            for (view, link) in retire {
+                self.retire_picker(view, &link).await;
+            }
+            self.arrange();
         }
     }
 }
@@ -500,7 +526,7 @@ pub(super) mod tests {
     }
 
     /// The answer to a command, if it has one.
-    fn answer(shared: &Shared<Bell>, id: u64) -> Option<Value> {
+    pub fn answer(shared: &Shared<Bell>, id: u64) -> Option<Value> {
         let (mut bytes, mut n) = (vec![0; 1 << 16], 0);
         let mut found = None;
         while shared.events.poll(&mut bytes, &mut n) == OK {
@@ -512,7 +538,7 @@ pub(super) mod tests {
         found
     }
 
-    fn command(shared: &Shared<Bell>, id: u64, op: Op, view: u64, args: Value) -> Command {
+    pub fn command(shared: &Shared<Bell>, id: u64, op: Op, view: u64, args: Value) -> Command {
         Command {
             id,
             op,
@@ -583,6 +609,14 @@ pub(super) mod tests {
                 d.sessions.close(&link).await;
                 w.layout.kept.insert(1, tab);
                 w.failed.insert(1, card.clone());
+                w.change(
+                    crate::layout::Change::Open {
+                        view: 1,
+                        after: None,
+                    },
+                    &Value::Null,
+                )
+                .unwrap();
                 w.high = 1;
                 Op::Restart
             } else {
@@ -596,7 +630,7 @@ pub(super) mod tests {
             assert!(matches!(d.networks.active(), Err("NOT_INITIALIZED")));
             let (tx, mut rx) = mpsc::channel(2);
             w.tx = tx;
-            w.begin(command(w.shared, 1, op, 1, args)).unwrap();
+            w.begin(command(w.shared, 1, op, 1, args)).await.unwrap();
             let result = tokio::time::timeout(LIMIT, rx.recv())
                 .await
                 .unwrap()
@@ -673,6 +707,14 @@ pub(super) mod tests {
             (through, pane.stage) = (snapshot.through, snapshot.stage);
         }
         pane.opening = None;
+        if w.workspace.tab(view).is_none() {
+            w.change(
+                crate::layout::Change::Open { view, after: None },
+                &Value::Null,
+            )
+            .unwrap();
+        }
+        w.high = w.high.max(view);
         w.panes.insert(view, pane);
     }
 
@@ -759,10 +801,10 @@ pub(super) mod tests {
             assert!(w.visible_panes().all(|p| p.view != 1));
             w.hidden.remove(&1);
             let restart = |id| command(&shared, id, Op::Restart, 2, json!({}));
-            assert_eq!(w.begin(restart(4)).err(), Some("busy"));
+            assert_eq!(w.begin(restart(4)).await.err(), Some("busy"));
             w.choices.clear();
-            w.begin(restart(5)).unwrap();
-            assert_eq!(w.begin(restart(6)).err(), Some("busy"));
+            w.begin(restart(5)).await.unwrap();
+            assert_eq!(w.begin(restart(6)).await.err(), Some("busy"));
 
             // What was looked up for a pane says nothing of the one that stands there by then.
             let own = w.panes[&2].attempt;
@@ -796,7 +838,7 @@ pub(super) mod tests {
     }
 
     /// `view` shows a session of a host with remote sessions from now on.
-    async fn remote(w: &mut Window<'_, Bell>, view: u64) -> Arc<Link> {
+    pub async fn remote(w: &mut Window<'_, Bell>, view: u64) -> Arc<Link> {
         let desktop = w.desktop;
         let saved = json!({"address":"127.0.0.1","user":"u","port":9,"tmux":true});
         let flag = AtomicBool::new(false);
@@ -866,6 +908,62 @@ pub(super) mod tests {
             remote(w, 4).await;
             rename(w, 4, "work");
             assert_eq!(w.panes[&4].row.text.title, "work");
+        });
+    }
+
+    #[test]
+    fn closing_a_provisional_row_withdraws_its_choice_and_preserves_the_picker() {
+        alone(async |w| {
+            open(w, 1).await;
+            let link = remote(w, 1).await;
+            let cmd = command(w.shared, 1, Op::RemoteCreate, 2, Value::Null);
+            let request = w
+                .desktop
+                .sessions
+                .issue(
+                    92,
+                    link.clone(),
+                    Operation::Create("work".into()),
+                    true,
+                    cmd.cancel.clone(),
+                )
+                .await
+                .unwrap();
+            w.change(
+                crate::layout::Change::Open {
+                    view: 2,
+                    after: Some(1),
+                },
+                &Value::Null,
+            )
+            .unwrap();
+            w.high = 2;
+            w.choices.insert(
+                1,
+                Choice {
+                    size: INITIAL_SIZE,
+                    request,
+                    command: cmd,
+                    source: 1,
+                    original: None,
+                    target: None,
+                    login: None,
+                },
+            );
+            w.arrange();
+            assert!(w.choices[&1].current(w));
+            w.close_tab(command(w.shared, 2, Op::Close, 2, json!({})))
+                .await
+                .unwrap();
+            w.cancel_choices(false).await;
+            w.arrange();
+            assert_eq!(answer(w.shared, 1).unwrap()["status"], "cancelled");
+            assert_eq!(w.workspace.revision(), 3);
+            assert_eq!(w.layout.selected, Some(1));
+            assert!(w.choices.is_empty() && link.pending());
+            w.retire_picker(1, &link).await;
+            w.assert_members();
+            assert!(w.workspace.tabs().is_empty());
         });
     }
 

@@ -32,7 +32,7 @@ fn side(value: &Value) -> Result<Side> {
     }
 }
 
-fn size(value: &Value) -> Result<Size> {
+pub(crate) fn size(value: &Value) -> Result<Size> {
     let [width, height] = array(value)?;
     let read = |v: &Value| {
         v.as_u64()

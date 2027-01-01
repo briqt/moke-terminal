@@ -31,11 +31,6 @@ unsafe extern "C" fn moke_update(
     capacity: usize,
     size: *mut usize,
 ) -> i32 {
-    use crate::protocol::{INVALID, MORE, OK, PANIC};
-    use std::{
-        panic::{AssertUnwindSafe, catch_unwind},
-        ptr, slice,
-    };
     const TARGET: PackageTarget = PackageTarget {
         platform: Platform::MacOs,
         arch: if cfg!(target_arch = "aarch64") {
@@ -45,31 +40,7 @@ unsafe extern "C" fn moke_update(
         },
         kind: PackageKind::Dmg,
     };
-    catch_unwind(AssertUnwindSafe(|| {
-        if question.is_null()
-            || size.is_null()
-            || len > isize::MAX as usize
-            || capacity > isize::MAX as usize
-            || (out.is_null() && capacity != 0)
-        {
-            return INVALID;
-        }
-        let question = unsafe { slice::from_raw_parts(question, len) };
-        let Some(answer) = serde_json::from_slice(question)
-            .ok()
-            .and_then(|question| answer(&question, TARGET))
-        else {
-            return INVALID;
-        };
-        let answer = answer.to_string();
-        unsafe { *size = answer.len() };
-        if answer.len() > capacity {
-            return MORE;
-        }
-        unsafe { ptr::copy_nonoverlapping(answer.as_ptr(), out, answer.len()) };
-        OK
-    }))
-    .unwrap_or(PANIC)
+    unsafe { crate::macos::json_answer(question, len, out, capacity, size, |q| answer(q, TARGET)) }
 }
 
 #[cfg(test)]

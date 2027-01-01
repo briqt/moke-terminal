@@ -110,6 +110,8 @@ pub enum Op {
     ImportPreview,
     Import,
     UseKey,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Layout,
 }
 /// Secret fields never enter the general JSON tree or a UI completion.
 pub struct Request {
@@ -219,6 +221,8 @@ impl Op {
             "duplicateHost" if view == 0 => Self::DuplicateHost,
             "answer" if view > 0 && v["ask"].is_u64() && v["attempt"].is_u64() => Self::Answer,
             "foreground" => Self::Foreground,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            "layout" => Self::Layout,
             _ if view == 0 => return None,
             "clearFingerprint"
                 if v["attempt"].is_u64() && v["jump"].is_boolean() && v["saved"].is_string() =>
@@ -408,13 +412,6 @@ impl<W: Wake> Events<W> {
         result: Result<Option<Value>, &str>,
         not_applied: bool,
     ) {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if s.pending.remove(&id).is_none() {
-            return;
-        }
-        if let Some(view) = view {
-            s.preserve_session(view);
-        }
         let body = match result {
             Ok(Some(data)) => json!({"id":id,"status":"ok","data":data}),
             Ok(None) => json!({"id":id,"status":"ok"}),
@@ -425,6 +422,25 @@ impl<W: Wake> Events<W> {
             }
             Err(code) => json!({"id":id,"status":"error","code":code}),
         };
+        self.reply(view, id, body);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub(crate) fn layout_error(&self, id: u64, error: crate::layout::Error) {
+        let mut body = crate::layout::failure(error);
+        body["id"] = id.into();
+        body["status"] = "error".into();
+        self.reply(None, id, body);
+    }
+
+    fn reply(&self, view: Option<u64>, id: u64, body: Value) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.pending.remove(&id).is_none() {
+            return;
+        }
+        if let Some(view) = view {
+            s.preserve_session(view);
+        }
         s.queue.push_back(Item {
             state: None,
             destination: None,
@@ -434,6 +450,11 @@ impl<W: Wake> Events<W> {
         self.wake.signal();
     }
     pub fn notify(&self, view: u64, event: &'static str, body: Value) {
+        self.enqueue(view, event, body);
+    }
+
+    /// A snapshot cursor advances only when the live queue accepts it.
+    pub(crate) fn enqueue(&self, view: u64, event: &'static str, body: Value) -> bool {
         let key = matches!(
             event,
             "session"
@@ -442,6 +463,7 @@ impl<W: Wake> Events<W> {
                 | "selection"
                 | "find"
                 | "sections"
+                | "tabs"
                 | "configChanged"
                 | "programCopy"
                 | "pasteConfirm"
@@ -458,6 +480,7 @@ impl<W: Wake> Events<W> {
             allowed: matches!(body["stage"].as_str(), Some("ready" | "asking")),
         });
         let bytes = match event {
+            "exit" if body.is_object() => json!({"event":event,"view":view,"value":body}),
             "exit" | "error" => json!({"event":event,"view":view,"code":body}),
             _ => json!({"event":event,"view":view,"value":body}),
         }
@@ -465,7 +488,7 @@ impl<W: Wake> Events<W> {
         .into_bytes();
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.stopped {
-            return;
+            return false;
         }
         if matches!(
             event,
@@ -486,6 +509,7 @@ impl<W: Wake> Events<W> {
         });
         drop(s);
         self.wake.signal();
+        true
     }
     pub fn stop(&self, failed: bool) {
         self.closing.store(true, Ordering::Release);

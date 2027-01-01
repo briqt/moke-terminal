@@ -463,7 +463,10 @@ impl Window {
         }
         false
     }
-    fn request(&self, command: Value) -> Option<u64> {
+    fn request(&self, mut command: Value) -> Option<u64> {
+        if command["op"] == "close" {
+            command["folded"] = self.folded_hosts();
+        }
         let place = match command["op"].as_str() {
             Some("open" | "restart") => Some("launch"),
             Some("clearFingerprint") => Some("login"),
@@ -623,6 +626,13 @@ impl Window {
     }
 
     fn select(self: &Rc<Self>, view: u64) -> bool {
+        let visible = self.visible_view(view);
+        // An exit can precede the snapshot that clears its zoom.
+        let view = if visible != view && self.panes.borrow().iter().any(|p| p.view == visible) {
+            visible
+        } else {
+            view
+        };
         if self.guard_editor(false, move |ui| {
             ui.select(view);
         }) {
@@ -654,14 +664,18 @@ impl Window {
         if self.closing.get() {
             return false;
         }
-        let Some(group) = self
-            .panes
-            .borrow()
-            .iter()
-            .find(|p| p.view == view)
-            .map(|p| p.group.clone())
-        else {
-            return false;
+        let group = {
+            let panes = self.panes.borrow();
+            let Some(pane) = panes.iter().find(|p| p.view == view) else {
+                return false;
+            };
+            let first = self.first_view(view);
+            panes
+                .iter()
+                .find(|p| p.view == first)
+                .unwrap_or(pane)
+                .group
+                .clone()
         };
         if view != self.pane.focus.get().view {
             if let Some(offer) = self
@@ -694,11 +708,11 @@ impl Window {
         self.select(target);
     }
     fn remove(self: &Rc<Self>, view: u64) {
-        self.detach(view);
+        self.detach(view, &Value::Null);
     }
 
-    fn detach(self: &Rc<Self>, view: u64) -> Option<(usize, Pane)> {
-        let next = self.neighbor(view);
+    fn detach(self: &Rc<Self>, view: u64, change: &Value) -> Option<(usize, Pane)> {
+        let next = self.neighbor(view, change);
         let (i, pane) = {
             let mut panes = self.panes.borrow_mut();
             let i = panes.iter().position(|p| p.view == view)?;
@@ -791,6 +805,10 @@ impl Window {
         };
         let data = &event["value"];
         let kind = event["event"].as_str().unwrap_or_default();
+        if kind == "tabs" {
+            self.tabs(data);
+            return;
+        }
         if kind == "sections" {
             self.sections(data);
             return;
@@ -803,13 +821,13 @@ impl Window {
             self.reload_sources();
             return;
         }
-        if self.launch_notice(view, kind, data) || self.undo_event(kind, view) {
+        if self.launch_notice(view, kind, data) || self.undo_event(kind, view, data) {
             self.update_host_cards();
             return;
         }
         if kind == "exit" {
             self.pane.upload_event(view, &json!({"state":"closed"}));
-            self.remove(view);
+            self.detach(view, data);
             self.update_host_cards();
             return;
         }

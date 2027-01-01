@@ -39,13 +39,44 @@ struct Section {
     var opensOthers: Bool { !["offline", "connecting", ""].contains(state) }
 }
 
+/// Presentation of the last complete snapshot. The host owns the trees.
+struct TabList {
+    private var revision: UInt64?
+    private var members = [UInt64: (first: UInt64, zoom: UInt64?)]()
+
+    mutating func receive(_ snapshot: Payload) {
+        guard let number = snapshot["revision"] as? NSNumber,
+              revision.map({ $0 < number.uint64Value }) ?? true,
+              let trees = snapshot["tabs"] as? [Payload],
+              let tabs = nativeAnswer(["ask":"members", "tabs":trees], moke_layout)["tabs"] as? [Payload] else { return }
+        var next = [UInt64: (first: UInt64, zoom: UInt64?)]()
+        for tab in tabs {
+            guard let views = tab["views"] as? [NSNumber], let first = views.first else { return }
+            let zoom = (tab["zoom"] as? NSNumber)?.uint64Value
+            for view in views { next[view.uint64Value] = (first.uint64Value, zoom) }
+        }
+        members = next
+        revision = number.uint64Value
+    }
+
+    func first(_ id: UInt64) -> UInt64 { members[id]?.first ?? id }
+    func visible(_ id: UInt64) -> UInt64 { members[id]?.zoom ?? id }
+}
+
 extension Workspace {
-    /// The session to show when this one goes. Every desktop app chooses alike.
-    func neighbor(of row: SessionRow) -> SessionRow? {
-        let list = rows.map { ["view":$0.id, "host":$0.hostID ?? "", "folded":sidebar.folds($0)] as Payload }
+    /// A surviving sibling takes the space. Only a whole tab leaving the
+    /// list needs a neighbor, chosen with the folds visible in this window.
+    func neighbor(of row: SessionRow, change: Payload = [:]) -> SessionRow? {
+        if change["tabClosed"] as? Bool == false,
+           let sibling = (change["recipients"] as? [NSNumber])?.first,
+           let next = rows.first(where: { $0.id == sibling.uint64Value }) { return next }
+        let list = rows.filter { $0 === row || tabs.first($0.id) == $0.id }.map {
+            ["view":$0.id, "host":$0.hostID ?? "", "folded":sidebar.folds($0)] as Payload
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: list) else { return nil }
         let view = data.withUnsafeBytes { moke_neighbor($0.bindMemory(to: UInt8.self).baseAddress, data.count, row.id) }
-        return rows.first { $0.id == view }
+        let next = tabs.visible(view)
+        return rows.first { $0.id == next } ?? rows.first { $0.id == change.number("current") && $0 !== row }
     }
 
     /// Where every session stands. One that the host has not placed yet stays behind the one it

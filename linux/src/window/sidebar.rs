@@ -87,6 +87,8 @@ impl Others {
 pub(super) struct Sidebar {
     /// As the host arranged them last.
     sections: RefCell<Vec<Value>>,
+    revision: Cell<Option<u64>>,
+    members: RefCell<HashMap<u64, Tab>>,
     headings: RefCell<HashMap<String, Heading>>,
     others: RefCell<HashMap<String, Others>>,
     folded: RefCell<HashSet<String>>,
@@ -94,6 +96,13 @@ pub(super) struct Sidebar {
     follows: Cell<bool>,
     /// The position of the list when it was last drawn.
     scrolled: Cell<f64>,
+}
+
+/// Only the first and zoomed views are needed to present a tab in the list.
+#[derive(Clone, Copy)]
+struct Tab {
+    first: u64,
+    zoom: Option<u64>,
 }
 
 /// What is known of the remote sessions that are not open, in a word or a number.
@@ -250,18 +259,89 @@ impl Window {
         section["remote"]["view"].as_u64()
     }
 
-    /// The session to show when this one goes.
-    pub(super) fn neighbor(&self, view: u64) -> Option<u64> {
-        let (panes, folded) = (self.panes.borrow(), self.sidebar.folded.borrow());
-        let places = panes.iter().map(|p| {
-            let host = p.group.as_deref().unwrap_or_default();
-            Place {
-                view: p.view,
-                host,
-                folded: folded.contains(host),
+    pub(super) fn tabs(&self, snapshot: &Value) {
+        let Some(revision) = snapshot["revision"].as_u64() else {
+            return;
+        };
+        if self
+            .sidebar
+            .revision
+            .get()
+            .is_some_and(|old| revision <= old)
+        {
+            return;
+        }
+        let answer = moke_desktop::layout::query(&json!({"ask":"members","tabs":snapshot["tabs"]}));
+        let Some(tabs) = answer["tabs"].as_array() else {
+            return;
+        };
+        let mut members = HashMap::new();
+        for tab in tabs {
+            let Some(first) = tab["views"][0].as_u64() else {
+                return;
+            };
+            let tab_info = Tab {
+                first,
+                zoom: tab["zoom"].as_u64(),
+            };
+            for id in tab["views"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_u64)
+            {
+                members.insert(id, tab_info);
             }
-        });
+        }
+        self.sidebar.members.replace(members);
+        self.sidebar.revision.set(Some(revision));
+    }
+
+    pub(super) fn visible_view(&self, view: u64) -> u64 {
+        self.sidebar
+            .members
+            .borrow()
+            .get(&view)
+            .and_then(|t| t.zoom)
+            .unwrap_or(view)
+    }
+
+    pub(super) fn first_view(&self, view: u64) -> u64 {
+        self.sidebar
+            .members
+            .borrow()
+            .get(&view)
+            .map_or(view, |t| t.first)
+    }
+
+    pub(super) fn folded_hosts(&self) -> Value {
+        json!(*self.sidebar.folded.borrow())
+    }
+
+    /// Only closing a whole tab needs the neighbor in the folded list.
+    pub(super) fn neighbor(&self, view: u64, change: &Value) -> Option<u64> {
+        let (panes, folded) = (self.panes.borrow(), self.sidebar.folded.borrow());
+        let present = |id: &u64| *id != view && panes.iter().any(|p| p.view == *id);
+        if change["tabClosed"] == false
+            && let Some(next) = change["recipients"][0].as_u64().filter(present)
+        {
+            return Some(next);
+        }
+        let places = panes
+            .iter()
+            .filter(|p| p.view == view || self.first_view(p.view) == p.view)
+            .map(|p| {
+                let host = p.group.as_deref().unwrap_or_default();
+                Place {
+                    view: p.view,
+                    host,
+                    folded: folded.contains(host),
+                }
+            });
         neighbor(&places.collect::<Vec<_>>(), view)
+            .map(|id| self.visible_view(id))
+            .filter(present)
+            .or_else(|| change["current"].as_u64().filter(present))
     }
 
     /// Shows a session that is to be looked at, whatever was hidden.
@@ -302,7 +382,14 @@ impl Window {
                 None => groups.push((host, vec![pane.view])),
             }
         }
-        groups.retain(|(_, views)| !views.is_empty());
+        groups.retain(|(host, views)| {
+            !views.is_empty()
+                || sections.iter().any(|s| {
+                    s["host"] == **host
+                        && s["remote"].is_object()
+                        && s["views"].as_array().is_some_and(Vec::is_empty)
+                })
+        });
         let order: Vec<_> = groups
             .iter()
             .flat_map(|(_, views)| views)
@@ -327,8 +414,11 @@ impl Window {
                 _ if host.is_empty() => tr("Local", "本机"),
                 Some(name) => name,
                 // A host that was deleted before the window was opened again.
-                None if rows[0].address.is_empty() => tr("Unavailable host", "主机不可用"),
-                None => &rows[0].address,
+                None => rows
+                    .first()
+                    .map(|p| p.address.as_str())
+                    .filter(|a| !a.is_empty())
+                    .unwrap_or_else(|| tr("Unavailable host", "主机不可用")),
             };
             heading.name.set_label(name);
             heading.count.set_label(&views.len().to_string());

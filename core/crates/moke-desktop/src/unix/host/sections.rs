@@ -3,38 +3,19 @@
 
 //! Where each session stands in the list of all.
 use super::*;
-use crate::{
-    remote::Directory,
-    session::list::{Member, Sections},
-};
+use crate::{remote::Directory, session::list::Member};
 use moke_domain::Destination;
-
-/// The views in the order they are listed, and the sections made of them.
-#[derive(Default)]
-pub(super) struct Order {
-    views: Vec<u64>,
-    sections: Sections,
-}
-
-impl Order {
-    pub(super) fn listed(&self) -> impl Iterator<Item = u64> + '_ {
-        self.sections.last().iter()
-            .flat_map(|s| s["views"].as_array().into_iter().flatten())
-            .filter_map(Value::as_u64)
-    }
-
-    /// Another session stands behind the one it was opened from.
-    pub fn follow(&mut self, view: u64, after: Option<u64>) {
-        let at = after.and_then(|after| self.views.iter().position(|v| *v == after));
-        let at = at.map_or(self.views.len(), |i| i + 1);
-        self.views.insert(at, view);
-    }
-}
+use std::collections::BTreeSet;
 
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     fn member(&self, view: u64, directory: &Directory) -> Option<Member> {
-        let sections = &self.order.sections;
-        let named = |id: &str| directory.label(id).or_else(|| sections.name(id)).map(str::to_owned);
+        let sections = &self.sections;
+        let named = |id: &str| {
+            directory
+                .label(id)
+                .or_else(|| sections.name(id))
+                .map(str::to_owned)
+        };
         // One that isn't open yet, or never got that far, is known by the host it was meant for.
         let Some(pane) = self.panes.get(&view) else {
             let starting = self.starting.get(&view).map(|s| &s.reference);
@@ -80,26 +61,43 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     /// Puts every session in its section, and gives each what can be done with the remote
     /// sessions of its host.
     pub(super) fn arrange(&mut self) {
+        #[cfg(test)]
+        self.assert_members();
+        self.arrange_live();
+    }
+
+    pub(super) fn arrange_live(&mut self) {
         let directory = self.desktop.catalog.directory().borrow().clone();
-        let mut last: Vec<_> = self.panes.keys().copied().collect();
-        last.retain(|view| !self.order.views.contains(view));
-        last.sort_unstable();
-        self.order.views.extend(last);
-        // One that was closed keeps its place as long as it can come back.
-        let (mut views, mut members, mut hidden) = (vec![], vec![], vec![]);
-        for view in std::mem::take(&mut self.order.views) {
-            if let Some(member) = self.member(view, &directory) {
-                views.push(view);
-                if self.hidden.contains_key(&view) {
-                    hidden.push(member);
-                } else {
-                    members.push(member);
-                }
-            }
-        }
-        self.order.views = views;
-        let sections = &mut self.order.sections;
-        let (lists, sections) = sections.arrange(&members, self.current.view, true);
+        let mut live = self.live_views();
+        let mut members: Vec<_> = self
+            .workspace
+            .tabs()
+            .iter()
+            .flat_map(|t| t.panes())
+            .filter(|id| live.remove(id))
+            .filter_map(|id| self.member(id, &directory))
+            .collect();
+        members.extend(
+            live.into_iter()
+                .filter_map(|id| self.member(id, &directory)),
+        );
+        let hidden: Vec<_> = self
+            .hidden
+            .keys()
+            .filter_map(|&id| self.member(id, &directory))
+            .collect();
+        let arrange = |w: &mut Self| {
+            w.sections
+                .arrange_tabs(&w.workspace, &members, w.current.view, true)
+        };
+        let Ok((lists, sections)) = arrange(self).or_else(|e| {
+            self.repair_members().map_err(|_| e)?;
+            arrange(self)
+        }) else {
+            debug_assert!(false, "a live tab must have one member for every pane");
+            return;
+        };
+        self.send_tabs();
         let visible = members.into_iter().zip(lists);
         for (member, list) in visible.chain(hidden.into_iter().map(|m| (m, Value::Null))) {
             let Some(pane) = self.panes.get_mut(&member.view) else {
@@ -124,5 +122,62 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         if let Some(sections) = sections {
             self.shared.events.notify(0, "sections", sections);
         }
+    }
+
+    fn live_views(&self) -> BTreeSet<u64> {
+        self.panes
+            .keys()
+            .chain(self.starting.keys())
+            .chain(self.failed.keys())
+            .copied()
+            .chain(self.choices.values().filter_map(|c| c.provisional()))
+            .filter(|id| !self.hidden.contains_key(id))
+            .collect()
+    }
+
+    /// Recover only the missing and surplus slots. Never retire a session
+    /// or reconstruct a surviving tab to repair a list.
+    fn repair_members(&mut self) -> Result<()> {
+        use crate::layout::Change;
+        let selected = self.layout.selected;
+        let mut live = self.live_views();
+        let gone: Vec<_> = self
+            .workspace
+            .tabs()
+            .iter()
+            .flat_map(|t| t.panes())
+            .filter(|id| !live.remove(id))
+            .collect();
+        for view in gone {
+            self.change(Change::Remove(view), &Value::Null)?;
+        }
+        for view in live {
+            let change = if self.workspace.hidden().any(|v| v == view) {
+                Change::Reopen(view)
+            } else {
+                Change::Open { view, after: None }
+            };
+            self.change(change, &Value::Null)?;
+        }
+        if let Some(id) = selected
+            && let Some(tab) = self.workspace.tab(id)
+        {
+            self.layout.selected = Some(tab.visible(Some(id)));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn assert_members(&self) {
+        let listed = self.live_views();
+        let mut tree = BTreeSet::new();
+        for view in self.workspace.tabs().iter().flat_map(|t| t.panes()) {
+            assert!(tree.insert(view), "duplicate pane {view}");
+        }
+        assert_eq!(listed, tree);
+        assert_eq!(
+            self.workspace.hidden().collect::<BTreeSet<_>>(),
+            self.hidden.keys().copied().collect()
+        );
     }
 }

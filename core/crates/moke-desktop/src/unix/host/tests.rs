@@ -710,6 +710,7 @@ struct Probe {
     rows: HashMap<u64, Value>,
     /// The sections of the list, each with its name and its views.
     sections: Vec<String>,
+    tabs: Value,
     /// The views that are gone.
     gone: Vec<u64>,
     /// What the last picture says, and of which view.
@@ -759,6 +760,7 @@ impl Probe {
             replies: HashMap::new(),
             rows: HashMap::new(),
             sections: vec![],
+            tabs: Value::Null,
             gone: vec![],
             shown: Default::default(),
             bound: None,
@@ -796,6 +798,8 @@ impl Probe {
                 } else if event["event"] == "session" {
                     let view = event["view"].as_u64().unwrap();
                     self.rows.insert(view, event["value"].take());
+                } else if event["event"] == "tabs" {
+                    self.tabs = event["value"].take();
                 } else if event["event"] == "sections" {
                     let sections = event["value"].as_array().unwrap().iter();
                     let line =
@@ -1632,6 +1636,7 @@ fn a_session_starts_once_the_look_of_the_window_is_known_and_hears_of_changes() 
         replies: HashMap::new(),
         rows: HashMap::new(),
         sections: vec![],
+        tabs: Value::Null,
         gone: vec![],
         shown: Default::default(),
         bound: None,
@@ -2708,9 +2713,122 @@ fn switching_visible_surfaces_stops_composition_and_an_in_progress_paste() {
             assert_ne!(first.session.place().await.unwrap(), target);
             assert!(w.target(a).is_ok() && w.input_target(a).is_err());
             assert!(w.input_target(b).is_ok());
-            assert_eq!(w.layout.selected, 2);
+            assert_eq!(w.layout.selected, Some(2));
         })
         .await
         .unwrap();
     });
+}
+
+#[test]
+fn split_sessions_restore_as_a_unit_and_restarts_keep_the_revision() {
+    use crate::{layout, window};
+    let mut p = Probe::with_settings("split", || Some(temporary()), true);
+    let saved = window::Window::capture(
+        Some(
+            &layout::Workspace::restored(vec![
+                layout::Layout::single(1).split(1, layout::Side::Right, 2),
+                layout::Layout::single(3),
+            ])
+            .unwrap(),
+        ),
+        Some(2),
+        |_| window::Source::Session {
+            previous: None,
+            link: None,
+            shell: Some("unix:/bin/sh"),
+            title: "",
+            directory: None,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let dir = crate::unix::directory::Directory::open(&p.home.join("settings")).unwrap();
+    dir.write("window.json", &saved.encode().unwrap()).unwrap();
+    let result = p.call(json!({"op":"restoreWindow"}));
+    assert_eq!(result["data"]["active"], 1);
+    assert_eq!(result["data"]["tabs"].as_array().unwrap().len(), 3);
+    p.until("initial tabs", |p| p.tabs["revision"] == 0);
+    assert_eq!(p.tabs["tabs"].as_array().unwrap().len(), 2);
+    let restart = json!({"op":"restart","view":2});
+    assert_eq!(p.call(restart.clone())["status"], "ok");
+    let focus = p.show(2);
+    p.answers(focus, "start");
+    p.enter(focus, "exit");
+    p.until("ended", |p| p.rows[&2]["phase"] == "ended");
+    assert_eq!(p.call(restart)["status"], "ok");
+    let focus = p.show(2);
+    p.answers(focus, "again");
+    let split = json!({"target":2,"side":"bottom","revision":0,"scale":1,"cell":[8,16],"chrome":[0,0],"bounds":[0,0,1600,900]});
+    assert_eq!(
+        p.call(json!({"op":"open","view":4,"split":split}))["status"],
+        "ok"
+    );
+    p.until("split", |p| p.tabs["revision"] == 1);
+    let close = p.call(json!({"op":"close","view":4,"requireUndo":true}));
+    assert_eq!(close["data"]["undo"], true);
+    assert_eq!(p.call(json!({"op":"undo","view":4}))["status"], "ok");
+    let zoom = p.call(json!({"op":"layout","kind":"zoom","view":2,"enabled":true,"revision":3}));
+    assert_eq!(zoom["data"]["current"], 2);
+    let stale = p.call(json!({"op":"layout","kind":"undo","revision":3}));
+    assert_eq!(stale["code"], "stale");
+    assert_eq!(stale["revision"], 4);
+    let undo = p.call(json!({"op":"layout","kind":"undo","revision":4}));
+    assert_eq!(undo["data"]["current"], 4);
+    assert_eq!(
+        p.call(json!({"op":"layout","kind":"zoom","view":2,"enabled":true,"revision":5}))["status"],
+        "ok"
+    );
+    p.until("zoom", |p| p.tabs["revision"] == 6);
+    p.quit();
+    let bytes = std::fs::read(p.home.join("settings/window.json")).unwrap();
+    let mut next = Probe::with_settings("reload", || Some(temporary()), true);
+    let dir = crate::unix::directory::Directory::open(&next.home.join("settings")).unwrap();
+    dir.write("window.json", &bytes).unwrap();
+    let result = next.call(json!({"op":"restoreWindow"}));
+    assert_eq!(result["data"]["active"], 1);
+    next.until("restored tabs", |p| p.tabs["revision"] == 0);
+    assert_eq!(next.tabs["tabs"][0]["zoom"], 2);
+    assert_eq!(next.tabs["tabs"].as_array().unwrap().len(), 2);
+    assert_eq!(result["data"]["tabs"].as_array().unwrap().len(), 4);
+    next.quit();
+}
+
+#[test]
+fn a_copy_of_a_row_without_a_session_uses_its_own_shell() {
+    use crate::window::{Open, Pane as Tab, Window as Saved};
+    let mut p = Probe::with_settings("copy-shell", || Some(temporary()), true);
+    let shell = |id| Tab {
+        open: Open::Shell(id),
+        title: String::new(),
+        dir: String::new(),
+    };
+    let saved = Saved::ordered(
+        1,
+        [
+            (1, shell(format!("unix:{}", profile::TEST_SHELL))),
+            (2, shell("manual:absent".into())),
+        ],
+    );
+    let dir = crate::unix::directory::Directory::open(&p.home.join("settings")).unwrap();
+    dir.write("window.json", &saved.encode().unwrap()).unwrap();
+    assert_eq!(
+        p.call(json!({"op":"restoreWindow"}))["data"]["tabs"][1]["manual"],
+        true
+    );
+    let copy = |p: &mut Probe, view: u64, source: u64| {
+        p.call(json!({"op":"open","view":view,"duplicate":source,"sourceAttempt":0}))
+    };
+    assert_eq!(copy(&mut p, 3, 1)["status"], "ok");
+    assert_eq!(copy(&mut p, 4, 2)["code"], "launch.missing");
+    assert_eq!(copy(&mut p, 5, 4)["code"], "launch.missing");
+    assert_eq!(
+        p.call(json!({"op":"restart","view":5}))["code"],
+        "launch.missing"
+    );
+    p.until("failed copies remain in the list", |p| {
+        p.sections == [":[1,3,2,4,5]"]
+    });
+    assert!(p.gone.is_empty());
+    p.quit();
 }

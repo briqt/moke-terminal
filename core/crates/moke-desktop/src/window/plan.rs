@@ -95,15 +95,22 @@ impl Window {
     pub fn capture<'a>(
         ready: Option<&Workspace>,
         current: Option<u64>,
-        mut source: impl FnMut(u64) -> Source<'a>,
+        source: impl FnMut(u64) -> Source<'a>,
     ) -> Read<Option<Self>> {
-        let Some(workspace) = ready else {
-            return Ok(None);
-        };
+        ready
+            .map(|w| Self::capture_ordered(w.tabs(), current, source))
+            .transpose()
+    }
+
+    pub(crate) fn capture_ordered<'a, 'b>(
+        order: impl IntoIterator<Item = &'b Layout>,
+        current: Option<u64>,
+        mut source: impl FnMut(u64) -> Source<'a>,
+    ) -> Read<Self> {
         let mut tabs = Vec::new();
         let mut trees = Vec::new();
         let mut active = 0;
-        for tab in workspace.tabs() {
+        for tab in order {
             let start = tabs.len();
             let mut tree = Some(tab.clone());
             for id in tab.panes() {
@@ -125,11 +132,11 @@ impl Window {
             }
             trees.push(tree);
         }
-        Ok(Some(Self {
+        Ok(Self {
             tabs,
             active,
             splits: grouped(&trees)?,
-        }))
+        })
     }
 }
 

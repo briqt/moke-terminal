@@ -50,10 +50,10 @@ impl Window {
         true
     }
 
-    pub(super) fn undo_event(self: &Rc<Self>, kind: &str, view: u64) -> bool {
+    pub(super) fn undo_event(self: &Rc<Self>, kind: &str, view: u64, change: &Value) -> bool {
         match kind {
             "hidden" => {
-                if let Some(mut entry) = self.detach(view) {
+                if let Some(mut entry) = self.detach(view, change) {
                     if entry
                         .1
                         .prompt

@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define MOKE_ABI 12u
+#define MOKE_ABI 13u
 enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_BUSY = -4 };
 
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
@@ -43,6 +43,8 @@ int32_t moke_palette(const char *id, const char *tone, uint32_t out[18]);
 
 // Stateless UTF-8 JSON. MOKE_MORE reports the size needed for the answer.
 int32_t moke_update(const uint8_t *question, size_t length, uint8_t *out, size_t capacity, size_t *size);
+// Stateless layout query with the same buffer and thread contract.
+int32_t moke_layout(const uint8_t *question, size_t length, uint8_t *out, size_t capacity, size_t *size);
 typedef struct Moke Moke;
 typedef struct { uint64_t code; uint16_t version[4], os[3]; } MokeBuild;
 typedef struct MokeImage MokeImage;

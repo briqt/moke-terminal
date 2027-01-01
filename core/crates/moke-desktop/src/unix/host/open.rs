@@ -15,7 +15,7 @@ pub(super) struct Starting {
     pub id: u64,
     pub op: Op,
     pub cancel: Flag,
-    /// The card of the host. Null for a shell of this computer.
+    /// The host card, a local shell ID or null before the default is resolved.
     pub reference: Value,
     /// The attempt that this one is to follow in the same view.
     pub after: Option<u64>,
@@ -56,7 +56,7 @@ impl From<&'static str> for Refused {
 }
 
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
-    pub(super) fn begin(&mut self, mut c: Command) -> Result<()> {
+    pub(super) async fn begin(&mut self, mut c: Command) -> Result<()> {
         let view = c.view;
         let mut old = None;
         if c.op == Op::Open {
@@ -67,7 +67,6 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             if c.args.get("duplicate").is_some() {
                 self.copy_shell(&mut c.args)?;
             }
-            self.order.follow(view, c.args["after"].as_u64());
         } else if self.starting.contains_key(&view) || self.chosen_for(view) {
             return Err("busy");
         } else if let Some(p) = self.panes.get(&view) {
@@ -78,8 +77,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         } else if !self.failed.contains_key(&view) {
             return Err("missing");
         }
-        if c.op == Op::Restart {
-            self.restart_saved(&mut c);
+        if c.op == Op::Restart
+            && !self.panes.contains_key(&view)
+            && let Some(shell) = self.deferred_shell(view)
+        {
+            c.args["shell"] = shell.into();
         }
         let pane = self.panes.get(&view);
         let retry = remote::Retry::requested(
@@ -92,9 +94,43 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             Op::Open => c.args.get("host").cloned(),
             _ => old
                 .map(|host| host.card.clone())
-                .or_else(|| self.failed.get(&view).cloned()),
+                .or_else(|| self.failed.get(&view).filter(|v| v.is_object()).cloned()),
         }
         .unwrap_or_default();
+        let old = old.cloned();
+        let mut size = self.initial_size(view);
+        if c.op == Op::Open {
+            if let Some(split) = c.args.get("split") {
+                match self.split(view, split) {
+                    Ok(first) => {
+                        size = first;
+                        if let Some(surface) =
+                            self.surfaces.iter_mut().find(|s| s.focus.view == view)
+                        {
+                            surface.size = first;
+                        }
+                    }
+                    Err(error) => {
+                        self.shared.events.layout_error(c.id, error);
+                        if self.workspace.tab(view).is_some() {
+                            self.remove(view, "cancelled").await;
+                        } else {
+                            self.hide(view).await;
+                            self.shared.events.notify(view, "exit", Value::Null);
+                        }
+                        return Ok(());
+                    }
+                }
+            } else {
+                self.change(
+                    crate::layout::Change::Open {
+                        view,
+                        after: c.args["after"].as_u64(),
+                    },
+                    &Value::Null,
+                )?;
+            }
+        }
         let (id, tx) = (c.id, self.tx.clone());
         if c.op == Op::Open
             && reference.is_null()
@@ -120,7 +156,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             let catalog = self.desktop.catalog.clone();
             let networks = self.desktop.networks.clone();
             let data = self.data.clone();
-            let (reference, old) = (reference.clone(), old.cloned());
+            let reference = reference.clone();
             let restored = self.restore_target(view).filter(|_| old.is_none()).cloned();
             tokio::spawn(async move {
                 let found = guarded(async move {
@@ -138,11 +174,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             });
         }
         let starting = Starting {
-            size: self.initial_size(view),
+            size,
             id,
             op: c.op,
             cancel: c.cancel,
-            reference,
+            reference: if reference.is_null() {
+                c.args["shell"].clone()
+            } else {
+                reference
+            },
             after: self.panes.get(&view).map(|p| p.attempt),
             retry,
         };
@@ -160,8 +200,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         if !self.starting.get(&view).is_some_and(waiting) {
             return;
         }
-        let s = self.starting.remove(&view).unwrap();
+        let mut s = self.starting.remove(&view).unwrap();
         if self.panes.get(&view).map(|p| p.attempt) != s.after {
+            if !self.panes.contains_key(&view) && !self.failed.contains_key(&view) {
+                self.remove(view, "cancelled").await;
+            }
             // Something else stands there now, which this says nothing about.
             return self.shared.events.complete_open(view, id, Err("cancelled"));
         }
@@ -183,20 +226,27 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 .events
                 .notify(view, "resolvedHost", host.card.clone());
         }
-        if s.op == Op::Open
-            && let Found::Host(host) = &found
-            && host.card["tmux"] == true
-            && let Some(existing) = self.visible_panes().find(|p| {
-                !p.cancelled()
-                    && p.link()
-                        .is_some_and(|l| l.pending() && !l.changed() && l.host.same_route(host))
-            })
-        {
+        let existing = match &found {
+            Found::Host(host) if s.op == Op::Open && host.card["tmux"] == true => self
+                .visible_panes()
+                .find(|p| {
+                    !p.cancelled()
+                        && p.link()
+                            .is_some_and(|l| l.pending() && !l.changed() && l.host.same_route(host))
+                })
+                .map(|p| p.view),
+            _ => None,
+        };
+        if let Some(existing) = existing {
             // It still asks for the session of that server, once is enough.
-            let actual = json!({"view":existing.view});
+            let actual = json!({"view":existing});
+            self.redirect(view, existing);
             self.shared.events.complete(id, Ok(Some(actual)));
-            self.shared.events.notify(view, "exit", Value::Null);
+            self.remove(view, "cancelled").await;
             return;
+        }
+        if let Found::Shell(shell) = &found {
+            s.reference = shell.shell.clone().into();
         }
         if let Found::Shell(shell) = &found
             && let Some(saved) = self.layout.kept.get_mut(&view)
@@ -248,10 +298,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 pane.untried(code);
                 return pane.publish(events);
             }
-        } else if op == Op::Open && code == "cancelled" {
-            events.notify(view, "exit", Value::Null);
         } else if op == Op::Open && code != "already_open" {
-            self.failed.insert(view, reference);
+            if self.workspace.tab(view).is_none() {
+                self.hide(view).await;
+                events.notify(view, "exit", Value::Null);
+            } else if code == "cancelled" {
+                self.remove(view, "cancelled").await;
+            } else {
+                self.failed.insert(view, reference);
+            }
         }
         events.complete_open(view, id, Err(code));
     }
@@ -333,7 +388,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             let s = self.starting.remove(&view).unwrap();
             let events = &self.shared.events;
             if s.op == Op::Open {
-                events.notify(view, "exit", Value::Null);
+                self.remove(view, "cancelled").await;
             }
             events.complete_open(view, s.id, Err("cancelled"));
             if let Some(pane) = self.panes.get_mut(&view) {
@@ -344,7 +399,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         while let Some(view) = self.panes.values().find(|p| p.cancelled()).map(|p| p.view) {
             let pane = self.panes.get_mut(&view).unwrap();
             if !pane.again && pane.previous.is_none() {
-                self.remove(view, "cancelled", None).await;
+                self.remove(view, "cancelled").await;
                 continue;
             }
             let (id, _) = pane.opening.take().unwrap();

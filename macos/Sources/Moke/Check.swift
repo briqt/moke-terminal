@@ -1333,6 +1333,20 @@ import Network
             try require(workspace.current === next, "\(next.sessionTitle) after \(row.sessionTitle), not \(workspace.current?.sessionTitle ?? "none")")
         }
         try wait("only this computer") { workspace.sections.map(\.host) == hosts && rows() == first }
+        // The list uses whole tabs for placement, but remote actions still
+        // refer to a row of their own host, even across headings.
+        let firstView = local[0].id, remote = opened[0].id
+        let parts: [Payload] = [firstView, remote].map { ["weight":1 << 51, "node":["pane":$0]] }
+        let tree: Payload = ["root":["split":["axis":"row", "parts":parts]], "zoom":remote]
+        var tabs = TabList()
+        tabs.receive(["revision":1, "tabs":[tree]])
+        for old in [0, 1] { tabs.receive(["revision":old, "tabs":[]]) }
+        try require(tabs.first(remote) == firstView && tabs.visible(firstView) == remote, "tab membership")
+        let mixed = Section(["host":"", "views":[firstView, remote]])
+        let action = Section(["host":"one", "views":[], "remote":["view":remote, "state":"idle"]])
+        workspace.sidebar.update([local[0], opened[0]], [mixed, action], current:local[0], showingHosts:false)
+        try require(outline.numberOfRows == 5 && outline.parent(forItem: local[0]) as? NSObject === outline.parent(forItem: opened[0]) as? NSObject, "mixed tab and remote action")
+        workspace.updateSidebar()
         log("Sections by host, order of sessions and folding passed")
     }
 
@@ -1456,12 +1470,14 @@ import Network
             workspace.split.splitView.setPosition(width, ofDividerAt: 0)
             workspace.updateSidebar()
         }
+        let second = SessionRow(901, host: row.target)
         for state in ["notInstalled", "unreadable", "known"] {
-            let section = Section(["host":"box", "name":"this-mac", "views":[row.id],
+            let section = Section(["host":"box", "name":"this-mac", "views":[row.id, second.id],
                                    "remote":["view":row.id, "state":state, "count":12] as Payload])
-            workspace.sidebar.update([row], [section], current: row, showingHosts: false)
+            workspace.sidebar.update([row, second], [section], current: row, showingHosts: false)
             workspace.window.layoutIfNeeded()
             guard let line = workspace.sidebar.others(of: row) else { throw Failure.failed("line of other sessions") }
+            try require(workspace.sidebar.others(of: second) === line, "same host, different source")
             line.layoutSubtreeIfNeeded()
             let stops = line.subviews.compactMap { $0 as? NSButton }.filter { !$0.refusesFirstResponder }
             try require(stops.count == 1, "one stop for the keyboard, not \(stops.count)")

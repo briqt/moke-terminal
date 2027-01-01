@@ -6,23 +6,7 @@ import CMoke
 import Synchronization
 
 private func updateAnswer(_ question: Payload) -> Payload {
-    guard let bytes = try? JSONSerialization.data(withJSONObject: question) else { return [:] }
-    return bytes.withUnsafeBytes { input in
-        var output = [UInt8](repeating: 0, count: 4096)
-        var size = 0
-        func ask() -> Int32 {
-            output.withUnsafeMutableBufferPointer {
-                moke_update(input.bindMemory(to: UInt8.self).baseAddress, input.count, $0.baseAddress, $0.count, &size)
-            }
-        }
-        var status = ask()
-        if status == MOKE_MORE {
-            output = [UInt8](repeating: 0, count: size)
-            status = ask()
-        }
-        guard status == MOKE_OK else { return [:] }
-        return (try? JSONSerialization.jsonObject(with: Data(output.prefix(size))) as? Payload) ?? [:]
-    }
+    nativeAnswer(question, moke_update)
 }
 
 private final class Redirects: NSObject, URLSessionTaskDelegate {
