@@ -157,10 +157,36 @@ class PlanTest(unittest.TestCase):
     def test_rename_includes_both_ends(self):
         self.revision({WINDOW: None, "linux/file.cs": self.files[WINDOW]}, ci.WINDOWS | ci.LINUX | ci.COMMON)
 
-    def test_push_must_start_at_parent(self):
-        self.revision({WINDOW: "changed"}, ci.WINDOWS | ci.COMMON)
-        self.head = self.commit({WINDOW: "changed twice"})
+    def test_fast_forward_uses_the_entire_range(self):
+        self.revision({KOTLIN: "first"}, ci.ANDROID | ci.COMMON)
+        first = self.head
+        self.commit({ci.WORKFLOW: "name: Temporary\n"})
+        self.head = self.commit({ci.WORKFLOW: self.files[ci.WORKFLOW], WINDOW: "last"})
+        selected = ci.ANDROID | ci.WINDOWS | ci.COMMON
+        self.saved = Saved(self.base, self.head, selected)
+        self.assertEqual(ci.selected(self.base, self.head), selected)
+        self.assertEqual(self.push()["sources"].keys(), ci.MAIN - {"reproducible"})
+        self.saved.merge["parents"][0]["sha"] = first
         self.assertEqual(self.push(), {})
+
+    def test_divergent_history_cannot_be_reused(self):
+        self.revision({WINDOW: "base branch"}, ci.WINDOWS | ci.COMMON)
+        other = self.head
+        self.revision({WINDOW: "other branch"}, ci.WINDOWS | ci.COMMON)
+        self.saved = Saved(other, self.head, ci.WINDOWS | ci.COMMON)
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(ci.plan("push", other, self.head, self.saved), {})
+
+    def test_release_rejects_an_intermediate_commit_even_with_a_successful_tip(self):
+        self.revision({WINDOW: "first"}, ci.WINDOWS | ci.COMMON)
+        tip = self.commit({WINDOW: "last"})
+        saved = Saved(tip, self.head, ci.WINDOWS | ci.COMMON)
+        self.assertEqual(saved.main(tip)[0]["head_sha"], tip)
+        # Return the tip even for the earlier SHA, as if the API ignored its filter.
+        query = next(k for k in saved.responses if "event=push" in k)
+        saved.responses[query.replace(tip, self.head)] = saved.responses[query]
+        with self.assertRaises(ValueError):
+            saved.main(self.head)
 
     def test_failed_or_incomplete_pr_never_grants_partial_credit(self):
         self.revision({SHARED: "changed"}, ci.PR)

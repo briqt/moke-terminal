@@ -217,7 +217,9 @@ def plan(event, base, head, evidence):
         result = {"notes": not jobs}
         if event == "pull_request":
             return {**result, "skip": sorted(PR - jobs), "merge": head}
-        require(git("show", "-s", "--format=%P", head).decode().split() == [base], "Not a single fast-forward")
+        # Only the two endpoint trees are built. A reverted edit in an
+        # intermediate commit cannot change either workflow or its inputs.
+        git("merge-base", "--is-ancestor", base, head)
         require(oid(f"{base}:{WORKFLOW}") == oid(f"{head}:{WORKFLOW}"), "Workflow changed")
         pr = evidence.pull_request(base, head, jobs)
         work = set()
@@ -255,7 +257,8 @@ def main():
         print(f"Main CI passed at {evidence.link(run)}")
         output = f"digest={digest}"
     elif sys.argv[1:] == ["notes"]:
-        verify_notes(oid("HEAD^1"))
+        payload = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+        verify_notes(payload["before"] if env["GITHUB_EVENT_NAME"] == "push" else payload["pull_request"]["base"]["sha"])
         return
     else:
         try:
@@ -269,7 +272,7 @@ def main():
                         == [base, pr["head"]["sha"]], "Unexpected merge parents")
             else:
                 require(env["GITHUB_REF"] == "refs/heads/main" and payload["after"] == head
-                        and not payload["forced"], "Unexpected push")
+                        and payload["forced"] is False, "Unexpected push")
                 base = payload["before"]
             decision = plan(event, base, head, evidence)
         except Exception as error:
