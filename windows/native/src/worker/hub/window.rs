@@ -5,13 +5,16 @@
 //! any of them. Surface detachments for settings do not change selection.
 use super::*;
 use moke_desktop::{
-    window::{Action as Launch, Open, Pane, Recorder, Remote, Window},
+    layout,
+    window::{Open, Recorder, Remote, Source, Window},
     windows::storage::WindowFile,
 };
 
 #[derive(Default)]
 pub(super) struct Workspace {
-    pub selected: u64,
+    pub selected: Option<u64>,
+    pub tree: layout::Workspace,
+    pub delivered: Option<u64>,
     pub enabled: bool,
     pub writer: Option<Recorder>,
 }
@@ -44,51 +47,41 @@ impl Hub {
         } else {
             Window::default()
         };
-        let active = window.active;
-        let startup = window.startup(&kernel.catalog).await;
+        let plan = window.prepare(&kernel.catalog).await.map_err(|_| "read")?;
         if job.cancel.load(Ordering::Acquire) || self.shared.events.closing.load(Ordering::Acquire)
         {
             return Err("cancelled");
         }
-        let mut entries = Vec::with_capacity(startup.len());
-        for initial in startup {
-            self.high += 1;
-            let id = self.high;
+        let reply = plan.reply();
+        self.high = plan.rows.len() as u64;
+        self.workspace.selected = plan.current;
+        self.workspace.tree = plan.workspace;
+        for (id, initial) in plan.rows {
             let i = self.ensure(id);
             let v = &mut self.views[i];
+            let row = &reply["tabs"][id as usize - 1];
             let pane = initial.pane;
             v.custom.clone_from(&pane.title);
             v.status.directory.clone_from(&pane.dir);
             v.phase = "failed";
-            let mut row =
-                json!({"view":id,"title":pane.title,"start":initial.action==Launch::Start});
-            match &pane.open {
-                Open::Shell(shell) => {
-                    v.item = preferences::missing_item(shell);
-                    row["shell"] = shell.clone().into();
-                    if initial.action == Launch::Manual {
-                        v.reason = "manual";
-                    }
+            if let Open::Shell(shell) = &pane.open {
+                v.item = preferences::missing_item(shell);
+                if row["manual"] == true {
+                    v.reason = "manual";
                 }
-                Open::Host(h) => {
-                    v.stage = "disconnected";
-                    v.item = initial
-                        .card
-                        .unwrap_or_else(|| json!({"source":h.source,"id":h.id,"name":""}));
-                    row["host"] = v.item.clone();
-                }
+            } else {
+                v.stage = "disconnected";
+                v.item = row["host"].clone();
             }
             v.restore = Some(pane);
-            entries.push(row);
         }
-        self.workspace.selected = active as u64 + 1;
         let shared = self.shared.clone();
         self.workspace.writer = Some(Recorder::new(
             crate::SESSION_END.clone(),
             move |data, current| file.save(data, current),
             move || shared.events.notify(0, "storage", json!("layoutWrite")),
         ));
-        Ok(json!({"tabs":entries,"active":active}))
+        Ok(reply)
     }
 
     pub(super) fn remember_window(&self) {
@@ -99,41 +92,57 @@ impl Hub {
             writer.record(Window::default());
             return;
         }
-        if self
-            .views
-            .iter()
-            .any(|v| !v.removed && v.expires.is_none() && v.phase == "new" && v.opening.is_some())
-        {
-            return;
+        match self.snapshot() {
+            Ok(window) => writer.record(window),
+            Err(_) => self
+                .shared
+                .events
+                .notify(0, "storage", json!("layoutWrite")),
         }
-        let mut panes = Vec::new();
-        for section in self.sections.last() {
-            for id in section["views"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_u64)
-            {
-                let Some(i) = self.index(id) else {
-                    return;
-                };
-                let v = &self.views[i];
-                // An unresolved default has no witnessed route to restore.
-                if v.item.get("default").is_some() && v.link.is_none() {
-                    continue;
-                }
-                let Some(pane) = Pane::snapshot(
-                    v.restore.as_ref(),
-                    v.link.as_deref(),
-                    v.item["id"].as_str(),
-                    &v.custom,
-                    &v.status.directory,
-                ) else {
-                    return;
-                };
-                panes.push((id, pane));
-            }
+    }
+
+    pub(super) fn snapshot(&self) -> std::result::Result<Window, moke_desktop::window::Invalid> {
+        Window::capture_listed(
+            &self.workspace.tree,
+            &self.sections,
+            self.workspace.selected,
+            |id| {
+                self.index(id)
+                    .map_or(Source::Unwitnessed, |i| self.views[i].source())
+            },
+        )
+    }
+}
+
+impl View {
+    fn source(&self) -> Source<'_> {
+        let previous = self.restore.as_ref();
+        // Keep the witnessed destination until a replacement actually opens.
+        let (item, link, directory) = if let Some(old) = &self.previous {
+            (
+                &old.item,
+                old.link.as_deref(),
+                old.status.directory.as_str(),
+            )
+        } else if self.opening.is_some() {
+            return previous.map_or(Source::Unwitnessed, |previous| Source::Opening {
+                previous,
+                title: &self.custom,
+            });
+        } else {
+            (
+                &self.item,
+                self.link.as_deref(),
+                self.status.directory.as_str(),
+            )
+        };
+        let local = item.get("source").is_none() && item.get("default").is_none();
+        Source::Session {
+            previous,
+            link,
+            shell: item["id"].as_str().filter(|_| local),
+            title: &self.custom,
+            directory: (!directory.is_empty()).then_some(directory),
         }
-        writer.record(Window::ordered(self.workspace.selected, panes));
     }
 }

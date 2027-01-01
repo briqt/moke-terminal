@@ -197,7 +197,12 @@ public sealed partial class MainWindow
         {
             RemoteChoices? Shown() => view.Chooser?.Source == source ? view.Chooser : browser?.Source == source ? browser : null;
             if (Shown() is { } open) open.EditName(draft.Item, draft.Text);
-            else BrowseRemotes(source.GroupId, compact || folded.Contains(source.GroupId) ? Toggle : source, source, draft: draft);
+            else
+            {
+                FrameworkElement anchor = !compact && !folded.Contains(source.GroupId) &&
+                    remoteFooters.TryGetValue(source.GroupId, out var footer) && footer.Button.IsLoaded ? footer.Button : Toggle;
+                BrowseRemotes(source.GroupId, anchor, source, draft: draft);
+            }
             if (Shown() is { Editing: true } editor)
             {
                 editor.Error(message);

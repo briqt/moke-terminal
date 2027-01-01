@@ -12,7 +12,7 @@ namespace MokeTerminal;
 
 internal static unsafe partial class Native
 {
-    internal const uint Abi = 6;
+    internal const uint Abi = 7;
     internal const ulong Preview = long.MaxValue;
     internal const int Closed = -3, Busy = -4;
     internal const int Empty = 1, More = 2, Pass = 3;
@@ -124,8 +124,14 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)]
     private static partial int moke_update(byte* question, nuint length, byte* answer, nuint capacity, out nuint size);
 
+    [LibraryImport(Dll)]
+    private static partial int moke_layout(byte* question, nuint length, byte* answer, nuint capacity, out nuint size);
+
+    internal static JsonElement Update(JsonObject question) => Query(question, false);
+    internal static JsonElement Layout(JsonObject question) => Query(question, true);
+
     // Undefined if the question makes no sense.
-    internal static JsonElement Update(JsonObject question)
+    private static JsonElement Query(JsonObject question, bool layout)
     {
         byte[] data = System.Text.Encoding.UTF8.GetBytes(question.ToJsonString()), buffer = new byte[16 * 1024];
         while (true)
@@ -133,7 +139,8 @@ internal static unsafe partial class Native
             int status;
             nuint size;
             fixed (byte* asked = data, answer = buffer)
-                status = moke_update(asked, (nuint)data.Length, answer, (nuint)buffer.Length, out size);
+                status = layout ? moke_layout(asked, (nuint)data.Length, answer, (nuint)buffer.Length, out size)
+                    : moke_update(asked, (nuint)data.Length, answer, (nuint)buffer.Length, out size);
             if (status == More) { buffer = new byte[checked((int)size)]; continue; }
             if (status != 0) return default;
             using var document = JsonDocument.Parse(buffer.AsMemory(0, (int)size));

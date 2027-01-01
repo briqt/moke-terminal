@@ -162,6 +162,9 @@ public sealed partial class MainWindow : Window
             {
                 restoredSelection = null;
                 Switch(selected);
+                foreach (var sibling in restoredSiblings)
+                    if (Alive(sibling) && sibling.Remote is { Deferred: true }) StartConnection(sibling);
+                restoredSiblings.Clear();
             }
             else if (pendingDirectories.Count == 0) Open();
             OpenPendingDirectories();
@@ -194,6 +197,7 @@ public sealed partial class MainWindow : Window
             }
             return;
         }
+        if (kind == "tabs") { tabs.Receive(value); return; }
         if (kind == "sections") { Sections(value); return; }
         if (kind == "storage") { StorageNotice(value.GetString() ?? "read"); return; }
         if (kind == "error") { TerminalNotice(msg.Number("view"), msg.Str("code")); return; }
@@ -260,7 +264,7 @@ public sealed partial class MainWindow : Window
                 UpdateHeader();
                 break;
             case "reopened": Reopened(row); break;
-            case "exit": Remove(row, false); break;
+            case "exit": Remove(row, false, value); break;
         }
     }
 
@@ -365,7 +369,7 @@ public sealed partial class MainWindow : Window
         row.Duplicate += () => Open(duplicate: row);
         row.CloseRequested += () => RequestClose(row);
         row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
-        FrameworkElement Anchor() => compact || folded.Contains(row.GroupId) || !row.IsLoaded ? Toggle : row;
+        FrameworkElement Anchor() => compact || folded.Contains(SectionOf(row)) || !row.IsLoaded ? Toggle : row;
         row.BrowseRemote += () => BrowseRemotes(row.GroupId, Anchor());
         row.RenameRemote += item => BrowseRemotes(row.GroupId, Anchor(), row, item);
         row.EditRequested += () => EditSessionTitle(row);
@@ -375,7 +379,7 @@ public sealed partial class MainWindow : Window
     private async void EditSessionTitle(SessionRow row)
     {
         if (row != current || !Alive(row) || modal || host.Phase != ClosePhase.Ready) return;
-        if (!compact && !folded.Contains(row.GroupId) && row.IsLoaded)
+        if (!compact && !folded.Contains(SectionOf(row)) && row.IsLoaded)
         {
             RevealCurrent();
             row.Edit();
@@ -404,6 +408,7 @@ public sealed partial class MainWindow : Window
     private bool Switch(SessionRow row, bool opening = false)
     {
         if (row.Hidden || host.Closing || modal || !sessions.Contains(row)) return false;
+        if (FindSession(tabs.Visible(row.Id)) is { Hidden: false } visible) row = visible;
         if (DeferHostLeave(() => Switch(row, opening))) return false;
         DismissSidebar();
         if (offTerminal)
@@ -417,7 +422,7 @@ public sealed partial class MainWindow : Window
         if (!Bind(row)) return false;
         current = row;
         if (!opening && row.Remote is { Deferred: true }) StartConnection(row);
-        folded.Remove(row.GroupId);
+        folded.Remove(SectionOf(row));
         UpdateHeader();
         RevealCurrent();
         if (!opening) FocusTerminal();

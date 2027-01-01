@@ -86,14 +86,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             .keys()
             .filter_map(|&id| self.member(id, &directory))
             .collect();
-        let arrange = |w: &mut Self| {
-            w.sections
-                .arrange_tabs(&w.workspace, &members, w.current.view, true)
-        };
-        let Ok((lists, sections)) = arrange(self).or_else(|e| {
-            self.repair_members().map_err(|_| e)?;
-            arrange(self)
-        }) else {
+        let Ok((lists, sections)) = crate::layout::arrange(
+            &mut self.workspace,
+            &mut self.layout.selected,
+            &mut self.sections,
+            &members,
+            self.current.view,
+            true,
+        ) else {
             debug_assert!(false, "a live tab must have one member for every pane");
             return;
         };
@@ -133,38 +133,6 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             .chain(self.choices.values().filter_map(|c| c.provisional()))
             .filter(|id| !self.hidden.contains_key(id))
             .collect()
-    }
-
-    /// Recover only the missing and surplus slots. Never retire a session
-    /// or reconstruct a surviving tab to repair a list.
-    fn repair_members(&mut self) -> Result<()> {
-        use crate::layout::Change;
-        let selected = self.layout.selected;
-        let mut live = self.live_views();
-        let gone: Vec<_> = self
-            .workspace
-            .tabs()
-            .iter()
-            .flat_map(|t| t.panes())
-            .filter(|id| !live.remove(id))
-            .collect();
-        for view in gone {
-            self.change(Change::Remove(view), &Value::Null)?;
-        }
-        for view in live {
-            let change = if self.workspace.hidden().any(|v| v == view) {
-                Change::Reopen(view)
-            } else {
-                Change::Open { view, after: None }
-            };
-            self.change(change, &Value::Null)?;
-        }
-        if let Some(id) = selected
-            && let Some(tab) = self.workspace.tab(id)
-        {
-            self.layout.selected = Some(tab.visible(Some(id)));
-        }
-        Ok(())
     }
 
     #[cfg(test)]

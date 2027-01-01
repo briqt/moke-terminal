@@ -1,4 +1,4 @@
-# Terminal host ABI 6
+# Terminal host ABI 7
 
 Use the C calling convention and natural alignment from [moke.h](include/moke.h).
 Create one host per process. All windows share one UI thread. Pass the ABI constant
@@ -186,6 +186,33 @@ host holds it. The native host controls the lease for each physical panel.
 User preferences `terminalTransparent` (false) and `terminalOpacity` (30)
 are independent of current availability.
 
+## Tab layout
+
+The window owns one workspace. A `tabs` event replaces the entire previous
+snapshot. Its value contains `revision`, `tabs` and optional undo information.
+A tab has a root pane or a split with weighted parts, and an optional zoomed
+view. Revision zero is valid after restoration. Ignore revisions no newer
+than the last one received. Removing a keyboard binding for settings does
+not clear the selected pane.
+
+Use `moke_layout` on any thread without a host, with the same buffer rules
+as `moke_update`. Pass `{"ask":"members","tabs":[{"root":{"pane":2}}]}` to
+obtain a list of tabs with ordered `views` and `zoom`. For geometry, divider,
+neighbor, hit, placement and resize queries supply a single tree and its
+physical bounds, scale, cell and chrome sizes.
+
+Send `{"op":"layout","kind":"zoom","view":2,"enabled":true,"revision":4}`
+to edit the current workspace. Other kinds are move, merge, swap, detach,
+adjust, resize, equalize, equalizePair and undo. An open command can carry
+a `split` object with revision, target, side and measurements. A stale
+request returns the actual revision without replaying the command.
+
+Supply `folded` on close as an array of folded host IDs. Close replies
+and exits from the workspace include `tabClosed`, `current` and
+`recipients`. A surviving sibling receives focus before any other tab.
+Only an empty tab needs a neighbor, chosen from one first pane per tab,
+with a zoomed pane taking precedence at the destination.
+
 ## Commands
 
 Command IDs are independent increasing positive uint64 values. OK accepts one
@@ -195,7 +222,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info","tmuxClose":1}` | `{"abi":6,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1}` |
+| `{"op":"info","tmuxClose":1}` | `{"abi":7,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"restoreWindow"}` | Load the complete session list once after settings, before opening any view. |
@@ -207,7 +234,7 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"rename","view":2,"title":"api"}` | Empty resets the title. |
 | `{"op":"foreground","view":2}` | `{"state":"running","program":"vim"}`, state idle/running/unknown. |
 | `{"op":"foreground"}` | Window summary `{"running":2,"unknown":0}` counting live local sessions including pending closes. Connections are left out: nothing can tell what runs on a server. |
-| `{"op":"close","view":2}` | UI confirms first. Immediately hide the row, return `{"undo":true}`. The last visible session closes without undo and returns false. |
+| `{"op":"close","view":2}` | UI confirms first. Hide the pane after approval and return its undo eligibility. The last visible session closes without undo and returns false. |
 | `{"op":"undo","view":2}` | Within 5000 ms restore in place. Rebind and focus on success. Error expired otherwise. |
 | `{"op":"copy","view":2}`, `paste`, `selectAll` | Clipboard or selection operation on this view. |
 | `{"op":"link","view":2,"x":120,"y":64}` | Look up the link at a panel position, in the picture shown when the command is sent. Data is `{"link":null}` or `{"link":{"url":"https://…","opens":true}}`. Without `opens`, offer only to copy it. |
@@ -240,9 +267,9 @@ Install all rows in order before showing the window. With no entries or
 on read failure, open the default shell. Allocate new views after the last
 reserved ID.
 
-Use `restart` on each local row with `start:true`. A custom command profile
-requires an explicit action. Bind the active view. Start an SSH row with
-`restart` on first selection, including the initially selected row. Before
+Use `restart` on each row with `start:true`, including all visible remote
+panes in the selected tab. A row marked `manual:true` requires explicit
+action. Bind the active view. Start other SSH rows on first selection. Before
 login its session snapshot has `restored:true` and no attempt. After lookup
 it carries the resolved `card`. The host checks the original route, runs
 normal authentication, skips startup commands on this view and its retries,
@@ -251,8 +278,10 @@ the same name requires a new choice.
 
 The `restoreWindow` setting defaults to true. False clears the session list
 and keeps window bounds. The local file is `.moke/window.json` or, for an
-elevated process, `.moke/window.admin.json`. Each v1 tab contains one
-`root.pane` with a destination, custom title and local directory. Keep
+elevated process, `.moke/window.admin.json`. Each v1 row contains one
+`root.pane` with a destination, custom title and local directory. Optional
+top-level `splits` groups these rows by index and stores weights and zoom.
+A window with single-pane tabs omits this field. Keep
 credentials, command lines and terminal contents out of this file.
 The writer replaces complete records. Corrupt data is moved aside. An
 unsupported or unreadable record disables writes for this launch.
@@ -341,11 +370,12 @@ Cancellation and shutdown use status `cancelled` and `closed`. Cancellation
 returns OK to acknowledge the request, even during execution. A cancelled
 command finishes as cancelled or with its actual result if already effective.
 Cancelling an unfinished open retires the new view and emits exit with
-a null code before its cancelled result. Cancelling a restart keeps the
+the affected pane or a null code before its cancelled result. Cancelling a restart keeps the
 previous view and last frame. Foreground checks use a shared 300 ms
 deadline. Inconclusive observations return unknown.
 Unknown and completed IDs return INVALID. Results already queued survive shutdown. Notifications
-have no id: `{"event":"exit","view":1,"code":0}` (code may be null),
+have no id. Exit may carry an object in `value` or a numeric or null `code`.
+Other examples include
 `{"event":"error","view":1,"code":"render"}`, or `{"event":"stopped"}`.
 After a render error, a successful rebuild emits an event named recovered
 with value render. A clipboard operation can fail with busy, no_text,
@@ -761,7 +791,9 @@ that host. Its fingerprint was trusted for this connection only. It needs
 no answer. A management login also supplies `command` and `ownerAttempt`.
 
 Sections replace the sidebar grouping and order. The empty host denotes
-the local group. Keep groups with just one view. Questions belong to a
+the local group. Each tab follows its first pane as one block. Keep groups
+with a remote action and an explicitly empty views array. The source of
+that action can belong to another block. Questions belong to a
 single view, attempt and ask number. A session event for that attempt
 precedes each initial ask. Show them in that pane only, even
 when switching sessions. Clear a password field on submission or dismissal.

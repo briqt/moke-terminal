@@ -303,42 +303,6 @@ unsafe extern "C" fn moke_close_note(
     .unwrap_or(0)
 }
 
-/// A synchronous JSON query without a window or a host. The caller
-/// supplies the input and output buffers for the duration of this call.
-pub(crate) unsafe fn json_answer(
-    question: *const u8,
-    len: usize,
-    out: *mut u8,
-    capacity: usize,
-    size: *mut usize,
-    answer: impl FnOnce(&serde_json::Value) -> Option<serde_json::Value>,
-) -> i32 {
-    guard(|| {
-        if question.is_null()
-            || size.is_null()
-            || len > isize::MAX as usize
-            || capacity > isize::MAX as usize
-            || (out.is_null() && capacity != 0)
-        {
-            return INVALID;
-        }
-        let question = unsafe { slice::from_raw_parts(question, len) };
-        let Some(answer) = serde_json::from_slice(question)
-            .ok()
-            .and_then(|question| answer(&question))
-        else {
-            return INVALID;
-        };
-        let answer = answer.to_string();
-        unsafe { *size = answer.len() };
-        if answer.len() > capacity {
-            return MORE;
-        }
-        unsafe { ptr::copy_nonoverlapping(answer.as_ptr(), out, answer.len()) };
-        OK
-    })
-}
-
 #[unsafe(no_mangle)]
 unsafe extern "C" fn moke_layout(
     question: *const u8,
@@ -348,7 +312,7 @@ unsafe extern "C" fn moke_layout(
     size: *mut usize,
 ) -> i32 {
     unsafe {
-        json_answer(question, len, out, capacity, size, |q| {
+        crate::protocol::json_answer(question, len, out, capacity, size, |q| {
             Some(crate::layout::query(q))
         })
     }

@@ -1,7 +1,55 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
 namespace MokeTerminal;
+
+// Presentation of the last accepted snapshot. The native host owns the trees.
+internal sealed class TabList
+{
+    private ulong? revision;
+    private Dictionary<ulong, (ulong First, ulong Zoom)> members = [];
+
+    internal void Receive(JsonElement snapshot)
+    {
+        if (snapshot.Field("revision") is not { ValueKind: JsonValueKind.Number } rev ||
+            !rev.TryGetUInt64(out var number) || number <= revision ||
+            snapshot.Field("tabs") is not { ValueKind: JsonValueKind.Array } trees) return;
+        var answer = Native.Layout(new JsonObject { ["ask"] = "members", ["tabs"] = JsonNode.Parse(trees.GetRawText()) });
+        if (answer.Field("tabs") is not { ValueKind: JsonValueKind.Array } tabs) return;
+        var next = new Dictionary<ulong, (ulong, ulong)>();
+        foreach (var tab in tabs.EnumerateArray())
+        {
+            var views = tab.Field("views");
+            ulong first = views[0].GetUInt64(), zoom = tab.Number("zoom");
+            foreach (var view in views.EnumerateArray()) next.Add(view.GetUInt64(), (first, zoom));
+        }
+        members = next;
+        revision = number;
+    }
+
+    internal ulong First(ulong view) => members.TryGetValue(view, out var tab) ? tab.First : view;
+    internal ulong Visible(ulong view) => members.TryGetValue(view, out var tab) && tab.Zoom != 0 ? tab.Zoom : view;
+
+    internal ulong Neighbor(IEnumerable<(ulong View, string Host, bool Folded)> rows, ulong gone, JsonElement change)
+    {
+        if (change.Field("tabClosed").ValueKind == JsonValueKind.False)
+        {
+            var recipients = change.Field("recipients");
+            return recipients.ValueKind == JsonValueKind.Array && recipients.GetArrayLength() > 0
+                ? recipients[0].GetUInt64() : change.Number("current");
+        }
+        // An earlier exit may already have taken the first row before the
+        // next snapshot arrives. Count each remaining tab exactly once.
+        var places = rows.DistinctBy(r => First(r.View)).ToList();
+        var next = Native.Neighbor(places, gone);
+        if (next == 0) return change.Number("current");
+        var zoom = Visible(next);
+        return rows.Any(r => r.View == zoom && r.View != gone) ? zoom : next;
+    }
+}
 
 internal static class WindowLayout
 {

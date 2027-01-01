@@ -182,13 +182,14 @@ public sealed partial class MainWindow
             Report("disconnect", "stale", row);
             return;
         }
-        var args = proof?.Arguments(requireUndo) ?? (requireUndo ? new JsonObject { ["requireUndo"] = true } : null);
+        var args = proof?.Arguments(requireUndo) ?? new JsonObject { ["requireUndo"] = requireUndo };
+        args["folded"] = FoldedHosts();
         if (!host.Send("close", row.Id, args, result =>
         {
             if (host.Phase != ClosePhase.Removing || closeTarget != row) return;
             host.Phase = ClosePhase.Ready;
             closeTarget = null;
-            if (result.Ok()) Remove(row, result.Field("data").Flag("undo"));
+            if (result.Ok()) Remove(row, result.Field("data").Flag("undo"), result.Field("data"));
             else if (requireUndo && result.Str("code") == "last") RequestClose(row, true);
             else
             {
@@ -198,11 +199,13 @@ public sealed partial class MainWindow
         })) CancelClose();
     }
 
-    private void Remove(SessionRow row, bool canUndo)
+    private JsonArray FoldedHosts() => new([.. folded.Select(id => (JsonNode)JsonValue.Create(id)!)]);
+
+    private void Remove(SessionRow row, bool canUndo, JsonElement change = default)
     {
         if (!sessions.Contains(row)) return;
-        ulong next = Native.Neighbor(sessions.Where(r => !r.Hidden || r == row)
-            .Select(r => (r.Id, r.GroupId, folded.Contains(r.GroupId))), row.Id);
+        ulong next = row.Hidden ? 0 : tabs.Neighbor(sessions.Where(r => !r.Hidden)
+            .Select(r => (r.Id, r.GroupId, folded.Contains(SectionOf(r)))), row.Id, change);
         bool cancelled = closeTarget == row;
         if (cancelled)
         {
@@ -223,7 +226,7 @@ public sealed partial class MainWindow
         if (!activeRow && (canUndo || cancelled)) RestorePageFocus();
         if (activeRow || current == null)
         {
-            current = sessions.Find(r => r.Id == next);
+            current = sessions.Find(r => r.Id == next && !r.Hidden) ?? sessions.Find(r => !r.Hidden);
             if (WindowLayout.CloseOnExit(current == null, settings, browsing, editingHost)) { host.Shutdown(); return; }
             // Switching to a terminal hides the editor but keeps its draft.
             if (current == null && !settings && !browsing && editingHost) ShowHosts();

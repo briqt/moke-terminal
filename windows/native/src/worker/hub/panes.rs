@@ -74,7 +74,7 @@ fn visible_terminals_have_independent_frames_input_and_sizes() {
                 v.window = 0;
                 v.focus = false;
                 v.departed = Arc::new(AtomicBool::new(true));
-                hub.views.push(v);
+                hub.add_fixture(v);
                 hub.message(
                     &kernel,
                     Message::Surface {
@@ -226,7 +226,7 @@ async fn two_terminals(kernel: &Kernel) -> Hub {
         v.shared = shared.clone();
         v.surface = Surface::new(id);
         v.generation = id;
-        hub.views.push(v);
+        hub.add_fixture(v);
     }
     hub.current = 1;
     select(
@@ -359,7 +359,7 @@ fn only_the_current_visible_terminal_can_offer_program_clipboard_writes() {
                 v.generation = id;
                 v.departed.store(true, Ordering::Release);
                 v.focus = false;
-                hub.views.push(v);
+                hub.add_fixture(v);
             }
             for view in [1, 2] {
                 select(
@@ -501,7 +501,7 @@ fn detaching_one_terminal_keeps_its_copy_and_only_cancels_its_own_paste() {
                 v.generation = id;
                 v.focus = false;
                 v.departed.store(true, Ordering::Release);
-                hub.views.push(v);
+                hub.add_fixture(v);
             }
             let right = Route {
                 view: 2,

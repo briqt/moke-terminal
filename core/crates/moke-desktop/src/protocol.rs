@@ -11,6 +11,51 @@ use std::{
     },
 };
 
+/// A synchronous JSON query without a window or a host. The caller
+/// supplies the input and output buffers for the duration of this call.
+///
+/// # Safety
+/// Input must be readable for len bytes. Output and size must be
+/// writable, disjoint and live until this call returns.
+pub unsafe fn json_answer(
+    question: *const u8,
+    len: usize,
+    out: *mut u8,
+    capacity: usize,
+    size: *mut usize,
+    answer: impl FnOnce(&serde_json::Value) -> Option<serde_json::Value>,
+) -> i32 {
+    use std::{
+        panic::{AssertUnwindSafe, catch_unwind},
+        ptr, slice,
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        if question.is_null()
+            || size.is_null()
+            || len > isize::MAX as usize
+            || capacity > isize::MAX as usize
+            || (out.is_null() && capacity != 0)
+        {
+            return INVALID;
+        }
+        let question = unsafe { slice::from_raw_parts(question, len) };
+        let Some(answer) = serde_json::from_slice(question)
+            .ok()
+            .and_then(|question| answer(&question))
+        else {
+            return INVALID;
+        };
+        let answer = answer.to_string();
+        unsafe { *size = answer.len() };
+        if answer.len() > capacity {
+            return MORE;
+        }
+        unsafe { ptr::copy_nonoverlapping(answer.as_ptr(), out, answer.len()) };
+        OK
+    }))
+    .unwrap_or(PANIC)
+}
+
 pub use moke_app::workspace::PREVIEW;
 pub const OK: i32 = 0;
 pub const EMPTY: i32 = 1;
@@ -110,7 +155,6 @@ pub enum Op {
     ImportPreview,
     Import,
     UseKey,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Layout,
 }
 /// Secret fields never enter the general JSON tree or a UI completion.
@@ -221,7 +265,6 @@ impl Op {
             "duplicateHost" if view == 0 => Self::DuplicateHost,
             "answer" if view > 0 && v["ask"].is_u64() && v["attempt"].is_u64() => Self::Answer,
             "foreground" => Self::Foreground,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
             "layout" => Self::Layout,
             _ if view == 0 => return None,
             "clearFingerprint"
@@ -425,8 +468,7 @@ impl<W: Wake> Events<W> {
         self.reply(view, id, body);
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(crate) fn layout_error(&self, id: u64, error: crate::layout::Error) {
+    pub fn layout_error(&self, id: u64, error: crate::layout::Error) {
         let mut body = crate::layout::failure(error);
         body["id"] = id.into();
         body["status"] = "error".into();
@@ -453,8 +495,16 @@ impl<W: Wake> Events<W> {
         self.enqueue(view, event, body);
     }
 
+    pub fn send_tabs(&self, workspace: &crate::layout::Workspace, delivered: &mut Option<u64>) {
+        if let Some(snapshot) = workspace.event_since(*delivered)
+            && self.enqueue(0, "tabs", snapshot)
+        {
+            *delivered = Some(workspace.revision());
+        }
+    }
+
     /// A snapshot cursor advances only when the live queue accepts it.
-    pub(crate) fn enqueue(&self, view: u64, event: &'static str, body: Value) -> bool {
+    fn enqueue(&self, view: u64, event: &'static str, body: Value) -> bool {
         let key = matches!(
             event,
             "session"

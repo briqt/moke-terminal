@@ -34,7 +34,7 @@ public sealed partial class MainWindow
         {
             EnsureNetwork(ok =>
             {
-                if (ok && origin == navigationEpoch && current == row && !row.Hidden &&
+                if (ok && origin == navigationEpoch && current != null && tabs.First(current.Id) == tabs.First(row.Id) && Alive(row) &&
                     host.Phase == ClosePhase.Ready && restored.Deferred && restored.Command == 0)
                     StartConnection(row);
             });
@@ -101,7 +101,10 @@ public sealed partial class MainWindow
                     Open(defaultGone: true);
                     if (current != row)
                     {
-                        host.Send("close", row.Id, complete: _ => Remove(row, false));
+                        host.Send("close", row.Id, new() { ["folded"] = FoldedHosts() }, result =>
+                        {
+                            if (result.Ok()) Remove(row, false, result.Field("data"));
+                        });
                         return;
                     }
                 }

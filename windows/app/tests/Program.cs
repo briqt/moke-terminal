@@ -1047,6 +1047,19 @@ internal static unsafe class Program
             Native.Message("hostRefused", true) != "目标主机拒绝连接。" || Native.Message("no such code", false) != null ||
             Strings.HostError("config.permission") != Strings.HostError("permission"))
             throw new Exception("Wrong error text");
+        var map = new TabList();
+        map.Receive(Parse("""
+            {"revision":2,"tabs":[{"root":{"split":{"axis":"row","parts":[
+                {"weight":2251799813685248,"node":{"pane":1}},
+                {"weight":2251799813685248,"node":{"pane":2}}]}},"zoom":2},{"root":{"pane":3}}]}
+            """));
+        map.Receive(Parse("""{"revision":1,"tabs":[]}"""));
+        map.Receive(Parse("""{"revision":2,"tabs":[]}"""));
+        (ulong, string, bool)[] places = [(1, "a", false), (2, "b", true), (3, "a", false)];
+        if (map.First(2) != 1 || map.Visible(1) != 2 ||
+            map.Neighbor(places, 3, default) != 2 ||
+            map.Neighbor(places, 2, Parse("""{"tabClosed":false,"recipients":[1]}""")) != 1)
+            throw new Exception("Tab membership or focus after close");
         CheckNotices();
         CheckUpdates();
         Expect(Native.moke_measure(96, 120, 30, 21, out var normal));

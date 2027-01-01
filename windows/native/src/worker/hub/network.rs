@@ -52,12 +52,10 @@ impl Hub {
                 })
         };
         self.finish_uploads(cut).await;
-        for view in &mut self.views {
-            if cut(view) {
-                view.removed = true;
-                view.discard(kernel).await;
-                self.shared.retired().push(view.id);
-                self.shared.events.notify(view.id, "exit", Value::Null);
+        for i in 0..self.views.len() {
+            if cut(&self.views[i]) {
+                self.depart(i);
+                self.views[i].discard(kernel).await;
             }
         }
     }

@@ -41,7 +41,9 @@ unsafe extern "C" fn moke_update(
         },
         kind: PackageKind::Dmg,
     };
-    unsafe { crate::macos::json_answer(question, len, out, capacity, size, |q| answer(q, TARGET)) }
+    unsafe {
+        crate::protocol::json_answer(question, len, out, capacity, size, |q| answer(q, TARGET))
+    }
 }
 
 #[cfg(test)]

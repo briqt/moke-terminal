@@ -69,15 +69,18 @@ impl Hub {
                     if view <= self.high {
                         return Err("already_open");
                     }
-                    self.high = view;
-                    let i = self.ensure(view);
-                    let v = self.views.remove(i);
-                    let at = job.args["after"]
-                        .as_u64()
-                        .and_then(|a| self.index(a))
-                        .map_or(self.views.len(), |i| i + 1);
-                    self.views.insert(at, v);
-                    (at, job.args["host"].take())
+                    let i = if job.args.get("split").is_some() {
+                        let Some(i) = self.admit(&job)? else {
+                            return Ok(None);
+                        };
+                        i
+                    } else {
+                        self.high = view;
+                        let i = self.ensure(view);
+                        self.views[i].after = job.args["after"].as_u64();
+                        i
+                    };
+                    (i, job.args["host"].take())
                 } else {
                     let i = self.index(view).ok_or("missing")?;
                     let v = &mut self.views[i];
@@ -168,12 +171,11 @@ impl Hub {
         {
             let actual = existing.id;
             self.views[i].opening = None;
-            self.views[i].removed = true;
-            self.shared.retired().push(start.view);
+            self.redirect(start.view, actual);
             self.shared
                 .events
                 .complete(start.id, Ok(Some(json!({"view":actual}))));
-            self.shared.events.notify(start.view, "exit", Value::Null);
+            self.depart(i);
             return;
         }
         let v = &mut self.views[i];
@@ -203,14 +205,34 @@ impl Hub {
                     v.phase = "failed";
                     v.reason = code;
                 } else {
-                    v.removed = true;
-                    self.shared.retired().push(v.id);
-                    self.shared.events.notify(v.id, "exit", Value::Null);
+                    self.depart(i);
                 }
-                v.finish_open(Err(code));
+                if !self.views[i].removed && self.workspace.tree.tab(start.view).is_none() {
+                    let after = self.views[i].after.take();
+                    if self
+                        .change(
+                            Change::Open {
+                                view: start.view,
+                                after,
+                            },
+                            &Value::Null,
+                        )
+                        .is_err()
+                    {
+                        self.depart(i);
+                    }
+                }
+                self.views[i].finish_open(Err(code));
                 return;
             }
         };
+        let after = self.views[i].after.take();
+        if let Err(code) = self.place_remote(i, after) {
+            kernel.sessions.close(&link).await;
+            self.depart(i);
+            self.views[i].finish_open(Err(code));
+            return;
+        }
         self.begin_ssh(kernel, i, host, link).await;
     }
     pub(super) async fn begin_ssh(
@@ -298,16 +320,7 @@ impl Hub {
         v.motion.cancel_buttons();
         v.typed = false;
         v.cropped = 0;
-        let size = if v.size.visible() {
-            v.size.grid()
-        } else {
-            moke_vt::Size {
-                cols: 80,
-                rows: 24,
-                cell_width: 8,
-                cell_height: 18,
-            }
-        };
+        let size = v.launch_grid();
         self.publish();
         let v = &mut self.views[i];
         match Shell::connect(kernel, login, &link, size, &v.colors.table).await {
@@ -335,7 +348,9 @@ impl Hub {
         let named = |id: &str| self.directory.label(id).or_else(|| self.sections.name(id));
         let Some(login) = &v.login else {
             // Its host was not looked up yet.
-            let (host, name) = if v.item.get("default").is_some() {
+            let (host, name) = if v.item.get("default").is_some()
+                || v.item.get("source").is_some() && v.restore.is_none()
+            {
                 let field = |key: &str| v.item[key].as_str().unwrap_or_default();
                 (field("id"), field("name"))
             } else if let Some(host) = v.deferred_host() {
@@ -386,9 +401,30 @@ impl Hub {
                 members.push(self.member(v));
             }
         }
-        let (lists, sections) =
-            self.sections
-                .arrange(&members, self.current, self.remote_management);
+        let w = &mut self.workspace;
+        #[cfg(test)]
+        {
+            use std::collections::BTreeSet;
+            let ids = |rows: &[Member]| rows.iter().map(|r| r.view).collect::<BTreeSet<_>>();
+            let tree: Vec<_> = w.tree.tabs().iter().flat_map(|t| t.panes()).collect();
+            assert_eq!(tree.len(), members.len());
+            assert_eq!(tree.into_iter().collect::<BTreeSet<_>>(), ids(&members));
+            assert_eq!(w.tree.hidden().collect::<BTreeSet<_>>(), ids(&hidden));
+        }
+        let Ok((lists, sections)) = layout::arrange(
+            &mut w.tree,
+            &mut w.selected,
+            &mut self.sections,
+            &members,
+            self.current,
+            self.remote_management,
+        ) else {
+            debug_assert!(false, "inconsistent tab membership");
+            return;
+        };
+        if self.high != 0 || w.writer.is_some() {
+            self.shared.events.send_tabs(&w.tree, &mut w.delivered);
+        }
         let mut rows = Vec::new();
         let visible = members.iter().zip(lists);
         for (member, list) in visible.chain(hidden.iter().map(|m| (m, Value::Null))) {

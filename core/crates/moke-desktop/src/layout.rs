@@ -3,6 +3,8 @@
 
 //! Desktop layout messages. Only the session owner can admit a new pane,
 //! approve a close, or reopen a connection held for undo.
+mod host;
+pub use host::{arrange, change, split};
 mod query;
 #[cfg(test)]
 mod tests;
@@ -32,7 +34,7 @@ fn side(value: &Value) -> Result<Side> {
     }
 }
 
-pub(crate) fn size(value: &Value) -> Result<Size> {
+fn size(value: &Value) -> Result<Size> {
     let [width, height] = array(value)?;
     let read = |v: &Value| {
         v.as_u64()

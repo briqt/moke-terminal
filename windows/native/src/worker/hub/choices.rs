@@ -313,6 +313,14 @@ impl Hub {
                     && self.may_replace(&choice)
                 {
                     let i = self.ensure(choice.landing);
+                    if choice.is_new
+                        && let Err(code) = self.place_remote(i, Some(choice.source))
+                    {
+                        kernel.sessions.close(&link).await;
+                        self.drop_provisional(choice.landing);
+                        self.shared.events.finish(id, Err(code));
+                        return;
+                    }
                     let v = &mut self.views[i];
                     if !choice.is_new {
                         v.save_previous();
@@ -372,10 +380,8 @@ impl Hub {
         {
             return;
         }
-        old.close(kernel).await;
-        old.removed = true;
-        self.shared.retired().push(view);
-        self.shared.events.notify(view, "exit", Value::Null);
+        self.depart(i);
+        self.views[i].close(kernel).await;
     }
     fn may_replace(&self, c: &Pending) -> bool {
         if c.is_new {
@@ -398,28 +404,33 @@ impl Hub {
         matches!(old.project(false,false).destination,Destination::Remote{key} if c.target.as_ref().is_some_and(|t|key==moke_desktop::remote::sessions::projection::key(t)))
     }
     async fn reused(&mut self, kernel: &Kernel, c: &Pending, link: &Link) -> Result<u64> {
-        let v = self
+        let i = self
             .views
-            .iter_mut()
-            .find(|v| {
+            .iter()
+            .position(|v| {
                 v.link.as_ref().is_some_and(|l| l.scope == link.scope)
                     && !v.removed
                     && v.phase == "ready"
                     && v.opening.is_none()
             })
             .ok_or("stale")?;
+        let v = &self.views[i];
         // The picker only lists visible tabs, but the connection may still be
         // in the undo interval. Restore it only after verifying the selection.
         if v.expires.is_some() {
             operations::undo(v.expires)?;
         }
         link.reuse(c.target.as_ref().ok_or("stale")?)?;
+        let id = v.id;
         if v.expires.is_some() {
-            v.reopen();
+            self.reopen(kernel, i)?;
         }
+        self.redirect(c.source, id);
+        self.redirect(c.landing, id);
+        let v = &mut self.views[i];
         v.stage = "ready";
         v.status.changed = true;
         kernel.sessions.track(link, self.tmux_scroll).await;
-        Ok(v.id)
+        Ok(id)
     }
 }

@@ -23,7 +23,7 @@ fn titles(hub: &mut Hub) -> Vec<String> {
 }
 
 fn local(hub: &mut Hub, id: u64, shell: &str, directory: &str) {
-    let i = hub.ensure(id);
+    let i = hub.fixture(id);
     let v = &mut hub.views[i];
     v.item = json!({"id":shell,"name":shell});
     v.status.directory = directory.into();
@@ -64,7 +64,7 @@ async fn connected(hub: &mut Hub, id: u64, desktop: &Desktop, host: &moke_deskto
         Default::default(),
         |_, _| (),
     );
-    let i = hub.ensure(id);
+    let i = hub.fixture(id);
     let v = &mut hub.views[i];
     v.item = host.card.clone();
     if v.item["name"] == "" {
@@ -88,7 +88,7 @@ fn a_restored_tab_is_numbered_the_same_before_and_after_it_connects() {
             let mut hub = hub();
             let link = desktop.sessions.first(host.clone()).await.unwrap();
             for id in 1..=3 {
-                let i = hub.ensure(id);
+                let i = hub.fixture(id);
                 let v = &mut hub.views[i];
                 v.item = host.card.clone();
                 v.custom = own.into();
@@ -125,7 +125,7 @@ fn a_restored_tab_is_titled_by_its_remote_session_before_it_connects() {
             "root":{"pane":{"title":"","dir":"","open":open}}}]});
         let mut saved = Window::decode(raw.to_string().as_bytes()).unwrap();
         let mut hub = hub();
-        let i = hub.ensure(1);
+        let i = hub.fixture(1);
         let v = &mut hub.views[i];
         v.item = json!({"source":"saved","id":"a","name":"Cedar","address":"192.0.2.1"});
         v.phase = "failed";
@@ -231,15 +231,24 @@ fn undoing_a_close_brings_the_number_back() {
         local(&mut hub, id, "pwsh", r"C:\work\api");
     }
     assert_eq!(titles(&mut hub), ["api", "api (2)", "api (3)"]);
+    hub.change(
+        Change::Close {
+            view: 2,
+            keep: true,
+        },
+        &Value::Null,
+    )
+    .unwrap();
     hub.views[1].expires = Some(Instant::now() + Duration::from_secs(5));
     assert_eq!(titles(&mut hub), ["api", "api (3)"]);
     local(&mut hub, 4, "pwsh", r"C:\work\api");
     assert_eq!(titles(&mut hub), ["api", "api (3)", "api (4)"]);
+    hub.change(Change::Reopen(2), &Value::Null).unwrap();
     hub.views[1].expires = None;
     hub.views[1].last = Value::Null;
     assert_eq!(titles(&mut hub), ["api", "api (2)", "api (3)", "api (4)"]);
     // Only a session that is gone frees its number.
-    hub.views[1].removed = true;
+    hub.depart(1);
     hub.publish_groups();
     local(&mut hub, 5, "pwsh", r"C:\work\api");
     hub.publish_groups();
@@ -443,5 +452,53 @@ fn a_remote_pane_change_keeps_the_copy_of_the_old_selection() {
         })
         .await
         .unwrap();
+    });
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[ignore = "requires an isolated MOKE_TEST_HOME"]
+fn a_failed_lookup_only_returns_space_if_the_open_reserved_it() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        let mut hub = hub();
+        local(&mut hub, 1, "cmd", "");
+        hub.publish_groups();
+        for view in [2, 3] {
+            let mut args = json!({"after":1,"host":{"source":"saved","id":"absent"}});
+            if view == 3 {
+                args["split"] = json!({
+                    "revision":1,"target":1,"side":"bottom","bounds":[0,0,1600,900],
+                    "chrome":[28,20],"cell":[8,18],"scale":1
+                });
+            }
+            let cancel = hub.shared.events.accept(view).unwrap();
+            hub.request(
+                &kernel,
+                Job {
+                    id: view,
+                    view,
+                    op: Op::Open,
+                    args,
+                    cancel,
+                },
+            )
+            .await
+            .unwrap();
+            hub.publish_groups();
+            assert_eq!(hub.workspace.tree.tab(view).is_some(), view == 3);
+            let start = tokio::time::timeout(Duration::from_secs(6), hub.started.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(start.result.is_err());
+            hub.start_ssh(&kernel, start).await;
+            hub.settle(&kernel, true).await;
+            assert_eq!(hub.workspace.tree.tabs()[0].panes(), [1]);
+            assert_eq!(hub.workspace.selected, Some(1));
+            assert_eq!(hub.workspace.tree.revision(), if view == 3 { 3 } else { 1 });
+            assert!(hub.index(view).is_none());
+        }
+        hub.close(&kernel).await;
     });
 }

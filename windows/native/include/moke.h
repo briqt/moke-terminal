@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define MOKE_ABI 6u
+#define MOKE_ABI 7u
 #define MOKE_PREVIEW UINT64_C(0x7fffffffffffffff)
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
 // pairs: [{name,dark,light}], more: [{name,id}].
@@ -77,6 +77,7 @@ int32_t moke_download_end(MokeDownload *state);
 // One question about updates and its answer, both UTF-8 JSON, on any thread and
 // without a host. MOKE_MORE reports the size of a longer answer.
 int32_t moke_update(const uint8_t *question, size_t len, uint8_t *out, size_t capacity, size_t *size);
+int32_t moke_layout(const uint8_t *question, size_t len, uint8_t *out, size_t capacity, size_t *size);
 
 // All calls on the creating UI thread. See INTERFACE.md for the lifetime protocol.
 int32_t moke_create(uint32_t abi, void *wake_event, Moke **out);

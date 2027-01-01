@@ -7,7 +7,9 @@ mod network;
 #[cfg(all(test, debug_assertions))]
 mod panes;
 mod remote;
+mod tabs;
 mod transport;
+use moke_desktop::layout::{self, Change};
 mod window;
 use crate::preferences::{self, Answer, Job, Reply};
 use moke_desktop::operations::{self, Source};
@@ -202,11 +204,20 @@ impl Hub {
         }
         match message {
             Message::Current(departed) => {
+                if route.view != PREVIEW {
+                    if let Some(tab) = self.workspace.tree.tab(route.view) {
+                        if tab.visible(Some(route.view)) != route.view {
+                            return;
+                        }
+                        self.workspace.selected = Some(route.view);
+                    } else if v.phase != "new" {
+                        return;
+                    }
+                }
                 if let Some(old) = self.index(self.current).filter(|&old| old != i) {
                     self.views[old].leave().await;
                 }
                 self.current = route.view;
-                self.workspace.selected = route.view;
                 let v = &mut self.views[i];
                 v.departed = departed;
                 // Retire clipboard escapes begun while this view was not current.
@@ -324,7 +335,7 @@ impl Hub {
                             let v=&mut self.views[i];
                             v.updates=None;
                             match result{
-                                Ok(s)=>v.update(kernel,s).await,
+                                Ok(s)=>{changed=self.snapshot_ready(kernel,i,s).await;},
                                 Err(code)=>{changed=true;v.phase="failed";v.reason="start";v.error(code);v.close(kernel).await;}
                             }
                         }
@@ -360,12 +371,21 @@ impl Hub {
         self.remember_window();
         self.close(kernel).await;
     }
+    async fn snapshot_ready(&mut self, kernel: &Kernel, i: usize, snapshot: Snapshot) -> bool {
+        if !self.views[i].update(kernel, snapshot).await {
+            return false;
+        }
+        self.depart(i);
+        true
+    }
+
     async fn settle(&mut self, kernel: &Kernel, mut changed: bool) {
         let now = Instant::now();
         let expired = |v: &View| v.expires.is_some_and(|end| now >= end);
         self.finish_uploads(expired).await;
         let mut answered = vec![];
-        for v in &mut self.views {
+        let mut gone = Vec::new();
+        for (i, v) in self.views.iter_mut().enumerate() {
             if v.cancelled() && v.created_opening {
                 // Creation has already succeeded. Cancelling the separate
                 // terminal login keeps that exact object for a later restart.
@@ -379,9 +399,8 @@ impl Hub {
                 let (id, _) = v.opening.take().unwrap();
                 v.close(kernel).await;
                 if !v.restore_previous() {
-                    v.removed = true;
-                    self.shared.retired().push(v.id);
-                    self.shared.events.notify(v.id, "exit", Value::Null);
+                    gone.push((i, Some(id)));
+                    continue;
                 }
                 self.shared.events.finish(id, Err("cancelled"));
             } else if v.phase == "starting"
@@ -398,8 +417,8 @@ impl Hub {
                 v.close(kernel).await;
             } else if expired(v) {
                 v.discard(kernel).await;
-                v.removed = true;
-                self.shared.events.notify(v.id, "exit", Value::Null);
+                gone.push((i, None));
+                continue;
             }
             v.sync_pane().await;
             v.sync_find().await;
@@ -479,6 +498,12 @@ impl Hub {
                 {
                     v.error(code);
                 }
+            }
+        }
+        for (i, command) in gone {
+            self.depart(i);
+            if let Some(id) = command {
+                self.shared.events.finish(id, Err("cancelled"));
             }
         }
         for (source, link) in answered {
@@ -640,32 +665,27 @@ impl Hub {
                 let provisional =
                     view > self.high && matches!(op, Op::RemoteSelect | Op::RemoteCreate);
                 // A cancelled paste still has a place in its view's input.
-                let result = if !matches!(op, Op::Paste | Op::DropFiles)
-                    && cancel.load(Ordering::Acquire)
-                {
-                    if op == Op::Open && view > self.high {
-                        self.high = view;
-                        if let Some(i) = self.index(view) {
-                            self.views[i].removed = true;
+                let result =
+                    if !matches!(op, Op::Paste | Op::DropFiles) && cancel.load(Ordering::Acquire) {
+                        if op == Op::Open && view > self.high {
+                            self.high = view;
+                            self.abandon_open(view);
                         }
-                        self.shared.retired().push(view);
-                        self.shared.events.notify(view, "exit", Value::Null);
-                    }
-                    Err("cancelled")
-                } else {
-                    self.command(
-                        kernel,
-                        Job {
-                            view,
-                            id,
-                            op,
-                            cancel,
-                            args,
-                        },
-                    )
-                    .await
-                };
-                if provisional && result.is_err() {
+                        Err("cancelled")
+                    } else {
+                        self.command(
+                            kernel,
+                            Job {
+                                view,
+                                id,
+                                op,
+                                cancel,
+                                args,
+                            },
+                        )
+                        .await
+                    };
+                if result.is_err() && (provisional || op == Op::Open && view > self.high) {
                     self.high = self.high.max(view);
                     self.drop_provisional(view);
                 }
@@ -708,6 +728,7 @@ impl Hub {
                     .ok_or("stale")?;
                 self.views[i].find_command(id, op, &job.args).await?;
             }
+            Op::Layout => return self.edit_layout(&job).await,
             Op::RestoreWindow => return self.restore_window(kernel, &job).await.map(Some),
             Op::NetworkOpen
             | Op::NetworkClose
@@ -819,9 +840,12 @@ impl Hub {
                     let source = duplicate
                         .or(after)
                         .and_then(|id| self.index(id))
-                        .map(|i| &self.views[i]);
+                        .map(|i| &self.views[i])
+                        .filter(|v| !v.removed && v.expires.is_none() && v.phase != "new");
                     let origin = source.map(|v| Source {
-                        remote: v.login.is_some(),
+                        remote: v.login.is_some()
+                            || v.item.get("source").is_some()
+                            || v.deferred_host().is_some(),
                         shell: v.item["id"].as_str(),
                     });
                     if let Some(field) = operations::open_from(&mut job.args, origin)?
@@ -844,14 +868,10 @@ impl Hub {
                     job.args["restored"] = v.restore.is_some().into();
                     i
                 } else {
-                    self.high = view;
-                    let i = self.ensure(view);
-                    let v = self.views.remove(i);
-                    let at = after
-                        .and_then(|a| self.index(a))
-                        .map_or(self.views.len(), |p| p + 1);
-                    self.views.insert(at, v);
-                    at
+                    let Some(i) = self.admit(&job)? else {
+                        return Ok(None);
+                    };
+                    i
                 };
                 let v = &mut self.views[i];
                 if op == Op::Restart {
@@ -930,9 +950,15 @@ impl Hub {
             }
             Op::Close => {
                 let i = self.index(view).ok_or("missing")?;
+                if self.views[i].removed {
+                    return Err("missing");
+                }
                 if self.provisional(view) {
                     self.drop_provisional(view);
                     return Ok(Some(json!({"undo":false})));
+                }
+                if self.workspace.delivered != Some(self.workspace.tree.revision()) {
+                    self.publish_groups();
                 }
                 let old = &self.views[i];
                 let checked = self.remote_management
@@ -954,29 +980,39 @@ impl Hub {
                         return Err("stale");
                     }
                 }
-                self.views[i].close_proof = None;
-                let undo = self
+                let new = old.phase == "new";
+                let pending_remote = old.opening.is_some()
+                    && old.login.is_none()
+                    && old.item.get("source").is_some();
+                let other = self
                     .views
                     .iter()
-                    .filter(|v| v.id != PREVIEW && v.phase != "new" && v.expires.is_none())
-                    .count()
-                    > 1;
+                    .any(|v| v.id != view && v.listed() && v.opening.is_none());
                 let undo = operations::can_defer(
-                    self.views[i].expires,
-                    undo,
-                    job.args["requireUndo"] == true,
-                )?;
+                    old.expires,
+                    other,
+                    job.args["requireUndo"] == true && !new,
+                )? && !new
+                    && !pending_remote;
+                // A lookup which has no row yet also has no slot to close.
+                let mut next = if new {
+                    json!({})
+                } else {
+                    self.change(Change::Close { view, keep: undo }, &job.args["folded"])?
+                };
+                next["undo"] = undo.into();
+                self.views[i].close_proof = None;
                 self.detach(i).await;
                 let v = &mut self.views[i];
-                if v.opening.is_some() && (v.login.is_some() || v.phase == "new") {
+                if v.opening.is_some() && (v.login.is_some() || new || pending_remote) {
                     if let Some((_, cancel)) = &v.opening {
                         cancel.store(true, Ordering::Release);
                     }
                     v.close(kernel).await;
-                    if v.login.is_none() {
+                    if new || pending_remote {
                         v.removed = true;
                         self.shared.retired().push(v.id);
-                        return Ok(Some(json!({"undo":false})));
+                        return Ok(Some(next));
                     }
                     v.phase = "failed";
                     v.reason = "connect";
@@ -988,13 +1024,11 @@ impl Hub {
                     v.discard(kernel).await;
                     v.removed = true;
                 }
-                data = json!({"undo":undo})
+                data = next;
             }
             Op::Undo => {
                 let i = self.index(view).ok_or("expired")?;
-                let v = &mut self.views[i];
-                operations::undo(v.expires)?;
-                v.reopen();
+                self.reopen(kernel, i)?;
             }
             Op::Rename => {
                 let i = self.index(view).ok_or("missing")?;
@@ -1193,7 +1227,6 @@ impl Hub {
         } = *prepared;
         self.items
             .insert(item["id"].as_str().unwrap().into(), item.clone());
-        v.restore = None;
         v.item = item;
         v.home = home;
         v.status.directory = launch
@@ -1208,16 +1241,7 @@ impl Hub {
             self.shared.events.notify(view, "fallback", missing);
         }
         self.serial += 1;
-        let size = if v.size.visible() {
-            v.size.grid()
-        } else {
-            moke_vt::Size {
-                cols: 80,
-                rows: 24,
-                cell_width: 8,
-                cell_height: 18,
-            }
-        };
+        let size = v.launch_grid();
         match Shell::launch(kernel, self.serial, size, &self.colors.table, launch).await {
             Ok(mut shell) => {
                 shell.local = Some(local);
@@ -1357,7 +1381,7 @@ mod tests {
                 let view = super::super::tests::command_view(&kernel).await;
                 let size = view.size;
                 let mut hub = Hub::new(view.shared.clone());
-                hub.views.push(view);
+                hub.add_fixture(view);
                 hub.current = 1;
                 for n in 1..=20 {
                     // Do not poll the foreground lookup until after detaching.
@@ -1420,7 +1444,7 @@ mod tests {
                 super::super::tests::wait_for_line(&mut view, "READY").await;
                 let session = view.shell.as_ref().unwrap().session.clone();
                 let mut hub = Hub::new(view.shared.clone());
-                hub.views.push(view);
+                hub.add_fixture(view);
                 hub.current = 1;
                 let (tx, mut rx) = mpsc::unbounded_channel();
                 let v = &mut hub.views[0];
@@ -1472,7 +1496,7 @@ mod tests {
                     shown(async |size| Shell::sample(&kernel, 1, size, b"ready".to_vec()).await)
                         .await;
                 let mut hub = Hub::new(view.shared.clone());
-                hub.views.push(view);
+                hub.add_fixture(view);
                 hub.current = 1;
                 check(&kernel, &mut hub).await;
                 hub.close(&kernel).await;
@@ -1801,7 +1825,7 @@ mod tests {
                 let drawn = v.surface.presented();
                 let shared = v.shared.clone();
                 let mut hub = Hub::new(shared.clone());
-                hub.views.push(v);
+                hub.add_fixture(v);
                 hub.current = 1;
                 let open = json!({"url":"https://example.org/a","opens":true});
                 let copy = json!({"url":"http://localhost:8080/b","opens":false});
@@ -1950,7 +1974,7 @@ mod tests {
         kernel.handle().block_on(async {
             let shared = Shared::new(Wake(0));
             let mut hub = Hub::new(shared.clone());
-            let i = hub.ensure(1);
+            let i = hub.fixture(1);
             hub.current = 1;
             let v = &mut hub.views[i];
             v.window = 1;
@@ -2068,7 +2092,7 @@ mod tests {
         let kernel = Kernel::new();
         let shared = Shared::new(Wake(0));
         let mut hub = Hub::new(shared.clone());
-        let i = hub.ensure(1);
+        let i = hub.fixture(1);
         hub.views[i].phase = "ready";
         let (tx, rx) = mpsc::unbounded_channel();
         let start = Instant::now();
@@ -2272,7 +2296,7 @@ mod tests {
         kernel.handle().block_on(async {
             let scenario = async {
                 let mut hub = Hub::new(Shared::new(Wake(0)));
-                let i = hub.ensure(1);
+                let i = hub.fixture(1);
                 hub.views[i].phase = "starting";
                 hub.views[i].opening = Some((1, Default::default()));
                 let system = std::env::var_os("SystemRoot").unwrap();
@@ -2329,10 +2353,10 @@ mod tests {
         kernel.handle().block_on(async {
             let scenario = async {
                 let mut hub = Hub::new(Shared::new(Wake(0)));
-                let i = hub.ensure(1);
+                let i = hub.fixture(1);
                 hub.views[i].phase = "ready";
                 let view = 2;
-                let i = hub.ensure(view);
+                let i = hub.fixture(view);
                 let program = moke_pty::Program {
                     program: std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
                         .join("System32")

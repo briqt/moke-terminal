@@ -137,6 +137,8 @@ struct Previous {
 }
 struct View {
     restore: Option<moke_desktop::window::Pane>,
+    first_grid: Option<moke_vt::Size>,
+    after: Option<u64>,
     shared: Arc<Shared>,
     surface: Arc<Surface>,
     colors: Arc<Colors>,
@@ -240,6 +242,8 @@ impl View {
             expires: None,
             phase: "new",
             restore: None,
+            first_grid: None,
+            after: None,
             reason: "",
             item: Value::Null,
             attachment: None,
@@ -284,6 +288,21 @@ impl View {
             #[cfg(debug_assertions)]
             device: 0,
             consumed: Default::default(),
+        }
+    }
+    fn launch_grid(&mut self) -> moke_vt::Size {
+        if let Some(size) = self.first_grid.take() {
+            return size;
+        }
+        if self.size.visible() {
+            self.size.grid()
+        } else {
+            moke_vt::Size {
+                cols: 80,
+                rows: 24,
+                cell_width: 8,
+                cell_height: 18,
+            }
         }
     }
     fn error(&self, code: &str) {
@@ -397,6 +416,9 @@ impl View {
         if let Some((id, _)) = self.opening.take() {
             self.created_opening = false;
             self.previous = None;
+            if result.is_ok() && self.login.is_none() {
+                self.restore = None;
+            }
             if self.link.as_ref().is_some_and(|l| l.enabled) {
                 self.shared.events.complete_open(
                     self.id,
@@ -442,9 +464,9 @@ impl View {
             shell.close(kernel).await;
         }
     }
-    async fn update(&mut self, kernel: &Kernel, snapshot: Snapshot) {
+    async fn update(&mut self, kernel: &Kernel, snapshot: Snapshot) -> bool {
         if self.cancelled() {
-            return;
+            return false;
         }
         timing::mark("snapshot");
         let clipboard = osc52::sample(&snapshot.update.events);
@@ -515,7 +537,7 @@ impl View {
             self.surface.mouse.store(self.mouse, Ordering::Release);
         }
         if self.cancelled() {
-            return;
+            return false;
         }
         if let Some(link) = &self.link {
             self.status.changed |= link.observe_output(snapshot.received_output);
@@ -590,7 +612,7 @@ impl View {
                 };
                 self.finish_open(Err(self.reason));
                 self.close(kernel).await;
-                return;
+                return false;
             }
             let crash = matches!(
                 snapshot.exit,
@@ -599,12 +621,8 @@ impl View {
             if !moke_domain::desktop_session::keep_after_exit(self.typed, crash)
                 && self.opening.is_none()
             {
-                self.removed = true;
-                if self.expires.is_none() {
-                    self.shared
-                        .events
-                        .notify(self.id, "exit", json!(snapshot.exit));
-                }
+                self.close(kernel).await;
+                return true;
             } else if self.opening.is_some() {
                 self.phase = "failed";
                 self.detail_code = self
@@ -627,6 +645,7 @@ impl View {
         } else if self.shell.is_some() {
             self.updates = Some(Box::pin(session::next(self.shell.as_ref())));
         }
+        false
     }
     async fn action(&mut self, kernel: &Kernel, msg: Message) -> Result<()> {
         if let Some(last) = self.discarded {

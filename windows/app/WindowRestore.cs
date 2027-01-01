@@ -9,6 +9,7 @@ public sealed partial class MainWindow
 {
     private bool endingSession;
     private SessionRow? restoredSelection;
+    private readonly List<SessionRow> restoredSiblings = [];
 
     private void EndingSession(bool ending)
     {
@@ -25,6 +26,7 @@ public sealed partial class MainWindow
             if (result.Ok() && data.Field("tabs") is { ValueKind: JsonValueKind.Array } tabs)
             {
                 int activeIndex = data.Int("active");
+                var launches = new List<SessionRow>();
                 foreach (var entry in tabs.EnumerateArray()) Attempt(() =>
                 {
                     var reference = entry.Field("host");
@@ -36,10 +38,16 @@ public sealed partial class MainWindow
                     }
                     var row = InsertRow(remote, entry.Number("view"));
                     if (sessions.Count - 1 == activeIndex) restoredSelection = row;
-                    if (row.Remote != null) row.Remote.Defer();
-                    else if (entry.Flag("start"))
-                        host.Send("restart", row.Id, complete: result => LaunchResult(row, result));
+                    if (entry.Flag("manual")) return;
+                    if (row.Remote != null)
+                    {
+                        row.Remote.Defer();
+                        if (entry.Flag("start") && restoredSelection != row) restoredSiblings.Add(row);
+                    }
+                    else if (entry.Flag("start")) launches.Add(row);
                 });
+                foreach (var row in launches)
+                    host.Send("restart", row.Id, complete: result => LaunchResult(row, result));
             }
             else Report("layout", result.Str("code") is "" or "busy" or "closed" or "cancelled" ? "" : "read");
             RefreshShells();

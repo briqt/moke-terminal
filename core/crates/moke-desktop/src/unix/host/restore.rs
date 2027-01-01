@@ -92,25 +92,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     pub(super) fn snapshot(&self) -> std::result::Result<window::Window, window::Invalid> {
-        // The file follows sidebar order, which can differ from insertion
-        // order when hosts are interleaved. Reorder whole tabs only.
-        let listed = self
-            .sections
-            .last()
-            .iter()
-            .flat_map(|s| s["views"].as_array().into_iter().flatten())
-            .filter_map(Value::as_u64);
-        let tabs = self.workspace.tabs();
-        let source = |view| self.source(view);
-        let positions: BTreeMap<_, _> = listed.enumerate().map(|(i, id)| (id, i)).collect();
-        let mut order: Vec<_> = tabs.iter().collect();
-        order.sort_by_cached_key(|tab| {
-            positions
-                .get(&tab.panes()[0])
-                .copied()
-                .unwrap_or(usize::MAX)
-        });
-        window::Window::capture_ordered(order, self.layout.selected, source)
+        window::Window::capture_listed(
+            &self.workspace,
+            &self.sections,
+            self.layout.selected,
+            |view| self.source(view),
+        )
     }
 
     fn source(&self, view: u64) -> Source<'_> {
