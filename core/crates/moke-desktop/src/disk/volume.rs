@@ -18,9 +18,13 @@ impl Operation {
         match self {
             Self::Roots => Volume::Roots,
             Self::List(path) => lookup(path),
-            Self::Check(item) | Self::Rename { item, .. } | Self::Remove(item) => {
-                Volume::Known(item.directory.id.volume)
-            }
+            Self::Refresh(dir) => Volume::Known(dir.id.volume),
+            Self::Read { item, .. }
+            | Self::CheckAlias { item, .. }
+            | Self::Preview { item, .. }
+            | Self::Check(item)
+            | Self::Rename { item, .. }
+            | Self::Remove(item) => Volume::Known(item.directory.id.volume),
             Self::Create { directory, .. } | Self::Copy { directory, .. } => {
                 Volume::Known(directory.id.volume)
             }
@@ -74,7 +78,10 @@ pub(super) fn mounts(_visible_only: bool) -> Result<Vec<(PathBuf, u64)>> {
         Some((OsString::from_vec(name).into(), id))
     }
     let info = std::fs::read("/proc/self/mountinfo")?;
-    Ok(info.split(|b| *b == b'\n').filter_map(parse).collect())
+    info.split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| parse(line).ok_or(Error::Io))
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -95,7 +102,11 @@ pub(super) fn mounts(visible_only: bool) -> Result<Vec<(PathBuf, u64)>> {
         if n < 0 {
             return Err(io::Error::last_os_error().into());
         }
-        data.set_len((n as usize).min(data.capacity()));
+        // A possibly truncated table cannot prove that a volume disappeared.
+        if n as usize >= data.capacity() {
+            return Err(Error::Io);
+        }
+        data.set_len(n as usize);
         Ok(data
             .into_iter()
             .filter(|m| !visible_only || m.f_flags & libc::MNT_DONTBROWSE as u32 == 0)
@@ -107,4 +118,34 @@ pub(super) fn mounts(visible_only: bool) -> Result<Vec<(PathBuf, u64)>> {
             })
             .collect())
     }
+}
+
+/// A missing path alone says nothing about the volume. Never query the
+/// missing path again to decide whether its drive has been detached.
+pub(super) fn refresh(
+    previous: Directory,
+    work: &Work,
+    list: impl FnOnce(PathBuf, &Work) -> Result<()>,
+) -> Result<()> {
+    match list(previous.path.clone(), work) {
+        Err(Error::Missing | Error::Unavailable) if disconnected(&previous) => {
+            Err(Error::Disconnected)
+        }
+        other => other,
+    }
+}
+
+#[cfg(unix)]
+fn disconnected(dir: &Directory) -> bool {
+    #[cfg(target_os = "linux")]
+    if !dir.id.has_mount_id {
+        return false;
+    }
+    mounts(false)
+        .is_ok_and(|table| !table.is_empty() && !table.iter().any(|(_, id)| *id == dir.id.volume))
+}
+
+#[cfg(windows)]
+fn disconnected(dir: &Directory) -> bool {
+    platform::disconnected(&dir.path)
 }

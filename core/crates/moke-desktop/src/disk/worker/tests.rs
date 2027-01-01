@@ -12,6 +12,8 @@ fn folder(volume: u64) -> Directory {
         path: std::env::temp_dir(),
         id: Identity {
             volume,
+            #[cfg(target_os = "linux")]
+            has_mount_id: false,
             file: 1,
             generation: 0,
         },
@@ -30,9 +32,14 @@ fn remove(volume: u64) -> Operation {
         directory: folder(volume),
         name: "tree".into(),
         kind: EntryKind::Directory,
+        offline: false,
         version: Default::default(),
+        #[cfg(unix)]
+        target: None,
         id: Identity {
             volume,
+            #[cfg(target_os = "linux")]
+            has_mount_id: false,
             file: 2,
             generation: 0,
         },
@@ -402,4 +409,85 @@ async fn failed_source_work_releases_its_turn_before_cleanup() {
         Err(Error::Changed)
     });
     assert_eq!(finish(request).await, (Err(Error::Changed), 0));
+}
+
+#[tokio::test]
+async fn no_identity_disables_changes_and_uncertain_writes_are_never_retried() {
+    use moke_app::files::{Answer, Update as Panel};
+    let mut dir = folder(75);
+    dir.id.file = u128::MAX;
+    assert!(matches!(panel::listed(Update::Opened(dir)), Some(Panel::Opened(d)) if !d.writable()));
+    for error in [Error::Io, Error::Timeout, Error::Unavailable] {
+        let operation = copy(75);
+        let mut request =
+            Disk::default().dispatch(operation.clone(), BOUND, move |_, _| Err(error));
+        let update = next(&mut request).await;
+        assert!(matches!(
+            request.change(&operation, update),
+            Some(Answer::Uncertain { .. })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn stopping_waits_for_the_workers_count_and_only_times_out_without_a_receipt() {
+    use moke_app::files::Answer;
+    for stalled in [false, true] {
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, held) = channel::channel();
+        let operation = remove(if stalled { 714 } else { 715 });
+        let mut req = Disk::default().dispatch(operation.clone(), BOUND, move |_, w| {
+            entered.send(()).unwrap();
+            held.recv_timeout(BOUND).unwrap();
+            // A deletion already in the system call was acknowledged.
+            w.removed()
+        });
+        timeout(BOUND, ready).await.unwrap().unwrap();
+        req.cancel();
+        let mut waiting = Box::pin(req.next());
+        assert!(
+            waiting
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                .is_pending()
+        );
+        if !stalled {
+            release.send(()).unwrap();
+        }
+        let reply = timeout(Duration::from_secs(4), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        if stalled {
+            release.send(()).unwrap();
+            assert!(matches!(
+                req.change(&operation, reply),
+                Some(Answer::Uncertain { .. })
+            ));
+        } else {
+            assert!(matches!(
+                req.change(&operation, reply),
+                Some(Answer::Partial {
+                    removed: 1,
+                    cause: "files.cancelled"
+                })
+            ));
+        }
+        assert!(req.next().await.is_none());
+    }
+}
+
+#[tokio::test]
+async fn cancelling_a_staged_copy_is_definitive() {
+    let op = copy(716);
+    let mut req = Disk::default().dispatch(op.clone(), BOUND, |_, w| {
+        w.copied(40)?;
+        Err(Error::Cancelled)
+    });
+    let _ = next(&mut req).await;
+    let update = next(&mut req).await;
+    assert!(matches!(
+        req.change(&op, update),
+        Some(moke_app::files::Answer::Refused("files.cancelled"))
+    ));
 }

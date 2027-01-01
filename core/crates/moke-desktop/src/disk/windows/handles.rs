@@ -39,7 +39,7 @@ fn status(value: NTSTATUS) -> Result<()> {
 
 pub(super) fn child(root: &File, name: &OsStr, access: u32, share: u32) -> Result<File> {
     let mut units = leaf(name)?;
-    retry(|| relative(root, &mut units, access, share, None))
+    retry(|| relative(root, &mut units, access, share, Open::Existing))
 }
 
 pub(super) fn create(
@@ -49,7 +49,7 @@ pub(super) fn create(
     access: u32,
     share: u32,
 ) -> Result<File> {
-    relative(root, name, access, share, Some(folder))
+    relative(root, name, access, share, Open::Create(folder))
 }
 
 /// A constant alternate stream on the open file, never a user component.
@@ -60,19 +60,34 @@ pub(super) fn zone(file: &File, create: bool) -> Result<File> {
     } else {
         FILE_READ_DATA
     };
-    match relative(file, &mut suffix, access, SHARE, create.then_some(false)) {
-        Err(Error::Exists) if create => relative(file, &mut suffix, access, SHARE, None),
+    match relative(
+        file,
+        &mut suffix,
+        access,
+        SHARE,
+        if create {
+            Open::Create(false)
+        } else {
+            Open::Existing
+        },
+    ) {
+        Err(Error::Exists) if create => relative(file, &mut suffix, access, SHARE, Open::Existing),
         result => result,
     }
 }
 
-fn relative(
-    root: &File,
-    units: &mut [u16],
-    access: u32,
-    share: u32,
-    create: Option<bool>,
-) -> Result<File> {
+enum Open {
+    Existing,
+    Create(bool),
+    PreviewTarget,
+}
+
+pub(super) fn preview_target(root: &File, name: &OsStr, access: u32) -> Result<File> {
+    let mut units = leaf(name)?;
+    retry(|| relative(root, &mut units, access, SHARE, Open::PreviewTarget))
+}
+
+fn relative(root: &File, units: &mut [u16], access: u32, share: u32, mode: Open) -> Result<File> {
     let length = (units.len() * 2) as u16;
     let string = UNICODE_STRING {
         Buffer: units.as_mut_ptr(),
@@ -88,14 +103,15 @@ fn relative(
     };
     // FILE_CREATE cannot open an existing entry. FILE_DIRECTORY_FILE
     // permits only a subset of the options used to inspect existing leaves.
-    let (disposition, flags) = match create {
-        Some(true) => (FILE_CREATE, FILE_DIRECTORY_FILE),
-        Some(false) => (FILE_CREATE, FILE_NON_DIRECTORY_FILE),
-        None => (FILE_OPEN, FILE_OPEN_REPARSE_POINT | FILE_OPEN_NO_RECALL),
+    let (disposition, flags) = match mode {
+        Open::Create(true) => (FILE_CREATE, FILE_DIRECTORY_FILE),
+        Open::Create(false) => (FILE_CREATE, FILE_NON_DIRECTORY_FILE),
+        Open::Existing => (FILE_OPEN, FILE_OPEN_REPARSE_POINT | FILE_OPEN_NO_RECALL),
+        Open::PreviewTarget => (FILE_OPEN, FILE_NON_DIRECTORY_FILE | FILE_OPEN_NO_RECALL),
     };
     let mut handle = null_mut();
     // SAFETY: one counted UTF-16 component, no path traversal. All inputs
-    // live through this synchronous call. Never follow a child reparse point.
+    // live through this synchronous call. Only PreviewTarget follows a link.
     unsafe {
         let result = NtCreateFile(
             &mut handle,
@@ -110,7 +126,7 @@ fn relative(
             null(),
             0,
         );
-        if result == STATUS_DELETE_PENDING && create.is_none() {
+        if result == STATUS_DELETE_PENDING && !matches!(mode, Open::Create(_)) {
             return Err(Error::Missing);
         }
         status(result)?;
@@ -292,7 +308,7 @@ pub(super) fn directory(file: &File) -> Result<Identity> {
 /// A directory entered through a link is allowed; the object reached by
 /// that path must still be the directory whose rows were displayed.
 pub(super) fn parent(dir: &Directory, work: &Work) -> Result<File> {
-    if dir.id.file == u128::MAX {
+    if !dir.identifiable() {
         return Err(Error::Unsupported);
     }
     work.check()?;
@@ -311,7 +327,7 @@ pub(super) fn parent(dir: &Directory, work: &Work) -> Result<File> {
     Ok(file)
 }
 
-/// Renaming and native actions identify the selected name even when
+/// Rename, removal and native actions identify the selected name even when
 /// the file contents or link count have changed.
 pub(super) fn selected(
     root: &File,
@@ -320,7 +336,7 @@ pub(super) fn selected(
     share: u32,
     work: &Work,
 ) -> Result<(File, FILE_BASIC_INFO)> {
-    if item.id.file == u128::MAX {
+    if !item.identifiable() {
         return Err(Error::Unsupported);
     }
     work.check()?;
@@ -336,9 +352,8 @@ pub(super) fn selected(
     Ok((file, info))
 }
 
-/// Permanent removal and replacement also check the listed size and
-/// write time. A metadata-only change is not a change to the contents.
-pub(super) fn checked(
+/// Replacement also requires the listed size and last write time.
+pub(super) fn checked_version(
     root: &File,
     item: &Item,
     access: u32,

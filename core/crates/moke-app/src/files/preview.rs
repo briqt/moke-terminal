@@ -84,6 +84,8 @@ impl<D: Eq + Clone, I: Eq + Clone> File<D, I> {
 #[derive(Debug)]
 pub enum Sample {
     Binary,
+    /// The opened image crossed the confirmation threshold after listing.
+    ConfirmImage(u64),
     Bytes {
         bytes: Arc<[u8]>,
         offset: u64,
@@ -112,6 +114,7 @@ pub enum PreviewAction {
         offset: u64,
         limit: usize,
         image: bool,
+        confirmed: bool,
     },
     ConfirmImage(u64),
     Display(Content),
@@ -183,6 +186,7 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Viewer<D, I> {
             offset: size.saturating_sub(limit as u64),
             limit,
             image: mode == Preview::Image,
+            confirmed,
         });
     }
 
@@ -262,6 +266,12 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Viewer<D, I> {
                 return self.show();
             }
             Ok(Sample::Binary) => Content::Info,
+            Ok(Sample::ConfirmImage(size)) => {
+                self.size = Some(size);
+                self.changed |= self.file.detail.size.is_some_and(|s| s != size);
+                self.pending = Some(PreviewAction::ConfirmImage(browser.request()));
+                return self.show();
+            }
             Ok(Sample::Bytes {
                 bytes,
                 offset,

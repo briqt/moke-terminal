@@ -225,7 +225,7 @@ async fn deletion_stops_at_a_mount_or_a_swapped_ancestor() {
     let (dir, items, _) = listing(root).await;
     let item = items.into_iter().find(|i| i.name() == "tree").unwrap();
     let op = Operation::Remove(item.clone());
-    let entry = item.checked(&dir.checked().unwrap()).unwrap();
+    let entry = item.selected(&dir.checked().unwrap()).unwrap();
     let volume = dir.id.volume;
     let mount = Disk::default().dispatch(op.clone(), BOUND, move |_, w| {
         removal(w, volume.wrapping_add(1)).remove_at(
@@ -555,19 +555,9 @@ async fn same_second_source_rewrite_never_replaces_the_destination() {
 }
 
 #[tokio::test]
-async fn a_listed_file_needs_a_fresh_check_after_an_in_place_write() {
+async fn a_growing_log_can_be_moved_or_deleted_but_not_overwritten_or_swapped() {
     let tmp = Scratch::new();
-    let root = tmp.path();
-    let path = root.join("item");
-    fs::write(&path, "").unwrap();
-    let (_, mut items, _) = listing(root).await;
-    fs::write(&path, "new data").unwrap();
-    assert_eq!(
-        run(Operation::Check(items.pop().unwrap())).await.0,
-        Err(Error::Changed)
-    );
-    let (_, mut items, _) = listing(root).await;
-    assert_eq!(run(Operation::Check(items.pop().unwrap())).await.0, Ok(()));
+    crate::disk::tests::log_changes(tmp.path()).await;
 }
 
 #[tokio::test]
@@ -835,7 +825,7 @@ async fn removal_reopens_after_a_nonempty_pass() {
     fs::write(root.join("tree/a"), "a").unwrap();
     let (dir, mut items, _) = listing(root).await;
     let item = items.pop().unwrap();
-    let entry = item.checked(&dir.checked().unwrap()).unwrap();
+    let entry = item.selected(&dir.checked().unwrap()).unwrap();
     let op = Operation::Remove(item);
     let req = Disk::default().dispatch(op, BOUND, move |_, w| {
         let checks = Cell::new(0);
@@ -1010,7 +1000,7 @@ async fn a_missing_child_and_a_late_arrival_do_not_abort_removal() {
     }
     let (dir, mut items, _) = listing(tmp.path()).await;
     let item = items.pop().unwrap();
-    let entry = item.checked(&dir.checked().unwrap()).unwrap();
+    let entry = item.selected(&dir.checked().unwrap()).unwrap();
     let op = Operation::Remove(item);
     let req = Disk::default().dispatch(op, BOUND, move |_, w| {
         let changed = Cell::new(false);
@@ -1125,7 +1115,7 @@ async fn removal_stops_when_every_listed_name_is_missing() {
         }
         let (dir, mut items, _) = listing(tmp.path()).await;
         let item = items.pop().unwrap();
-        let entry = item.checked(&dir.checked().unwrap()).unwrap();
+        let entry = item.selected(&dir.checked().unwrap()).unwrap();
         let req = Disk::default().dispatch(Operation::Remove(item), BOUND, move |_, work| {
             let checks = Cell::new(0);
             // Bound the number of passes even if reading a stale name keeps
@@ -1167,7 +1157,7 @@ async fn removal_rechecks_the_selected_file_before_unlinking() {
     let item = items.pop().unwrap();
     let req = Disk::default().dispatch(Operation::Remove(item.clone()), BOUND, move |_, work| {
         let parent = dir.checked()?;
-        let entry = item.checked(&parent)?;
+        let entry = item.selected(&parent)?;
         let check = || {
             fs::rename(dir.path.join("file"), dir.path.join("moved"))?;
             fs::write(dir.path.join("file"), b"other")?;
@@ -1178,4 +1168,70 @@ async fn removal_rechecks_the_selected_file_before_unlinking() {
     assert_eq!(finish(req).await, (Err(Error::Changed), 0));
     assert_eq!(fs::read(file).unwrap(), b"other");
     assert_eq!(fs::read(tmp.path().join("moved")).unwrap(), b"selected");
+}
+
+#[test]
+fn access_restrictions_and_read_only_filesystems_are_distinct() {
+    let error = |n| Error::from(io::Error::from_raw_os_error(n));
+    assert_ne!(error(libc::EACCES), error(libc::EPERM));
+    assert_ne!(error(libc::EROFS), error(libc::EACCES));
+}
+
+#[tokio::test]
+async fn bounded_reads_refuse_links_and_previews_allow_a_growing_file() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    fs::write(root.join("sample"), b"abcdef").unwrap();
+    symlink("sample", root.join("link")).unwrap();
+    let (_, items, _) = listing(root).await;
+    let link = items.into_iter().find(|i| i.name == "link").unwrap();
+    assert_eq!(
+        run(Operation::Read {
+            item: link,
+            offset: 0,
+            limit: 1
+        })
+        .await
+        .0,
+        Err(Error::Unsupported)
+    );
+    read::check_ranges(root).await;
+    assert_eq!(
+        run(Operation::List(root.join("sample"))).await.0,
+        Err(Error::NotDirectory)
+    );
+}
+
+#[tokio::test]
+async fn only_a_confirmed_missing_mount_is_disconnected() {
+    let tmp = Scratch::new();
+    let path = tmp.path().join("sub");
+    fs::create_dir(&path).unwrap();
+    let (mut dir, _, monitor) = listing(&path).await;
+    drop(monitor);
+    fs::remove_dir(&path).unwrap();
+    assert_eq!(
+        run(Operation::Refresh(dir.clone())).await.0,
+        Err(Error::Missing)
+    );
+    dir.id.volume = u64::MAX;
+    #[cfg(target_os = "linux")]
+    {
+        dir.id.has_mount_id = false;
+        assert_eq!(
+            run(Operation::Refresh(dir.clone())).await.0,
+            Err(Error::Missing)
+        );
+        dir.id.has_mount_id = true;
+    }
+    assert_eq!(
+        run(Operation::Refresh(dir)).await.0,
+        Err(Error::Disconnected)
+    );
+}
+
+#[tokio::test]
+async fn preview_explicit_file_links_and_keep_directory_link_paths() {
+    let tmp = Scratch::new();
+    read::check_links(tmp.path()).await;
 }

@@ -541,26 +541,9 @@ async fn an_ejectable_volume_releases_the_directory_before_listing_completes() {
 }
 
 #[tokio::test]
-async fn a_stale_row_with_the_same_file_number_cannot_remove_changed_data() {
-    let root = Scratch::new();
-    let path = root.path().join("still-here");
-    fs::write(&path, b"one").unwrap();
-    let (_, rows, _watch) = list(root.path()).await;
-    let stale = get(&rows, "still-here");
-    let stamp = fs::metadata(&path).unwrap().modified().unwrap();
-    fs::write(&path, b"longer").unwrap();
-    fs::OpenOptions::new()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_modified(stamp)
-        .unwrap();
-    assert_eq!(execute(Operation::Remove(stale)).await, Err(Error::Changed));
-    assert_eq!(fs::read(&path).unwrap(), b"longer");
-    let (_, fresh, _watch) = list(root.path()).await;
-    execute(Operation::Remove(get(&fresh, "still-here")))
-        .await
-        .unwrap();
+async fn a_growing_log_can_be_moved_or_deleted_but_not_overwritten_or_swapped() {
+    let tmp = Scratch::new();
+    crate::disk::tests::log_changes(tmp.path()).await;
 }
 
 #[tokio::test]
@@ -615,7 +598,7 @@ async fn removal_skips_missing_children_and_picks_up_new_entries() {
 }
 
 #[tokio::test]
-async fn a_changed_selected_directory_still_requires_a_new_listing() {
+async fn a_timestamp_change_does_not_replace_the_selected_directory() {
     let root = Scratch::new();
     let tree = root.path().join("tree");
     fs::create_dir(&tree).unwrap();
@@ -626,8 +609,8 @@ async fn a_changed_selected_directory_still_requires_a_new_listing() {
         .set_modified(std::time::UNIX_EPOCH)
         .unwrap();
     let request = Disk::default().start(Operation::Remove(get(&rows, "tree")));
-    assert_eq!(finish(request).await, (Err(Error::Changed), 0));
-    assert_eq!(fs::read(tree.join("keep")).unwrap(), b"safe");
+    assert_eq!(finish(request).await, (Ok(()), 2));
+    assert!(!tree.exists());
 }
 
 #[tokio::test]
@@ -935,19 +918,22 @@ async fn an_unremovable_backup_has_a_distinct_recoverable_name() {
     fs::write(&source, b"new").unwrap();
     fs::write(root.path().join("original"), b"saved").unwrap();
     let (directory, rows, _watch) = list(root.path()).await;
-    let (mut req, done) = during(
-        Operation::Copy {
-            source,
-            directory,
-            name: "original".into(),
-            replace: Some(get(&rows, "original")),
-        },
-        "backup_cleanup",
-        || Err(Error::Denied),
-    );
+    let op = Operation::Copy {
+        source,
+        directory,
+        name: "original".into(),
+        replace: Some(get(&rows, "original")),
+    };
+    let (mut req, done) = during(op.clone(), "backup_cleanup", || Err(Error::Denied));
     loop {
-        if let Update::Finished { result, .. } = next(&mut req).await {
+        let update = next(&mut req).await;
+        if let Update::Finished { result, .. } = update {
             result.unwrap();
+            assert!(
+                matches!(req.change(&op, update), Some(moke_app::files::Answer::Retained {
+                path, result: Ok(())
+            }) if Some(path.clone()) == req.backup_path())
+            );
             break;
         }
     }
@@ -978,7 +964,21 @@ async fn a_volume_without_file_ids_still_lists_its_contents() {
         panic!("expected a listing")
     };
     assert!(matches!(next(&mut req).await,Update::Names(block) if block[0].name=="visible"));
-    assert!(matches!(next(&mut req).await,Update::Details(block) if block[0].attributes.is_ok()));
+    assert!(!directory.identifiable());
+    let Update::Details(block) = next(&mut req).await else {
+        panic!()
+    };
+    let item = block[0].attributes.as_ref().unwrap().item.clone();
+    assert!(!item.identifiable());
+    assert_eq!(
+        execute(Operation::Read {
+            item,
+            offset: 0,
+            limit: 1
+        })
+        .await,
+        Err(Error::Unsupported)
+    );
     assert!(matches!(
         next(&mut req).await,
         Update::Listed { watching: false }
@@ -999,6 +999,9 @@ async fn a_volume_without_file_ids_still_lists_its_contents() {
 #[test]
 fn remote_errors_and_cloud_attributes_keep_their_meaning() {
     use windows_sys::Win32::System::SystemServices::*;
+    assert_eq!(code(ERROR_WRITE_PROTECT), Error::ReadOnly);
+    assert_eq!(code(ERROR_ACCESS_DENIED), Error::Denied);
+    assert!(!disconnected(Path::new(r"\\server\share")));
     for n in [1, 50, 87, 124] {
         assert!(handles::unsupported(n));
     }
@@ -1007,7 +1010,7 @@ fn remote_errors_and_cloud_attributes_keep_their_meaning() {
     }
     assert_eq!(
         Error::from(io::Error::from_raw_os_error(ERROR_NETNAME_DELETED as i32)),
-        Error::Offline
+        Error::Unavailable
     );
     let flags = FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY;
     assert_eq!(kind(flags, IO_REPARSE_TAG_CLOUD_7), EntryKind::Directory);
@@ -1127,13 +1130,19 @@ async fn failed_in_place_write_preserves_the_complete_recovery_copy() {
         name: "dest".into(),
         replace: Some(get(&rows, "dest")),
     };
-    let (mut req, done) = during(op, "in_place", || {
+    let (mut req, done) = during(op.clone(), "in_place", || {
         HOOK.set(Some(("mid_write", Box::new(|| Err(Error::Offline)))));
         Err(Error::Denied)
     });
     loop {
-        if let Update::Finished { result, .. } = next(&mut req).await {
+        let update = next(&mut req).await;
+        if let Update::Finished { result, .. } = update {
             assert_eq!(result, Err(Error::Io));
+            assert!(
+                matches!(req.change(&op, update), Some(moke_app::files::Answer::Retained {
+                path, result: Err("files.copyFailed")
+            }) if Some(path.clone()) == req.backup_path())
+            );
             break;
         }
     }
@@ -1282,4 +1291,17 @@ async fn a_late_destination_change_prevents_in_place_writes() {
     assert_eq!(finish(req).await, (Err(Error::Changed), 0));
     timeout(LIMIT, done).await.unwrap().unwrap();
     assert_eq!(fs::read(output).unwrap(), b"edited by another writer");
+}
+
+#[tokio::test]
+async fn previews_check_the_selected_file_and_leave_the_monitor_alone() {
+    let tmp = Scratch::new();
+    fs::write(tmp.path().join("sample"), b"abcdef").unwrap();
+    read::check_ranges(tmp.path()).await;
+}
+
+#[tokio::test]
+async fn preview_explicit_file_links_and_keep_directory_link_paths() {
+    let tmp = Scratch::new();
+    read::check_links(tmp.path()).await;
 }

@@ -46,7 +46,7 @@ impl Change<'_> {
     fn check(&self) -> Result<()> {
         self.directory.checked()?;
         let now = verify(self.parent, self.from, self.source.id)?;
-        if now.kind() != self.source.kind() || now.version() != self.source.version() {
+        if now.kind() != self.source.kind() {
             return Err(Error::Changed);
         }
         Ok(())
@@ -58,11 +58,7 @@ impl Change<'_> {
         match stat(self.parent, Some(self.to)) {
             Err(Error::Missing) => return Ok(false),
             Err(e) => return Err(e),
-            Ok(found)
-                if found.id != self.source.id
-                    || found.version() != self.source.version()
-                    || found.kind() != self.source.kind() =>
-            {
+            Ok(found) if found.id != self.source.id || found.kind() != self.source.kind() => {
                 return Err(Error::Exists);
             }
             Ok(_) => (),

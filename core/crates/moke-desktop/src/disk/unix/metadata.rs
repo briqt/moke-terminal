@@ -51,14 +51,25 @@ fn generation(sec: i64, ns: i64) -> u64 {
         .wrapping_add(ns as u64)
 }
 
-#[cfg(target_os = "linux")]
 pub(super) fn stat(file: &File, name: Option<&CStr>) -> Result<Stat> {
+    inspect(file, name, false)
+}
+
+pub(super) fn target(file: &File, name: &CStr) -> Result<Stat> {
+    inspect(file, Some(name), true)
+}
+
+#[cfg(target_os = "linux")]
+fn inspect(file: &File, name: Option<&CStr>, follow: bool) -> Result<Stat> {
     let mut out = std::mem::MaybeUninit::<libc::statx>::uninit();
     let mask = libc::STATX_BASIC_STATS | libc::STATX_MNT_ID | libc::STATX_BTIME;
-    // SAFETY: an empty name refers to the descriptor. For a child do not
-    // follow the link or trigger an automount by asking for attributes.
+    // SAFETY: an empty name refers to the descriptor. Only a target
+    // query follows a link. Do not request an automount.
     let s = unsafe {
-        let flags = libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT | libc::AT_EMPTY_PATH;
+        let mut flags = libc::AT_NO_AUTOMOUNT | libc::AT_EMPTY_PATH;
+        if !follow {
+            flags |= libc::AT_SYMLINK_NOFOLLOW;
+        }
         if libc::statx(
             file.as_raw_fd(),
             name.unwrap_or(c"").as_ptr(),
@@ -79,6 +90,7 @@ pub(super) fn stat(file: &File, name: Option<&CStr>) -> Result<Stat> {
     let device = (u64::from(s.stx_dev_major) << 32) | u64::from(s.stx_dev_minor);
     Ok(Stat {
         id: Identity {
+            has_mount_id: mount,
             volume: if mount { s.stx_mnt_id } else { device },
             file: (u128::from(device) << 64) | u128::from(s.stx_ino),
             generation: if s.stx_mask & libc::STATX_BTIME != 0 {
@@ -105,16 +117,16 @@ pub(super) fn stat(file: &File, name: Option<&CStr>) -> Result<Stat> {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn stat(file: &File, name: Option<&CStr>) -> Result<Stat> {
+fn inspect(file: &File, name: Option<&CStr>, follow: bool) -> Result<Stat> {
     let mut out = std::mem::MaybeUninit::<libc::stat>::uninit();
-    // SAFETY: stat fills the record on success. Never follow a leaf.
+    // SAFETY: stat fills the record on success. Only target queries follow a leaf.
     let s = unsafe {
         let rc = match name {
             Some(name) => libc::fstatat(
                 file.as_raw_fd(),
                 name.as_ptr(),
                 out.as_mut_ptr(),
-                libc::AT_SYMLINK_NOFOLLOW,
+                if follow { 0 } else { libc::AT_SYMLINK_NOFOLLOW },
             ),
             None => libc::fstat(file.as_raw_fd(), out.as_mut_ptr()),
         };

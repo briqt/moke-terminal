@@ -45,7 +45,7 @@ pub(super) fn rename(work: &Work, item: Item, name: &OsStr) -> Result<()> {
     let from = leaf(&item.name)?;
     let to = new_leaf(name)?;
     let parent = item.directory.checked()?;
-    let info = item.checked(&parent)?;
+    let info = item.selected(&parent)?;
     if from == to {
         return Ok(());
     }
@@ -54,7 +54,7 @@ pub(super) fn rename(work: &Work, item: Item, name: &OsStr) -> Result<()> {
 
 pub(super) fn remove(work: &Work, item: Item) -> Result<()> {
     let parent = item.directory.checked()?;
-    let entry = item.checked(&parent)?;
+    let entry = item.selected(&parent)?;
     let check = || item.directory.checked().map(drop);
     Removal {
         work,
@@ -103,7 +103,11 @@ impl Removal<'_> {
         let directory = entry.kind() == EntryKind::Directory;
         let here = || {
             check()?;
-            stat(parent, Some(name))?.verify(entry.id)
+            let current = stat(parent, Some(name))?;
+            if current.kind() != entry.kind() {
+                return Err(Error::Changed);
+            }
+            current.verify(entry.id)
         };
         if directory {
             if depth >= 64 {
@@ -252,7 +256,7 @@ fn copy_with(
     let dest = dir.checked()?;
     let verify_target = || {
         if let Some(old) = &replace {
-            old.checked(&dest)?;
+            old.check_version(&dest)?;
         } else {
             match stat(&dest, Some(&target)) {
                 Err(Error::Missing) => (),
@@ -295,7 +299,7 @@ fn copy_with(
         work.stage(&input, info.id.volume, out, dir.id.volume, sync)?
     };
     let existing = if let Some(old) = &replace {
-        old.checked(&dest)?;
+        old.check_version(&dest)?;
         let original = at(&dest, &target, libc::O_RDONLY)?;
         stat(&original, None)?.verify(old.id)?;
         Some(original)

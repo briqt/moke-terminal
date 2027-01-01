@@ -8,6 +8,9 @@ use watch::Watch;
 pub(super) fn list(path: PathBuf, work: &Work) -> Result<()> {
     let file = open(&path, FILE_LIST_DIRECTORY, SHARE, 0)?;
     work.check()?;
+    if basic(&file)?.FileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return Err(Error::NotDirectory);
+    }
     #[cfg(test)]
     let observed = tests::at("directory_id").and_then(|_| handles::directory(&file));
     #[cfg(not(test))]
@@ -119,6 +122,7 @@ fn attributes(
             kind,
             id,
             version: Version::listed(&info)?,
+            offline: recall || offline(flags),
         },
         size: if kind == EntryKind::Regular {
             u64::try_from(info.EndOfFile).ok()
@@ -130,6 +134,7 @@ fn attributes(
         mode: None,
         hidden: flags & FILE_ATTRIBUTE_HIDDEN != 0,
         package: false,
+        link_directory: kind == EntryKind::Symlink && flags & FILE_ATTRIBUTE_DIRECTORY != 0,
         offline: recall || offline(flags),
     })
 }

@@ -134,24 +134,25 @@ pub(super) fn remove(item: &Item, work: &Work) -> Result<()> {
     if item.kind != EntryKind::Directory {
         #[cfg(test)]
         tests::at("remove_selected")?;
-        // The checked delete handle prevents a name swap until close.
-        let file = handles::checked(&root, item, DELETE, PIN, work)?;
+        // Keep the selected name pinned while allowing its writer to continue.
+        let (file, _) = handles::selected(&root, item, DELETE, PIN, work)?;
         return work.publish(|| {
             handles::delete(&file)?;
             handles::close(file)?;
             work.removed()
         });
     }
-    let file = handles::checked(&root, item, DIRECTORY_ACCESS, PIN, work)?;
-    let file = if basic(&file)?.FileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
+    let (file, info) = handles::selected(&root, item, DIRECTORY_ACCESS, PIN, work)?;
+    let file = if info.FileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
         drop(file);
-        handles::checked(
+        handles::selected(
             &root,
             item,
             DIRECTORY_ACCESS | FILE_WRITE_ATTRIBUTES,
             PIN,
             work,
         )?
+        .0
     } else {
         file
     };
@@ -364,7 +365,7 @@ fn replace(stage: &mut Staging<'_>, original: &Item, work: &Work) -> Result<()> 
     let saved = path(&backup)?;
     let root = parent(&original.directory, work)?;
     let staged = stage.reopen(0)?;
-    let old = handles::checked(&root, original, DELETE, FILE_SHARE_READ, work)?;
+    let old = handles::checked_version(&root, original, DELETE, FILE_SHARE_READ, work)?;
     let previous = Snapshot::read(&old)?;
     let result = work.publish(|| {
         // ReplaceFile needs to reopen the completed writer exclusively.
@@ -434,7 +435,7 @@ fn overwrite(
     let path = dir.join(&stage.name);
     work.on_volume(original.directory.id.volume)?;
     let root = parent(&original.directory, work)?;
-    let target = handles::checked(
+    let target = handles::checked_version(
         &root,
         original,
         FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES,
@@ -529,7 +530,7 @@ pub(super) fn copy(
     work.on_volume(dir.id.volume)?;
     let root = parent(dir, work)?;
     if let Some(old) = original {
-        let file = handles::checked(&root, old, FILE_READ_ATTRIBUTES, SHARE, work)?;
+        let file = handles::checked_version(&root, old, FILE_READ_ATTRIBUTES, SHARE, work)?;
         let flags = basic(&file)?.FileAttributes;
         if flags & FILE_ATTRIBUTE_READONLY != 0 {
             return Err(Error::Denied);
@@ -607,7 +608,7 @@ pub(super) fn copy(
         !source_wsl && carry_zone && metadata::copy_zone(&input, id.volume, output, volume, work)?;
     let old = original
         .filter(|_| !in_place)
-        .map(|item| handles::checked(&root, item, DELETE, PIN, work))
+        .map(|item| handles::checked_version(&root, item, DELETE, PIN, work))
         .transpose()?;
     metadata::stamp(output, info, old.as_ref())?;
     drop(old);
@@ -647,7 +648,7 @@ pub(super) fn copy(
     // persistent ACLs or named streams to merge, so publish by handle
     // without creating a backup whose identity could not be checked.
     let old = original
-        .map(|item| handles::checked(&destination, item, DELETE, FILE_SHARE_READ, work))
+        .map(|item| handles::checked_version(&destination, item, DELETE, FILE_SHARE_READ, work))
         .transpose()?;
     work.publish(|| {
         drop(old);

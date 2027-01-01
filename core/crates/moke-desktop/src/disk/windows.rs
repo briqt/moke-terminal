@@ -31,6 +31,7 @@ mod watch;
 mod write;
 
 use handles::{basic, child, identity, open, parent};
+pub(super) use names::disconnected;
 use names::leaf;
 
 const SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
@@ -89,6 +90,25 @@ pub(super) fn run(op: Operation, work: &Work) -> Result<()> {
     match op {
         Operation::Roots => work.emit(Update::Roots(names::roots()?)),
         Operation::List(path) => entries::list(path, work),
+        Operation::Refresh(dir) => volume::refresh(dir, work, entries::list),
+        Operation::Read {
+            item,
+            offset,
+            limit,
+        } => read::preview(item, read::Range::Exact(offset, limit), work),
+        Operation::Preview { item, confirmed } => {
+            read::preview(item, read::Range::Preview(confirmed), work)
+        }
+        Operation::CheckAlias { item, requested } => {
+            let root = parent(&item.directory, work)?;
+            let _selected =
+                handles::checked_version(&root, &item, FILE_READ_ATTRIBUTES, SHARE, work)?;
+            let other = child(&root, &requested, FILE_READ_ATTRIBUTES, SHARE)?;
+            if identity(&other, basic(&other)?.CreationTime)? != item.id {
+                return Err(Error::Changed);
+            }
+            Ok(())
+        }
         Operation::Check(item) => {
             let root = parent(&item.directory, work)?;
             handles::selected(&root, &item, FILE_READ_ATTRIBUTES, SHARE, work)?;
@@ -126,13 +146,13 @@ pub(super) fn specific(error: u32) -> Option<Error> {
         | ERROR_CONNECTION_UNAVAIL
         | ERROR_DEVICE_NOT_CONNECTED
         | ERROR_NOT_READY
-        | ERROR_FILE_OFFLINE
-        | ERROR_CLOUD_FILE_PROVIDER_NOT_RUNNING
         | ERROR_CONNECTION_ABORTED
         | ERROR_CONNECTION_REFUSED
         | ERROR_HOST_UNREACHABLE
         | ERROR_UNEXP_NET_ERR
-        | ERROR_NO_NET_OR_BAD_PATH
+        | ERROR_NO_NET_OR_BAD_PATH => Error::Unavailable,
+        ERROR_FILE_OFFLINE
+        | ERROR_CLOUD_FILE_PROVIDER_NOT_RUNNING
         | ERROR_CLOUD_FILE_NETWORK_UNAVAILABLE => Error::Offline,
         ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED | ERROR_INVALID_LEVEL => Error::Unsupported,
         ERROR_SHARING_VIOLATION
@@ -141,7 +161,9 @@ pub(super) fn specific(error: u32) -> Option<Error> {
         | ERROR_UNABLE_TO_MOVE_REPLACEMENT => Error::InUse,
         ERROR_DISK_FULL | ERROR_HANDLE_DISK_FULL => Error::Full,
         ERROR_FILE_EXISTS | ERROR_ALREADY_EXISTS => Error::Exists,
-        ERROR_ACCESS_DENIED | ERROR_NETWORK_ACCESS_DENIED | ERROR_WRITE_PROTECT => Error::Denied,
+        ERROR_ACCESS_DENIED | ERROR_NETWORK_ACCESS_DENIED => Error::Denied,
+        ERROR_WRITE_PROTECT => Error::ReadOnly,
+        ERROR_DIRECTORY => Error::NotDirectory,
         ERROR_DELETE_PENDING | ERROR_DIR_NOT_EMPTY => Error::Changed,
         _ => return None,
     })
@@ -183,4 +205,85 @@ fn listed_offline(attributes: u32) -> bool {
 
 fn retry<T>(attempt: impl FnMut() -> Result<T>) -> Result<T> {
     crate::windows::storage::retry_if(attempt, |e| *e == Error::InUse)
+}
+
+fn preview_parent(item: &Item, work: &Work) -> Result<File> {
+    work.check()?;
+    let file = open(
+        item.directory.path(),
+        FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+        SHARE,
+        0,
+    )
+    .map_err(changed)?;
+    if handles::directory(&file)? != item.directory.id {
+        return Err(Error::Changed);
+    }
+    Ok(file)
+}
+
+fn preview_target(item: &Item, access: u32, work: &Work) -> Result<(File, Identity)> {
+    use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_SYMLINK;
+    let dir = preview_parent(item, work)?;
+    let link = item.kind == EntryKind::Symlink;
+    let (selected, info) = handles::selected(
+        &dir,
+        item,
+        if link { FILE_READ_ATTRIBUTES } else { access },
+        SHARE,
+        work,
+    )?;
+    if offline(info.FileAttributes) {
+        return Err(Error::Offline);
+    }
+    if !link {
+        return Ok((selected, item.id));
+    }
+    // Follow only an explicitly selected file symlink. No unknown redirect
+    // or cloud reparse point can opt into the link path by setting its flags.
+    if info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0
+        || handles::tag(&selected, info.FileAttributes)? != IO_REPARSE_TAG_SYMLINK
+    {
+        return Err(Error::Unsupported);
+    }
+    let target = handles::preview_target(&dir, &item.name, access).map_err(changed)?;
+    let info = basic(&target)?;
+    if offline(info.FileAttributes) {
+        return Err(Error::Offline);
+    }
+    if handles::file_kind(&target, info.FileAttributes)? != EntryKind::Regular {
+        return Err(Error::Unsupported);
+    }
+    let id = identity(&target, info.CreationTime)?;
+    work.check()?;
+    Ok((target, id))
+}
+
+pub(super) fn open_preview(item: &Item, work: &Work) -> Result<File> {
+    // Check attributes before requesting data. Both opens use NO_RECALL
+    // and allow other readers, writers and deletes.
+    let (_guard, expected) = preview_target(item, FILE_READ_ATTRIBUTES, work)?;
+    let (file, id) = preview_target(item, FILE_READ_DATA, work)?;
+    if id != expected {
+        return Err(Error::Changed);
+    }
+    Ok(file)
+}
+
+pub(super) fn verify_preview(item: &Item, file: &File, work: &Work) -> Result<read::Snapshot> {
+    let (_guard, id) = preview_target(item, FILE_READ_ATTRIBUTES, work)?;
+    let info = basic(file)?;
+    if offline(info.FileAttributes) {
+        return Err(Error::Offline);
+    }
+    if identity(file, info.CreationTime)? != id {
+        return Err(Error::Changed);
+    }
+    let version = Version::read(file, info)?;
+    work.progress()?;
+    Ok(read::Snapshot {
+        size: version.size,
+        version,
+        changed: item.kind == EntryKind::Regular && version != item.version,
+    })
 }

@@ -56,12 +56,19 @@ fn verify(dir: &File, name: &CStr, id: Identity) -> Result<Stat> {
 }
 
 impl Item {
-    fn checked(&self, parent: &File) -> Result<Stat> {
+    fn selected(&self, parent: &File) -> Result<Stat> {
         let info = verify(parent, &leaf(&self.name)?, self.id)?;
-        if info.kind() != self.kind || info.version() != self.version {
+        if info.kind() != self.kind {
             return Err(Error::Changed);
         }
         Ok(info)
+    }
+
+    fn check_version(&self, parent: &File) -> Result<()> {
+        if self.selected(parent)?.version() != self.version {
+            return Err(Error::Changed);
+        }
+        Ok(())
     }
 }
 
@@ -84,9 +91,24 @@ pub(super) fn run(op: Operation, work: &Work) -> Result<()> {
             work.emit(Update::Roots(roots))
         }
         Operation::List(path) => list(path, work),
+        Operation::Refresh(dir) => volume::refresh(dir, work, list),
+        Operation::Read {
+            item,
+            offset,
+            limit,
+        } => read::preview(item, read::Range::Exact(offset, limit), work),
+        Operation::Preview { item, confirmed } => {
+            read::preview(item, read::Range::Preview(confirmed), work)
+        }
+        Operation::CheckAlias { item, requested } => {
+            let dir = item.directory.checked()?;
+            item.check_version(&dir)?;
+            let other = stat(&dir, Some(&leaf(&requested)?))?;
+            other.verify(item.id)
+        }
         Operation::Check(item) => {
             let dir = item.directory.checked()?;
-            item.checked(&dir)?;
+            item.selected(&dir)?;
             Ok(())
         }
         Operation::Create {
@@ -163,7 +185,8 @@ fn enumerate(file: &File, dir: &Directory, work: &Work) -> Result<()> {
 }
 
 fn attributes(file: &File, dir: &Directory, name: &OsStr) -> Result<Attributes> {
-    let info = stat(file, Some(&leaf(name)?))?;
+    let leaf = leaf(name)?;
+    let info = stat(file, Some(&leaf))?;
     let kind = info.kind();
     #[cfg(target_os = "macos")]
     let package = kind == EntryKind::Directory
@@ -172,19 +195,106 @@ fn attributes(file: &File, dir: &Directory, name: &OsStr) -> Result<Attributes> 
         && metadata::package(&dir.path.join(name));
     #[cfg(target_os = "linux")]
     let package = false;
+    // Keep the link as the selected object. A missing or inaccessible
+    // destination does not prevent renaming or deleting the link itself.
+    let target = (kind == EntryKind::Symlink)
+        .then(|| metadata::target(file, &leaf).ok())
+        .flatten();
+    let content = target.as_ref().unwrap_or(&info);
     Ok(Attributes {
         item: Item {
             directory: dir.clone(),
             name: name.to_owned(),
             id: info.id,
             version: info.version(),
+            target: target.as_ref().map(|t| Box::new((t.id, t.version()))),
+            offline: info.offline,
             kind,
         },
-        size: (kind == EntryKind::Regular).then_some(info.size),
-        modified: Some(info.modified),
+        link_directory: kind == EntryKind::Symlink && content.kind() == EntryKind::Directory,
+        size: (content.kind() == EntryKind::Regular).then_some(content.size),
+        modified: Some(content.modified),
         mode: Some(info.mode),
         hidden: info.hidden,
-        offline: info.offline,
+        offline: info.offline || content.offline,
         package,
+    })
+}
+
+pub(super) fn open_preview(item: &Item, work: &Work) -> Result<File> {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn setiopolicy_np(kind: i32, scope: i32, policy: i32) -> i32;
+        }
+        // sys/resource.h: IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES,
+        // IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF.
+        // SAFETY: only this one-shot worker is affected. Cover the race
+        // between checking SF_DATALESS and opening or reading the file.
+        if unsafe { setiopolicy_np(3, 1, 1) } != 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+    }
+    let parent = item.directory.checked()?;
+    let target = preview_target(item, &parent)?;
+    work.on_volume(target.id.volume)?;
+    work.check()?;
+    let name = leaf(&item.name)?;
+    if item.kind != EntryKind::Symlink {
+        return at(&parent, &name, libc::O_RDONLY).map_err(|e| changed(e.into()));
+    }
+    // SAFETY: one validated component relative to the checked directory.
+    // Check the opened target again before reading. Never block on a FIFO.
+    let fd = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY,
+        )
+    };
+    if fd < 0 {
+        return Err(changed(io::Error::last_os_error().into()));
+    }
+    use std::os::fd::FromRawFd;
+    // SAFETY: openat just returned a new, owned descriptor.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+fn preview_target(item: &Item, parent: &File) -> Result<Stat> {
+    let mut info = item.selected(parent)?;
+    if info.offline {
+        return Err(Error::Offline);
+    }
+    if item.kind == EntryKind::Symlink {
+        info = metadata::target(parent, &leaf(&item.name)?).map_err(changed)?;
+        info.verify(item.target.as_ref().ok_or(Error::Changed)?.0)?;
+        if info.offline {
+            return Err(Error::Offline);
+        }
+    }
+    if info.kind() != EntryKind::Regular {
+        return Err(Error::Unsupported);
+    }
+    Ok(info)
+}
+
+pub(super) fn verify_preview(item: &Item, file: &File, work: &Work) -> Result<read::Snapshot> {
+    work.check()?;
+    let current = preview_target(item, &item.directory.checked()?)?;
+    let opened = stat(file, None)?;
+    opened.verify(current.id)?;
+    if opened.kind() != EntryKind::Regular {
+        return Err(Error::Changed);
+    }
+    if opened.offline {
+        return Err(Error::Offline);
+    }
+    work.progress()?;
+    let version = opened.version();
+    let listed = item.target.as_ref().map_or(item.version, |t| t.1);
+    Ok(read::Snapshot {
+        size: opened.size,
+        version,
+        changed: version != listed || version != current.version(),
     })
 }

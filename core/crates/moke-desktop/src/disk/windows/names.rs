@@ -201,3 +201,14 @@ fn distributions(paths: &mut Vec<PathBuf>) {
         RegCloseKey(key);
     }
 }
+
+pub(in crate::disk) fn disconnected(path: &Path) -> bool {
+    // A network share is not a drive letter. A failed lookup, including a
+    // zero mask, does not prove that a drive is gone.
+    let Some(Prefix::Disk(drive) | Prefix::VerbatimDisk(drive)) = prefix(path) else {
+        return false;
+    };
+    // SAFETY: no buffers or handles. Only reads the assigned drive mask.
+    let mask = unsafe { GetLogicalDrives() };
+    mask != 0 && mask & (1 << (drive.to_ascii_uppercase() - b'A')) == 0
+}

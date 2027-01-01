@@ -871,6 +871,7 @@ fn large_text_reads_only_the_tail_and_markup_is_plain_text() {
         offset,
         limit,
         image: false,
+        ..
     }) = v.show()
     else {
         panic!()
@@ -1773,3 +1774,29 @@ fn an_inline_edit_survives_a_collision_and_enter_precedes_focus_loss() {
 }
 
 mod workflows;
+
+#[test]
+fn a_small_image_that_grew_requires_confirmation_before_the_read() {
+    let (mut b, mut viewer) = preview(75, "image.png", false);
+    let Some(PreviewAction::Read {
+        id,
+        confirmed: false,
+        ..
+    }) = viewer.show()
+    else {
+        panic!()
+    };
+    let Some(PreviewAction::ConfirmImage(confirm)) =
+        viewer.receive(&b, id, Ok(Sample::ConfirmImage(11_000_000)))
+    else {
+        panic!()
+    };
+    assert_eq!(viewer.size, Some(11_000_000));
+    assert!(matches!(
+        viewer.confirm(&mut b, confirm, true),
+        Some(PreviewAction::Read {
+            confirmed: true,
+            ..
+        })
+    ));
+}

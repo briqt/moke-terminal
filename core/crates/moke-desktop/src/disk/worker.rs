@@ -52,7 +52,10 @@ impl Disk {
         let control = Arc::new(Control::default());
         let revision = {
             let mut state = self.0.lock().unwrap();
-            if matches!(op, Operation::List(_) | Operation::Roots) {
+            if matches!(
+                op,
+                Operation::List(_) | Operation::Refresh(_) | Operation::Roots
+            ) {
                 state.invalidate();
                 state.listing = Arc::downgrade(&control);
             }
@@ -64,6 +67,14 @@ impl Disk {
             control: control.clone(),
             rx,
             revision,
+            mutation: matches!(
+                op,
+                Operation::Create { .. }
+                    | Operation::Rename { .. }
+                    | Operation::Copy { .. }
+                    | Operation::Remove(_)
+            ),
+            stopping: std::sync::OnceLock::new(),
             done: false,
         };
         // Neither the host loop nor runtime shutdown waits for a system call.
@@ -80,8 +91,10 @@ impl Disk {
                 };
                 let result = work.enter(volume).and_then(|_| run(op, &work));
                 let removed = work.control.removed.load(Ordering::Acquire);
-                let result = work.pause().and(result);
-                let _ = work.send(Update::Finished { result, removed });
+                let result = result.and(work.pause());
+                // Cancellation stops work, not its receipt. The volume turn
+                // has already been released, and dropping Request wakes send.
+                let _ = work.tx.blocking_send(Update::Finished { result, removed });
             });
         request
     }
@@ -143,6 +156,8 @@ pub struct Request {
     control: Arc<Control>,
     revision: u64,
     rx: mpsc::Receiver<Update>,
+    mutation: bool,
+    stopping: std::sync::OnceLock<Instant>,
     done: bool,
 }
 impl Request {
@@ -158,6 +173,9 @@ impl Request {
         self.revision
     }
     pub fn cancel(&self) {
+        if self.mutation {
+            self.stopping.get_or_init(|| Instant::now() + LIMIT);
+        }
         self.control.cancel()
     }
 
@@ -166,7 +184,26 @@ impl Request {
             return None;
         }
         let result = loop {
+            if let Some(end) = self.stopping.get() {
+                // Ignore buffered progress. Only the worker knows how many
+                // removals completed before it observed the cancellation.
+                match tokio::time::timeout_at((*end).into(), self.rx.recv()).await {
+                    Ok(Some(done @ Update::Finished { .. })) => break Ok(done),
+                    Ok(Some(_)) => continue,
+                    Ok(None) => break Err(Error::Io),
+                    Err(_) if self.control.publication.load(Ordering::Acquire) == PUBLISHED => {
+                        break Ok(Update::Finished {
+                            result: Ok(()),
+                            removed: self.control.removed.load(Ordering::Acquire),
+                        });
+                    }
+                    Err(_) => break Err(Error::Timeout),
+                }
+            }
             if let Err(error) = self.control.check() {
+                if self.stopping.get().is_some() {
+                    continue;
+                }
                 break Err(error);
             }
             let end = *self.control.deadline.lock().unwrap();
@@ -183,7 +220,13 @@ impl Request {
             tokio::select! {
                 _=self.control.wake.notified()=>continue,
                 _=async {if let Some(t)=end{tokio::time::sleep_until(t.into()).await}},if end.is_some()=>continue,
-                item=self.rx.recv()=>break self.control.check().and(item.ok_or(Error::Io)),
+                item=self.rx.recv()=> {
+                    if self.mutation {
+                        if self.stopping.get().is_some() && !matches!(item, None | Some(Update::Finished{..})) {continue;}
+                        break item.ok_or(Error::Io)
+                    }
+                    break self.control.check().and(item.ok_or(Error::Io))
+                },
             }
         };
         let update = result.unwrap_or_else(|e| Update::Finished {

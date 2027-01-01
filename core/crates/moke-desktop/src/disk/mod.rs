@@ -11,6 +11,10 @@ use std::{
     path::{Path, PathBuf},
 };
 mod copy;
+pub mod panel;
+mod read;
+#[cfg(test)]
+mod tests;
 mod volume;
 mod worker;
 use worker::Work;
@@ -35,12 +39,17 @@ pub enum Error {
     Exists,
     Invalid,
     Missing,
+    NotDirectory,
+    Disconnected,
     Denied,
+    NotPermitted,
+    ReadOnly,
     InUse,
     Full,
     Mount,
     Unsupported,
     Offline,
+    Unavailable,
     Cancelled,
     Timeout,
     Busy,
@@ -48,7 +57,7 @@ pub enum Error {
 }
 
 fn changed(error: Error) -> Error {
-    if error == Error::Missing {
+    if matches!(error, Error::Missing | Error::NotDirectory) {
         Error::Changed
     } else {
         error
@@ -72,18 +81,20 @@ impl From<io::Error> for Error {
             return error;
         }
         #[cfg(unix)]
-        if e.raw_os_error() == Some(libc::ELOOP) {
-            return Self::Changed;
+        match e.raw_os_error() {
+            Some(libc::ELOOP) => return Self::Changed,
+            Some(libc::EPERM) => return Self::NotPermitted,
+            _ => (),
         }
         match e.kind() {
             AlreadyExists => Self::Exists,
             NotFound => Self::Missing,
-            PermissionDenied | ReadOnlyFilesystem => Self::Denied,
+            PermissionDenied => Self::Denied,
+            ReadOnlyFilesystem => Self::ReadOnly,
+            NotADirectory => Self::NotDirectory,
             StorageFull | QuotaExceeded => Self::Full,
             InvalidInput | InvalidFilename => Self::Invalid,
-            NotADirectory | IsADirectory | DirectoryNotEmpty | StaleNetworkFileHandle => {
-                Self::Changed
-            }
+            IsADirectory | DirectoryNotEmpty | StaleNetworkFileHandle => Self::Changed,
             ResourceBusy | ExecutableFileBusy => Self::InUse,
             CrossesDevices => Self::Mount,
             Unsupported => Self::Unsupported,
@@ -96,6 +107,8 @@ impl From<io::Error> for Error {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Identity {
     volume: u64,
+    #[cfg(target_os = "linux")]
+    has_mount_id: bool,
     file: u128,
     generation: u64,
 }
@@ -106,6 +119,12 @@ pub struct Directory {
     id: Identity,
 }
 impl Directory {
+    /// A volume without stable file numbers allows browsing only.
+    /// This says nothing about the caller's access permissions.
+    pub fn identifiable(&self) -> bool {
+        self.id.file != u128::MAX
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -120,8 +139,15 @@ pub struct Item {
     id: Identity,
     kind: EntryKind,
     version: platform::Version,
+    #[cfg(unix)]
+    target: Option<Box<(Identity, platform::Version)>>,
+    offline: bool,
 }
 impl Item {
+    pub fn identifiable(&self) -> bool {
+        self.directory.identifiable() && self.id.file != u128::MAX
+    }
+
     pub fn directory(&self) -> &Directory {
         &self.directory
     }
@@ -157,6 +183,7 @@ pub struct Attributes {
     pub mode: Option<u32>,
     pub hidden: bool,
     pub package: bool,
+    pub link_directory: bool,
     pub offline: bool,
 }
 
@@ -174,6 +201,26 @@ pub enum Operation {
     /// Arm a one-shot monitor before enumerating the first name.
     /// Keep receiving after Listed when watching is true.
     List(PathBuf),
+    /// As for List, but the previous directory identifies its original volume.
+    Refresh(Directory),
+    /// Read at most limit bytes from a listed regular file. Comparing the
+    /// selected object before and after the read precedes delivery of any data.
+    Read {
+        item: Item,
+        offset: u64,
+        limit: usize,
+    },
+    /// Use the opened size and the shared preview limits. Only this read
+    /// may follow a selected file link.
+    Preview {
+        item: Item,
+        confirmed: bool,
+    },
+    /// Check a possible spelling collision on the actual destination volume.
+    CheckAlias {
+        item: Item,
+        requested: OsString,
+    },
     /// Recheck the item immediately before a native action such as trash.
     Check(Item),
     Create {
@@ -208,6 +255,8 @@ pub enum Update {
         watching: bool,
     },
     Changed,
+    /// One validated range. Discard it if the request ends with an error.
+    Sample(moke_app::files::Sample),
     Removed(u64),
     /// Cumulative bytes written to staging. This does not confirm publication.
     Copied(u64),
