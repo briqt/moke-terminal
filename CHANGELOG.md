@@ -2,6 +2,127 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Versions up to 0.3.1-rc.3 are described in [Chinese](CHANGELOG.zh-CN.md) only.
 
+## [0.3.1-rc.7] - 2027-01-01
+
+### All platforms
+
+- Remote sessions open faster. Fixes a case where an interrupted paste could run an incomplete command.
+
+#### Added
+
+- Remote sessions now work on servers with tmux and only the BusyBox tools, such as a default Alpine Linux.
+
+#### Changed
+
+- On hosts that use SSH, selecting a remote session reuses the connection that is already signed in, which saves one sign-in.
+- While a plain shell is idle, the list of remote sessions is no longer read at intervals, which reduces traffic.
+- Update checks keep working after the code repository is renamed or moved.
+
+#### Fixed
+
+- If a paste doesn't arrive in full, keys already typed after it are no longer sent, so an incomplete command isn't run.
+
+#### Known issues
+
+- Remote sessions aren't supported on servers that lack tools such as `stat`, `tty` or `base64`, for example a default OpenWrt. Use a plain shell there.
+
+### Desktop
+
+- Folders open from the file manager, and sessions can be managed from the context menu of the terminal.
+
+#### Added
+
+- A folder can be given when the app is started from the command line. If the app is already open, a new session opens in its window.
+- Saved hosts have **Duplicate** and **Copy connection command**. The command never contains passwords or private keys. It isn't offered if the user name or address would need escaping.
+- Right-click the terminal to edit its title, duplicate a local session or close the session.
+- While a remote session is connected, the context menu of the terminal also lists the remote sessions on this host and can rename the current one.
+
+#### Changed
+
+- On hosts without a saved password, selecting a remote session asks for the password or code one time less.
+- When a session ends or disconnects, the notice appears below the output and no longer covers the text above. It stays at the top if there isn't enough space.
+- After a host is changed or removed, its open sessions show the address they are connected to.
+- If a server doesn't support remote sessions, **Reconnect** is offered beside **Use a plain shell**.
+
+#### Fixed
+
+- After a host key is trusted again in one session, other sessions on that host no longer show an outdated notice about a changed key.
+- Sessions with the same name are numbered when the window is restored. A session keeps its number when closing it is undone.
+
+#### Known issues
+
+- Split panes, browsing remote files and configuration backup aren't available yet.
+
+### Android
+
+- **Send crash report** has been removed. Crash reports stay on the device.
+
+#### Changed
+
+- **Copy connect command** is no longer shown if the user name or address would need escaping.
+
+#### Removed
+
+- **Send crash report**. Crash reports stay on the device. They can be copied or attached to a GitHub issue.
+
+#### Fixed
+
+- If a remote session can't be opened, the message is also shown when its host group is collapsed.
+- Closing the original connection while a remote session opens no longer reports a failure.
+
+### Windows
+
+- The terminal background can be transparent.
+
+#### Added
+
+- Right-click a folder, or the empty space in one, in File Explorer and choose **Open in Moke Terminal**. On Windows 11 it is under **Show more options**.
+- Turn on **Transparent terminal background** in **Settings → Appearance** to adjust its opacity. It is off by default.
+
+#### Known issues
+
+- After an update from an earlier version, **Open in Moke Terminal** isn't shown in File Explorer by default. Turn on **Show in the context menu** in **Settings → Terminal and input**.
+- The installer isn't signed. Windows may warn about an unknown publisher.
+
+### macOS
+
+#### Added
+
+- Folders selected in Finder open from **Services** → **Open in Moke Terminal**. Several can be opened at once.
+
+#### Known issues
+
+- The app isn't notarized. The [macOS guide](https://github.com/briqt/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
+- The app checks for updates but doesn't install them. Download new versions from GitHub.
+
+### Linux
+
+- Fixes the width and line height of the terminal font in Chinese locales.
+
+#### Added
+
+- In Dolphin, Nemo, Thunar and PCManFM, folders open in a local terminal from their context menu or **Send To**.
+- `moke-terminal --version` prints the version.
+
+#### Removed
+
+- **Copy address** in the host menu. **Copy connection command** includes the address.
+
+#### Fixed
+
+- In Chinese locales the terminal uses a monospace font, without extra space between characters and lines.
+- Long paths in the session list show the name of the last folder.
+- The host form starts at the top when it is opened again.
+- The terminal follows changes to the display scale and the system monospace font.
+
+#### Known issues
+
+- The context menu of the GNOME file manager can't open folders in Moke Terminal. Run `moke-terminal` followed by the folder in a terminal.
+- Saving hosts and keys requires a desktop keyring with Secret Service. Without one, they last until you quit.
+- The app checks for updates but doesn't install them. Download new versions from GitHub.
+
+[0.3.1-rc.7]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.7
+
 ## [0.3.1-rc.6] - 2026-12-31
 
 ### Android
