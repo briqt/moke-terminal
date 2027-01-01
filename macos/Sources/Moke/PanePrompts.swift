@@ -61,7 +61,7 @@ extension PaneView {
                 addSubview(picker)
                 card = picker
                 enableInput()
-                picker.showFocus()
+                if current { picker.showFocus() }
             }
         }
     }
@@ -193,7 +193,7 @@ extension PaneView {
                                      destructive: destructive, cancelByDefault: cancelByDefault, accept: accept, reject: reject)
         card = question
         feedback.connection(nil)
-        question.show(in: self)
+        question.show(in: self, focusInitially: current)
     }
     func clearPanel() {
         if let question = card as? QuestionPanel { question.dismiss() }

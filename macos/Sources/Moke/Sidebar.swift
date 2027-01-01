@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AppKit
+import CMoke
 
 func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comment: "") }
 
@@ -164,6 +165,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     @MainActor private final class Group: NSObject {
         let hostID: String?
         var rows = [SessionRow]()
+        var visible = [SessionRow]()
         var section: Section?
         let other = Other()
         var title: String {
@@ -188,6 +190,16 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         private let title = NSTextField(labelWithString: "")
         private let detail = NSTextField(labelWithString: "")
         private let mark = MarkView()
+        private var indents = [NSLayoutConstraint]()
+        private var fold: HostButton?
+        private var joined = false
+        private var foreignIcon: NSImageView?
+        private var captions = [String]()
+
+        override func layout() {
+            super.layout()
+            if !captions.isEmpty { title.fitCaption(captions, width:max(0,mark.frame.minX - title.frame.minX - 4)) }
+        }
         init() {
             super.init(frame: .zero)
             title.lineBreakMode = .byTruncatingTail
@@ -199,10 +211,9 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             }
             for text in [title, detail] {
                 text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-                NSLayoutConstraint.activate([
-                    text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-                    text.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: -4)
-                ])
+                let leading = text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6)
+                indents.append(leading)
+                NSLayoutConstraint.activate([leading, text.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: -4)])
             }
             NSLayoutConstraint.activate([
                 title.bottomAnchor.constraint(equalTo: centerYAnchor, constant: 1),
@@ -212,10 +223,60 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             ])
         }
         required init?(coder: NSCoder) { fatalError() }
-        func show(_ row: SessionRow) {
-            let kind = row.mark
-            title.stringValue = row.sessionTitle
-            title.toolTip = row.state.string("endpoint").isEmpty ? nil : title.stringValue
+        override func draw(_ rect: NSRect) {
+            super.draw(rect)
+            if joined {
+                NSColor.secondaryLabelColor.setFill()
+                NSRect(x:9,y:0,width:1,height:bounds.height).fill()
+            }
+        }
+        func show(_ row: SessionRow, in list: Sidebar) {
+            let tab = list.tabs.tab(row.id)
+            let first = tab?.views.first ?? row.id
+            let multiple = (tab?.views.count ?? 0) > 1
+            let folded = list.foldedTabs.contains(first)
+            joined = multiple && !folded && first != row.id
+            needsDisplay = true
+            let info = list.details[row.id]
+            let foreign = info?["crossHost"] as? Bool == true
+            for indent in indents { indent.constant = foreign ? 43 : multiple ? 23 : 6 }
+            if foreign {
+                let icon = foreignIcon ?? NSImageView()
+                if foreignIcon == nil {
+                    foreignIcon = icon
+                    icon.translatesAutoresizingMaskIntoConstraints = false
+                    addSubview(icon)
+                    NSLayoutConstraint.activate([icon.leadingAnchor.constraint(equalTo:leadingAnchor,constant:22),
+                        icon.centerYAnchor.constraint(equalTo:centerYAnchor),icon.widthAnchor.constraint(equalToConstant:16),
+                        icon.heightAnchor.constraint(equalToConstant:16)])
+                }
+                icon.image = NSImage(systemSymbolName:row.hostID == nil ? "terminal" : "server.rack",accessibilityDescription:nil)
+                icon.isHidden = false
+            } else { foreignIcon?.isHidden = true }
+            if multiple && (first == row.id || folded) {
+                let button = fold ?? HostButton("")
+                if fold == nil {
+                    fold = button
+                    button.isBordered = false
+                    button.imagePosition = .imageOnly
+                    button.translatesAutoresizingMaskIntoConstraints = false
+                    addSubview(button)
+                    NSLayoutConstraint.activate([button.leadingAnchor.constraint(equalTo: leadingAnchor),
+                        button.centerYAnchor.constraint(equalTo: centerYAnchor),button.widthAnchor.constraint(equalToConstant: 20),
+                        button.heightAnchor.constraint(equalToConstant: 26)])
+                }
+                let text = label(folded ? "expandTab" : "collapseTab")
+                button.image = NSImage(systemSymbolName:folded ? "chevron.right" : "chevron.down",accessibilityDescription:text)
+                button.setAccessibilityLabel(text)
+                button.toolTip = text
+                button.isHidden = false
+                button.invoke = { [weak list] in list?.toggleTab(first) }
+            } else { fold?.isHidden = true }
+            let kind = info.flatMap { Mark(rawValue:$0.string("mark")) } ?? row.mark
+            captions = info?["captions"] as? [String] ?? []
+            title.stringValue = captions.first ?? row.sessionTitle
+            title.toolTip = captions.isEmpty && row.state.string("endpoint").isEmpty ? nil : title.stringValue
+            needsLayout = true
             title.font = .systemFont(ofSize: 13, weight: kind != .none && row.state["bold"] as? Bool == true ? .semibold : .regular)
             title.textColor = row.stage == "disconnected" ? .secondaryLabelColor : .labelColor
             let path = !row.deferred && row.prompt == nil && row.remoteError.isEmpty &&
@@ -264,6 +325,18 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             toolTip = whole
         }
     }
+    var tabs = TabList()
+    private var foldedTabs = Set<UInt64>()
+    private var details = [UInt64:Payload]()
+    var rebuild: (() -> Void)?
+
+    func isTabFolded(_ first: UInt64) -> Bool { foldedTabs.contains(first) }
+
+    func toggleTab(_ first: UInt64) {
+        if !foldedTabs.insert(first).inserted { foldedTabs.remove(first) }
+        rebuild?()
+    }
+
     private let outline = Sessions()
     private var shape = [[ObjectIdentifier]]()
     private weak var shown: SessionRow?
@@ -326,6 +399,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             return sessionMenu?(row, outline) ?? NSMenu()
         }
         outline.backgroundColor = .clear
+        // Keep indentation inside the sidebar when the first group expands.
+        outline.autoresizesOutlineColumn = false
         outline.indentationPerLevel = 12
         outline.delegate = self
         outline.dataSource = self
@@ -385,8 +460,25 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             _ = group(section.host)
         }
         for heading in groups { heading.section = sections.first { $0.host == heading.hostID ?? "" } }
+        details.removeAll(keepingCapacity:true)
+        var hidden = Set<UInt64>()
+        if Workspace.splits {
+            foldedTabs = foldedTabs.filter { tabs.first($0) == $0 && (tabs.tab($0)?.views.count ?? 0) > 1 }
+            let byID = Dictionary(uniqueKeysWithValues:rows.map { ($0.id,$0) })
+            for first in rows where tabs.first(first.id) == first.id {
+                guard let tab = tabs.tab(first.id), tab.views.count > 1 else { continue }
+                let input = tab.views.compactMap { byID[$0]?.captionInput }
+                guard input.count == tab.views.count else { continue }
+                let answer = nativeAnswer(["ask":"tabRows", "rows":input, "folded":isTabFolded(first.id),
+                                           "current":current?.id ?? 0, "zoom":tab.zoom ?? 0],moke_layout)
+                guard let display = answer["rows"] as? [Payload], !display.isEmpty else { continue }
+                for info in display { details[info.number("view")] = info }
+                hidden.formUnion(tab.views.filter { details[$0] == nil })
+            }
+        }
+        for group in groups { group.visible = group.rows.filter { !hidden.contains($0.id) } }
         shape = groups.map { group in
-            [ObjectIdentifier(group)] + group.rows.map(ObjectIdentifier.init) + (group.hasOthers ? [ObjectIdentifier(group.other)] : [])
+            [ObjectIdentifier(group)] + group.visible.map(ObjectIdentifier.init) + (group.hasOthers ? [ObjectIdentifier(group.other)] : [])
         }
         if shape == before { refresh() } else { outline.reloadData() }
         keepTime()
@@ -409,7 +501,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         for index in 0..<outline.numberOfRows {
             guard let view = outline.view(atColumn: 0, row: index, makeIfNecessary: false) else { continue }
             switch outline.item(atRow: index) {
-            case let row as SessionRow: if fits(row) { (view as? Cell)?.show(row) }
+            case let row as SessionRow: if fits(row) { (view as? Cell)?.show(row, in:self) }
             case let group as Group: (view as? SectionHeader)?.show(group.title, group.rows, folded: !outline.isItemExpanded(group))
             case let other as Other: if let section = other.group?.section { (view as? OtherLine)?.show(section) }
             default: break
@@ -453,13 +545,13 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         guard let group = item as? Group else { return groups.count }
-        return group.rows.count + (group.hasOthers ? 1 : 0)
+        return group.visible.count + (group.hasOthers ? 1 : 0)
     }
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { item is Group }
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         if let group = item as? Group {
             group.other.group = group
-            return index < group.rows.count ? group.rows[index] : group.other
+            return index < group.visible.count ? group.visible[index] : group.other
         }
         return groups[index]
     }
@@ -483,7 +575,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         }
         guard let row = item as? SessionRow else { return nil }
         let cell = Cell()
-        cell.show(row)
+        cell.show(row, in:self)
         return cell
     }
     func outlineViewItemDidExpand(_ note: Notification) { refresh() }

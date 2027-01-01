@@ -69,9 +69,13 @@ struct GridMetrics {
         }
     }
     var acceptsFiles = false
+    var canScroll = false
     var retired: Bool { !active }
     var acceptsInput = false {
-        didSet { if !acceptsInput { losePointer(); discardComposition() } }
+        didSet {
+            if !acceptsInput { losePointer(); discardComposition() }
+            if oldValue != acceptsInput { needsDisplay = true }
+        }
     }
     var image: Screen? {
         didSet {
@@ -140,7 +144,17 @@ struct GridMetrics {
         updateSize()
         needsDisplay = true
     }
+    // acceptsInput includes the active window and current pane. A field
+    // in the same pane (for example Find) can still own the keyboard.
+    var keyboardFocus: Bool { acceptsInput && window?.firstResponder === self }
+
+    override func becomeFirstResponder() -> Bool {
+        needsDisplay = true
+        return super.becomeFirstResponder()
+    }
+
     override func resignFirstResponder() -> Bool {
+        needsDisplay = true
         losePointer()
         discardComposition()
         return super.resignFirstResponder()
@@ -318,7 +332,7 @@ struct GridMetrics {
         CATransaction.commit()
         guard let drawable = currentDrawable,
               let command = painter.encode(screen.frame, to: drawable.texture, grid: grid, scale: scale,
-                                          query: findQuery) else {
+                                          focused: keyboardFocus, query: findQuery) else {
             if active && !retryScheduled && window?.occlusionState.contains(.visible) == true {
                 retryScheduled = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
@@ -374,7 +388,7 @@ extension TerminalView {
     }
 
     private func pointer(_ event: NSEvent, action: UInt8, button: UInt8, lines: Int32 = 0) {
-        guard writable, !hiddenInput, let f = shown?.frame else { return }
+        guard writable || (active && canScroll && (action == 3 || action == 5)), !hiddenInput, let f = shown?.frame else { return }
         if action == 0 {
             guard window?.makeFirstResponder(self) == true else { return }
             drag = button
@@ -410,7 +424,7 @@ extension TerminalView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard writable, !hiddenInput, shown != nil else { return }
+        guard active, canScroll, !hiddenInput, shown != nil else { return }
         if event.phase.contains(.cancelled) || event.momentumPhase.contains(.cancelled) {
             scrolling = false
             wheelRemainder = 0

@@ -18,6 +18,8 @@ size_t moke_close_note(const uint8_t *question, size_t len, int32_t chinese, uin
 // The session to show when one goes, or zero if it is the only one. UTF-8 JSON
 // [{view,host,folded}] in the order of the list, with the one that goes.
 uint64_t moke_neighbor(const uint8_t *list, size_t len, uint64_t gone);
+// Shader cursor: 0 hidden, 1 bar, 2 block, 3 underline, 4 outline.
+uint8_t moke_cursor_shape(uint8_t visible, uint8_t shape, uint8_t keyboard_focus);
 // Whether a notice belongs at the bottom of its pane. was is less than zero while none is shown.
 uint8_t moke_below(int32_t cursor, int32_t last, int32_t height, int32_t top, int32_t cell, int32_t reach, int32_t was, uint8_t prefer_bottom);
 // Whether a failure is worth telling: 0 nowhere, 1 in place, 2 over the page.

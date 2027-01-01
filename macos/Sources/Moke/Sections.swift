@@ -41,25 +41,42 @@ struct Section {
 
 /// Presentation of the last complete snapshot. The host owns the trees.
 struct TabList {
-    private var revision: UInt64?
-    private var members = [UInt64: (first: UInt64, zoom: UInt64?)]()
+    struct Tab {
+        let tree: Payload
+        let views: [UInt64]
+        let zoom: UInt64?
+        let index: Int
+    }
+    private(set) var revision: UInt64?
+    private(set) var undo: Payload?
+    private var members = [UInt64: Tab]()
 
-    mutating func receive(_ snapshot: Payload) {
-        guard let number = snapshot["revision"] as? NSNumber,
-              revision.map({ $0 < number.uint64Value }) ?? true,
+    @discardableResult
+    mutating func receive(_ snapshot: Payload) -> Bool {
+        guard let number = snapshot["revision"] as? NSNumber else { return false }
+        if revision == number.uint64Value {
+            if snapshot["undo"] != nil { undo = snapshot["undo"] as? Payload }
+            return false
+        }
+        guard revision.map({ $0 < number.uint64Value }) ?? true,
               let trees = snapshot["tabs"] as? [Payload],
-              let tabs = nativeAnswer(["ask":"members", "tabs":trees], moke_layout)["tabs"] as? [Payload] else { return }
-        var next = [UInt64: (first: UInt64, zoom: UInt64?)]()
-        for tab in tabs {
-            guard let views = tab["views"] as? [NSNumber], let first = views.first else { return }
-            let zoom = (tab["zoom"] as? NSNumber)?.uint64Value
-            for view in views { next[view.uint64Value] = (first.uint64Value, zoom) }
+              let tabs = nativeAnswer(["ask":"members", "tabs":trees], moke_layout)["tabs"] as? [Payload],
+              tabs.count == trees.count else { return false }
+        var next = [UInt64: Tab]()
+        for (index, tab) in tabs.enumerated() {
+            guard let views = tab["views"] as? [NSNumber], !views.isEmpty else { return false }
+            let entry = Tab(tree: trees[index], views: views.map(\.uint64Value),
+                            zoom: (tab["zoom"] as? NSNumber)?.uint64Value, index: index)
+            for view in entry.views { next[view] = entry }
         }
         members = next
         revision = number.uint64Value
+        undo = snapshot["undo"] as? Payload
+        return true
     }
 
-    func first(_ id: UInt64) -> UInt64 { members[id]?.first ?? id }
+    func tab(_ id: UInt64) -> Tab? { members[id] }
+    func first(_ id: UInt64) -> UInt64 { members[id]?.views.first ?? id }
     func visible(_ id: UInt64) -> UInt64 { members[id]?.zoom ?? id }
 }
 

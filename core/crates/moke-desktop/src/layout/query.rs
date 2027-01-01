@@ -61,7 +61,7 @@ fn action(value: &Value) -> Result<Action> {
     })
 }
 
-fn preview(value: &Value, target: &Layout, view: &View<'_>) -> Result<Value> {
+fn preview(value: &Value, target: &Layout, view: &View<'_>) -> Result<DropResult> {
     let origin = value
         .get("source")
         .filter(|v| !v.is_null())
@@ -95,16 +95,70 @@ fn preview(value: &Value, target: &Layout, view: &View<'_>) -> Result<Value> {
         }
         view.preview(drag, at)
     };
-    Ok(match result {
+    Ok(result)
+}
+
+fn drop_reply(result: DropResult) -> Value {
+    match result {
         DropResult::Change {
             action, highlight, ..
         } => json!({"action":action_value(action),"highlight":rect(highlight)}),
         DropResult::Unchanged => failure(Error::Unchanged),
         DropResult::NoSpace(action) => json!({"code":"noSpace","action":action_value(action)}),
-    })
+    }
+}
+
+/// The input bounds are the content below the system toolbar. With a
+/// strip, extend them upward for the titles hosted by the toolbar. Use the
+/// returned bounds for the corresponding layout or open command.
+struct Titles {
+    content: Rect,
+    extended: Rect,
+    scale: f64,
+}
+
+impl Titles {
+    fn new(v: &Value) -> Result<Self> {
+        let content = bounds(v)?;
+        let height = coordinate(&v["strip"])?;
+        if height <= 0 {
+            return Err(Error::Invalid);
+        }
+        let top = content.top.checked_sub(height).ok_or(Error::Invalid)?;
+        Ok(Self {
+            content,
+            extended: Rect { top, ..content },
+            scale: v["scale"].as_f64().ok_or(Error::Invalid)?,
+        })
+    }
+
+    fn for_layout(&self, view: &View<'_>) -> Rect {
+        if view.panes().iter().any(|(_, r)| {
+            r.right == self.extended.right
+                && r.top == self.extended.top
+                && f64::from(r.width()) < 290.0 * self.scale
+        }) {
+            self.content
+        } else {
+            self.extended
+        }
+    }
+
+    fn geometry(&self, value: &Value, layout: &Layout) -> Result<Value> {
+        let frame = measured(value, self.extended)?;
+        let area = self.for_layout(&frame.view(layout));
+        let mut result = geometry(&measured(value, area)?.view(layout));
+        result["bounds"] = rect(area);
+        Ok(result)
+    }
 }
 
 fn answer(value: &Value) -> Result<Value> {
+    match value["ask"].as_str() {
+        Some("paneTitle") => return titles::header(value),
+        Some("tabRows") => return titles::rows(value),
+        _ => {}
+    }
     if value["ask"] == "members" {
         let mut tabs = Vec::new();
         for input in value["tabs"].as_array().ok_or(Error::Invalid)? {
@@ -113,8 +167,33 @@ fn answer(value: &Value) -> Result<Value> {
         }
         return Ok(json!({"tabs":tabs}));
     }
-    let layout = tree(&value["tree"])?;
-    let frame = frame(value)?;
+    let mut layout = tree(&value["tree"])?;
+    if value["includeCovered"] == true {
+        layout = layout.zoom(None);
+    }
+    let titles = value.get("strip").map(|_| Titles::new(value)).transpose()?;
+    let frame = if let Some(t) = &titles {
+        let extended = measured(value, t.extended)?;
+        if value["ask"] == "place" {
+            let mut drop = preview(value, &layout, &extended.view(&layout))?;
+            let mut area = t.extended;
+            if let DropResult::Change { layout: next, .. } = &drop {
+                area = t.for_layout(&extended.view(next));
+                if area != t.extended {
+                    drop = preview(value, &layout, &measured(value, area)?.view(&layout))?;
+                }
+            }
+            let mut reply = drop_reply(drop);
+            reply["bounds"] = rect(area);
+            return Ok(reply);
+        }
+        if value["ask"] == "geometry" {
+            return t.geometry(value, &layout);
+        }
+        measured(value, t.for_layout(&extended.view(&layout)))?
+    } else {
+        frame(value)?
+    };
     let view = frame.view(&layout);
     match value["ask"].as_str() {
         Some("geometry") => Ok(geometry(&view)),
@@ -126,7 +205,7 @@ fn answer(value: &Value) -> Result<Value> {
             }
             Ok(json!({"view":view.neighbor(pane,side(&value["side"])?) }))
         }
-        Some("hit" | "place") => preview(value, &layout, &view),
+        Some("hit" | "place") => preview(value, &layout, &view).map(drop_reply),
         Some("resize" | "equalizePair") => {
             let i = index(&value["divider"])?;
             if i >= view.dividers().len() {
@@ -137,7 +216,10 @@ fn answer(value: &Value) -> Result<Value> {
             } else {
                 view.equalize_pair(i)
             };
-            Ok(geometry(&frame.view(&tree)))
+            match titles {
+                Some(t) => t.geometry(value, &tree),
+                None => Ok(geometry(&frame.view(&tree))),
+            }
         }
         _ => Err(Error::Invalid),
     }

@@ -11,7 +11,7 @@ extension Workspace {
         if idle && !loadingWindow { openPendingDirectories() }
     }
 
-    private func openPendingDirectories() {
+    func openPendingDirectories() {
         while !closing && !pendingDirectories.isEmpty {
             guard canRequestQuit, !loadingWindow, NSApp.modalWindow == nil,
                   card == nil || card is RemotePicker || current?.prompt != nil,
@@ -35,6 +35,7 @@ extension Workspace {
             if !reply.ok { report("layout",reply.string("code")) }
             if reply.ok, let entries = reply.data["tabs"] as? [Payload], !entries.isEmpty {
                 installTabs(entries, active: Int(reply.data.number("active")))
+                if loadingWindow { return }
             } else if pendingDirectories.isEmpty {
                 newShell()
             }

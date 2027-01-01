@@ -208,6 +208,12 @@ extern "C" fn moke_appearance(app: *const App, dark: u8, high: u8) -> i32 {
     enter(app, |h| h.appearance(dark != 0, high != 0))
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn moke_cursor_shape(visible: u8, shape: u8, keyboard_focus: u8) -> u8 {
+    crate::session::cursor_shape(visible != 0, shape, keyboard_focus != 0)
+        .map_or(0, |s| s.saturating_add(1))
+}
+
 /// Whether a notice belongs at the bottom of its pane, see `notice::below`. The rows are those of
 /// the picture on show, and `was` is less than zero for a notice that was not shown yet.
 #[unsafe(no_mangle)]

@@ -9,6 +9,7 @@ import AppKit
     // Menu equivalents can be dispatched before sendEvent.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown { owner?.resumeSession() }
+        if event.type == .keyDown, owner?.paneShortcut(event) == true { return true }
         if event.type == .keyDown, let owner, owner.composing {
             owner.pane.handleKey(event)
             return true
@@ -23,10 +24,23 @@ import AppKit
         default: break
         }
         if event.type == .keyDown, let owner {
+            if event.keyCode == 53 && owner.dividers.dragging { owner.dividers.cancel(); return }
+            if owner.paneShortcut(event) { return }
             if owner.composing { owner.pane.handleKey(event); return }
             if owner.routeShortcut(event) { return }
         }
+        selectForClick(event)
         super.sendEvent(event)
+    }
+
+    func selectForClick(_ event: NSEvent) {
+        if Workspace.splits, let owner, owner.canOperate, owner.hostsPage == nil,
+           [.leftMouseDown,.rightMouseDown,.otherMouseDown].contains(event.type),
+           let view = owner.panes.first(where: { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) }),
+           view !== owner.pane, let row = view.session,
+           let target = contentView?.hitTest(event.locationInWindow), target === view || target.isDescendant(of:view) {
+            owner.select(row)
+        }
     }
 }
 

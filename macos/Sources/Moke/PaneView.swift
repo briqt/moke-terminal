@@ -18,13 +18,33 @@ import CMoke
     private weak var paste: PasteAnswer?
     private var copyOnSelection = false
     private var quickRightClick = false
-    private var halfPoints = 21
+    private(set) var halfPoints = 21
     var copyTicket: UUID?
     private(set) var binding: UInt64 = 0
     private var selected = false
+    private(set) var current = true
+
+    func makeCurrent(_ on: Bool) {
+        guard current != on else { return }
+        current = on
+        selected = false
+        if !on {
+            copyTicket = nil
+            if paste != nil { clearPanel() }
+        } else if session != nil && !paused {
+            terminal.updateSize()
+        }
+        enableInput()
+    }
+
     private(set) var inactive = false
     private(set) var closing = false
-    var checking = false { didSet { if checking { terminal.acceptsInput = false } } }
+    var checking = false {
+        didSet {
+            if checking { terminal.acceptsInput = false; terminal.canScroll = false }
+            else if !closing { enableInput() }
+        }
+    }
     var preferredWidth: CGFloat { 80 * terminal.grid.width + 2 * terminal.grid.inset }
 
     private(set) var paused = false
@@ -59,10 +79,10 @@ import CMoke
         updateInput()
     }
 
-    func prepare(_ row: SessionRow, start: () -> Void) {
+    func prepare(_ row: SessionRow, in rect: NSRect, start: () -> Void) {
         let target = MokeFocus(view: row.id, binding: host.nextBinding(), attempt: 0, question: 0)
         let scale = window?.backingScaleFactor ?? 1
-        let size = GridMetrics(halfPoints: halfPoints, scale: scale).size(bounds, scale: scale)
+        let size = GridMetrics(halfPoints: halfPoints, scale: scale).size(rect, scale: scale)
         _ = host.surface(target, size)
         start()
         host.withdraw(target)
@@ -181,14 +201,15 @@ import CMoke
         let stage = session?.stage
         let available = session != nil && !paused && session?.control?.command == nil && !closing && !checking && card == nil
         terminal.acceptsFiles = available && stage == "ready"
-        terminal.acceptsInput = available && !inactive && (stage == "ready" || stage == "asking")
+        terminal.canScroll = available && !inactive && stage == "ready"
+        terminal.acceptsInput = current && available && !inactive && (stage == "ready" || stage == "asking")
         updateUpload(focus, disconnected: available && stage == "disconnected")
     }
 
     private func resize(_ target: MokeFocus, _ size: MokeSize) {
-        guard let result = host.surface(target, size, select: !selected) else { return }
+        guard let result = host.surface(target, size, select: current && !selected) else { return }
         if result == MOKE_OK {
-            selected = true
+            selected = current
         } else if result == MOKE_BUSY {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) { [weak terminal] in
                 if terminal?.retired == false { terminal?.updateSize() }
@@ -203,7 +224,7 @@ import CMoke
     }
 
     func focusTerminal() {
-        guard session != nil, !closing, !checking, !paused else { return }
+        guard current, session != nil, !closing, !checking, !paused else { return }
         if let question = card as? QuestionPanel { question.focus() }
         else if let picker = card as? RemotePicker { picker.showFocus() }
         else { window?.makeFirstResponder(terminal) }
@@ -213,6 +234,7 @@ import CMoke
         inactive = !active
         if !active {
             copyTicket = nil
+            terminal.canScroll = false
             terminal.acceptsInput = false
         } else if session != nil && card == nil && !closing && !paused {
             if terminal.retired { rebind() } else { enableInput() }

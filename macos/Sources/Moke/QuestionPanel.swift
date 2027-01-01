@@ -63,10 +63,10 @@ import AppKit
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(in area: NSView) {
+    func show(in area: NSView, focusInitially: Bool = true) {
         frame = area.bounds
         area.addSubview(self)
-        focus()
+        if focusInitially { focus() }
     }
 
     func focus() { window?.makeFirstResponder(initial) }
@@ -75,6 +75,7 @@ import AppKit
     @objc private func rejectPanel() { cancel?() }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let pane = superview as? PaneView, !pane.current { return false }
         if event.keyCode == 53, let cancel { cancel(); return true }
         return super.performKeyEquivalent(with: event)
     }

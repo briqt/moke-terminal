@@ -195,3 +195,83 @@ fn the_first_matching_session_follows_tab_order_and_includes_unplaced_rows() {
     .unwrap();
     assert_eq!(ordered_views(&w, [1, 2, 3, 4].into()), [4, 1, 3, 2]);
 }
+
+#[test]
+fn toolbar_bounds_follow_the_result_of_split_and_resize() {
+    let one = Layout::single(1);
+    let two = one.split(1, Side::Right, 2);
+    let mut q = json!({"ask":"geometry","tree":two,"bounds":[0,0,1162,700],
+        "scale":2,"strip":52,"cell":[12,26],"chrome":[48,100]});
+    let normal = query(&q);
+    assert_eq!(normal["bounds"], json!([0, -52, 1162, 700]));
+    q["ask"] = "resize".into();
+    q["divider"] = 0.into();
+    q["delta"] = 10.into();
+    assert_eq!(query(&q)["bounds"][1], 0);
+    q["tree"] = json!(one);
+    q["source"] = json!(Layout::single(2));
+    q["view"] = 2.into();
+    q["drag"] = "tab".into();
+    q["target"] = 1.into();
+    q["zone"] = "right".into();
+    q["ask"] = "place".into();
+    assert_eq!(query(&q)["highlight"][1], -52);
+    q["bounds"][2] = 1160.into();
+    assert_eq!(query(&q)["highlight"][1], 0);
+    q["bounds"][3] = 200.into();
+    assert_eq!(query(&q)["code"], "noSpace");
+}
+
+#[test]
+fn header_keeps_the_host_and_uses_the_actual_available_width() {
+    let mut v = json!({"ask":"paneTitle","title":"work","host":"East","user":"dev","directory":"~/work",
+        "width":400,"available":236,"multiple":true,"active":true});
+    let full = query(&v);
+    assert_eq!(
+        full["captions"],
+        json!(["work · dev@East", "work · East", "East"])
+    );
+    assert_eq!(full["directory"], "~/work");
+    assert_eq!(full["buttons"], json!(["split", "zoom", "more", "close"]));
+    for (width, available, count) in [
+        (320, 236, 4),
+        (319, 319, 1),
+        (320, 235, 1),
+        (200, 104, 1),
+        (199, 199, 0),
+        (300, 103, 0),
+    ] {
+        v["width"] = width.into();
+        v["available"] = available.into();
+        let title = query(&v);
+        assert_eq!(title["buttons"].as_array().unwrap().len(), count);
+        assert_eq!(title["directory"], "");
+    }
+    v["zoom"] = true.into();
+    assert_eq!(query(&v)["buttons"], json!(["zoom"]));
+    v["active"] = false.into();
+    assert_eq!(query(&v)["buttons"], json!([]));
+}
+
+#[test]
+fn a_mixed_tab_keeps_real_host_identity_and_aggregates_attention() {
+    let mut v = json!({"ask":"tabRows","rows":[
+        {"view":2,"hostId":"a","title":"~","host":"East","mark":"attention"},
+        {"view":5,"hostId":"b","title":"~","host":"West","user":"dev","mark":"unread"}
+    ],"zoom":5});
+    let rows = query(&v);
+    assert_eq!(rows["rows"][0]["captions"][0], "~");
+    assert_eq!(rows["rows"][1]["captions"][0], "~ · West");
+    assert_eq!(rows["rows"][1]["crossHost"], true);
+    v["folded"] = true.into();
+    let folded = query(&v);
+    assert_eq!(folded["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(folded["rows"][0]["view"], 5);
+    assert_eq!(folded["rows"][0]["captions"][0], "~ · dev@West  ·  2");
+    assert_eq!(folded["rows"][0]["mark"], "attention");
+    v["zoom"] = Value::Null;
+    v["current"] = 5.into();
+    assert_eq!(query(&v)["rows"][0]["view"], 5);
+    v["current"] = 1.into();
+    assert_eq!(query(&v)["rows"][0]["view"], 2);
+}

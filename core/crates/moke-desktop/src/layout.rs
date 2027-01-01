@@ -8,6 +8,7 @@ pub use host::{arrange, change, ordered_views, split};
 mod query;
 #[cfg(test)]
 mod tests;
+mod titles;
 
 use moke_app::workspace::valid_view;
 pub use moke_app::workspace::{Change, Edit, Error, Frame, Outcome, Workspace};
@@ -61,14 +62,21 @@ fn array<const N: usize>(value: &Value) -> Result<&[Value; N]> {
         .ok_or(Error::Invalid)
 }
 
-fn frame(v: &Value) -> Result<Frame> {
+fn bounds(v: &Value) -> Result<Rect> {
     let [l, t, r, b] = array(&v["bounds"])?;
-    let rect = Rect {
+    Ok(Rect {
         left: coordinate(l)?,
         top: coordinate(t)?,
         right: coordinate(r)?,
         bottom: coordinate(b)?,
-    };
+    })
+}
+
+fn frame(v: &Value) -> Result<Frame> {
+    measured(v, bounds(v)?)
+}
+
+fn measured(v: &Value, rect: Rect) -> Result<Frame> {
     Frame::new(
         rect,
         v["scale"].as_f64().ok_or(Error::Invalid)?,

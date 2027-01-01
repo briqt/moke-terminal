@@ -7,9 +7,6 @@ import CMoke
 /// A button in the strip. An inline button of the system looks as if it couldn't be pressed. Its words
 /// are gray, and in a window behind others macOS 26 draws nothing around them.
 @MainActor final class StripButton: HostButton {
-    /// The user asks the system for more contrast.
-    static var outlined = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
-
     private var ink: NSColor { isEnabled ? .textColor : .disabledControlTextColor }
     private var words: NSAttributedString {
         NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: ink])
@@ -24,7 +21,7 @@ import CMoke
     override func draw(_ dirtyRect: NSRect) {
         NSColor.labelColor.withAlphaComponent(!isEnabled ? 0.08 : isHighlighted ? 0.36 : 0.18).setFill()
         shape.fill()
-        if Self.outlined() {
+        if DisplayOptions.increasedContrast() {
             ink.setStroke()
             shape.stroke()
         }
@@ -233,13 +230,13 @@ extension Workspace {
     /// The shared layer decides whether a failure is worth telling, and where. `row` is the session
     /// that it belongs to, or nil for one that concerns the whole window.
     func report(_ place: String, _ code: String, about row: SessionRow? = nil, _ text: String? = nil) {
-        let looking = !checking && hostsPage == nil && (row == nil || row === current)
+        let local = row.flatMap { owner(of: $0.id) }?.feedback
+        let looking = !checking && hostsPage == nil && (row == nil || local != nil)
         // Nobody waits for a paste into a terminal they have left. What became of a remote session
         // is told wherever they are.
         let there = looking || !["paste", "drop", "manage"].contains(place) && (row.map(rows.contains) ?? true)
         let route = moke_notice(place, code, there ? 1 : 0)
         guard !closing, route == 2 || route == 1 && looking else { return }
-        let local = row.flatMap { owner(of: $0.id) }?.feedback
         let strip = route == 1 ? (local ?? feedback) : feedback
         strip.show(text ?? sharedText(place + "." + code) ?? hostError("operation"))
     }

@@ -211,6 +211,11 @@ extension Bundle {
         view.addItem(.separator())
         add(view,"sidebar",#selector(Workspace.toggleSidebar),"b",owner,[.command,.shift])
         add(view,"full",#selector(NSWindow.toggleFullScreen(_:)),"f",owner.window,[.command,.control])
+        if Workspace.splits {
+            let item = NSMenuItem()
+            main.addItem(item)
+            item.submenu = owner.paneMenu()
+        }
         let windows = section("window")
         add(windows,"minimize",#selector(NSWindow.performMiniaturize(_:)),"m")
         add(windows,"next",#selector(Workspace.nextSession),"\t",owner,.control)

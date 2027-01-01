@@ -11,6 +11,23 @@ use moke_domain::{EffectiveTarget, RouteAuth, RouteEndpoint, RouteHost};
 use moke_kernel::session::Seed;
 use moke_vt::{Palette, Size};
 
+/// Resolve the program's cursor at paint time, even when focus changes
+/// without a new frame. Shape 3 is the terminal's hollow block.
+pub fn cursor_shape(visible: bool, shape: u8, keyboard_focus: bool) -> Option<u8> {
+    visible.then_some(if keyboard_focus { shape } else { 3 })
+}
+
+#[test]
+fn cursor_follows_focus_but_never_unhides_a_program_cursor() {
+    for shape in 0..=3 {
+        assert_eq!(cursor_shape(true, shape, true), Some(shape));
+        assert_eq!(cursor_shape(true, shape, false), Some(3));
+        for focused in [false, true] {
+            assert_eq!(cursor_shape(false, shape, focused), None);
+        }
+    }
+}
+
 /// So many rows above the screen each session keeps.
 pub const HISTORY: usize = 10_000;
 

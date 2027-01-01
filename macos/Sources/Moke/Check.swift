@@ -260,7 +260,10 @@ import Network
         try wait("host saved on logout") { check.applied }
         // The notice must be present before any restart reply can arrive.
         let remote: Payload = ["source":"saved", "id":"gone", "name":"Remote"]
-        restored.installTabs([["view":1, "host":remote]], active:0)
+        if Workspace.splits {
+            restored.tabs.receive(["revision":0, "tabs":[["root":["pane":1]]]])
+        }
+        restored.installTabs([["view":1, "host":remote, "start":true]], active:0)
         try require(restored.current?.openID != nil && restored.pane.feedback.superview != nil &&
                     restored.pane.feedback.text == label("connecting"), "restored tab shows connection progress immediately")
         host.shutdown()
@@ -278,6 +281,13 @@ import Network
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false,
                                                  attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: home) }
+        if Workspace.splits {
+            let splitHome = home.appendingPathComponent("panes")
+            try FileManager.default.createDirectory(at:splitHome, withIntermediateDirectories:false,
+                                                    attributes:[.posixPermissions:0o700])
+            try checkSplitWindow(splitHome, directory)
+            log("Split panes, keyboard routing, menu actions and restoration passed")
+        }
         try checkRestoredWindow(home, directory)
         try checkIndependentPanes(home)
         try Host.checkOwnership(home: home.path)
@@ -373,6 +383,19 @@ import Network
         let drawn = try colors(workspace)
         try require(drawn.cursor == own && drawn.margin == plain.background & 0xffffff,
                     "cursor of the program \(String(drawn.cursor, radix: 16))")
+        workspace.windowDidResignKey(Notification(name:NSWindow.didResignKeyNotification))
+        let idle = try colors(workspace)
+        try require(idle.cursor == idle.margin && idle.edge == own, "inactive cursor is an outline")
+        workspace.windowDidBecomeKey(Notification(name:NSWindow.didBecomeKeyNotification))
+        try require(try colors(workspace).cursor == own, "active cursor returns without output")
+        command("printf '\\033[?25l'; read -r line; printf '\\033[?25h'")
+        try wait("hidden cursor") { input.shown?.frame.visible == 0 }
+        workspace.windowDidResignKey(Notification(name:NSWindow.didResignKeyNotification))
+        let hidden = try colors(workspace)
+        try require(hidden.cursor == hidden.margin && hidden.edge == hidden.margin, "inactive cursor stays hidden")
+        workspace.windowDidBecomeKey(Notification(name:NSWindow.didBecomeKeyNotification))
+        command("")
+        try wait("visible cursor") { input.shown?.frame.visible == 1 }
         command("printf '\\033]112\\007\\033[0 q'")
         try wait("cursor as before") { input.shown?.frame.cursor == plain.cursor }
         let cols = input.shown?.frame.cols
@@ -849,7 +872,7 @@ import Network
         if remoteCard != nil { try checkRestoredRemote(home, profileKey) }
     }
 
-    private static func find<T: NSView>(_ type: T.Type, in view: NSView, _ fits: (T) -> Bool = { _ in true }) -> T? {
+    static func find<T: NSView>(_ type: T.Type, in view: NSView, _ fits: (T) -> Bool = { _ in true }) -> T? {
         if let view = view as? T, !view.isHiddenOrHasHiddenAncestor, fits(view) { return view }
         for child in view.subviews { if let found = find(type, in: child, fits) { return found } }
         return nil
@@ -1755,12 +1778,12 @@ import Network
         NSGraphicsContext.restoreGraphicsState()
         try require(button.focusRingMaskBounds == button.bounds && ring.colorAt(x: 0, y: 0)?.alphaComponent == 0 &&
                     ring.colorAt(x: ring.pixelsWide / 2, y: ring.pixelsHigh / 2)?.alphaComponent == 1, "shape of the focus ring")
-        let plain = try light(middle, 0.5), outlined = StripButton.outlined
-        StripButton.outlined = { true }
+        let plain = try light(middle, 0.5), outlined = DisplayOptions.increasedContrast
+        DisplayOptions.increasedContrast = { true }
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         let edge = try light(middle, 0.5)
         try capture(workspace, directory.appendingPathComponent("strip-outlined.png"))
-        StripButton.outlined = outlined
+        DisplayOptions.increasedContrast = outlined
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         try require(abs(edge - plain) > 0.3, "edge with more contrast: \(plain), \(edge)")
         // No picture comes that could tell of another theme.
@@ -2210,8 +2233,8 @@ import Network
         try png.write(to: url)
     }
 
-    private static func draw(_ workspace: Workspace) throws -> NSBitmapImageRep {
-        let terminal = workspace.pane.terminal
+    private static func draw(_ workspace: Workspace, pane: PaneView? = nil) throws -> NSBitmapImageRep {
+        let terminal = (pane ?? workspace.pane).terminal
         guard let painter = GridPainter.shared, let f = terminal.image?.frame else { throw Failure.failed("frame") }
         let scale = workspace.window.backingScaleFactor
         let width = Int(terminal.bounds.width * scale)
@@ -2220,7 +2243,8 @@ import Network
         desc.usage = .shaderWrite
         desc.storageMode = .shared
         guard let texture = painter.device.makeTexture(descriptor: desc),
-              let buffer = painter.encode(f, to: texture, grid: terminal.grid, scale: scale, query: terminal.findQuery),
+              let buffer = painter.encode(f, to: texture, grid: terminal.grid, scale: scale,
+                                          focused: terminal.keyboardFocus, query: terminal.findQuery),
               let grid = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
                                           bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                           colorSpaceName: .deviceRGB, bytesPerRow: 4 * width, bitsPerPixel: 32),
@@ -2233,7 +2257,7 @@ import Network
     }
 
     /// The color of the cursor and of the margin, as 0xRRGGBB.
-    private static func colors(_ workspace: Workspace) throws -> (cursor: UInt32, margin: UInt32) {
+    private static func colors(_ workspace: Workspace) throws -> (cursor: UInt32, edge: UInt32, margin: UInt32) {
         let grid = try draw(workspace)
         let terminal = workspace.pane.terminal
         guard let f = terminal.image?.frame, let pixels = grid.bitmapData else { throw Failure.failed("frame") }
@@ -2243,28 +2267,61 @@ import Network
             return UInt32(at[0]) << 16 | UInt32(at[1]) << 8 | UInt32(at[2])
         }
         let metrics = terminal.grid
-        return (pixel(metrics.inset + (CGFloat(f.x) + 0.5) * metrics.width,
-                      metrics.inset + (CGFloat(f.y) + 0.5) * metrics.height), pixel(1, 1))
+        let left = metrics.inset + CGFloat(f.x) * metrics.width
+        let middle = metrics.inset + (CGFloat(f.y) + 0.5) * metrics.height
+        return (pixel(left + metrics.width / 2, middle), pixel(left, middle), pixel(1, 1))
     }
 
-    private static func capture(_ workspace: Workspace, _ url: URL) throws {
-        let terminal = workspace.pane.terminal
+    static func capture(_ workspace: Workspace, _ url: URL) throws {
         guard let view = workspace.window.contentView?.superview else { throw Failure.failed("frame") }
         view.layoutSubtreeIfNeeded()
-        // A session that never opened has nothing to draw.
-        let grid = terminal.image == nil ? nil : try draw(workspace)
         guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds),
               let ctx = NSGraphicsContext(bitmapImageRep: picture) else { throw Failure.failed("offscreen") }
         view.cacheDisplay(in: view.bounds, to: picture)
-        let area = terminal.convert(terminal.bounds, to: view)
+        var local = [NSView]()
+        for pane in workspace.panes where !pane.isHidden {
+            let terminal = pane.terminal
+            if terminal.image != nil {
+                let grid = try draw(workspace, pane:pane)
+                let area = terminal.convert(terminal.bounds, to: view)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = ctx
+                grid.draw(in:NSRect(x: area.minX, y: view.isFlipped ? view.bounds.height - area.maxY : area.minY,
+                                    width: area.width, height: area.height))
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            local.append(contentsOf:pane.subviews.filter { $0 !== terminal })
+        }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = ctx
-        let dest = NSRect(x: area.minX, y: view.isFlipped ? view.bounds.height - area.maxY : area.minY,
-                          width: area.width, height: area.height)
-        if !workspace.pane.isHidden { grid?.draw(in: dest) }
-        let local = workspace.pane.isHidden ? [] : workspace.pane.subviews.filter { $0 !== terminal }
-        let global = workspace.content.view.subviews.filter { $0 !== workspace.pane }
+        let global = workspace.content.view.subviews.filter { !($0 is PaneView) }
         for overlay in local + global where !overlay.isHidden {
+            if overlay is PaneTitle { continue }
+            // A transparent button is backed by a separate compositing
+            // layer. Its cached display would include the empty Metal view.
+            if let button = overlay as? HostButton, let layer = button.layer {
+                let box = button.convert(button.bounds, to:view)
+                NSGraphicsContext.saveGraphicsState()
+                ctx.cgContext.translateBy(x:box.minX, y:view.isFlipped ? view.bounds.height - box.maxY : box.minY)
+                if button.isFlipped {
+                    ctx.cgContext.translateBy(x:0,y:box.height)
+                    ctx.cgContext.scaleBy(x:1,y:-1)
+                }
+                layer.render(in:ctx.cgContext)
+                NSGraphicsContext.restoreGraphicsState()
+                continue
+            }
+            if let dividers = overlay as? PaneDividers {
+                let box = overlay.convert(overlay.bounds, to:view)
+                NSGraphicsContext.saveGraphicsState()
+                ctx.cgContext.translateBy(x:box.minX,y:view.isFlipped ? view.bounds.height - box.maxY : box.minY)
+                NSBezierPath(rect:dividers.bounds).addClip()
+                dividers.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    dividers.draw(dividers.bounds)
+                }
+                NSGraphicsContext.restoreGraphicsState()
+                continue
+            }
             guard let layer = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) else { continue }
             overlay.cacheDisplay(in: overlay.bounds, to: layer)
             let area = overlay.convert(overlay.bounds, to: view), round = overlay.layer?.cornerRadius ?? 0

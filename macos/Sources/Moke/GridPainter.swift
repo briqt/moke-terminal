@@ -165,7 +165,8 @@ private final class Atlas {
         return true
     }
 
-    func encode(_ frame: MokeFrame, to output: MTLTexture, grid: GridMetrics, scale: CGFloat, query: UInt64 = 0) -> MTLCommandBuffer? {
+    func encode(_ frame: MokeFrame, to output: MTLTexture, grid: GridMetrics, scale: CGFloat,
+                focused: Bool, query: UInt64 = 0) -> MTLCommandBuffer? {
         let cw = Int((grid.width * scale).rounded()), ch = Int((grid.height * scale).rounded())
         let count = Int(frame.cols) * Int(frame.rows)
         guard count > 0, let buffer = device.makeBuffer(length: count * 16, options: .storageModeShared) else { return nil }
@@ -183,7 +184,8 @@ private final class Atlas {
         guard let atlas, let command = queue.makeCommandBuffer(),
               let encoder = command.makeComputeCommandEncoder() else { return nil }
         var dims = SIMD4(UInt32(cw), UInt32(ch), UInt32(frame.cols), UInt32(frame.rows))
-        var cursor = SIMD4(UInt32(frame.x), UInt32(frame.y), frame.visible == 0 ? 0 : UInt32(frame.shape) + 1,
+        let shape = moke_cursor_shape(frame.visible, frame.shape, focused ? 1 : 0)
+        var cursor = SIMD4(UInt32(frame.x), UInt32(frame.y), UInt32(shape),
                            UInt32((grid.inset * scale).rounded()))
         var viewport = SIMD4(frame.background, UInt32(frame.crop), UInt32(frame.terminal_rows), UInt32(frame.high_contrast))
         encoder.setComputePipelineState(pipeline)

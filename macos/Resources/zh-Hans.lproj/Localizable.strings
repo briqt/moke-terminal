@@ -337,3 +337,25 @@
 "duplicateHost" = "创建副本";
 "copyCommand" = "复制连接命令";
 "openUnconfirmed" = "无法确认是否已打开。";
+
+"splitRight" = "向右拆分";
+"splitDown" = "向下拆分";
+"restorePane" = "还原窗格";
+"zoomPane" = "放大窗格";
+"equalPanes" = "均分窗格";
+"closePane" = "关闭窗格";
+"detachPane" = "拆成独立标签";
+"undoLayout" = "撤销上一步布局";
+"movePane" = "移动窗格";
+"joinTab" = "并入标签";
+"paneLeft" = "左侧";
+"paneRight" = "右侧";
+"paneAbove" = "上方";
+"paneBelow" = "下方";
+"swapPane" = "对调窗格";
+"optionSplit" = "按住 Option 单击，在右侧拆分";
+"panePosition" = "%@，%@，第 %ld 个窗格，共 %ld 个";
+"collapseTab" = "折叠标签";
+"expandTab" = "展开标签";
+"paneMore" = "更多操作";
+"panes" = "窗格";

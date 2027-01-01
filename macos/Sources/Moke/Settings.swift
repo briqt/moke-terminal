@@ -374,7 +374,7 @@ import UniformTypeIdentifiers
 
     // The system turns it on by itself, whatever the switch says.
     @objc private func showContrast() {
-        let hidden = contrast.state == .on || !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let hidden = contrast.state == .on || !DisplayOptions.increasedContrast()
         guard contrastNote.isHidden != hidden else { return }
         contrastNote.isHidden = hidden
         if pane == .appearance { fit() }

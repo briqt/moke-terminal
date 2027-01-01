@@ -76,11 +76,21 @@ extension Dictionary where Key == String, Value == Any {
         return menu
     }
 
+    private func launch(_ shell: Payload?, _ target: Payload?) {
+        guard let workspace else { return }
+        if Workspace.splits, workspace.hostsPage == nil,
+           NSApp.currentEvent?.type != .keyDown, NSEvent.modifierFlags.contains(.option),
+           let row = workspace.current {
+            guard let request = workspace.splitRequest(row, side: "right") else { return }
+            workspace.open(target, shell: shell?.string("id"), split: request)
+        } else { workspace.open(target, shell: shell?.string("id")) }
+    }
+
     func menu() -> NSMenu {
         let menu = NSMenu()
         for (index, shell) in local.enumerated() {
             let title = shell.string("name")
-            let action = SessionAction(title) { [weak self] in self?.open(shell) }
+            let action = SessionAction(title) { [weak self] in self?.launch(shell, nil) }
             if index < 9 {
                 action.keyEquivalent = String(index + 1)
                 action.keyEquivalentModifierMask = [.command, .option]
@@ -91,7 +101,7 @@ extension Dictionary where Key == String, Value == Any {
         let recent = (hosts["menu"] as? [Payload] ?? []).compactMap(resolve)
         if !recent.isEmpty && !menu.items.isEmpty { menu.addItem(.separator()) }
         for card in recent {
-            let action = SessionAction(card.launchTitle) { [weak self] in self?.workspace?.open(card) }
+            let action = SessionAction(card.launchTitle) { [weak self] in self?.launch(nil, card) }
             if let target = hosts["default"] as? Payload, NSDictionary(dictionary: card.defaultTarget).isEqual(to: target) {
                 action.state = .on
             }
@@ -99,6 +109,10 @@ extension Dictionary where Key == String, Value == Any {
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addItem(SessionAction(label("hosts")) { [weak self] in self?.workspace?.connect() })
+        if Workspace.splits, workspace?.hostsPage == nil {
+            menu.addItem(.separator())
+            menu.addItem(NSMenuItem(title: label("optionSplit"), action:nil, keyEquivalent:""))
+        }
         return menu
     }
 

@@ -4,8 +4,17 @@
 import AppKit
 import CMoke
 
+@MainActor enum DisplayOptions {
+    static var increasedContrast = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+}
+
 /// Window overlays and terminal views have independent lifetimes.
 @MainActor private final class WindowContent: NSView {
+    var resized: (() -> Void)?
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        resized?()
+    }
     var appearanceChanged: (() -> Void)?
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -27,7 +36,13 @@ import CMoke
     let split = NSSplitViewController()
     let content = NSViewController()
     let side: NSSplitViewItem
-    let pane: PaneView
+    private(set) var pane: PaneView
+    private(set) var panes: [PaneView]
+    private var paneSettings = Payload()
+    private var paper: UInt32 = 0
+    private var pendingSplit: (view: UInt64, navigation: UInt64)?
+    private var pendingReopen: (view: UInt64, navigation: UInt64)?
+    private var waitingForTabs: (() -> Void)?
     let feedback = Notice()
     private var inactive = false
     private(set) var rows = [SessionRow]()
@@ -40,15 +55,23 @@ import CMoke
     private(set) var hostsPage: HostsView?
     private var confirmClose = true
     private var transparent = true
-    private var nextView: UInt64 = 0
+    private(set) var nextView: UInt64 = 0
     private(set) var navigation: UInt64 = 0
     var remotePopup: NSPopover?
     private var prefersSidebar = true
     private var narrow = false
     private var sidebarWidth: CGFloat = 248
+    let dividers = PaneDividers(frame: .zero)
+    private let paneTitles = PaneTitles()
     private let sessionTitle = NSTextField(labelWithString: "")
     private(set) var closing = false
-    private(set) var checking = false { didSet { pane.checking = checking } }
+    private(set) var checking = false {
+        didSet {
+            if checking { dividers.cancel() }
+            for view in panes { view.checking = checking }
+            if oldValue && !checking { reconcilePanes() }
+        }
+    }
     var canRequestQuit: Bool {
         closing || (!checking && window.attachedSheet == nil && hostsPage?.canRequestQuit != false)
     }
@@ -69,13 +92,15 @@ import CMoke
     var card: NSView? { confirmation ?? (hostsPage == nil ? pane.card : nil) }
 
     func owner(of view: UInt64) -> PaneView? {
-        pane.session?.id == view && !pane.paused ? pane : nil
+        panes.first { $0.session?.id == view && !$0.paused }
     }
 
     private func updateNotices() {
         let occupied = pane.feedback.superview != nil && pane.feedback.hasAction
         feedback.isHidden = occupied || confirmation != nil
-        pane.feedback.isHidden = !occupied && feedback.superview != nil
+        for view in panes {
+            view.feedback.isHidden = view === pane && !occupied && feedback.superview != nil
+        }
     }
     private var stopped: () -> Void
     #if DEBUG
@@ -88,6 +113,7 @@ import CMoke
     init(host: Host, stopped: @escaping () -> Void) {
         self.host = host
         pane = PaneView(host: host)
+        panes = [pane]
         transport = TransportWatch(host)
         self.stopped = stopped
         side = NSSplitViewItem(sidebarWithViewController: sidebar)
@@ -102,26 +128,23 @@ import CMoke
         let area = WindowContent()
         content.view = area
         pane.frame = area.bounds
-        pane.autoresizingMask = [.width, .height]
+        if !Self.splits { pane.autoresizingMask = [.width, .height] }
         area.addSubview(pane)
+        if Self.splits {
+            paneTitles.workspace = self
+            dividers.workspace = self
+            dividers.isHidden = true
+            dividers.frame = area.bounds
+            dividers.autoresizingMask = [.width,.height]
+            area.addSubview(dividers)
+        }
         feedback.install(in: area) { [weak self] in
             guard let self, !pane.paused, pane.session != nil else { return nil }
             return pane.terminal
         }
         feedback.changed = { [weak self] in self?.updateNotices() }
-        pane.feedback.changed = { [weak self] in self?.updateNotices() }
-        pane.requestClose = { [weak self] row in self?.closeSession(row) }
-        pane.showHosts = { [weak self] in self?.connect() }
-        pane.updateHeader = { [weak self] in self?.updateSidebar() }
-        pane.restorePageFocus = { [weak self] in self?.restorePageFocus() }
-        pane.retry = { [weak self] row, alternative in
-            guard let self, self.current === row else { return }
-            self.restart(alternative: alternative)
-        }
-        pane.changeDefault = { [weak self] in self?.launcher.changeDefault?() }
-        pane.sessionMenu = { [weak self] menu, row, anchor in self?.addSessionActions(to: menu, row: row, anchor: anchor) }
-        pane.remoteAction = { [weak self] picker, action, generation in self?.chooseRemote(picker,action,generation) }
-        pane.reportIssue = { [weak self] place, code, row in self?.report(place, code, about: row) }
+        configure(pane)
+        area.resized = { [weak self] in self?.resizePanes() }
         content.view.wantsLayer = true
         split.splitView.isVertical = true
         side.minimumThickness = 200
@@ -130,7 +153,8 @@ import CMoke
         side.allowsFullHeightLayout = true
         split.addSplitViewItem(side)
         split.addSplitViewItem(NSSplitViewItem(viewController: content))
-        window.contentViewController = split
+        if Self.splits { paneTitles.install(in:window, above:split) }
+        else { window.contentViewController = split }
         window.titleVisibility = .hidden
         sessionTitle.font = .systemFont(ofSize: 13, weight: .semibold)
         sessionTitle.lineBreakMode = .byTruncatingTail
@@ -140,8 +164,9 @@ import CMoke
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
-        window.setContentSize(NSSize(width: 1233, height: 564))
-        split.view.layoutSubtreeIfNeeded()
+        let extra = Self.splits ? window.frame.height - window.contentLayoutRect.height : 0
+        window.setContentSize(NSSize(width: 1233, height: 564 + extra))
+        window.contentView?.layoutSubtreeIfNeeded()
         split.splitView.setPosition(248, ofDividerAt: 0)
         window.center()
         window.delegate = self
@@ -165,22 +190,41 @@ import CMoke
         sidebar.otherSessions = { [weak self] row, anchor in self?.showOthers(row, anchor) }
         sidebar.showHosts = { [weak self] in self?.connect() }
         sidebar.rename = { [weak self] row in self?.editTitle(row) }
+        sidebar.rebuild = { [weak self] in self?.updateSidebar() }
         sidebar.choose = { [weak self] row in self?.select(row) }
         host.event = { [weak self] in self?.handle($0) }
         host.receive = { [weak self] screen in
             guard let self, !closing, let target = owner(of: screen.frame.view) else { return }
+            let before = target.terminal.image?.frame.background
             target.receive(screen)
+            if Self.splits, before != target.terminal.image?.frame.background { paneTitles.refreshPaper(screen.frame.view) }
             if target.session === current { feedback.position() }
         }
         host.failed = { [weak self] in self?.report("window", "host") }
         host.stopped = { [weak self] in
             guard let self else { return }
             self.retire()
-            pane.finish()
+            for view in panes { view.finish() }
             window.delegate = nil
             window.close()
             self.stopped()
         }
+    }
+
+    private func configure(_ pane: PaneView) {
+        pane.feedback.changed = { [weak self] in self?.updateNotices() }
+        pane.requestClose = { [weak self] row in self?.closeSession(row) }
+        pane.showHosts = { [weak self] in self?.connect() }
+        pane.updateHeader = { [weak self] in self?.updateSidebar() }
+        pane.restorePageFocus = { [weak self] in self?.restorePageFocus() }
+        pane.retry = { [weak self] row, alternative in
+            guard let self, self.current === row else { return }
+            self.restart(alternative: alternative)
+        }
+        pane.changeDefault = { [weak self] in self?.launcher.changeDefault?() }
+        pane.sessionMenu = { [weak self] menu, row, anchor in self?.addSessionActions(to: menu, row: row, anchor: anchor) }
+        pane.remoteAction = { [weak self] picker, action, generation in self?.chooseRemote(picker,action,generation) }
+        pane.reportIssue = { [weak self] place, code, row in self?.report(place, code, about: row) }
     }
 
     private var defaultShell: NSObject?
@@ -192,7 +236,9 @@ import CMoke
         NSApp.appearance = theme == "light" ? NSAppearance(named: .aqua) :
                            theme == "dark" ? NSAppearance(named: .darkAqua) : nil
         window.appearance = NSApp.appearance
-        pane.applySettings(data)
+        paneSettings = data.filter { ["copyOnSelect","rightClickPaste","font"].contains($0.key) }
+        for view in panes { view.applySettings(data) }
+        resizePanes()
         confirmClose = data["confirmClose"] as? Bool != false
         transparent = data["transparent"] as? Bool != false
         schemes = (data.string("schemeDark"), data.string("schemeLight"))
@@ -210,7 +256,11 @@ import CMoke
         guard !closing else { return }
         let dark = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let system = NSWorkspace.shared
-        host.appearance(dark: dark, high: system.accessibilityDisplayShouldIncreaseContrast)
+        host.appearance(dark: dark, high: DisplayOptions.increasedContrast())
+        if Self.splits {
+            dividers.needsDisplay = true
+            paneTitles.update(current.flatMap { layout(for:$0) })
+        }
         let clear = transparent && !system.accessibilityDisplayShouldReduceTransparency
         sidebar.view.wantsLayer = true
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -221,19 +271,40 @@ import CMoke
         _ = moke_palette(dark ? schemes.dark : schemes.light, "", &palette)
         content.view.layer?.backgroundColor = color(palette[17]).cgColor
         feedback.refresh(paper: palette[17])
-        pane.feedback.refresh(paper: palette[17])
+        paper = palette[17]
+        for view in panes { view.feedback.refresh(paper: paper) }
     }
 
     func installTabs(_ entries: [Payload], active: Int) {
         rows = entries.map { restoredRow($0) }
         nextView = rows.map(\.id).max() ?? 0
         let selected = rows[rows.indices.contains(active) ? active : 0]
-        for (entry,row) in zip(entries,rows) where entry["start"] as? Bool == true && entry["manual"] as? Bool != true {
-            if row === selected { row.deferred = true; continue }
-            // The plan can also start a visible remote sibling.
-            pane.prepare(row) { resume(row) }
+        if Self.splits && tabs.revision == nil {
+            loadingWindow = true
+            waitingForTabs = { [weak self] in
+                guard let self, !closing else { return }
+                loadingWindow = false
+                startRestored(entries, selected: selected)
+                openPendingDirectories()
+            }
+        } else { startRestored(entries, selected: selected) }
+    }
+
+    private func startRestored(_ entries: [Payload], selected: SessionRow) {
+        for (entry,row) in zip(entries,rows) where entry["start"] as? Bool == true {
+            row.deferred = true
         }
         select(selected)
+        // The host plan starts local shells even in background tabs. Give
+        // each its own rectangle without taking the keyboard or showing it.
+        for (entry,row) in zip(entries,rows) where entry["start"] as? Bool == true && row.deferred {
+            var rect = content.view.bounds
+            if Self.splits, let tab = tabs.tab(row.id), tab.views.count > 1 {
+                let layout = measured(tab, includeCovered: tabs.visible(row.id) != row.id)
+                if let slot = layout.frames[row.id] { rect = layout.terminal(slot) }
+            }
+            pane.prepare(row, in:rect) { resume(row) }
+        }
     }
 
     private func resume(_ row: SessionRow) {
@@ -245,16 +316,20 @@ import CMoke
     }
 
     @objc func newShell() { open(nil) }
-    func open(_ target: Payload?, duplicate: SessionRow? = nil, shell: String? = nil, clean: Bool = false, local: Bool = false, directory: String? = nil) {
+    func open(_ target: Payload?, duplicate: SessionRow? = nil, shell: String? = nil, clean: Bool = false, local: Bool = false, directory: String? = nil, split: Payload? = nil) {
         guard !closing, !checking, !loadingWindow else { return }
         if hostsPage?.deferLeaving(then: { [weak self] in
             self?.open(target, duplicate: duplicate, shell: shell, clean: clean, local: local, directory: directory)
         }) == true { return }
         if let target, target.fromConfig && (!target.isConfigHost || target.string("mode") != "native") { return }
         let previous = current
+        if split != nil && pendingSplit != nil { return }
         let row = newRow(host: target, shell: shell ?? duplicate?.shellID)
-        select(row)
         var command: Payload = ["op":"open", "view":row.id]
+        if let split {
+            pendingSplit = (row.id, navigation)
+            command["split"] = split
+        } else { select(row) }
         if let duplicate {
             command["duplicate"] = duplicate.id
             command["sourceAttempt"] = duplicate.attempt
@@ -297,13 +372,20 @@ import CMoke
             guard let self, let row, !self.closing, self.rows.contains(row),
                   row.openID == result.number("id") else { return }
             row.openID = nil
-            if !result.ok { self.connectionFailed(row, result.string("code")) }
-            else if let actual = self.rows.first(where: { $0.id == result.data.number("view") && $0.hostID == row.hostID }),
+            if !result.ok {
+                if self.pendingSplit?.view == row.id && self.tabs.tab(row.id) == nil {
+                    self.pendingSplit = nil
+                    self.rows.removeAll { $0 === row }
+                    self.updateSidebar()
+                    self.report("launch", result.string("code"))
+                } else { self.connectionFailed(row, result.string("code")) }
+            } else if let actual = self.rows.first(where: { $0.id == result.data.number("view") && $0.hostID == row.hostID }),
                     actual !== row, self.current === row, self.navigation == origin {
                 self.select(actual)
             } else if row.selecting && self.current === row { self.pane.showState(row) }
         }
         if row.openID == nil {
+            if pendingSplit?.view == row.id { pendingSplit = nil }
             if row.restarting {
                 connectionFailed(row, "busy")
             } else {
@@ -321,21 +403,22 @@ import CMoke
         row.phase = "failed"
         row.stage = "disconnected"
         row.prompt = nil
-        pane.discardObsoletePrompt(for: row)
+        let view = panes.first { $0.session === row }
+        view?.discardObsoletePrompt(for: row)
         updateSidebar()
         if row.hostID == nil && row.retained != nil {
             row.retained = nil
-            if current === row && hostsPage == nil { pane.rebind() }
+            view?.rebind()
         }
-        if current === row && hostsPage == nil && !checking {
-            pane.enableInput()
-            pane.showState(row)
+        if let view, hostsPage == nil && !checking {
+            view.enableInput()
+            view.showState(row)
         }
     }
 
     func select(_ requested: SessionRow) {
         let visible = tabs.visible(requested.id)
-        let row = rows.first { $0.id == visible } ?? requested
+        let row = Self.splits ? requested : (rows.first { $0.id == visible } ?? requested)
         guard !checking, !closing, rows.contains(row) else { return }
         if hostsPage?.deferLeaving(cancelled: { [weak self] in self?.updateSidebar() }, then: { [weak self, weak row] in
             if let row { self?.select(row) }
@@ -348,7 +431,18 @@ import CMoke
         confirmation?.dismiss()
         confirmation = nil
         feedback.dismiss()
+        if Self.splits && visible != row.id {
+            // Do not deliver a key to the old pane while zoom is moving.
+            for view in panes { view.pause() }
+            editLayout("zoom", row, ["enabled":true])
+            return
+        }
         current = row
+        if Self.splits {
+            showPanes(row, focus: true)
+            updateSidebar()
+            return
+        }
         pane.bind(row)
         feedback.position()
         if row.deferred {
@@ -358,6 +452,90 @@ import CMoke
         updateSidebar()
         if pane.card == nil { pane.showState(row) }
         pane.showFallback(row)
+    }
+
+    func reconcilePanes() {
+        guard Self.splits, canOperate, hostsPage == nil else { return }
+        if let next = pendingReopen, tabs.tab(next.view) != nil {
+            pendingReopen = nil
+            if next.navigation == navigation, let row = rows.first(where: { $0.id == next.view }) {
+                select(row)
+                return
+            }
+        }
+        guard let current, tabs.tab(current.id) != nil else { return }
+        let id = tabs.visible(current.id)
+        if id != current.id, let front = rows.first(where: { $0.id == id }) { select(front) }
+        else { showPanes(current, focus: false); updateSidebar() }
+    }
+
+    private func resizePanes() {
+        guard Self.splits, !closing, hostsPage == nil, let current else { return }
+        let layout = layout(for: current)
+        for view in panes {
+            if let id = view.session?.id, let rect = layout?.frames[id], let layout {
+                view.frame = layout.terminal(rect)
+            } else if layout == nil { view.frame = content.view.bounds }
+            view.resize()
+        }
+        feedback.position()
+        dividers.update(layout)
+        paneTitles.update(layout)
+    }
+
+    private func showPanes(_ row: SessionRow, focus: Bool) {
+        let layout = layout(for: row)
+        let ids = layout == nil ? [row.id] : tabs.tab(row.id)?.views ?? []
+        let visible = ids.compactMap { id -> SessionRow? in
+            guard layout == nil || layout?.frames[id] != nil else { return nil }
+            return rows.first { $0.id == id }
+        }
+        guard visible.contains(row) else { return }
+        let keep = panes.filter { view in visible.contains { $0 === view.session } }
+        var spare = panes.filter { !keep.contains($0) }
+        for view in spare { view.detach() }
+        for view in keep where view.session !== row { view.makeCurrent(false) }
+        var matches = [(SessionRow, PaneView)]()
+        for item in visible {
+            let view: PaneView
+            if let existing = keep.first(where: { $0.session === item }) {
+                view = existing
+            } else if let reuse = spare.popLast() {
+                view = reuse
+            } else {
+                view = PaneView(host: host)
+                configure(view)
+                view.applySettings(paneSettings)
+                view.feedback.refresh(paper: paper)
+                view.setFocus(!inactive)
+                content.view.addSubview(view, positioned: .below, relativeTo: nil)
+            }
+            matches.append((item, view))
+            if item === row { pane = view }
+        }
+        for view in spare { view.finish(); view.removeFromSuperview() }
+        panes = matches.map { $0.1 }
+        for (item, view) in matches {
+            if let layout, let slot = layout.frames[item.id] { view.frame = layout.terminal(slot) }
+            else { view.frame = content.view.bounds }
+            view.makeCurrent(item === row)
+            let bind = view.session !== item || view.paused
+            if bind { view.bind(item) }
+            if item.deferred { resume(item); view.showStatus() }
+            if bind && view.card == nil { view.showState(item) }
+            view.showFallback(item)
+            view.resize()
+        }
+        dividers.update(layout)
+        if focus {
+            pane.focusTerminal()
+            if window.isKeyWindow, let name = paneName(row) {
+                NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                     userInfo: [.announcement:name, .priority:NSAccessibilityPriorityLevel.medium.rawValue])
+            }
+        }
+        feedback.position()
+        updateNotices()
     }
 
     /// Behind the one it was opened from, until the host says where it stands.
@@ -385,9 +563,22 @@ import CMoke
         }
         rows = rest
     }
+    private func paneName(_ row: SessionRow) -> String? {
+        guard let tab = tabs.tab(row.id), tab.views.count > 1, let index = tab.views.firstIndex(of: row.id) else { return nil }
+        return String(format: label("panePosition"), row.sessionTitle, row.group, index + 1, tab.views.count)
+    }
+
     func updateSidebar() {
-        window.title = hostsPage != nil ? label("hosts") : current?.sessionTitle ?? label("app")
+        let title = Self.splits ? current?.paneCaption : current?.sessionTitle
+        window.title = hostsPage != nil ? label("hosts") : title ?? label("app")
         sessionTitle.stringValue = window.title
+        if Self.splits {
+            for view in panes {
+                if let row = view.session { view.terminal.setAccessibilityLabel(paneName(row) ?? row.sessionTitle) }
+            }
+            paneTitles.update(current.flatMap { layout(for:$0) })
+            sidebar.tabs = tabs
+        }
         sidebar.update(rows, sections, current: current, showingHosts: hostsPage != nil)
         showNews()
         hostsPage?.update(rows)
@@ -403,7 +594,16 @@ import CMoke
             return
         }
         if message.string("event") == "tabs" {
-            if !closing, let value = message["value"] as? Payload { tabs.receive(value) }
+            guard !closing, let value = message["value"] as? Payload, tabs.receive(value), Self.splits else { return }
+            if let restore = waitingForTabs {
+                waitingForTabs = nil
+                restore()
+            } else if let pending = pendingSplit, tabs.tab(pending.view) != nil {
+                pendingSplit = nil
+                if navigation == pending.navigation, let row = rows.first(where: { $0.id == pending.view }), canOperate {
+                    select(row)
+                } else { reconcilePanes() }
+            } else { reconcilePanes() }
             return
         }
         if message.string("event") == "sections" {
@@ -426,7 +626,7 @@ import CMoke
                 target?.withdrawPaste(data.number("token"))
             } else {
                 let answer = PasteAnswer(host, view: view, token: data.number("token"))
-                if let target, !checking { target.confirmPaste(data, answer) }
+                if let target, target === pane, !checking { target.confirmPaste(data, answer) }
                 else { answer.give(false) }
             }
             return
@@ -434,7 +634,13 @@ import CMoke
         if message.string("event") == "exit", closed.take(view) != nil { return }
         if message.string("event") == "reopened", let (index, row) = closed.take(view) {
             rows.insert(row, at: min(index, rows.count))
-            if !checking && hostsPage == nil { select(row) } else { updateSidebar() }
+            if Self.splits && hostsPage == nil {
+                // The reopened event can precede the new tree. Never bind
+                // the restored pane as a full-window session in between.
+                pendingReopen = (row.id, navigation)
+                if tabs.tab(view) != nil { reconcilePanes() }
+            } else if !checking && hostsPage == nil { select(row) }
+            else { updateSidebar() }
             return
         }
         guard !closing, let row = rows.first(where: { $0.id == view }) else { return }
@@ -456,7 +662,7 @@ import CMoke
                 else { remotePopup?.close() }
             }
             target?.refresh(row, change)
-            pane.discardObsoletePrompt(for: row)
+            panes.first { $0.session === row }?.discardObsoletePrompt(for: row)
         case "exit", "hidden":
             if message.string("event") == "hidden", let index = rows.firstIndex(of: row) {
                 row.disconnecting = false
@@ -464,7 +670,9 @@ import CMoke
                 closed.hide(row, at: index)
             }
             if let picker = remotePopup?.contentViewController?.view as? RemotePicker, picker.source === row { remotePopup?.close() }
-            if pane.session === row { pane.detach() }
+            if pendingSplit?.view == view { pendingSplit = nil }
+            if pendingReopen?.view == view { pendingReopen = nil }
+            panes.first { $0.session === row }?.detach()
             let next = neighbor(of: row, change: value)
             rows.removeAll { $0 === row }
             if current === row {
@@ -485,7 +693,7 @@ import CMoke
             report(terminal: message.string("code"), about: row)
         case "controlRequired", "trustNotSaved", "passwordNotSaved", "ask", "manageAsk", "dismiss", "manageDismiss":
             sessionEvent(message.string("event"), value: value, row: row, target: target)
-            pane.discardObsoletePrompt(for: row)
+            panes.first { $0.session === row }?.discardObsoletePrompt(for: row)
             return
         default:
             target?.receive(message)
@@ -544,10 +752,13 @@ import CMoke
         return ["sidebarWidth": Int(sidebarWidth.rounded()), "collapsed": !prefersSidebar]
     }
 
+    func windowDidChangeBackingProperties(_ note: Notification) {
+        resizePanes()
+    }
     func windowDidMove(_ note: Notification) { placement.changed() }
     func windowDidResize(_ note: Notification) {
         updateSidebarWidth()
-        pane.resize()
+        for view in panes { view.resize() }
         feedback.position()
         placement.changed()
     }
@@ -561,14 +772,15 @@ import CMoke
         }
     }
     func windowDidResignKey(_ note: Notification) {
+        dividers.cancel()
         inactive = true
         host.programCopy.visibility(window,host,active:false,covered:covered)
-        pane.setFocus(false)
+        for view in panes { view.setFocus(false) }
     }
     func windowDidBecomeKey(_ note: Notification) {
         inactive = false
         host.programCopy.visibility(window,host,active:true,covered:covered)
-        pane.setFocus(true)
+        for view in panes { view.setFocus(true) }
         if !checking && !closing { hostsPage?.refreshSource() }
     }
     func windowDidChangeOcclusionState(_ note: Notification) {
@@ -587,7 +799,8 @@ import CMoke
         remotePopup?.close()
         remotePopup = nil
         feedback.leave()
-        pane.pause()
+        dividers.update(nil)
+        for view in panes { view.pause() }
         let page = HostsView(host: host)
         page.launcher = launcher
         page.frame = content.view.bounds
@@ -730,7 +943,8 @@ import CMoke
         hostsPage?.retire(finishing: true)
         hostsPage = nil
         feedback.leave()
-        pane.stop()
+        waitingForTabs = nil
+        for view in panes { view.stop() }
     }
     private func finish() {
         guard !closing else { return }
@@ -739,19 +953,24 @@ import CMoke
         host.shutdown()
     }
 
+    private var columnDivider: NSToolbarItem.Identifier {
+        Self.splits ? .init("paneSeparator") : .sidebarTrackingSeparator
+    }
+
     private func syncHostButton() {
         guard let toolbar = window.toolbar else { return }
         let hosts = NSToolbarItem.Identifier("ssh")
         if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == hosts }) {
             if !side.isCollapsed { toolbar.removeItem(at: index) }
         } else if side.isCollapsed {
-            let divider = toolbar.items.firstIndex { $0.itemIdentifier == .sidebarTrackingSeparator }
-            toolbar.insertItem(withItemIdentifier: hosts, at: divider ?? toolbar.items.count)
+            let anchor: NSToolbarItem.Identifier = Self.splits ? .init("current") : .sidebarTrackingSeparator
+            let index = toolbar.items.firstIndex { $0.itemIdentifier == anchor }
+            toolbar.insertItem(withItemIdentifier: hosts, at: index ?? toolbar.items.count)
         }
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.init("sidebar"), .init("new"), .init("chooseSession"), .sidebarTrackingSeparator, .init("current"), .flexibleSpace]
+        [.init("sidebar"), .init("new"), .init("chooseSession"), columnDivider, .init("current"), .flexibleSpace]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.init("ssh")]
@@ -761,9 +980,11 @@ import CMoke
         let action: Selector
         let symbol: String
         switch identifier.rawValue {
+        case "paneSeparator":
+            return NSTrackingSeparatorToolbarItem(identifier:identifier, splitView:split.splitView, dividerIndex:0)
         case "current":
             let item = NSToolbarItem(itemIdentifier: identifier)
-            item.view = sessionTitle
+            item.view = Self.splits ? paneTitles : sessionTitle
             if #available(macOS 26, *) { item.isBordered = false }
             item.label = label("sessions")
             return item
@@ -774,6 +995,7 @@ import CMoke
         default: return nil
         }
         let item = NSToolbarItem(itemIdentifier: identifier)
+        if Self.splits && identifier.rawValue == "ssh" { item.visibilityPriority = .user }
         item.label = label(identifier.rawValue)
         item.toolTip = item.label
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: item.label)

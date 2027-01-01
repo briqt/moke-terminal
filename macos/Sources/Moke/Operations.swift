@@ -26,6 +26,7 @@ import CMoke
 
 /// Only the host decides when the live session expires. Keep its row until then.
 @MainActor final class ClosedTabs {
+    var last: UInt64? { saved.last?.1.id }
     private var saved: [(Int, SessionRow)] = []
     let button = HostButton(label("undoClose"))
     private let compact = HostButton(label("undoClose"))
@@ -98,6 +99,7 @@ extension Workspace {
                 action(self, row)
             })
         }
+        addPaneActions(to: menu, row: row)
         if !row.selecting { item("editTitle") { $0.sidebar.rename?($1) } }
         if row.target == nil {
             item("duplicateSession") { $0.open(nil, duplicate: $1) }
@@ -114,6 +116,6 @@ extension Workspace {
             }
         }
         menu.addItem(.separator())
-        item("closeTab") { $0.closeSession($1) }
+        item(Self.splits && (tabs.tab(row.id)?.views.count ?? 0) > 1 ? "closePane" : "closeTab") { $0.closeSession($1) }
     }
 }

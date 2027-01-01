@@ -337,3 +337,25 @@
 "duplicateHost" = "Duplicate";
 "copyCommand" = "Copy Connection Command";
 "openUnconfirmed" = "Couldn’t confirm whether the folder opened.";
+
+"splitRight" = "Split Right";
+"splitDown" = "Split Down";
+"restorePane" = "Restore Pane";
+"zoomPane" = "Zoom Pane";
+"equalPanes" = "Equalize Panes";
+"closePane" = "Close Pane";
+"detachPane" = "Move Pane to New Tab";
+"undoLayout" = "Undo Layout Change";
+"movePane" = "Move Pane";
+"joinTab" = "Merge Tab";
+"paneLeft" = "Left";
+"paneRight" = "Right";
+"paneAbove" = "Above";
+"paneBelow" = "Below";
+"swapPane" = "Swap Panes";
+"optionSplit" = "Option-click to split right";
+"panePosition" = "%@, %@, pane %ld of %ld";
+"collapseTab" = "Collapse Tab";
+"expandTab" = "Expand Tab";
+"paneMore" = "More Actions";
+"panes" = "Pane";

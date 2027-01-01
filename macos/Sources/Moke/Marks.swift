@@ -10,7 +10,7 @@ enum Mark: String {
     case none, progress, attention, unread, failed, disconnected, ended
 
     @MainActor var color: NSColor {
-        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast { return .labelColor }
+        if DisplayOptions.increasedContrast() { return .labelColor }
         switch self {
         case .attention: return Self.pair(dark: 0xD9532C, light: 0xBC3D17)
         case .failed, .disconnected: return Self.pair(dark: 0xEB7697, light: 0xA6244A)

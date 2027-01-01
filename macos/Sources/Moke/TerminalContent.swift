@@ -91,6 +91,11 @@ extension TerminalView {
     func drop(_ board: NSPasteboard, operations: NSDragOperation) -> Bool {
         guard acceptsFiles, !hiddenInput, operations.contains(.copy),
               let offer = TerminalOffer.read(board, filesOnly:true) else { return false }
+        if let owner = (window as? SessionWindow)?.owner, let pane = superview as? PaneView,
+           let row = pane.session, pane !== owner.pane {
+            owner.select(row)
+            guard owner.pane === pane, pane.terminal === self, !retired, acceptsFiles else { return false }
+        }
         discardComposition()
         receive(offer)
         return true
