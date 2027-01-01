@@ -756,7 +756,12 @@ mod tests {
     #[test]
     fn text_store_checks_outputs_before_writing() -> Result<()> {
         let (tx, _) = tokio::sync::mpsc::unbounded_channel();
-        let state = State::new(std::ptr::null_mut(), tx, Route::default(), Default::default());
+        let state = State::new(
+            std::ptr::null_mut(),
+            tx,
+            Route::default(),
+            Default::default(),
+        );
         state.text.replace(vec![65, 66].into());
         let store: ITextStoreACP = Store(state.clone()).into();
         unsafe {
@@ -903,8 +908,13 @@ mod tests {
             let mut host = Host::start(Wake(0)).unwrap();
             crate::UI_HOST.set(std::ptr::from_mut(&mut host));
             // A zero-sized surface only needs an IUnknown to accept focus.
-            let panel: ITextStoreACP =
-                Store(State::new(input.0, host.tx.clone(), Route::default(), host.shared.input_epoch.clone())).into();
+            let panel: ITextStoreACP = Store(State::new(
+                input.0,
+                host.tx.clone(),
+                Route::default(),
+                host.shared.input_epoch.clone(),
+            ))
+            .into();
             host.panels
                 .insert(2, crate::Panel::new(window.0 as usize, panel.cast()?, 1));
             assert_eq!(moke_focus(&mut host, 2, input.0), OK);
@@ -972,7 +982,8 @@ mod tests {
                 let b = c.binding.as_ref().unwrap();
                 b.thread.0.AssociateFocus(window, &b.document).ok() == Some(b.document.clone())
             };
-            let mut first = Context::new(window.0, tx.clone(), Route::default(), Default::default())?;
+            let mut first =
+                Context::new(window.0, tx.clone(), Route::default(), Default::default())?;
             assert!(had(&first));
             let before = first.binding.as_ref().unwrap().previous.clone();
             // An edit is still under way as the focus goes and comes back.
@@ -994,7 +1005,12 @@ mod tests {
     #[test]
     fn nested_requests_wait_for_the_whole_notification() -> Result<()> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = State::new(std::ptr::null_mut(), tx, Route::default(), Default::default());
+        let state = State::new(
+            std::ptr::null_mut(),
+            tx,
+            Route::default(),
+            Default::default(),
+        );
         let store: ITextStoreACP = Store(state.clone()).into();
         let trace = Rc::new(RefCell::new(String::new()));
         state

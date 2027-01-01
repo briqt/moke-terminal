@@ -1252,7 +1252,11 @@ mod tests {
             let message = match msg {
                 Message::Command(..) | Message::Surface { .. } => msg,
                 _ => Message::To(
-                    Route { view: 1, binding: self.views[0].surface.binding, destination: None },
+                    Route {
+                        view: 1,
+                        binding: self.views[0].surface.binding,
+                        destination: None,
+                    },
                     Box::new(msg),
                 ),
             };
@@ -1372,13 +1376,19 @@ mod tests {
                     assert!(v.early.is_empty());
                     v.sampled(&kernel, v.look.epoch, Default::default()).await;
                     assert!(v.shift_enter.is_none());
-                    hub.message(&kernel, Message::Surface {
-                        surface: Surface::new(2 * n + 1),
-                        window: 1,
-                        view: 1,
-                    }).await;
-                    hub.send_local(&kernel, Message::Current(Default::default())).await;
-                    hub.send_local(&kernel, Message::Size(size, 2 * n + 1)).await;
+                    hub.message(
+                        &kernel,
+                        Message::Surface {
+                            surface: Surface::new(2 * n + 1),
+                            window: 1,
+                            view: 1,
+                        },
+                    )
+                    .await;
+                    hub.send_local(&kernel, Message::Current(Default::default()))
+                        .await;
+                    hub.send_local(&kernel, Message::Size(size, 2 * n + 1))
+                        .await;
                     hub.send_local(&kernel, Message::Focus(Some(Default::default())))
                         .await;
                 }

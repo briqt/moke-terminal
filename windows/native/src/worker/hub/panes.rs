@@ -18,7 +18,13 @@ async fn select(hub: &mut Hub, kernel: &Kernel, route: Route) {
 async fn echo(hub: &mut Hub, kernel: &Kernel, route: Route, text: &str) {
     hub.message(
         kernel,
-        to(route, Message::Text(format!("echo ^{text}").into(), hub.shared.input_epoch.stamp())),
+        to(
+            route,
+            Message::Text(
+                format!("echo ^{text}").into(),
+                hub.shared.input_epoch.stamp(),
+            ),
+        ),
     )
     .await;
     let key = Key {
@@ -28,7 +34,11 @@ async fn echo(hub: &mut Hub, kernel: &Kernel, route: Route, text: &str) {
         modifiers: 0,
     };
     let enter = input::Keys::default().claim(key, false).unwrap();
-    hub.message(kernel, to(route, Message::Key(enter, hub.shared.input_epoch.stamp()))).await;
+    hub.message(
+        kernel,
+        to(route, Message::Key(enter, hub.shared.input_epoch.stamp())),
+    )
+    .await;
     let i = hub.index(route.view).unwrap();
     wait_for_line(&mut hub.views[i], text).await;
 }
@@ -139,7 +149,13 @@ fn visible_terminals_have_independent_frames_input_and_sizes() {
             assert_eq!(left.scene().preedit, "ni");
             hub.message(
                 &kernel,
-                to(a, Message::Text("echo ^UNSENT\n".to_owned().into(), hub.shared.input_epoch.stamp())),
+                to(
+                    a,
+                    Message::Text(
+                        "echo ^UNSENT\n".to_owned().into(),
+                        hub.shared.input_epoch.stamp(),
+                    ),
+                ),
             )
             .await;
             let token = prompt(&mut hub.views[0]).await["token"].as_u64().unwrap();
@@ -393,6 +409,145 @@ fn only_the_current_visible_terminal_can_offer_program_clipboard_writes() {
                     assert!(COPIED.take().is_empty());
                 }
             }
+            hub.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+// Keep the foreground result pending until the keyboard moves to the other
+// terminal. The ordinary prefix belongs to the original session.
+#[test]
+#[ignore = "requires an isolated MOKE_TEST_HOME and staged runtime"]
+fn changing_current_keeps_the_prefix_but_not_a_deferred_paste_or_return() {
+    use crate::worker::tests::{RETURNS, TYPED};
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut hub = two_terminals(&kernel).await;
+            let left = Route {
+                view: 1,
+                binding: 1,
+                destination: None,
+            };
+            let right = Route {
+                view: 2,
+                binding: 2,
+                destination: None,
+            };
+            let clock = hub.shared.input_epoch.clone();
+            let text = |s: &str| Message::Text(s.to_owned().into(), clock.stamp());
+            let key = |vk, scan: u32, modifiers| {
+                let raw = Key {
+                    message: 256,
+                    vk,
+                    scan_flags: scan << 16 | 1,
+                    modifiers,
+                };
+                Message::Key(
+                    input::Keys::default().claim(raw, false).unwrap(),
+                    clock.stamp(),
+                )
+            };
+            RETURNS.set(0);
+            TYPED.take();
+            for message in [
+                key(13, 28, input::SHIFT),
+                text("prefix"),
+                key(86, 47, 9),
+                key(13, 28, 0),
+            ] {
+                hub.message(&kernel, to(right, message)).await;
+            }
+            assert_eq!(hub.views[1].early.len(), 3);
+            select(&mut hub, &kernel, left).await;
+            assert!(hub.views.iter().all(View::visible));
+            let old = &mut hub.views[1];
+            assert!(old.shift_enter.is_some());
+            assert_eq!(old.early.len(), 1);
+            old.sampled(&kernel, old.look.epoch, Default::default())
+                .await;
+            assert!(!old.pasting() && old.early.is_empty());
+            assert_eq!(TYPED.take(), "prefix");
+            assert_eq!(RETURNS.get(), 1);
+            hub.message(&kernel, to(right, key(13, 28, 0))).await;
+            hub.message(&kernel, to(left, text("echo next"))).await;
+            hub.message(&kernel, to(left, key(13, 28, 0))).await;
+            assert_eq!(TYPED.take(), "echo next");
+            assert_eq!(RETURNS.get(), 2);
+            hub.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated MOKE_TEST_HOME"]
+fn detaching_one_terminal_keeps_its_copy_and_only_cancels_its_own_paste() {
+    use crate::worker::tests::{RETURNS, begin_copy, finish_copy, shown};
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut hub = Hub::new(Shared::new(Wake(0)));
+            for id in [1, 2] {
+                let mut v =
+                    shown(async |size| Shell::sample(&kernel, id, size, b"ready".to_vec()).await)
+                        .await;
+                v.shared = hub.shared.clone();
+                v.id = id;
+                v.surface = Surface::new(id);
+                v.generation = id;
+                v.focus = false;
+                v.departed.store(true, Ordering::Release);
+                hub.views.push(v);
+            }
+            let right = Route {
+                view: 2,
+                binding: 2,
+                destination: None,
+            };
+            select(&mut hub, &kernel, right).await;
+            begin_copy(&mut hub.views[0]).await;
+            // Keep both clipboard tasks off the executor until the first detach.
+            let flag = hub.shared.events.accept(41).unwrap();
+            hub.message(
+                &kernel,
+                Message::Command(2, 41, Op::Paste, flag.clone(), json!({"sequence":1})),
+            )
+            .await;
+            let key = Key {
+                message: 256,
+                vk: 13,
+                scan_flags: 28 << 16 | 1,
+                modifiers: 0,
+            };
+            let clock = hub.shared.input_epoch.clone();
+            let enter = || {
+                Message::Key(
+                    input::Keys::default().claim(key, false).unwrap(),
+                    clock.stamp(),
+                )
+            };
+            RETURNS.set(0);
+            hub.message(&kernel, to(right, enter())).await;
+            assert!(hub.views[1].pasting());
+            assert_eq!(hub.views[1].early.len(), 1);
+            hub.message(&kernel, Message::Detach(1)).await;
+            assert_eq!(hub.current, 2);
+            assert!(!flag.load(Ordering::Acquire));
+            finish_copy(&mut hub.views[0]).await;
+            assert!(hub.views[1].pasting());
+            hub.message(&kernel, Message::Detach(2)).await;
+            assert!(flag.load(Ordering::Acquire));
+            assert!(!hub.views[1].pasting() && hub.views[1].early.is_empty());
+            hub.message(&kernel, to(right, enter())).await;
+            assert_eq!(RETURNS.get(), 0);
+            let events = crate::tests::drain(&hub.shared.events);
+            let replies: Vec<_> = events.iter().filter(|e| e["id"] == 41).collect();
+            assert_eq!(replies.len(), 1);
+            assert_eq!(replies[0]["status"], "cancelled");
             hub.close(&kernel).await;
         })
         .await
