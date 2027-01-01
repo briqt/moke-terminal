@@ -17,10 +17,10 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-REPO = "briqt/moke-terminal"
 MANIFEST = "update.json"
 SIGNATURE = MANIFEST + ".sig"
 METADATA = runpy.run_path(str(Path(__file__).with_name("release-metadata.py")))
+REPO = METADATA["REPOSITORY"].removeprefix("https://github.com/")
 
 
 def trusted_keys():

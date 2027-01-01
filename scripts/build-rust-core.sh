@@ -2,7 +2,7 @@
 # 构建 core/（Rust 通用内核 + UniFFI Kotlin 绑定 + 本机单测动态库）→ app/libs/rust-core（不入库）。
 #
 # 版本全部锁定：Rust 编译器与目标取 core/rust-toolchain.toml（本机不符即失败，不静默下载），
-# 依赖取 core/Cargo.lock（--locked），NDK 锁定 30.0.16248370，同时校验第三方依赖许可证不含传染性
+# 依赖取 core/Cargo.lock（--locked），NDK 取 scripts/ndk-version，同时校验第三方依赖许可证不含传染性
 # GPL/LGPL 且产物满足 16 KB 页大小对齐与路径脱敏。
 set -euo pipefail
 
@@ -14,7 +14,7 @@ OUT="$REPO_ROOT/app/libs/rust-core"
 WORK="$REPO_ROOT/build/rust-target"
 ASSET="$REPO_ROOT/app/src/main/assets/build/NOTICES.txt"
 VERIFY="$REPO_ROOT/scripts/verify-rust-core.sh"
-NDK_VERSION="30.0.16248370"
+NDK_VERSION=$(<"$REPO_ROOT/scripts/ndk-version")
 
 if [ -d "$HOME/.cargo/bin" ]; then
   export PATH="$HOME/.cargo/bin:$PATH"

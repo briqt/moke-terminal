@@ -59,8 +59,8 @@ Crates in `core/crates/`:
 
 This section and the next three build the Android app. Run the commands below from the repository root with Bash 4 or newer, GNU coreutils, Python 3.11+, Git, curl, tar with xz support and unzip. macOS ships Bash 3.2, so install a newer one and put it before `/bin` in `PATH`.
 
-- **JDK 25**, matching CI; use the checked-in Gradle wrapper. Gradle, Android Gradle Plugin and Kotlin versions are locked in `gradle/wrapper/gradle-wrapper.properties` and `gradle/libs.versions.toml`.
-- **Android SDK platform 37.2**, with the Build-Tools required by the locked Android Gradle Plugin, and **NDK r30 (`30.0.16248370`)**. The app requires Android 11 or newer and packages only `arm64-v8a`.
+- Use the **JDK** in `.java-version` and the checked-in Gradle wrapper. Gradle, Android Gradle Plugin and Kotlin versions are locked in `gradle/wrapper/gradle-wrapper.properties` and `gradle/libs.versions.toml`.
+- **Android SDK platform 37.2**, with the Build-Tools required by the locked Android Gradle Plugin, and the **NDK** revision in `scripts/ndk-version`. The app requires Android 11 or newer and packages only `arm64-v8a`.
 - **Rust**: install the exact version specified in `core/rust-toolchain.toml` with the `aarch64-linux-android` target. Rust dependencies are locked in `core/Cargo.toml` and `core/Cargo.lock`.
 - **Go**: install the exact version selected from `netbridge/go.mod` (`toolchain`, or `go` when omitted). The network builder rejects a different local version rather than downloading a toolchain. Go dependencies and gomobile/gobind are locked in `netbridge/go.mod` and `netbridge/go.sum`.
 - **Node.js and npm**: needed only when changing `webviewer/`.
@@ -69,7 +69,7 @@ Set the SDK and NDK paths, and create `local.properties` if it does not exist:
 
 ```bash
 export ANDROID_HOME=/path/to/Android/sdk
-export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$(cat scripts/ndk-version)"
 # local.properties: sdk.dir=/path/to/Android/sdk
 ```
 

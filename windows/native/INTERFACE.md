@@ -124,6 +124,7 @@ call needs a host.
 The window makes the requests of an update check, while the library decides what
 to ask and what the answers mean. Pass `moke_update` one question at a time:
 
+- `{"ask":"repository"}` returns the project home page as `{"url":...}` without a network request.
 - `{"ask":"check","current":"1.2.0","previews":null,"replies":[]}` looks for a
   newer release. `previews` is whether to include them, or null if nobody chose:
   then they count for whoever runs one. The outcome is `{"state":"current"}`, `{"state":"newer","tag",

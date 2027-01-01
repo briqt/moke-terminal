@@ -29,7 +29,7 @@ internal static unsafe partial class Native
 // Only a verified package with its original, signed evidence may be handed to setup.
 internal sealed class UpdateDownload(string name, JsonElement request, byte[] evidence)
 {
-    private const string Registration = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\com.mokelabs.terminal_is1";
+    private const string Registration = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + Program.ApplicationId + "_is1";
     internal static readonly string Root = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
     private static readonly string Cache = Path.Combine(Root, "update");
     internal string PathName => Path.Combine(Cache, name);
@@ -62,14 +62,14 @@ internal sealed class UpdateDownload(string name, JsonElement request, byte[] ev
                 !Directory.Exists(old) || !Plain(old) || File.Exists(Path.Combine(stage, "MokeTerminal.exe"))) return;
             var lines = File.ReadAllLines(marker);
             if (lines.Length != 2 || lines[0] != version || !Guid.TryParseExact(lines[1], "N", out var ticket)) return;
-            if (EventWaitHandle.TryOpenExisting($"com.mokelabs.terminal.update.{ticket:N}.ready", out var ready))
+            if (EventWaitHandle.TryOpenExisting($"{Program.ApplicationId}.update.{ticket:N}.ready", out var ready))
             {
                 using (ready) ready.Set();
             }
 
             // With no installer present the exchange completed but registration or cleanup
             // was interrupted. Hold the setup mutex until both are done.
-            using var setup = new Mutex(false, "com.mokelabs.terminal.setup", out bool alone);
+            using var setup = new Mutex(false, Program.ApplicationId + ".setup", out bool alone);
             if (!alone || Environment.IsPrivilegedProcess || !File.Exists(marker) || !Registered()) return;
             if (Directory.Exists(stage) && !Plain(stage)) return;
             using var key = Registry.CurrentUser.OpenSubKey(Registration, true);

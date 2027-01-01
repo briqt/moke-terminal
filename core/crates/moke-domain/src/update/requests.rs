@@ -6,8 +6,6 @@
 
 use super::*;
 
-const API: &str = "https://api.github.com/repos/briqt/moke-terminal/releases";
-
 /// A GET request with the headers that go along with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UpdateRequest {
@@ -167,7 +165,13 @@ pub fn notes_request(tag: &str, contents: Option<ReleaseContents>) -> Option<Upd
 
 fn api(path: &str) -> UpdateRequest {
     let accept = "application/vnd.github+json";
-    request(format!("{API}{path}"), Some(accept), LIMIT, true)
+    let project = REPOSITORY.strip_prefix("https://github.com/").unwrap();
+    request(
+        format!("https://api.github.com/repos/{project}/releases{path}"),
+        Some(accept),
+        LIMIT,
+        true,
+    )
 }
 
 fn website(previews: bool) -> UpdateRequest {

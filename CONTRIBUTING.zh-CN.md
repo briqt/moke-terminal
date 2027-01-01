@@ -59,8 +59,8 @@
 
 本节与随后三节构建 Android 应用。以下命令在仓库根目录执行，需要 Bash 4 及以上、GNU coreutils、Python 3.11 及以上、Git、curl、支持 xz 的 tar 与 unzip。macOS 自带 Bash 3.2，须另装新版，并在 `PATH` 中排在 `/bin` 之前。
 
-- **JDK 25**，与 CI 一致；使用仓库自带的 Gradle wrapper。Gradle、Android Gradle Plugin 与 Kotlin 版本锁定在 `gradle/wrapper/gradle-wrapper.properties` 和 `gradle/libs.versions.toml`。
-- **Android SDK 平台 37.2**、锁定的 Android Gradle Plugin 所需的 Build-Tools，以及 **NDK r30（`30.0.16248370`）**。应用支持 Android 11 及以上，仅打包 `arm64-v8a`。
+- 使用 `.java-version` 指定的 **JDK** 和仓库自带的 Gradle wrapper。Gradle、Android Gradle Plugin 与 Kotlin 版本锁定在 `gradle/wrapper/gradle-wrapper.properties` 和 `gradle/libs.versions.toml`。
+- **Android SDK 平台 37.2**、锁定的 Android Gradle Plugin 所需的 Build-Tools，以及 `scripts/ndk-version` 指定的 **NDK**。应用支持 Android 11 及以上，仅打包 `arm64-v8a`。
 - **Rust**：安装 `core/rust-toolchain.toml` 指定的准确版本并添加 `aarch64-linux-android` 目标；Rust 依赖由 `core/Cargo.toml`、`core/Cargo.lock` 锁定。
 - **Go**：安装 `netbridge/go.mod` 指定的准确版本：优先 `toolchain`，未声明时使用 `go` 行。网络构建脚本发现本机版本不符会报错，不会自动下载工具链。Go 依赖与 gomobile/gobind 由 `netbridge/go.mod`、`netbridge/go.sum` 锁定。
 - **Node.js 与 npm**：仅修改 `webviewer/` 时需要。
@@ -69,7 +69,7 @@
 
 ```bash
 export ANDROID_HOME=/path/to/Android/sdk
-export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$(cat scripts/ndk-version)"
 # local.properties: sdk.dir=/path/to/Android/sdk
 ```
 

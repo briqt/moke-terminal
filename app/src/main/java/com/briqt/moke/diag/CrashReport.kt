@@ -1,5 +1,6 @@
 package com.briqt.moke.diag
 
+import com.briqt.moke.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -139,7 +140,7 @@ data class CrashReport(
         val query = params.joinToString("&") { (k, v) ->
             "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
         }
-        return "$REPO_URL/issues/new?$query"
+        return "${BuildConfig.REPOSITORY}/issues/new?$query"
     }
 
     private fun buildJson(
@@ -180,7 +181,6 @@ data class CrashReport(
         const val SCHEMA_VERSION = 1
         const val MAX_STACK_CHARS = 32 * 1024
         const val MAX_BYTES = 48 * 1024
-        private const val REPO_URL = "https://github.com/briqt/moke-terminal"
 
         fun newReportId(): String = UUID.randomUUID().toString().replace("-", "").take(20)
 

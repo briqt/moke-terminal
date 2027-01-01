@@ -453,9 +453,10 @@ import UniformTypeIdentifiers
         let app = NSTextField(labelWithString: label("app") + "  " + version + "  ·  arm64")
         app.font = .systemFont(ofSize: 17, weight: .semibold)
         let links = NSStackView()
-        for (key, path) in [("prefs.project", ""), ("prefs.changelog", "/releases")] {
+        let project = updateAnswer(["ask":"repository"]).string("url")
+        for (key, path) in [("prefs.project", ""), ("prefs.changelog", "/releases")] where !project.isEmpty {
             let button = HostButton(label(key)) {
-                if let url = URL(string: "https://github.com/briqt/moke-terminal" + path) {
+                if let url = URL(string: project + path) {
                     NSWorkspace.shared.open(url)
                 }
             }

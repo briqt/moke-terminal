@@ -6,7 +6,7 @@ Version:        %{app_version}
 Release:        1
 Summary:        Terminal for local shells and SSH sessions
 License:        %{app_license}
-URL:            https://github.com/briqt/moke-terminal
+URL:            %{app_repository}
 ExclusiveArch:  x86_64 aarch64
 Requires:       gtk4 >= 4.14
 Requires:       libadwaita >= 1.5

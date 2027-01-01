@@ -8,6 +8,7 @@ FIXTURE="$(mktemp -d)"
 trap 'rm -rf -- "$FIXTURE"' EXIT
 mkdir -p "$FIXTURE"/{scripts,netbridge,app/libs,tools,ndk}
 cp "$BUILDER" "$FIXTURE/scripts/build-netbridge.sh"
+cp "$SOURCE_ROOT/scripts/ndk-version" "$FIXTURE/scripts/"
 cp "$SOURCE_ROOT/scripts/verify-netbridge.sh" "$FIXTURE/scripts/verify-netbridge.sh"
 cp "$SOURCE_ROOT/scripts/netbridge-licenses.py" "$FIXTURE/scripts/netbridge-licenses.py"
 cp "$SOURCE_ROOT/scripts/notices.py" "$FIXTURE/scripts/notices.py"
@@ -16,7 +17,7 @@ printf 'module fixture\n\ngo 1.27.0\ntoolchain go1.27.2\n' > "$FIXTURE/netbridge
 printf 'fixture module sum\n' > "$FIXTURE/netbridge/go.sum"
 printf 'package fixture\n// production one\n' > "$FIXTURE/netbridge/bridge.go"
 printf 'package fixture\n// test one\n' > "$FIXTURE/netbridge/bridge_test.go"
-printf 'Pkg.Revision = 30.0.16248370\n' > "$FIXTURE/ndk/source.properties"
+printf 'Pkg.Revision = %s\n' "$(<"$SOURCE_ROOT/scripts/ndk-version")" > "$FIXTURE/ndk/source.properties"
 
 ndk_bin="$FIXTURE/ndk/toolchains/llvm/prebuilt/$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64/bin"
 mkdir -p "$ndk_bin" "$FIXTURE/module-cache/dep" "$FIXTURE/module-cache/tool"
@@ -111,6 +112,10 @@ printf 'previous valid AAR\n' > "$AAR"
 bash "$CHECK" record "$AAR" "$(bash "$CHECK" fingerprint)"
 current
 cp "$AAR" "$FIXTURE/previous.aar"
+
+printf 'changed\n' > "$FIXTURE/scripts/ndk-version"
+reject 'changed NDK revision'
+cp "$SOURCE_ROOT/scripts/ndk-version" "$FIXTURE/scripts/"
 
 # No change and test-only changes reuse the artifact even if a bind would fail.
 if ! TEST_BIND_MODE=fail bash "$BUILD"; then

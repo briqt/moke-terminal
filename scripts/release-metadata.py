@@ -9,7 +9,7 @@ The notes are kept per language and, within a version, per platform:
     #### Fixed
     - Every change
 
-    [1.2.3]: https://github.com/briqt/moke-terminal/releases/tag/v1.2.3
+    [1.2.3]: https://github.com/owner/project/releases/tag/v1.2.3
 
 What several platforms have in common stands once under "All platforms" or
 "Desktop", for Windows, macOS and Linux. A platform then lists only its own.
@@ -32,7 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from version import release_code
 
-REPOSITORY = "https://github.com/briqt/moke-terminal"
+REPOSITORY = (Path(__file__).resolve().parents[1] / "core/crates/moke-domain/src/update/repository.txt").read_text().strip()
 LANGUAGES = {"en": "CHANGELOG.md", "zh": "CHANGELOG.zh-CN.md"}
 ARCHES = ("x64", "arm64")
 # System requirement in each language, then the packages by name.

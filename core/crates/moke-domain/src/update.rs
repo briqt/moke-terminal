@@ -27,7 +27,7 @@ pub use requests::*;
 pub use version::{includes_previews, is_version_newer};
 
 /// Where releases are published. Every address given out starts with it.
-pub const REPOSITORY: &str = "https://github.com/briqt/moke-terminal";
+pub const REPOSITORY: &str = include_str!("update/repository.txt").trim_ascii();
 
 /// The longest text about releases that is read. An app that cannot read the list never hears of another update, so
 /// this leaves room for lists to grow.

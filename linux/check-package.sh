@@ -10,6 +10,9 @@ deb=$prefix.deb
 rpm=$prefix.rpm
 [[ -s $deb && -s $rpm ]]
 [[ $("$input" --version) == "Moke Terminal ${tag#v}" ]]
+[[ $(dpkg-deb -f "$deb" Homepage) == "$repository" ]]
+[[ $(dpkg-deb -f "$deb" Maintainer) == "$publisher <$contact>" ]]
+[[ $(rpm -qp --qf '%{URL}' "$rpm") == "$repository" ]]
 [[ $(dpkg-deb -f "$deb" Package) == moke-terminal ]]
 [[ $(dpkg-deb -f "$deb" Architecture) == "$deb_arch" ]]
 [[ $(dpkg-deb -f "$deb" Version) == "$version-1" ]]

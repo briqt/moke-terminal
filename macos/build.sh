@@ -14,7 +14,8 @@ case $config in
   *) mac_fail "Usage: $0 [debug|release] [TAG]" ;;
 esac
 mac_version "${@:2}"
-export MACOSX_DEPLOYMENT_TARGET=15.0
+MACOSX_DEPLOYMENT_TARGET=$(mac_minimum)
+export MACOSX_DEPLOYMENT_TARGET
 bash scripts/build-netbridge-host.sh darwin arm64
 helper="$root/build/netbridge/darwin-arm64/moke-netbridge"
 # Sign nested code first. The application accepts only this signed image.
@@ -57,6 +58,7 @@ install -m 755 "$bin/Moke" "$bundle/Contents/MacOS/Moke"
 install -m 644 macos/Info.plist "$plist"
 plutil -replace CFBundleIdentifier -string "$identifier" "$plist"
 # Keep the numeric system version separate from the full prerelease label.
+plutil -insert LSMinimumSystemVersion -string "$MACOSX_DEPLOYMENT_TARGET" "$plist"
 plutil -insert CFBundleShortVersionString -string "${version%%-*}" "$plist"
 plutil -insert CFBundleVersion -string "$build" "$plist"
 plutil -insert MokeReleaseVersion -string "$version" "$plist"

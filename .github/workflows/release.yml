@@ -78,8 +78,8 @@ jobs:
 
       # 原生库不入库，发布时从锁定输入构建。
       - &ndk
-        name: Install NDK r30
-        run: sdkmanager --install "ndk;30.0.16248370"
+        name: Install the pinned NDK
+        run: sdkmanager --install "ndk;$(<scripts/ndk-version)"
 
       # core（Rust）：版本与交叉编译目标取 core/rust-toolchain.toml，依赖由 core/Cargo.lock 锁定。
       - name: Set up Rust
@@ -103,7 +103,7 @@ jobs:
           (cd core && cargo fetch --locked)
 
       - name: Build host and Android libraries, headers and bindings
-        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" CARGO_NET_OFFLINE=true bash scripts/build-rust-core.sh
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$(<scripts/ndk-version)" CARGO_NET_OFFLINE=true bash scripts/build-rust-core.sh
 
       # 仅作为 Workflow Artifact 留存供离线 Native Tombstone 符号化，绝不附到公开 Release 资产。
       - name: Archive unstripped Rust symbols (workflow artifact only)
@@ -131,11 +131,11 @@ jobs:
     steps:
       - *checkout
       - &java
-        name: Set up JDK 25
+        name: Set up the JDK
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
-          java-version: '25'
+          java-version-file: .java-version
 
       - *sdk
       - *ndk
@@ -154,7 +154,7 @@ jobs:
 
       - name: Build netbridge AAR
         run: |
-          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" bash scripts/build-netbridge.sh
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$(<scripts/ndk-version)" bash scripts/build-netbridge.sh
           git diff --exit-code HEAD -- netbridge/go.mod netbridge/go.sum
 
       - name: Preserve network bridge link and fingerprint
@@ -241,7 +241,7 @@ jobs:
 
           # Older installations need this exact APK before they can transfer data.
           curl --fail --location --proto '=https' --retry 2 --max-time 120 \
-            https://github.com/briqt/moke-terminal/releases/download/v0.3.0/moke-terminal-v0.3.0.apk \
+            "$(<core/crates/moke-domain/src/update/repository.txt)/releases/download/v0.3.0/moke-terminal-v0.3.0.apk" \
             --output "$RUNNER_TEMP/legacy.apk"
           echo "497ee83323ed0689a1a5045e03e27c1d4eac4ce649fcf5a3eefa821b9192dbd3  $RUNNER_TEMP/legacy.apk" | sha256sum -c -
 

@@ -5,7 +5,7 @@ import AppKit
 import CMoke
 import Synchronization
 
-private func updateAnswer(_ question: Payload) -> Payload {
+func updateAnswer(_ question: Payload) -> Payload {
     nativeAnswer(question, moke_update)
 }
 

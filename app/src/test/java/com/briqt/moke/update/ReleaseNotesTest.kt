@@ -50,7 +50,7 @@ class ReleaseNotesTest {
 
     @Test fun theAttachmentBelongsToOneReleaseAndOnlyAndroid() = runBlocking {
         val calls = mutableListOf<String>()
-        val metadata = "https://api.github.com/repos/briqt/moke-terminal/releases/tags/$tag"
+        val metadata = "${UpdateChecker.REPO_URL.replace("github.com/", "api.github.com/repos/")}/releases/tags/$tag"
         val attachment = "${UpdateChecker.REPO_URL}/releases/download/$tag/release-notes.json"
         var assets = arrayOf("moke-terminal-$tag.apk")
         val client = client(calls) { if (it == metadata) release(*assets) else notes }

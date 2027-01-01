@@ -7,6 +7,7 @@ FIXTURE="$(mktemp -d)"
 trap 'rm -rf -- "$FIXTURE"' EXIT
 
 mkdir -p "$FIXTURE"/{scripts/vt,app/src/main/assets/build,core/crates/moke-telnet/src,app/libs/rust-core-artifacts}
+cp "$SOURCE_ROOT/scripts/ndk-version" "$FIXTURE/scripts/"
 cp "$SOURCE_ROOT/scripts/verify-rust-core.sh" "$FIXTURE/scripts/verify-rust-core.sh"
 cp "$SOURCE_ROOT/scripts/build-rust-core.sh" "$FIXTURE/scripts/build-rust-core.sh"
 cp "$SOURCE_ROOT/scripts/"{notices,rust-notices}.py "$FIXTURE/scripts/"
@@ -54,6 +55,10 @@ bash "$CHECK" record "$STAGE" "$(bash "$CHECK" fingerprint)"
 ln -s "rust-core-artifacts/gen.1" "$OUT"
 bash "$CHECK" check
 printf 'PASS: accepted valid recorded generation\n'
+
+printf 'changed\n' > "$FIXTURE/scripts/ndk-version"
+reject 'changed NDK revision'
+cp "$SOURCE_ROOT/scripts/ndk-version" "$FIXTURE/scripts/"
 
 # Modifying any Rust source invalidates check even if mtime is preserved
 cp -p "$FIXTURE/core/crates/moke-telnet/src/lib.rs" "$FIXTURE/saved.rs"

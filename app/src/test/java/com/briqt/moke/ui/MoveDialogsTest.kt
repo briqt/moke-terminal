@@ -1,5 +1,6 @@
 package com.briqt.moke.ui
 
+import com.briqt.moke.update.UpdateChecker
 import android.app.Application
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -128,7 +129,7 @@ class MoveDialogsTest {
         assertEquals(R.string.move_wake_failed_body, moverFailureMessageRes(Mover.Failure.UNREACHABLE))
 
         assertEquals("v0.3.0", lastLegacyRelease.tag)
-        assertEquals("https://github.com/briqt/moke-terminal/releases/download/v0.3.0/moke-terminal-v0.3.0.apk",
+        assertEquals("${UpdateChecker.REPO_URL}/releases/download/v0.3.0/moke-terminal-v0.3.0.apk",
             releaseFiles(lastLegacyRelease.tag)?.packageUrl)
     }
 

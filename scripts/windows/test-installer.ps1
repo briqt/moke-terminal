@@ -505,7 +505,12 @@ try {
         if (Get-Process MokeTerminal -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app }) {
             throw 'A silent installation started the terminal'
         }
-        if ((Get-ItemProperty $key).DisplayVersion -cne $version -or !(Test-Path $menu)) {
+        $registration = Get-ItemProperty $key
+        if ($registration.Publisher -cne (Get-Content -Raw "$PSScriptRoot\..\..\scripts\package\publisher.txt").Trim() -or
+            $registration.URLInfoAbout -cne (Get-Content -Raw "$PSScriptRoot\..\..\core\crates\moke-domain\src\update\repository.txt").Trim()) {
+            throw 'Unexpected publisher or project URL'
+        }
+        if ($registration.DisplayVersion -cne $version -or !(Test-Path $menu)) {
             throw 'Missing or incorrect per-user registration'
         }
         foreach ($file in Get-ChildItem "$out\app" -File -Recurse) {

@@ -1,6 +1,7 @@
 package com.briqt.moke.update
 
 import android.content.Context
+import com.briqt.moke.BuildConfig
 import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.CheckFailure
 import com.briqt.moke.core.uniffi.CheckOutcome
@@ -49,7 +50,7 @@ data class UpdateInfo(val tag: String, val url: String) {
 
 /** Makes the requests about releases. What to ask, and what the answers mean, is up to the core, `moke-domain::update`. */
 object UpdateChecker {
-    const val REPO_URL = "https://github.com/briqt/moke-terminal"
+    const val REPO_URL = BuildConfig.REPOSITORY
 
     private val http by lazy {
         OkHttpClient.Builder()

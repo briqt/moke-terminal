@@ -172,10 +172,12 @@ trap cleanup EXIT
 # 构造合法 androidx.datastore.preferences PreferencesProto 二进制文件
 # 同时写入当前时间戳 last_update_check_at，防止 Step 3 旧版启动时静默联网将 latest_seen_tag 清空
 SEED_PB="$TMP_DIR/moke_settings.preferences_pb"
-python3 - "$SEED_PB" "$SEED_TAG" <<'PY'
+root="$(cd "$(dirname "$0")/.." && pwd)"
+repo=$(<"$root/core/crates/moke-domain/src/update/repository.txt")
+python3 - "$SEED_PB" "$SEED_TAG" "$repo" <<'PY'
 import sys, time
 
-out_path, seed_tag = sys.argv[1], sys.argv[2]
+out_path, seed_tag, repository = sys.argv[1:]
 
 def varint(v: int) -> bytes:
     buf = bytearray()
@@ -210,7 +212,7 @@ now_ms = int(time.time() * 1000)
 data = b"".join([
     long_entry("last_update_check_at", now_ms),
     string_entry("latest_seen_tag", seed_tag),
-    string_entry("latest_seen_url", f"https://github.com/briqt/moke-terminal/releases/tag/{seed_tag}"),
+    string_entry("latest_seen_url", f"{repository}/releases/tag/{seed_tag}"),
     string_entry("color_scheme_id", "tokyo_night"),
 ])
 with open(out_path, "wb") as f:

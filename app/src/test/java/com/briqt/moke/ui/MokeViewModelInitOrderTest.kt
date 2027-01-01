@@ -1,5 +1,6 @@
 package com.briqt.moke.ui
 
+import com.briqt.moke.update.UpdateChecker
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
@@ -33,7 +34,7 @@ class MokeViewModelInitOrderTest {
             settings.recordUpdateCheck(
                 1_700_000_000_000L,
                 "v0.2.6-rc.4",
-                "https://github.com/briqt/moke-terminal/releases/tag/v0.2.6-rc.4",
+                "${UpdateChecker.REPO_URL}/releases/tag/v0.2.6-rc.4",
             )
             // Pre-warm DataStore cache just like MokeApplication.mirrorHostKeyPolicy() does before MokeViewModel.<init>().
             assertEquals("v0.2.6-rc.4", settings.latestSeenTag.first())
@@ -45,7 +46,7 @@ class MokeViewModelInitOrderTest {
                 computeDispatcher = Dispatchers.Unconfined,
             )
             assertEquals(
-                UpdateInfo("v0.2.6-rc.4", "https://github.com/briqt/moke-terminal/releases/tag/v0.2.6-rc.4"),
+                UpdateInfo("v0.2.6-rc.4", "${UpdateChecker.REPO_URL}/releases/tag/v0.2.6-rc.4"),
                 flowOlder.value,
             )
 
@@ -64,7 +65,7 @@ class MokeViewModelInitOrderTest {
             assertEquals(listOf(true, false), listOf("0.2.6-rc.3", "0.2.5").map { observePreviews(settings, it).first() })
 
             // A stable version can be published after a preview of the next patch.
-            val page = "${com.briqt.moke.update.UpdateChecker.REPO_URL}/releases/tag/v0.3.1"
+            val page = "${UpdateChecker.REPO_URL}/releases/tag/v0.3.1"
             settings.recordUpdateCheck(1_700_000_000_001L, "v0.3.1", page)
             assertEquals("v0.3.1", settings.latestSeenTag.first())
             fun offer(version: String) = observeUpdateInfo(settings, vmScope, version, Dispatchers.Unconfined).value

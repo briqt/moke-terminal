@@ -1,6 +1,7 @@
 .*
 !.gitignore
 !.github
+!.java-version
 !webviewer/.npmrc
 
 build/

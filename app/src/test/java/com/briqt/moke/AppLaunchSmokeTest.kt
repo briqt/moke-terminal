@@ -1,5 +1,6 @@
 package com.briqt.moke
 
+import com.briqt.moke.update.UpdateChecker
 import com.briqt.moke.data.StoreResult.Saved
 import com.briqt.moke.core.uniffi.Block
 import com.briqt.moke.data.kernel.LegacyBlobs
@@ -90,7 +91,7 @@ class AppLaunchSmokeTest {
         settings.recordUpdateCheck(
             at = System.currentTimeMillis(),
             tag = "v9.9.9",
-            url = "https://github.com/briqt/moke-terminal/releases/tag/v9.9.9",
+            url = "${UpdateChecker.REPO_URL}/releases/tag/v9.9.9",
         )
         settings.setTerminalScheme("tokyo_night")
         settings.setFontSize(13.0f)

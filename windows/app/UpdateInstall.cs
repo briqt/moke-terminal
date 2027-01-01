@@ -186,7 +186,7 @@ public sealed partial class MainWindow
             if (host.Closing || package != candidate || updateTag != tag || !restartRequested) throw new InvalidOperationException();
             string ticket = Guid.NewGuid().ToString("N");
             EventWaitHandle Signal(string suffix) => new(false, EventResetMode.ManualReset,
-                $"com.mokelabs.terminal.update.{ticket}.{suffix}");
+                $"{Program.ApplicationId}.update.{ticket}.{suffix}");
             using var prepared = Signal("prepared");
             using var consent = Signal("consent");
             using var ready = Signal("ready");

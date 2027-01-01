@@ -6,12 +6,14 @@ use std::collections::BTreeSet;
 use moke_domain::update::*;
 use serde_json::{Value, json};
 
-const RELEASES: &str = "https://github.com/briqt/moke-terminal/releases";
-const API: &str = "https://api.github.com/repos/briqt/moke-terminal/releases";
+fn api_url() -> String {
+    format!("{REPOSITORY}/releases").replace("github.com/", "api.github.com/repos/")
+}
+
 const TAG: &str = "v1.2.0-rc.2";
 
 fn page(tag: &str) -> String {
-    format!("{RELEASES}/tag/{tag}")
+    format!("{REPOSITORY}/releases/tag/{tag}")
 }
 
 fn newer(tag: &str) -> UpdateCheck {
@@ -174,7 +176,7 @@ fn a_redirect_names_the_latest_stable_release() {
         "https://github.com/briqt/moke-terminal/tree/releases/tag/v1.1.0",
         "https://github.com/briqt/moke?/releases/tag/v1.1.0",
         "http://github.com/briqt/moke-terminal/releases/tag/v1.1.0",
-        RELEASES,
+        &format!("{REPOSITORY}/releases"),
         "",
     ] {
         assert_eq!(check(url, false), UpdateCheck::Unreadable, "{url}");
@@ -185,7 +187,7 @@ fn atom(entries: &str) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
-  <link type="text/html" rel="alternate" href="{RELEASES}"/>
+  <link type="text/html" rel="alternate" href="{REPOSITORY}/releases"/>
   <title>Release notes from moke-terminal</title>
 {entries}
 </feed>
@@ -197,7 +199,7 @@ fn atom_entry(tag: &str, title: &str) -> String {
     format!(
         r#"  <entry>
     <id>tag:github.com,2008:Repository/1/{tag}</id>
-    <link rel="alternate" type="text/html" href="{RELEASES}/tag/{tag}"/>
+    <link rel="alternate" type="text/html" href="{REPOSITORY}/releases/tag/{tag}"/>
     <title>{title}</title>
     <content type="html">&lt;h2&gt;What&#39;s new&lt;/h2&gt; a &amp;gt; b</content>
     <author><name>briqt</name></author>
@@ -399,7 +401,7 @@ fn packages_are_named_as_the_release_script_names_them() {
                 if let Some(files) = release_files(TAG, target) {
                     assert_eq!(
                         files.package_url,
-                        format!("{RELEASES}/download/{TAG}/{}", files.package)
+                        format!("{REPOSITORY}/releases/download/{TAG}/{}", files.package)
                     );
                     named.insert((key.into(), arch_key.into(), kind_key.into(), files.package));
                 }
@@ -420,12 +422,12 @@ fn addresses_are_only_made_for_versions() {
     let files = release_files("v0.3.0", APK).unwrap();
     assert_eq!(files.package, "moke-terminal-v0.3.0.apk");
     let contents = contents_request("v0.3.0").unwrap();
-    assert_eq!(contents.url, format!("{API}/tags/v0.3.0"));
+    assert_eq!(contents.url, format!("{}/tags/v0.3.0", api_url()));
     assert_eq!((contents.limit, contents.follow), (4 * 1024 * 1024, true));
     let notes = notes_request("v0.3.0", None).unwrap();
     assert_eq!(
         notes.url,
-        format!("{RELEASES}/download/v0.3.0/release-notes.json")
+        format!("{REPOSITORY}/releases/download/v0.3.0/release-notes.json")
     );
     assert_eq!((notes.limit, notes.follow), (128 * 1024, true));
     for tag in ["", "nightly", "0.3.0", "v0.3.0/../v0.2.0", "v0.3.0?a"] {
@@ -487,7 +489,7 @@ fn a_check_asks_the_interface_first() {
     let accept = Some("application/vnd.github+json".into());
     for (previews, path) in [(false, "/latest"), (true, "?per_page=20")] {
         let request = asks(previews, &[]);
-        assert_eq!(request.url, format!("{API}{path}"));
+        assert_eq!(request.url, format!("{}{path}", api_url()));
         assert_eq!((request.limit, request.follow), (4 * 1024 * 1024, true));
         assert_eq!(
             (request.user_agent.as_str(), &request.accept),
@@ -518,10 +520,10 @@ fn only_a_refusal_goes_on_to_the_website() {
     for status in [403, 429] {
         let refused = answer(status, "");
         let feed = asks(true, std::slice::from_ref(&refused));
-        assert_eq!(feed.url, format!("{RELEASES}.atom"));
+        assert_eq!(feed.url, format!("{REPOSITORY}/releases.atom"));
         assert_eq!((feed.limit, feed.follow), (4 * 1024 * 1024, true));
         let latest = asks(false, std::slice::from_ref(&refused));
-        assert_eq!(latest.url, format!("{RELEASES}/latest"));
+        assert_eq!(latest.url, format!("{REPOSITORY}/releases/latest"));
         assert!(!latest.follow);
         assert_eq!((feed.accept, latest.accept), (None, None));
 
@@ -557,7 +559,7 @@ fn only_a_refusal_goes_on_to_the_website() {
 
 #[test]
 fn a_repository_that_has_moved_is_still_read() {
-    let moved = |text: String| text.replace("/briqt/moke-terminal/", "/example-org/moke.next_1/");
+    let moved = |text: String| text.replace(REPOSITORY, "https://github.com/example-org/moke.next_1");
     let release = moved(entry("v1.1.0").to_string());
     assert!(release.contains("example-org"));
     // What is offered keeps the address that this app knows, which leads to the new one.
@@ -569,7 +571,7 @@ fn a_repository_that_has_moved_is_still_read() {
         offered("v1.1.0")
     );
     // The page of the latest release leads to its new address first, and only then to a version.
-    let latest = moved(format!("{RELEASES}/latest"));
+    let latest = moved(format!("{REPOSITORY}/releases/latest"));
     let hop = [refused, answer(301, latest.clone())];
     let again = asks(false, &hop);
     assert_eq!((again.url, again.follow), (latest.clone(), false));

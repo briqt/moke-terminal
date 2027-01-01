@@ -12,7 +12,7 @@ internal static class FolderMenu
         ("Directory", "%1"), (@"Directory\Background", "%V"), ("Drive", "%1"), ("DesktopBackground", "%V")
     ];
 
-    private static string Key(string place) => $@"Software\Classes\{place}\shell\com.mokelabs.terminal";
+    private static string Key(string place) => $@"Software\Classes\{place}\shell\{Program.ApplicationId}";
     private static string Icon => $"\"{Environment.ProcessPath}\"";
     private static string Command(string argument) => $"{Icon} \"{argument}\\.\"";
 

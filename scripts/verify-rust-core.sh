@@ -24,7 +24,7 @@ fingerprint() {
       core/Cargo.toml \
       core/Cargo.lock \
       core/rust-toolchain.toml \
-      scripts/build-rust-core.sh \
+      scripts/ndk-version scripts/build-rust-core.sh \
       scripts/fixtures/licenses/MPL-2.0.txt \
       scripts/rust-notices.py \
       scripts/notices.py \

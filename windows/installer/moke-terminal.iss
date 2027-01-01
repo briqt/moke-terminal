@@ -5,6 +5,7 @@
 ; Place Files/Languages/ChineseSimplified.isl from jrsoftware/issrc at
 ; 6ef32198ef1f7b7b375cd4b6b90896c2a58eb4c2 next to this script.
 
+#include "package.iss"
 #define Product "Moke Terminal"
 #define Identity "com.mokelabs.terminal"
 #define Binary "MokeTerminal.exe"
@@ -21,8 +22,8 @@
 AppId={#Identity}
 AppName={#Product}
 AppVersion={#AppVersion}
-AppPublisher=Moke Labs
-AppPublisherURL=https://github.com/briqt/moke-terminal
+AppPublisher={#Publisher}
+AppPublisherURL={#Repository}
 VersionInfoVersion={#GetVersionNumbersString(PayloadDir + "\" + Binary)}
 VersionInfoTextVersion={#AppVersion}
 VersionInfoProductTextVersion={#AppVersion}

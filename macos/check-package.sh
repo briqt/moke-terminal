@@ -6,6 +6,13 @@ set -euo pipefail
 # Shared by the app build and both disk image commands.
 mac_fail() { printf 'macOS: %s\n' "$*" >&2; exit 1; }
 
+mac_minimum() {
+  swift package --package-path macos dump-package | python3 -I -c '
+import json, sys
+version, = [p["version"] for p in json.load(sys.stdin)["platforms"] if p["platformName"] == "macos"]
+print(version)'
+}
+
 mac_version() {
   local values
   values=$(python3 -I scripts/version.py "$@") || mac_fail "Invalid application version"
@@ -24,6 +31,8 @@ mac_package_paths() {
 
 mac_check_app() {
   local app=$1 id=$2 plist="$1/Contents/Info.plist" exe="$1/Contents/MacOS/Moke"
+  local minimum
+  minimum=$(mac_minimum)
   local resources="$1/Contents/Resources" item load
   [[ -f $exe && -x $exe && ! -L $app && -z $(find "$app" -type l -print -quit) ]] ||
     mac_fail "Expected a standalone application with an executable and no links"
@@ -34,13 +43,13 @@ mac_check_app() {
      $(plutil -extract MokeReleaseVersion raw "$plist") == "$version" &&
      $(plutil -extract CFBundleShortVersionString raw "$plist") == "${version%%-*}" &&
      $(plutil -extract CFBundleVersion raw "$plist") == "$build" &&
-     $(plutil -extract LSMinimumSystemVersion raw "$plist") == 15.0 ]] ||
+     $(plutil -extract LSMinimumSystemVersion raw "$plist") == "$minimum" ]] ||
     mac_fail "Bundle metadata does not match the release"
   [[ $(xcrun lipo -archs "$exe") == arm64 ]] || mac_fail "Expected arm64"
   load=$(xcrun vtool -show-build "$exe")
   [[ $(awk '$1 == "platform" {print $2}' <<<"$load") == MACOS &&
-     $(awk '$1 == "minos" {print $2}' <<<"$load") == 15.0 ]] ||
-    mac_fail "Expected a macOS 15.0 deployment target"
+     $(awk '$1 == "minos" {print $2}' <<<"$load") == "$minimum" ]] ||
+    mac_fail "Expected a macOS $minimum deployment target"
   for item in macos/Resources/*.lproj; do
     diff -qr "$item" "$resources/${item##*/}"
     plutil -extract NSLocalNetworkUsageDescription raw "$item/InfoPlist.strings" | grep -q .

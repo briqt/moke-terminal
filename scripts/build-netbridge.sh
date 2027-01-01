@@ -3,7 +3,7 @@
 #
 # 版本全部锁定：Go 优先取 go.mod 的 toolchain，缺省时取 go 行（本机版本不符即失败，不自动下载），
 # gomobile/gobind 取 go.mod 的 tool 依赖；-trimpath 与空 buildid 使产物可复现。
-# 依赖：上述 Go、Android NDK r30、Android SDK（ANDROID_HOME）、Bash、Python 3 和 GNU coreutils。
+# 依赖：上述 Go、Android NDK（scripts/ndk-version）、Android SDK（ANDROID_HOME）、Bash、Python 3 和 GNU coreutils。
 # 用法：ANDROID_NDK_HOME=/path/to/ndk bash scripts/build-netbridge.sh
 set -euo pipefail
 
@@ -12,7 +12,7 @@ MODULE="$REPO_ROOT/netbridge"
 OUT="$REPO_ROOT/app/libs/netbridge.aar"
 WORK="$REPO_ROOT/build/netbridge"
 VERIFY="$REPO_ROOT/scripts/verify-netbridge.sh"
-NDK_VERSION="30.0.16248370"
+NDK_VERSION=$(<"$REPO_ROOT/scripts/ndk-version")
 
 # Reusing an already verified library needs no compiler or toolchain download.
 if verified="$(bash "$VERIFY" check 2>/dev/null)"; then

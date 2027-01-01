@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 pub fn answer(question: &Value, target: PackageTarget) -> Option<Value> {
     match question["ask"].as_str()? {
+        "repository" => Some(json!({"url": REPOSITORY})),
         "install" => download::install(question),
         "action" => panel::action(question, target),
         _ => crate::updates::answer(question, target),
@@ -52,7 +53,9 @@ mod tests {
         arch: Arch::X64,
         kind: PackageKind::Exe,
     };
-    const PAGE: &str = "https://github.com/briqt/moke-terminal/releases/tag/v1.2.0-rc.2";
+    fn page() -> String {
+        format!("{REPOSITORY}/releases/tag/v1.2.0-rc.2")
+    }
     const NOTES: &str = include_str!("../../moke-domain/tests/fixtures/update/release-notes.json");
 
     fn ask(question: Value) -> Value {
@@ -65,9 +68,11 @@ mod tests {
             ask(json!({"ask":"check","current":"1.2.0-rc.1","previews":true,"replies":replies}))
         };
         let first = check(json!([]));
+        assert_eq!(ask(json!({"ask":"repository"}))["url"], REPOSITORY);
+        let repo = REPOSITORY.strip_prefix("https://github.com/").unwrap();
         assert_eq!(
             first["request"],
-            json!({"url":"https://api.github.com/repos/briqt/moke-terminal/releases?per_page=20",
+            json!({"url":format!("https://api.github.com/repos/{repo}/releases?per_page=20"),
                 "userAgent":"moke-terminal","accept":"application/vnd.github+json",
                 "limit":4 * 1024 * 1024,"follow":true,"redirects":6})
         );
@@ -75,17 +80,17 @@ mod tests {
         let second = check(json!([refused]));
         assert_eq!(
             second["request"]["url"],
-            "https://github.com/briqt/moke-terminal/releases.atom"
+            format!("{REPOSITORY}/releases.atom")
         );
         assert_eq!(second["request"]["accept"], Value::Null);
         assert_eq!(
             check(json!([refused, {"missing":"timeout"}])),
             json!({"state":"failed","reason":"limited"})
         );
-        let list = json!([{"tag_name":"v1.2.0-rc.2","html_url":PAGE}]).to_string();
+        let list = json!([{"tag_name":"v1.2.0-rc.2","html_url":page()}]).to_string();
         assert_eq!(
             check(json!([{"status":200,"text":list}])),
-            json!({"state":"newer","tag":"v1.2.0-rc.2","page":PAGE})
+            json!({"state":"newer","tag":"v1.2.0-rc.2","page":page()})
         );
         // Each failure has its own sentence.
         for (reply, reason) in [
@@ -174,7 +179,7 @@ mod tests {
         let found = remembered("v1.2.0-rc.2", "1.2.0-rc.1", 100_000, 100_000 + INTERVAL - 1);
         assert_eq!(
             found,
-            json!({"state":"newer","tag":"v1.2.0-rc.2","page":PAGE,"previews":true,"due":false})
+            json!({"state":"newer","tag":"v1.2.0-rc.2","page":page(),"previews":true,"due":false})
         );
         for (tag, current) in [
             ("v1.2.0-rc.2", "1.2.0-rc.2"),

@@ -14,7 +14,7 @@ from version import DEVELOPMENT, ROOT, build, check_build_files, newer, release_
 SCRIPT = Path(__file__).resolve().with_name("release-metadata.py")
 EN = "### Android\n\n- First\n- Second\n\n#### Fixed\n- Detail\n\n### Windows\n\n- Preview\n\n#### Added\n- Shell"
 ZH = "### Android\n\n- 第一\n- 第二\n\n#### 修复\n- 细节\n\n### Windows\n\n- 预览\n\n#### 新增\n- 终端"
-REPOSITORY = "https://github.com/briqt/moke-terminal"
+REPOSITORY = (ROOT / "core/crates/moke-domain/src/update/repository.txt").read_text().strip()
 # What the apps do with the notes, and the sample that its tests read.
 KERNEL = SCRIPT.parents[1] / "core/crates/moke-domain"
 SAMPLE = KERNEL / "tests/fixtures/update"
@@ -32,6 +32,11 @@ def run(en=EN, zh=ZH, version="1.2.3", options=(), date=" - 2027-01-10", link=No
             path.write_text(text, encoding="utf-8")
         return subprocess.run([sys.executable, "-I", str(SCRIPT), *options, f"v{version}"], cwd=directory,
                               capture_output=True, encoding="utf-8")
+
+
+def fixture(name):
+    text = (SAMPLE / name).read_text(encoding="utf-8")
+    return re.sub(r"https://github.com/[^/]+/[^/]+/releases/tag/", REPOSITORY + "/releases/tag/", text)
 
 
 class ReleaseNotesTest(unittest.TestCase):
@@ -80,7 +85,7 @@ class ReleaseNotesTest(unittest.TestCase):
                          [("x64", "deb"), ("arm64", "deb"), ("x64", "rpm"), ("arm64", "rpm")])
 
     def test_the_kernel_reads_what_this_writes(self):
-        logs = {name: (SAMPLE / name).read_text(encoding="utf-8") for name in ("CHANGELOG.md", "CHANGELOG.zh-CN.md")}
+        logs = {name: fixture(name) for name in ("CHANGELOG.md", "CHANGELOG.zh-CN.md")}
         self.assertEqual(self.output(version="1.2.0-rc.2", options=["--json"], files=logs),
                          (SAMPLE / "release-notes.json").read_text(encoding="utf-8"))
 
@@ -213,7 +218,7 @@ class ReleaseNotesTest(unittest.TestCase):
 
             git("init", "-q")
             for name, content in [("CHANGELOG.md", "Unreleased"), ("CHANGELOG.zh-CN.md", "未发布")]:
-                text = (SAMPLE / name).read_text(encoding="utf-8")
+                text = fixture(name)
                 (Path(directory) / name).write_text(f"## {content}\n\n" + text, encoding="utf-8")
             git("add", ".")
             git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",

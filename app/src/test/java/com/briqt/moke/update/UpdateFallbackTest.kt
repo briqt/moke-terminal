@@ -59,7 +59,7 @@ class UpdateFallbackTest {
                 .apply { if (calls.size == 1) code(api).body(answer) else web() }.build()
         }.build()
         val result = runBlocking { UpdateChecker.check("1.0.0", app, previews, client) }
-        val apiUrl = "https://api.github.com/repos/briqt/moke-terminal/releases"
+        val apiUrl = "${UpdateChecker.REPO_URL.replace("github.com/", "api.github.com/repos/")}/releases"
         val expected = mutableListOf(if (previews) "$apiUrl?per_page=20" else "$apiUrl/latest")
         if (api == 403 || api == 429) expected += if (previews) "$releases.atom" else "$releases/latest"
         assertEquals(expected, calls.map { it.request().url.toString() })

@@ -11,6 +11,10 @@ umask 022
 [[ $# == 4 ]] || { echo "Expected tag, executable, output directory and architecture" >&2; exit 2; }
 version=$(python3 -I scripts/version.py --field linux "$1")
 stable=${version%%~*}
+repository=$(<core/crates/moke-domain/src/update/repository.txt)
+publisher=$(<scripts/package/publisher.txt)
+contact=$(<scripts/package/contact.txt)
+[[ -n $publisher && -n $contact && -n $repository ]]
 tag=$1
 input=$2
 out=$3

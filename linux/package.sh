@@ -53,13 +53,13 @@ awk '$1!="moke-linux" && $2 ~ /^v[0-9]/ && $0 !~ / \(\/.*\)/ {
 test -s "$top/SOURCES/crates.inc"
 license=$(python3 -B linux/license-tag.py "$work/meta.json" "$work/tree")
 rpmbuild -bb --define "_topdir $top" --define "app_version $version" --define "app_license $license" \
-    linux/moke-terminal.spec
+    --define "app_repository $repository" linux/moke-terminal.spec
 cp "$top/RPMS/$rpm_arch/moke-terminal-$version-1.$rpm_arch.rpm" "$prefix.rpm"
 
 doc="$root/usr/share/doc/moke-terminal"
 install -Dm644 "$work/copyright" "$doc/copyright"
 mkdir -p "$root/DEBIAN" "$work/debian"
-maintainer='Moke Labs <mo@mokelabs.com>'
+maintainer="$publisher <$contact>"
 cat >"$work/debian/control" <<CONTROL
 Source: moke-terminal
 Section: x11
@@ -88,7 +88,7 @@ Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.5), $deps
 Recommends: glib-networking
-Homepage: https://github.com/briqt/moke-terminal
+Homepage: $repository
 Description: Terminal for local shells and SSH sessions
  Open a local shell and connect to remote hosts in the same window.
 CONTROL

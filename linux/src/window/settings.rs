@@ -429,7 +429,7 @@ impl Window {
         let dialog = adw::AboutDialog::builder()
             .application_name("Moke Terminal")
             .application_icon(crate::storage::APPLICATION)
-            .developer_name("Moke Labs")
+            .developer_name(include_str!("../../../scripts/package/publisher.txt").trim())
             .version(moke_desktop::app_version())
             .license_type(gtk::License::Gpl30)
             .build();

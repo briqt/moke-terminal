@@ -8,7 +8,6 @@
   <key>CFBundleIdentifier</key><string>com.mokelabs.terminal</string>
   <key>CFBundleIconFile</key><string>Moke.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleDocumentTypes</key>
   <array><dict>

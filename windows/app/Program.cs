@@ -8,6 +8,8 @@ namespace MokeTerminal;
 
 internal static class Program
 {
+    internal const string ApplicationId = "com.mokelabs.terminal";
+
     // Longer than a cold start, and than the five seconds a closing window may take.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
     // Windows considers a window hung after the same time.
@@ -51,7 +53,7 @@ internal static class Program
             Native.OutputDebugString($"Instance lookup {e.HResult}\n");
         }
         // Only a process that starts a window should keep setup waiting.
-        Native.CreateMutex(0, 0, "com.mokelabs.terminal.running");
+        Native.CreateMutex(0, 0, ApplicationId + ".running");
         XamlGeneratedProgram.XamlGeneratedMain();
     }
 

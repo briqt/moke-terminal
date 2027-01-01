@@ -223,7 +223,9 @@ internal static unsafe class Program
         static JsonObject Check() => new() { ["ask"] = "check", ["current"] = "1.2.0", ["previews"] = false };
         static JsonObject Details() => new() { ["ask"] = "details", ["tag"] = tag, ["language"] = "en" };
         var first = Ask(Check()).Field("request");
-        string page = $"https://github.com/briqt/moke-terminal/releases/tag/{tag}";
+        string project = Native.Update(new() { ["ask"] = "repository" }).Str("url");
+        if (!project.StartsWith("https://github.com/")) throw new Exception("Missing repository");
+        string page = $"{project}/releases/tag/{tag}";
         var newer = Ask(Check(), Answer(new JsonObject { ["tag_name"] = tag, ["html_url"] = page }));
         if (!first.Str("url").EndsWith("/releases/latest") || !first.Flag("follow") || first.Number("limit") == 0 ||
             newer.Str("state") != "newer" || newer.Str("tag") != tag || newer.Str("page") != page)

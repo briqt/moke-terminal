@@ -22,6 +22,8 @@ val (appVersion, appCode) = providers.exec {
 
 // Opt-in profiling builds always use the local debug signature.
 val validation = providers.gradleProperty("moke.validation").orNull.toBoolean()
+// The crash reporter runs in its own process and must work even if the native library failed to load.
+val repositoryUrl = rootProject.file("core/crates/moke-domain/src/update/repository.txt").readText().trim()
 val currentApplicationId = "com.mokelabs.terminal"
 val legacyApplicationId = "com.briqt.moke"
 // Which of the two package names to build. Both builds can pass data to each other.
@@ -63,6 +65,8 @@ android {
         // 原生库只提供 arm64-v8a。
         ndk { abiFilters += "arm64-v8a" }
 
+        buildConfigField("String", "REPOSITORY", "\"$repositoryUrl\"")
+        buildConfigField("String", "TERMINAL_PACKAGE", "\"$currentApplicationId\"")
         buildConfigField("String", "LAST_LEGACY_VERSION", "\"$lastLegacyVersion\"")
     }
 

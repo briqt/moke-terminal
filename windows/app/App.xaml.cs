@@ -24,7 +24,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        Native.SetCurrentProcessExplicitAppUserModelID("com.mokelabs.terminal");
+        Native.SetCurrentProcessExplicitAppUserModelID(Program.ApplicationId);
         host ??= Host.Create(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
         if (host == null) { Exit(); return; }
         window ??= new MainWindow(host);

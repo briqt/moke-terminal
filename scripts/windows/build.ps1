@@ -275,6 +275,15 @@ $inventory = @(Get-ChildItem $payload -File -Recurse | ForEach-Object {
     $_.FullName.Substring($payload.Length + 1)
 } | Sort-Object)
 [IO.File]::WriteAllLines("$payload\moke.files", [string[]]($inventory + 'moke.files'), [Text.Encoding]::UTF8)
+# Both the shipped installer and the interruption tests compile from this directory.
+$publisher = (Get-Content -Raw scripts/package/publisher.txt).Trim()
+$repository = (Get-Content -Raw core/crates/moke-domain/src/update/repository.txt).Trim()
+if (!$publisher -or !$repository) { throw 'Missing installer metadata' }
+@(
+    '#define Publisher "' + $publisher + '"'
+    '#define Repository "' + $repository + '"'
+) |
+    Set-Content -Encoding utf8BOM "$out\package.iss"
 Copy-Item windows/installer/moke-terminal.iss,windows/installer/update.iss $out
 Get-VerifiedFile 'https://raw.githubusercontent.com/jrsoftware/issrc/6ef32198ef1f7b7b375cd4b6b90896c2a58eb4c2/Files/Languages/ChineseSimplified.isl' `
     "$out\ChineseSimplified.isl" 'e0b0b350e2245f3c5e65586dfe43d574f6e7f06f2261149aba284954b3fc9a8d'

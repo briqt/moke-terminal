@@ -19,7 +19,7 @@ internal static unsafe partial class WindowBounds
     private sealed record Hooks(Action<bool> Changed, Action<bool> Ending, Func<string?, nint> Activate);
 
     // Another start of the app asks whether this window is still open for use.
-    internal static readonly uint ShowRequest = Native.RegisterWindowMessage("com.mokelabs.terminal.show");
+    internal static readonly uint ShowRequest = Native.RegisterWindowMessage(Program.ApplicationId + ".show");
 
     internal static void Attach(nint window, Action<bool> systemChanged, Action<bool> ending, Func<string?, nint> activate)
     {

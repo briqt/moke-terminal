@@ -1,5 +1,6 @@
 package com.briqt.moke.update
 
+import com.briqt.moke.BuildConfig
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -7,7 +8,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /** The other package name a release of this app may carry. */
-internal const val TERMINAL_PACKAGE = "com.mokelabs.terminal"
+internal const val TERMINAL_PACKAGE = BuildConfig.TERMINAL_PACKAGE
 
 /** Parsed package identity of an APK archive. */
 internal data class ApkIdentity(

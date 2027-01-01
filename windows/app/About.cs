@@ -18,11 +18,14 @@ public sealed partial class MainWindow
     {
         if (reports == null)
         {
-            const string project = "https://github.com/briqt/moke-terminal";
             var product = Group(about, "Moke Terminal");
             AddUpdateRows(product);
-            product.Children.Add(new HyperlinkButton { Content = Strings.Homepage, NavigateUri = new Uri(project) });
-            product.Children.Add(new HyperlinkButton { Content = Strings.Releases, NavigateUri = new Uri(project + "/releases") });
+            string repository = Native.Update(new() { ["ask"] = "repository" }).Str("url");
+            if (Uri.TryCreate(repository, UriKind.Absolute, out var project))
+            {
+                product.Children.Add(new HyperlinkButton { Content = Strings.Homepage, NavigateUri = project });
+                product.Children.Add(new HyperlinkButton { Content = Strings.Releases, NavigateUri = new Uri(project + "/releases") });
+            }
             reports = Group(about, Strings.Crashes);
             var licenses = Group(about, Strings.Licenses);
             licenses.Children.Add(LicensePanel(false));

@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.briqt.moke.BuildConfig
 import com.briqt.moke.LocaleManager
 import com.briqt.moke.MainActivity
 import com.briqt.moke.R
@@ -180,7 +181,7 @@ class CrashActivity : Activity() {
         val githubBtn = makeButton(getString(R.string.diag_github_issue), secondaryBtnBg, textColor).apply {
             layoutParams = share()
             setOnClickListener {
-                val url = report?.toGitHubIssueUrl() ?: "https://github.com/briqt/moke-terminal/issues/new/choose"
+                val url = report?.toGitHubIssueUrl() ?: "${BuildConfig.REPOSITORY}/issues/new/choose"
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 } catch (_: Throwable) {
