@@ -12,6 +12,14 @@ val netbridgeAar = file("libs/netbridge.aar")
 // 通用核心引擎（Rust + UniFFI）：scripts/build-rust-core.sh 生成，不入库。
 val rustCoreDir = file("libs/rust-core")
 
+val releaseTag = providers.gradleProperty("moke.tag").orNull
+val (appVersion, appCode) = providers.exec {
+    workingDir(rootProject.projectDir)
+    commandLine(if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3",
+        "-I", "scripts/version.py")
+    if (releaseTag != null) args(releaseTag)
+}.standardOutput.asText.get().trim().split(" ")
+
 // Opt-in profiling builds always use the local debug signature.
 val validation = providers.gradleProperty("moke.validation").orNull.toBoolean()
 val currentApplicationId = "com.mokelabs.terminal"
@@ -48,8 +56,8 @@ android {
         applicationId = if (legacy) legacyApplicationId else currentApplicationId
         minSdk = 30
         targetSdk = 36
-        versionCode = 101
-        versionName = "0.3.1-rc.7"
+        versionCode = appCode.toInt()
+        versionName = appVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         // 原生库只提供 arm64-v8a。

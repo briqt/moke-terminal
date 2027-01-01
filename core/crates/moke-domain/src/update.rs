@@ -4,6 +4,13 @@
 //! Update checks without I/O: what to ask, which release to offer, where its files are and what its
 //! notes say. The apps make the requests and hand over what came back.
 
+/// Untagged builds neither fetch nor advertise releases.
+pub const DEVELOPMENT_VERSION: &str = include_str!("update/development.txt").trim_ascii();
+
+pub(crate) fn development(current: &str) -> bool {
+    current == DEVELOPMENT_VERSION || current.strip_suffix("-review") == Some(DEVELOPMENT_VERSION)
+}
+
 mod feed;
 mod files;
 mod manifest;

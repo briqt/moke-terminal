@@ -8,13 +8,9 @@ umask 022
 
 # The caller passes the tag followed by an executable, an output directory
 # and the release architecture. Require an actual native ELF on this runner.
-[[ $# == 4 && $1 =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.([1-9][0-9]*))?$ ]] || {
-    echo "Expected version tag, executable, output directory and architecture" >&2
-    exit 2
-}
-stable=${BASH_REMATCH[1]}
-rc=${BASH_REMATCH[3]:-}
-version=$stable${rc:+~rc.$rc}
+[[ $# == 4 ]] || { echo "Expected tag, executable, output directory and architecture" >&2; exit 2; }
+version=$(python3 -I scripts/version.py --field linux "$1")
+stable=${version%%~*}
 tag=$1
 input=$2
 out=$3

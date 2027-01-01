@@ -318,12 +318,12 @@ function Test-Window([bool]$Busy) {
         if ($again.ExitCode -or $process.HasExited) { throw 'A second start did not use the open window' }
         if (!$Busy) {
             # Tee the shell output to a unique file as well as the terminal.
-            Send-ShellCommand $process $shell "echo $token | tee moke-$token.txt"
+            Send-ShellCommand $process $shell "echo `$env:TERM_PROGRAM_VERSION | tee moke-$token.txt"
             do {
                 if ($process.WaitForExit(100)) { throw 'Exited before the shell reply' }
                 if ($timer.Elapsed.TotalSeconds -gt 60) { throw 'No shell reply' }
-            } until ((Test-Path -LiteralPath $receipt) -and ([string](Get-Content -LiteralPath $receipt -Raw -ErrorAction SilentlyContinue)).Trim() -ceq $token)
-            Write-Host 'Local shell command returned the expected output'
+            } until ((Test-Path -LiteralPath $receipt) -and ([string](Get-Content -LiteralPath $receipt -Raw -ErrorAction SilentlyContinue)).Trim() -ceq $version)
+            Write-Host 'Local shell received the application version'
         } else {
             Send-ShellCommand $process $shell 'cmd'
             do {

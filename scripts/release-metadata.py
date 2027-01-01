@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a release tag against the app version and print its notes.
+"""Validate a tag and print its release notes.
 
 The notes are kept per language and, within a version, per platform:
 
@@ -16,17 +16,21 @@ What several platforms have in common stands once under "All platforms" or
 
 By default this prints the release page. With --json it prints the same notes
 by platform and language, with the installers of each platform. There, every
-platform has what it shares too. With --newer-than
-it compares the version code with that of app/build.gradle.kts in an earlier release.
+platform has what it shares too. With --source, read both logs
+from the same commit without checking out or running any code from it.
 
 An item may have `code`, **bold** and [links](https://...). Anything else is text.
 """
+import argparse
 import datetime
 import json
 import re
+import subprocess
 import sys
-import xml.etree.ElementTree as ET
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from version import release_code
 
 REPOSITORY = "https://github.com/briqt/moke-terminal"
 LANGUAGES = {"en": "CHANGELOG.md", "zh": "CHANGELOG.zh-CN.md"}
@@ -77,6 +81,9 @@ def section(changelog, version, name):
     headings = {}
     for index, line in enumerate(lines):
         if re.match(r" {0,3}##(?!#)", line):
+            if not headings and line == ("## Unreleased" if name == LANGUAGES["en"] else "## 未发布"):
+                headings[index] = line[3:]
+                continue
             if not re.fullmatch(r"## \[[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?](?: - .*)?", line):
                 sys.exit(f"Only a version may have a heading like {line!r} ({name}:{index + 1})")
             headings[index] = line[3:]
@@ -251,22 +258,18 @@ def release_page(tag, notes):
     return "\n\n---\n\n".join(parts)
 
 
-def load(tag):
-    number = "(?:0|[1-9][0-9]*)"
-    if not re.fullmatch(rf"v{number}\.{number}\.{number}(?:-rc\.[1-9][0-9]*)?", tag):
-        sys.exit("Expected a tag like v1.2.3 or v1.2.3-rc.1")
+def changelog(name, source):
+    if source is None:
+        return Path(name).read_text(encoding="utf-8")
+    if not re.fullmatch("[0-9a-f]{40}", source):
+        sys.exit("Expected a full commit SHA for the changelogs")
+    return subprocess.check_output(["git", "show", f"{source}:{name}"], timeout=30).decode("utf-8")
+
+
+def load(tag, logs):
+    release_code(tag)
     version = tag[1:]
-    gradle = Path("app/build.gradle.kts").read_text(encoding="utf-8")
-    # Reject ambiguous or computed versions instead of selecting one literal.
-    candidates = [line for line in gradle.splitlines() if re.search(r"\bversionName\b", line)]
-    assignment = rf'[ \t]*versionName[ \t]*=[ \t]*"{re.escape(version)}"[ \t]*'
-    if len(candidates) != 1 or not re.fullmatch(assignment, candidates[0]):
-        sys.exit("Expected a single literal versionName matching the release tag")
-    project = ET.parse("windows/app/MokeTerminal.csproj")
-    if [node.text for node in project.findall("PropertyGroup/Version")] != [version]:
-        sys.exit("Expected a single Windows Version matching the release tag")
-    sections = {language: section(Path(name).read_text(encoding="utf-8"), version, name)
-                for language, name in LANGUAGES.items()}
+    sections = {language: section(logs[language], version, name) for language, name in LANGUAGES.items()}
     dates = {date for date, _ in sections.values()}
     notes = {language: parse(body, language) for language, (_, body) in sections.items()}
     if len(dates) != 1:
@@ -276,27 +279,23 @@ def load(tag):
     return version, dates.pop(), notes
 
 
-def version_code(path):
-    """Return the literal version code. A computed or repeated one is an error."""
-    codes = re.findall(r"^[ \t]*versionCode\b(.*)$", Path(path).read_text(encoding="utf-8"), re.MULTILINE)
-    if len(codes) != 1 or not (match := re.fullmatch(r"[ \t]*=[ \t]*([1-9][0-9]*)[ \t]*", codes[0])):
-        sys.exit(f"Expected a single literal versionCode in {path}")
-    return int(match[1])
-
-
 if __name__ == "__main__":
-    arguments = sys.argv[1:]
-    if len(arguments) == 2 and arguments[0] == "--newer-than":
-        code, earlier = version_code("app/build.gradle.kts"), version_code(arguments[1])
-        if code <= earlier:
-            sys.exit(f"The version code {code} has to be above {earlier}, which is already released")
-        sys.exit()
-    options = arguments[:-1]
-    if not arguments or options not in ([], ["--json"]):
-        sys.exit("Usage: release-metadata.py [--json] TAG | --newer-than FILE")
-    tag = arguments[-1]
-    version, date, notes = load(tag)
-    if options:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--source", metavar="SHA")
+    choice = parser.add_mutually_exclusive_group(required=True)
+    choice.add_argument("tag", nargs="?")
+    choice.add_argument("--latest", action="store_true", help="Validate the first version in both changelogs")
+    args = parser.parse_args()
+    logs = {language: changelog(name, args.source) for language, name in LANGUAGES.items()}
+    tag = args.tag
+    if args.latest:
+        first = [re.search(r"^## \[([^]]+)]", log, re.MULTILINE) for log in logs.values()]
+        if not all(first) or first[0][1] != first[1][1]:
+            sys.exit("Expected the same first version in both changelogs")
+        tag = "v" + first[0][1]
+    version, date, notes = load(tag, logs)
+    if args.json:
         notes = {language: spread(parts) for language, parts in notes.items()}
         platforms = {platform.lower(): {
             "files": files(tag, platform),

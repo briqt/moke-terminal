@@ -77,6 +77,11 @@ pub enum CheckFailure {
 /// Goes on with the check for something newer than `current`. `replies` holds what has come of the
 /// requests so far, none at first.
 pub fn check_step(current: &str, previews: bool, replies: &[UpdateReply]) -> CheckStep {
+    if development(current) {
+        return CheckStep::Done {
+            outcome: CheckOutcome::Current,
+        };
+    }
     let ask = |request| CheckStep::Ask { request };
     let outcome = match replies.first() {
         // By definition the latest release is never a preview.

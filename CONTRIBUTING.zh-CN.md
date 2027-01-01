@@ -153,7 +153,7 @@ python3 -I scripts/test-release-assets.py
 
 以上是 Android 与共用内核的检查，桌面应用的检查见 [windows/README.md](windows/README.md#checks)、[macos/README.md](macos/README.md#build) 与 [linux/README.md](linux/README.md#checks)。不带模块前缀的 Gradle 任务覆盖全部模块。Rust 测试链接 `scripts/build-rust-core.sh` 构建的宿主库，请先运行该脚本。Clippy 需在 `core/` 中执行 `rustup component add clippy` 安装。Go race 测试需要主机 C 编译器。
 
-CI 根据拉取请求的改动选择平台。仅改动某个桌面应用时，CI 运行该平台的构建和共用检查。仅改动 Android 应用时，CI 省略桌面构建。仅改动文档、更新日志和版本号时，CI 只校验更新说明和版本。文档与其他文件一起改动时，CI 按其他改动选择平台。文档包括各级目录下的 `README*.md`、`CONTRIBUTING*.md`、`SECURITY.md` 和 `docs/` 里的文件。许可文件、版权声明、更新日志和构建输入仍按各自规则检查。改动工作流、依赖锁文件或未识别的路径时，CI 运行全部检查。
+CI 根据拉取请求的改动选择平台。仅改动某个桌面应用时，CI 运行该平台的构建和共用检查。仅改动 Android 应用时，CI 省略桌面构建。仅改动文档和更新日志时，CI 只校验更新说明和版本。改动 Android 应用构建脚本或 Windows 应用项目文件时，CI 运行全部检查。文档与其他文件一起改动时，CI 按其他改动选择平台。文档包括各级目录下的 `README*.md`、`CONTRIBUTING*.md`、`SECURITY.md` 和 `docs/` 里的文件。许可文件、版权声明、更新日志和构建输入仍按各自规则检查。改动工作流、依赖锁文件或未识别的路径时，CI 运行全部检查。
 
 在完整检查中，CI 并行构建 Rust 内核和 Go 内置网络，同时执行 Rust 测试、Clippy 与模块依赖方向检查。内置网络任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、内核库和声明文件。CI 还会以调试签名构建 Release APK 并执行同样的校验，旧版应用另跑一次 Android Lint。Windows 在 x64 与 arm64 上分别并行执行 Rust 和 C# 测试与安装包构建。构建完成后，各自安装、启动、覆盖安装并卸载应用。macOS 与 Linux 任务运行 `scripts/build-unix.sh`：测试桌面共用层与应用，在无屏幕环境下检查窗口，再构建、安装并启动安装包。Linux 安装包分 x64 与 arm64，在 Ubuntu、Debian 与 Fedora 上安装。推送到 `main` 时，还会在支持的最低版本 macOS 15 上安装 macOS 安装包。
 
@@ -167,7 +167,7 @@ Android 仪器测试工作流每周在模拟器上运行一次，也可手动启
 
 `python3 -I scripts/bench-parser.py` 测量内核单线程解析终端输出的速度，不含绘制。输入为四类各 1 MiB 的生成数据，分别是纯文本、彩色文本、中文与整屏重绘，输出三轮的中位数。
 
-发布工作流仅在该提交于 `main` 上的 CI 已通过、且 `versionCode` 大于上一个发布版本时继续。它要求 Rust 检查通过，比对安装包内核与独立构建的摘要，检查包名、正式签名、原生库和字体，并下载校验迁移所需的 v0.3.0 安装包。各桌面平台的任务从同一个 tag 构建并检查安装包，无法读取任何密钥。macOS 应用使用临时签名，其他桌面安装包未签名。全部文件先上传到草稿，文件齐全且 tag 仍指向所构建的提交时才公开。已公开的版本不会再改动：
+发布要求 tag 指向的提交在 `main` 上通过完整的 CI 检查，能取到该轮构建摘要，且版本高于所有已发布版本。它要求 Rust 检查通过，比对安装包内核与独立构建的摘要，检查包名、正式签名、原生库和字体，并下载校验迁移所需的 v0.3.0 安装包。各桌面平台的任务从同一个 tag 构建并检查安装包，无法读取任何密钥。macOS 应用使用临时签名，其他桌面安装包未签名。全部文件先上传到草稿，文件齐全且 tag 仍指向所构建的提交时才公开。已公开的版本不会再改动：
 
 | 平台 | 文件，均以 `moke-terminal-<tag>` 开头 |
 |---|---|
@@ -202,10 +202,24 @@ Android 新增语言还需加入 `LocaleManager.kt` 的 `Language`、`languages.
 
 ## 发布规范
 
-- 正式版 tag 使用 `vX.Y.Z`，预发布使用 `vX.Y.Z-rc.N`，N 从 1 开始，其他写法无法发布；`app/build.gradle.kts` 的 `versionName` 与 `windows/app/MokeTerminal.csproj` 的 `Version` 都等于去掉前导 `v` 的 tag。
-- 每个分发的 APK 都必须递增 `versionCode`，同一 `X.Y.Z` 的预发布转正式版也不例外。
+- 正式版 tag 使用 `vX.Y.Z`，候选版使用 `vX.Y.Z-rc.N`。各段均为十进制数，不加前导零。X 为 0 至 2099，Y 和 Z 为 0 至 99，N 为 1 至 98。
+- 可以在 `main` 的同一个提交上先打候选版 tag，再打正式版 tag。每个 tag 都构建四个平台。快进中间的提交须有自己通过的主干检查，后续提交的检查结果不能代替。
+- `scripts/version.py` 去掉 tag 开头的 `v` 得到应用版本。Android 的 `versionCode` 与 macOS 的 `CFBundleVersion` 均为 `X × 1000000 + Y × 10000 + Z × 100 + T`。候选版的 T 取 N，正式版取 99。新编号必须大于 101，已发布的包保留原编号。
 - 预发布 tag 发布为 GitHub Pre-release，不占用 Latest。应用内检查更新时，已安装预览版的默认包含预览版，已安装正式版的默认只检查正式版，用户可在设置中更改。
-- 打 tag 前更新 `CHANGELOG.md` 与 `CHANGELOG.zh-CN.md`，两份条目与次序相同，并执行上述测试、Debug 构建与 lint。两份都遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。每个版本写作 `## [X.Y.Z] - YYYY-MM-DD`，并在文件末尾链接到对应的发布页。其下为每个有改动的平台写 `### Android`、`### Windows`、`### macOS` 或 `### Linux`，先用一至三条概括这一版，再在 `#### 新增`、`变更`、`弃用`、`移除`、`修复`、`安全`、`已知问题` 下列出全部改动，按此次序，没有内容的不写。四个平台都有的改动只写一次，放在最前面的 `### 全平台` 下；Windows、macOS、Linux 都有的放在 `### 桌面版` 下；各平台只写自己独有的。每个平台连同共用部分，总结仍为一至三条。每条一行，以 `- ` 开头，其中只有 `代码`、`**粗体**` 与 `[链接](https://…)` 是标记。发布工作流校验 tag 与这两处版本，并据此生成发布页与 `release-notes.json`。
+- 打 tag 前将双语更新日志合入 `main`，两份条目与次序相同。发布启动时记录 `main` 的最新提交，只从该提交读取 `CHANGELOG.md` 和 `CHANGELOG.zh-CN.md`。tag 可以指向更早的提交。任一语言缺少该版本的条目就停止发布。两份都遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。每个版本写作 `## [X.Y.Z] - YYYY-MM-DD`，并在文件末尾链接到对应的发布页。其下为每个有改动的平台写 `### Android`、`### Windows`、`### macOS` 或 `### Linux`，先用一至三条概括这一版，再在 `#### 新增`、`变更`、`弃用`、`移除`、`修复`、`安全`、`已知问题` 下列出全部改动，按此次序，没有内容的不写。四个平台都有的改动只写一次，放在最前面的 `### 全平台` 下；Windows、macOS、Linux 都有的放在 `### 桌面版` 下；各平台只写自己独有的。每个平台连同共用部分，总结仍为一至三条。每条一行，以 `- ` 开头，其中只有 `代码`、`**粗体**` 与 `[链接](https://…)` 是标记。发布页与 `release-notes.json` 从同一节生成。
+
+### 重建指定版本
+
+检出对应 tag，按上文及各平台指南准备工具链和原生库，构建时传入同一个 tag。省略 tag 时应用显示 `0.0.0-dev`，不检查更新。
+
+| 平台 | 在仓库根目录运行的命令 |
+|---|---|
+| Android | `./gradlew --no-build-cache "-Pmoke.tag=$tag" assembleRelease` |
+| Windows | `pwsh -File scripts/windows/build.ps1 -Arch x64 -Tag $tag`（也可用 `arm64`） |
+| macOS | `bash macos/build.sh release "$tag"` |
+| Linux | `bash linux/build.sh release "$tag"` |
+
+macOS 和 Linux 打包时也传入同一个 tag。重建更新说明时，将 `sha` 设为发布日志记录的更新日志提交完整编号，运行 `python3 -I scripts/release-metadata.py --source "$sha" "$tag"`，加 `--json` 生成应用读取的数据。独立构建逐字节比对 Android 内核、绑定与声明文件。签名、时间戳和打包过程会影响最终文件的摘要。
 
 ## 许可
 

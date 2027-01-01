@@ -45,8 +45,10 @@ jobs:
         if: github.event_name == 'pull_request' && steps.select.outputs.merge == github.sha
         run: echo "Checked the pull request merge tree and workflow revision."
       - name: Check release notes and versions
-        if: steps.select.outputs.notes == 'true'
-        run: python3 -I scripts/ci-plan.py notes
+        run: |
+          python3 -I scripts/version.py --check-build-files
+          python3 -I scripts/release-metadata.py --latest > /dev/null
+          python3 -I scripts/release-metadata.py --latest --json > /dev/null
       - name: Check CI selection and release tools
         if: steps.select.outputs.notes != 'true' || (steps.select.outputs.skip == '' && steps.select.outputs.sources == '')
         run: |
@@ -810,7 +812,7 @@ jobs:
       - name: Install, launch, reinstall and remove
         if: *build
         run: |
-          tag=v$(sed -nE 's/^ *versionName = "(.*)"$/\1/p' app/build.gradle.kts)
+          tag=$(python3 -I scripts/version.py --field tag)
           bash macos/test-install.sh "$tag" "$PWD/build/macos" "$PWD/build/pictures"
       - name: Upload pictures of the window
         if: ${{ !cancelled() && env.CI_SOURCE == '' }}

@@ -95,7 +95,7 @@ check() {
 }
 
 package() {
-  tag=${1:-v$(sed -nE 's/^ *versionName = "(.*)"$/\1/p' app/build.gradle.kts)}
+  tag=$(python3 -I scripts/version.py --field tag "$@")
   out="$PWD/build/$platform"
   if [[ $platform == macos ]]; then
     app=$(build_macos release "$tag")
@@ -104,7 +104,7 @@ package() {
     bash macos/test-install.sh "$tag" "$out" "$PWD/build/pictures"
   else
     install_packages dpkg-dev rpm rpm2cpio cpio desktop-file-utils
-    bash linux/build.sh release
+    bash linux/build.sh release "$tag"
     app="$PWD/linux/target/release/moke-linux"
     bash linux/package.sh "$tag" "$app" "$out" "$arch"
     bash linux/check-package.sh "$tag" "$app" "$out" "$arch"

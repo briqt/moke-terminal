@@ -6,7 +6,8 @@ export LC_ALL=C
 
 # Use fresh root filesystems, with no mounts of user directories or sockets.
 cd "$(dirname "$0")/.."
-[[ $# == 3 && $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ && $2 == /* ]]
+[[ $# == 3 && $2 == /* ]]
+python3 -I scripts/version.py "$1" >/dev/null
 case "$3:$(docker info --format '{{.Architecture}}')" in
     arm64:aarch64|arm64:arm64) platform=linux/arm64 ;;
     x64:x86_64|x64:amd64) platform=linux/amd64 ;;

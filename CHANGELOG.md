@@ -2,6 +2,14 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Versions up to 0.3.1-rc.3 are described in [Chinese](CHANGELOG.zh-CN.md) only.
 
+## Unreleased
+
+### Desktop
+
+#### Fixed
+
+- Local shells now receive the app version in `TERM_PROGRAM_VERSION` instead of the internal component version.
+
 ## [0.3.1-rc.7] - 2027-01-01
 
 ### All platforms

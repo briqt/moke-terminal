@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 
 WORKFLOW = ".github/workflows/ci.yml"
 GRADLE = "app/build.gradle.kts"
@@ -21,12 +20,7 @@ COMMON = {"core-check"}
 PR = ANDROID | DESKTOP | COMMON
 MAIN = PR | {"reproducible", "macos-15"}
 SHA = r"[0-9a-f]{40}"
-VERSION = rb"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?"
-FIELDS = {
-    GRADLE: [rb'^        versionCode = ([1-9][0-9]*)$',
-             rb'^        versionName = "(' + VERSION + rb')"$'],
-    PROJECT: [rb'^    <Version>(' + VERSION + rb')</Version>$'],
-}
+BUILD_FILES = {GRADLE, PROJECT}
 
 
 def require(condition, message):
@@ -40,45 +34,6 @@ def git(*args):
 
 def oid(ref):
     return git("rev-parse", "--verify", ref).decode().strip()
-
-
-def fields(path, data):
-    values = []
-    for regex in FIELDS[path]:
-        value, = re.findall(regex, data, re.M)
-        values.append(value.decode())
-        match = re.search(regex, data, re.M)
-        data = data[:match.start(1)] + b"@" + data[match.end(1):]
-    return data, values
-
-
-def version_only(base, head, paths):
-    if not paths <= NOTES | FIELDS.keys():
-        return False
-    for path in paths & FIELDS.keys():
-        old, new = (git("show", f"{ref}:{path}") for ref in (base, head))
-        if fields(path, old)[0] != fields(path, new)[0]:
-            return False
-    return True
-
-
-def verify_notes(base):
-    """A failed release check must fail CI, even if run lookup is unavailable."""
-    gradle = Path(GRADLE).read_bytes()
-    _, (code, version) = fields(GRADLE, gradle)
-    previous = git("show", f"{base}:{GRADLE}")
-    if fields(GRADLE, previous)[1] != [code, version]:
-        with tempfile.NamedTemporaryFile() as earlier:
-            earlier.write(previous)
-            earlier.flush()
-            metadata("--newer-than", earlier.name)
-    metadata(f"v{version}")
-    metadata("--json", f"v{version}")
-
-
-def metadata(*args):
-    subprocess.run([sys.executable, "-I", "scripts/release-metadata.py", *args],
-                   stdout=subprocess.DEVNULL, check=True, timeout=30)
 
 
 def documentation(path):
@@ -100,7 +55,7 @@ def selected(base, head):
         if (old not in {"000000", "100644", "100755"} or new not in {"000000", "100644", "100755"}
                 or (status == "M" and old != new) or status not in {"A", "M", "D"}):
             return None
-        if path in NOTES | FIELDS.keys() and status != "M":
+        if path in NOTES and status != "M":
             return None
         name = path.rsplit("/", 1)[-1].lower()
         if (re.search(r"(^|[.-])lock(b|file)?([.-]|$)", name) or name.endswith(".sum")
@@ -108,13 +63,13 @@ def selected(base, head):
             return None
         if not documentation(path):
             paths.add(path)
-    if not paths or version_only(base, head, paths):
+    if paths <= NOTES:
         return set()
 
     jobs = COMMON.copy()
     for path in paths:
         if path.startswith(("app/src/main/res/font/", "app/src/main/assets/notices/",
-                            "app/src/test/resources/", ".github/")) or path in FIELDS:
+                            "app/src/test/resources/", ".github/")) or path in BUILD_FILES:
             return None
         if path.startswith(("app/", "terminal-view/", "core/crates/moke-ffi/", "core/crates/moke-bindgen/")):
             jobs |= ANDROID
@@ -211,6 +166,23 @@ class Evidence:
         run, _ = self.run("push", sha, MAIN)
         return run, self.digest(run)
 
+    def latest_checked(self, source):
+        """Suggest a verified alternative, never use its evidence for this release."""
+        runs = self.api("actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100")
+        for run in runs["workflow_runs"]:
+            sha = run["head_sha"]
+            if not re.fullmatch(SHA, sha):
+                continue
+            try:
+                git("merge-base", "--is-ancestor", sha, source)
+                if not git("ls-tree", sha, "--", "scripts/version.py"):
+                    continue
+                self.main(sha)
+                return sha
+            except (ValueError, subprocess.CalledProcessError):
+                continue
+        return None
+
     def link(self, run):
         return f"https://github.com/{self.repo}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
 
@@ -289,6 +261,24 @@ def plan(event, base, head, evidence):
         return {"notes": True} if jobs == set() else {}
 
 
+def release(evidence, head, ref):
+    source = oid("refs/remotes/origin/main")
+    require(ref.startswith("refs/tags/v") and oid(f"{ref}^{{commit}}") == head,
+            "The tag no longer names the checked-out commit")
+    try:
+        git("merge-base", "--is-ancestor", head, source)
+        run, digest = evidence.main(head)
+    except Exception as error:
+        try:
+            latest = evidence.latest_checked(source)
+        except Exception:
+            latest = None
+        hint = f"Latest verified main commit: {latest}" if latest else "No recent release commit could be verified"
+        sys.exit(f"Cannot verify complete main CI for {head} ({type(error).__name__}). {hint}")
+    print(f"Main CI passed at {evidence.link(run)}. Reading changelogs at {source}.")
+    return f"digest={digest}\nsource={source}"
+
+
 def main():
     env = os.environ
     evidence = Evidence(env["GITHUB_REPOSITORY"], env["GITHUB_REPOSITORY_ID"])
@@ -296,13 +286,7 @@ def main():
     if sys.argv[1:] == ["windows-engine"]:
         output = engine_outputs(evidence, env["ARCH"], env["GITHUB_EVENT_NAME"])
     elif sys.argv[1:] == ["release"]:
-        run, digest = evidence.main(head)
-        print(f"Main CI passed at {evidence.link(run)}")
-        output = f"digest={digest}"
-    elif sys.argv[1:] == ["notes"]:
-        payload = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
-        verify_notes(payload["before"] if env["GITHUB_EVENT_NAME"] == "push" else payload["pull_request"]["base"]["sha"])
-        return
+        output = release(evidence, head, env["GITHUB_REF"])
     else:
         try:
             event = env["GITHUB_EVENT_NAME"]

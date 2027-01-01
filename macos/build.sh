@@ -37,7 +37,7 @@ elif [[ ! -s app/libs/rust-core/native/host/libghostty-vt.a ]]; then
 fi
 (
   cd core
-  cargo rustc --locked -p moke-desktop --lib --crate-type staticlib "${flags[@]}"
+  MOKE_RELEASE_TAG="v$version" cargo rustc --locked -p moke-desktop --lib --crate-type staticlib "${flags[@]}"
 )
 lib=$(cd core && cd "${CARGO_TARGET_DIR:-target}/$config" && pwd -P)
 test -s "$lib/libmoke_desktop.a"

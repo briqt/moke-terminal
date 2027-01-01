@@ -78,7 +78,7 @@ fn main() -> glib::ExitCode {
             return app.run_with_args(&["moke-terminal", "--help"]);
         }
         if path == "--version" {
-            println!("Moke Terminal {}", env!("MOKE_VERSION"));
+            println!("Moke Terminal {}", moke_desktop::app_version());
             return glib::ExitCode::SUCCESS;
         }
         let path = match std::path::absolute(path) {

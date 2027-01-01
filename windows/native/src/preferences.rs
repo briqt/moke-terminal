@@ -417,7 +417,7 @@ impl Service {
             shell,
             start,
             clean,
-            env!("CARGO_PKG_VERSION").into(),
+            moke_desktop::app_version().into(),
             item["name"].as_str().unwrap().into(),
         )
         .map_err(|_| "start")?;

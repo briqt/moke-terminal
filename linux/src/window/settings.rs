@@ -430,7 +430,7 @@ impl Window {
             .application_name("Moke Terminal")
             .application_icon(crate::storage::APPLICATION)
             .developer_name("Moke Labs")
-            .version(env!("MOKE_VERSION"))
+            .version(moke_desktop::app_version())
             .license_type(gtk::License::Gpl30)
             .build();
         let button = &self.settings.updates.button;

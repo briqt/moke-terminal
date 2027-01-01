@@ -451,7 +451,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     ) -> impl FnOnce(Value) -> std::pin::Pin<Box<dyn Future<Output = Result<Launch>> + Send>>
     + Send
     + use<W> {
-        let version = env!("CARGO_PKG_VERSION");
+        let version = crate::app_version();
         let files = self.options.files.clone();
         let external = args["directory"].as_str().map(PathBuf::from);
         let source = args["after"].as_u64().and_then(|id| self.visible_pane(id));

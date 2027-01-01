@@ -69,6 +69,7 @@ class PlanTest(unittest.TestCase):
         ci.git("init", "-q", "-b", "main")
         cls.files = {
             ci.WORKFLOW: "name: CI\n",
+            "scripts/version.py": "# Resolve a tag\n",
             "scripts/vt/native.py": "# Engine builder\n",
             KOTLIN: "class Test\n", WINDOW: "class Window {}\n", SHARED: "fn test() {}\n",
             ci.GRADLE: '        versionCode = 1\n        versionName = "1.0.0"\n',
@@ -76,9 +77,7 @@ class PlanTest(unittest.TestCase):
             "CHANGELOG.md": "# Release notes\n", "CHANGELOG.zh-CN.md": "# 更新日志\n",
         }
         cls.base = cls.commit(cls.files)
-        cls.notes = {path: value.replace("1.0.0", "1.0.1-rc.1").replace("Code = 1", "Code = 2")
-                     for path, value in cls.files.items() if path in ci.FIELDS}
-        cls.notes.update({"CHANGELOG.md": "# New\n", "CHANGELOG.zh-CN.md": "# 更新\n"})
+        cls.notes = {"CHANGELOG.md": "# New\n", "CHANGELOG.zh-CN.md": "# 更新\n"}
 
     @staticmethod
     def commit(changes):
@@ -124,8 +123,8 @@ class PlanTest(unittest.TestCase):
                 if group & ci.MAC:
                     self.assertEqual((result["package"], result["pr"]), (9, 7))
 
-    def test_version_edits(self):
-        for changes in [self.notes, {"CHANGELOG.md": "# New\n"}, {ci.GRADLE: self.notes[ci.GRADLE]}]:
+    def test_changelogs(self):
+        for changes in [self.notes, {"CHANGELOG.md": "# New\n"}]:
             with self.subTest(files=changes.keys()):
                 self.revision(changes, set())
                 self.assertEqual(set(ci.plan("pull_request", self.base, self.head, None)["skip"]), ci.PR)
@@ -155,16 +154,13 @@ class PlanTest(unittest.TestCase):
         after = self.commit({"docs/Window.cs": None, "app/src/Window.cs": self.files[WINDOW]})
         self.assertEqual(ci.selected(before, after), ci.ANDROID | ci.COMMON)
 
-    def test_other_edits_never_qualify_as_version_changes(self):
-        for path, value in [(ci.GRADLE, self.notes[ci.GRADLE] + "plugin()\n"),
-                            (ci.GRADLE, self.notes[ci.GRADLE].replace("2", "2 + 1")),
-                            (ci.GRADLE, self.notes[ci.GRADLE] * 2),
-                            (ci.PROJECT, self.notes[ci.PROJECT].replace("</Version>", "</Version><Other/>")),
+    def test_build_file_changes_and_deleted_changelogs_need_full_checks(self):
+        for path, value in [(ci.GRADLE, '        versionCode = 2\n        versionName = "1.0.1"\n'),
+                            (ci.PROJECT, '    <Version>1.0.1</Version>\n'),
                             ("CHANGELOG.md", None)]:
-            with self.subTest(value=value):
-                ci.git("reset", "--hard", self.base)
-                head = self.commit({**self.notes, path: value})
-                self.assertEqual(ci.plan("pull_request", self.base, head, None), {})
+            with self.subTest(path=path):
+                self.revision({path: value}, None)
+                self.assertEqual(ci.plan("pull_request", self.base, self.head, None), {})
 
     def test_shared_inputs_and_unknown_paths_run_everything(self):
         for path in ["app/src/main/res/font/font.ttf", "app/src/main/assets/notices/app.txt",
@@ -199,16 +195,39 @@ class PlanTest(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             self.assertEqual(ci.plan("push", other, self.head, self.saved), {})
 
-    def test_release_rejects_an_intermediate_commit_even_with_a_successful_tip(self):
+    def test_release_uses_the_tag_for_code_and_the_main_tip_for_notes(self):
+        self.revision(self.notes, set())
+        ref = "refs/tags/v1.2.3"
+        ci.git("update-ref", "refs/remotes/origin/main", self.head)
+        ci.git("update-ref", ref, self.base)
+        self.assertEqual(ci.release(self.saved, self.base, ref), f"digest={PARENT_DIGEST}\nsource={self.head}")
+        with self.assertRaises(ValueError):
+            ci.release(self.saved, self.head, ref)
+        # Even complete CI evidence cannot authorize a commit removed from main.
+        ci.git("update-ref", ref, self.head)
+        ci.git("update-ref", "refs/remotes/origin/main", self.base)
+        saved = Saved(self.head, self.base, set())
+        with self.assertRaises(SystemExit):
+            ci.release(saved, self.head, ref)
+
+    def test_release_rejects_an_intermediate_commit_and_suggests_a_verified_tip(self):
         self.revision({WINDOW: "first"}, ci.WINDOWS | ci.COMMON)
         tip = self.commit({WINDOW: "last"})
         saved = Saved(tip, self.head, ci.WINDOWS | ci.COMMON)
-        self.assertEqual(saved.main(tip)[0]["head_sha"], tip)
-        # Return the tip even for the earlier SHA, as if the API ignored its filter.
-        query = next(k for k in saved.responses if "event=push" in k)
-        saved.responses[query.replace(tip, self.head)] = saved.responses[query]
-        with self.assertRaises(ValueError):
-            saved.main(self.head)
+        ref = "refs/tags/v1.2.3"
+        ci.git("update-ref", ref, self.head)
+        ci.git("update-ref", "refs/remotes/origin/main", tip)
+        recent = "actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100"
+        saved.responses[recent] = page("workflow_runs", [saved.main_run])
+        query = next(k for k in saved.responses if "event=push" in k and tip in k)
+        for response in [page("workflow_runs", []), saved.responses[query]]:
+            # An empty result or a server that ignores the SHA filter must fail.
+            saved.responses[query.replace(tip, self.head)] = response
+            with self.assertRaisesRegex(SystemExit, f"Latest verified main commit: {tip}"):
+                ci.release(saved, self.head, ref)
+        saved.parent_artifacts[0]["expired"] = True
+        with self.assertRaisesRegex(SystemExit, "No recent release"):
+            ci.release(saved, self.head, ref)
 
     def test_failed_or_incomplete_pr_never_grants_partial_credit(self):
         self.revision({SHARED: "changed"}, ci.PR)
@@ -234,6 +253,7 @@ class PlanTest(unittest.TestCase):
     def test_parent_and_release_require_successful_main_and_digest(self):
         self.revision(self.notes, set())
         for change in [lambda s: s.main_run.update(head_branch="feature"),
+                       lambda s: s.parent_jobs[-1].update(name="unrelated"),
                        lambda s: s.main_run.update(event="pull_request"), lambda s: s.main_run.update(status="queued"),
                        lambda s: s.parent_artifacts[0].update(expired=True), lambda s: s.parent_jobs.pop(),
                        *[lambda s, name=name: next(j for j in s.parent_jobs if j["name"] == name)
@@ -243,6 +263,14 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(self.push(saved), {"notes": True})
             with self.assertRaises(ValueError):
                 saved.main(self.base)
+
+    def test_run_identity_must_match_even_when_its_artifacts_do(self):
+        self.revision(self.notes, set())
+        self.saved.main_run["head_sha"] = self.head
+        for item in self.saved.parent_artifacts:
+            item["workflow_run"]["head_sha"] = self.head
+        with self.assertRaises(ValueError):
+            self.saved.main(self.base)
 
     def test_later_failed_run_shadows_success(self):
         self.revision({KOTLIN: "changed"}, ci.ANDROID | ci.COMMON)

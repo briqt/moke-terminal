@@ -236,7 +236,9 @@ pub fn desktop_profile(isolated: Option<&Path>) -> moke_desktop::unix::host::Pro
 fn build() -> moke_desktop::unix::crash::Build {
     use moke_desktop::unix::crash::{Architecture, Build};
     let mut version = [0; 4];
-    let release = env!("MOKE_VERSION").replace("-rc.", ".");
+    let release = moke_desktop::app_version()
+        .trim_end_matches("-dev")
+        .replace("-rc.", ".");
     for (part, value) in version.iter_mut().zip(release.split('.')) {
         *part = value.parse().expect("invalid application version");
     }

@@ -8,6 +8,9 @@ case $(uname -sm) in
     "Linux aarch64") arch=arm64 ;;
     *) echo "Expected a native Linux build" >&2; exit 1 ;;
 esac
+[[ $# -le 2 ]] || { echo "Expected [debug|release] [TAG]" >&2; exit 2; }
+MOKE_RELEASE_TAG=$(python3 -I scripts/version.py --field tag "${@:2}")
+export MOKE_RELEASE_TAG
 case ${1:-release} in
     release) flags=(--release) ;;
     debug) flags=() ;;

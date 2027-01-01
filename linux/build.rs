@@ -2,20 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 fn main() {
-    // Use the release metadata shared by the application packages.
-    let gradle = include_str!("../app/build.gradle.kts");
-    for (key, variable) in [
-        ("versionName", "MOKE_VERSION"),
-        ("versionCode", "MOKE_VERSION_CODE"),
-    ] {
-        let mut values = gradle.lines().filter_map(|line| {
-            let (name, value) = line.split_once('=')?;
-            (name.trim() == key).then(|| value.trim().trim_matches('"'))
-        });
-        let value = values.next().expect("missing application version");
-        assert!(values.next().is_none());
-        println!("cargo::rustc-env={variable}={value}");
-    }
+    println!("cargo::rerun-if-env-changed=MOKE_RELEASE_TAG");
+    println!("cargo::rerun-if-changed=../scripts/version.py");
+    println!("cargo::rerun-if-changed=../core/crates/moke-domain/src/update/development.txt");
+    let version = std::process::Command::new("python3")
+        .args(["-I", "../scripts/version.py", "--field", "code"])
+        .args(std::env::var_os("MOKE_RELEASE_TAG"))
+        .output()
+        .expect("Python is required to resolve the application version");
+    assert!(version.status.success(), "Invalid application version");
+    let code = String::from_utf8(version.stdout).unwrap();
+    println!("cargo::rustc-env=MOKE_VERSION_CODE={}", code.trim());
     println!("cargo::rerun-if-changed=icons");
     let target = std::env::var("OUT_DIR").unwrap() + "/icons.gresource";
     let status = std::process::Command::new("glib-compile-resources")

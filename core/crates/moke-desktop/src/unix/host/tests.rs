@@ -1816,9 +1816,14 @@ fn local_shells_report_command_and_session_shell_id() {
     let id = items[0]["id"].as_str().unwrap().to_owned();
     assert_eq!(items[0]["command"], profile::TEST_SHELL);
     assert_eq!(shells["data"]["default"], id);
-    let _focus = p.shell(1);
+    let focus = p.shell(1);
     assert_eq!(p.rows[&1]["source"], "local");
     assert_eq!(p.rows[&1]["shell"], id);
+    let expected = format!("app-{}", crate::app_version());
+    p.enter(focus, "echo app-$TERM_PROGRAM_VERSION");
+    p.until("shell received the app version", |p| {
+        p.shown.1.contains(&expected)
+    });
 }
 
 #[test]

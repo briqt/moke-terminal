@@ -113,7 +113,7 @@ case "$1" in
         # Only this test account is used. Bash reports when it can accept a
         # command, separately from the creation of the PTY or the window.
         timeout 12 /usr/bin/moke-terminal --help | grep -F -- '--help'
-        timeout 12 /usr/bin/moke-terminal --version | grep -F 'Moke Terminal '
+        version=$(timeout 12 /usr/bin/moke-terminal --version)
         if timeout 12 /usr/bin/moke-terminal $'bad-\xff' 2>"$XDG_RUNTIME_DIR/error"; then exit 1; fi
         grep -F 'UTF-8' "$XDG_RUNTIME_DIR/error"
         cold="$XDG_RUNTIME_DIR/-folder ' with spaces"
@@ -131,6 +131,7 @@ case "$1" in
             exit 1
         }
         [[ $(<"$XDG_RUNTIME_DIR/prompt") == "$cold" ]]
+        tr '\0' '\n' <"/proc/$child/environ" | grep -Fx "TERM_PROGRAM_VERSION=${version#Moke Terminal }"
         echo "Local shell reached its prompt in the requested directory"
         timeout 12 /usr/bin/moke-terminal "$warm"
         export warm

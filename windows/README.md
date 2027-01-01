@@ -27,6 +27,7 @@ component notices in `licenses/*.txt` (including `rust.txt`,
 The symbol fonts come from `app/src/main/res/font` and go to `fonts/`.
 The installer compiler runs from a private build directory.
 
+Add `-Tag $tag` with the full release tag to set the app and installer version. Without it, both use the development version.
 The output is `build/windows/moke-terminal-v<version>-windows-<arch>-setup.exe`.
 To run without installing, keep the entire `build/windows/app` directory
 together and start `MokeTerminal.exe` there. Move or remove `build/windows`

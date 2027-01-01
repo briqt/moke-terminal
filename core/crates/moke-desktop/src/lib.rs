@@ -7,6 +7,14 @@ use moke_app::{
     catalog, editor, history, identity, list, new_id, osc52, reader, record, restore, routes,
     search, selection, status, storage, updates,
 };
+
+/// The build scripts pass the same validated tag to the native host and the package.
+pub fn app_version() -> &'static str {
+    option_env!("MOKE_RELEASE_TAG")
+        .and_then(|tag| tag.strip_prefix('v'))
+        .unwrap_or(moke_domain::update::DEVELOPMENT_VERSION)
+}
+
 mod config;
 pub mod control;
 pub mod find;

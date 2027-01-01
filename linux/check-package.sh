@@ -9,6 +9,7 @@ source linux/package-common.sh
 deb=$prefix.deb
 rpm=$prefix.rpm
 [[ -s $deb && -s $rpm ]]
+[[ $("$input" --version) == "Moke Terminal ${tag#v}" ]]
 [[ $(dpkg-deb -f "$deb" Package) == moke-terminal ]]
 [[ $(dpkg-deb -f "$deb" Architecture) == "$deb_arch" ]]
 [[ $(dpkg-deb -f "$deb" Version) == "$version-1" ]]
@@ -32,7 +33,7 @@ if grep -Fq glib-networking "$work/requires"; then exit 1; fi
 grep -Fx 'gtk4 >= 4.14' "$work/requires"
 grep -Fx 'libadwaita >= 1.5' "$work/requires"
 grep -F 'libc.so.6(' "$work/requires" >/dev/null
-if [[ -n $rc ]]; then
+if [[ $version != "$stable" ]]; then
     dpkg --compare-versions "$version-1" lt "$stable-1"
     [[ $(rpm --eval "%{lua:print(rpm.vercmp('$version', '$stable'))}") == -1 ]]
 fi

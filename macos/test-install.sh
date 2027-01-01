@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 source macos/check-package.sh
 [[ $# == 3 && $2 == /* && $3 == /* && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] ||
   mac_fail "Expected a tag, two folders and a disposable runner"
+mac_version "$1"
 image="$2/moke-terminal-$1-macos-arm64.dmg" pictures=$3
 app="/Applications/Moke Terminal.app"
 [[ -s $image && ! -e $app ]] || mac_fail "Expected a disk image and no installed app"
@@ -97,6 +98,8 @@ start() {
   fi
   [[ -n $shell ]] || mac_fail "$stage: The app has no shell"
   sleep 2
+  # Inspect just the expected variable without logging the process environment.
+  ps eww -p "$shell" -o command= | tr ' ' '\n' | grep -Fx "TERM_PROGRAM_VERSION=$version"
   screencapture -x "$pictures/$stage.png"
   "$work/app" quit "$pid"
   pid=

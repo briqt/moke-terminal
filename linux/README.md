@@ -16,7 +16,7 @@ export MOKE_VT_NATIVE="$PWD/build/vt-host"
 bash linux/build.sh release
 ```
 
-The app is `linux/target/release/moke-linux`. The packages install the network helper in `/usr/libexec/moke-terminal`. To run from the source tree, use `bash linux/build.sh debug` and `linux/target/debug/moke-linux`. The version comes from `app/build.gradle.kts`.
+The app is `linux/target/release/moke-linux`. The packages install the network helper in `/usr/libexec/moke-terminal`. To run from the source tree, use `bash linux/build.sh debug` and `linux/target/debug/moke-linux`. Without a tag, the app uses the development version.
 
 ## Packages
 
@@ -24,6 +24,7 @@ Packaging also needs `dpkg-dev`, `rpm`, `rpm2cpio`, `cpio`, `binutils` and `desk
 
 ```bash
 set -euo pipefail
+bash linux/build.sh release "$tag"
 app="$PWD/linux/target/release/moke-linux"
 out="$PWD/build/linux"
 bash linux/package.sh "$tag" "$app" "$out" "$arch"

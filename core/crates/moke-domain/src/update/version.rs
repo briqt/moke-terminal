@@ -63,7 +63,6 @@ impl<'a> SemVer<'a> {
             None => (version, None),
         };
         if let Some(pre) = prerelease
-            // Matches `[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*` in scripts/release-metadata.py.
             && (pre.is_empty() || !pre.split('.').all(|seg| is_ident_chars(seg, false)))
         {
             return None;
@@ -145,6 +144,9 @@ pub fn includes_previews(current: &str, chosen: Option<bool>) -> bool {
 /// Returns `true` when `candidate` is strictly newer than `current` per SemVer 2.0.0.
 /// Unparseable version strings never report an update (`false`).
 pub fn is_version_newer(candidate: &str, current: &str) -> bool {
+    if super::development(current) {
+        return false;
+    }
     let Some(left) = SemVer::parse(candidate) else {
         return false;
     };
@@ -157,6 +159,30 @@ pub fn is_version_newer(candidate: &str, current: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_development_build_never_checks_or_offers_an_update() {
+        use crate::update::{
+            CheckOutcome, CheckStep, DEVELOPMENT_VERSION, check_step, still_offered,
+        };
+        for current in [
+            DEVELOPMENT_VERSION.to_owned(),
+            format!("{DEVELOPMENT_VERSION}-review"),
+        ] {
+            for previews in [true, false] {
+                assert_eq!(
+                    check_step(&current, previews, &[]),
+                    CheckStep::Done {
+                        outcome: CheckOutcome::Current
+                    }
+                );
+                assert!(!still_offered("v1.2.3", &current, previews));
+            }
+        }
+        assert!(still_offered("v1.2.3", "1.2.3-rc.98", false));
+        assert!(!still_offered("v1.2.3-rc.98", "1.2.3", true));
+        assert!(still_offered("v1.2.4-rc.1", "1.2.3", true));
+    }
 
     #[test]
     fn matches_all_update_checker_cases() {

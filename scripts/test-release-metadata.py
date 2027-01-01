@@ -8,6 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from version import DEVELOPMENT, ROOT, build, check_build_files, newer, release_code
+
 SCRIPT = Path(__file__).resolve().with_name("release-metadata.py")
 EN = "### Android\n\n- First\n- Second\n\n#### Fixed\n- Detail\n\n### Windows\n\n- Preview\n\n#### Added\n- Shell"
 ZH = "### Android\n\n- 第一\n- 第二\n\n#### 修复\n- 细节\n\n### Windows\n\n- 预览\n\n#### 新增\n- 终端"
@@ -17,16 +20,11 @@ KERNEL = SCRIPT.parents[1] / "core/crates/moke-domain"
 SAMPLE = KERNEL / "tests/fixtures/update"
 
 
-def run(en=EN, zh=ZH, version="1.2.3", options=(), windows_version=None, date=" - 2027-01-10", link=None, files=None):
+def run(en=EN, zh=ZH, version="1.2.3", options=(), date=" - 2027-01-10", link=None, files=None):
     files = files or {name: (
         f"# Changelog\n\n## [{version}]{date}\n\n{body}\n\n## [1.0.0]\n\n- Older\n\n"
         f"[{version}]: {link or f'{REPOSITORY}/releases/tag/v{version}'}\n")
         for name, body in (("CHANGELOG.md", en), ("CHANGELOG.zh-CN.md", zh))}
-    files = {
-        "app/build.gradle.kts": f'    versionName = "{version}"\n',
-        "windows/app/MokeTerminal.csproj":
-            f"<Project><PropertyGroup><Version>{windows_version or version}</Version></PropertyGroup></Project>",
-        **files}
     with tempfile.TemporaryDirectory() as directory:
         for name, text in files.items():
             path = Path(directory) / name
@@ -204,10 +202,35 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertIn("Empty changelog", self.rejected("### Android\n- A", "### Android\n- 甲"))
         self.assertIn("Empty group", self.rejected("### Android\n- A\n#### Fixed", "### Android\n- 甲\n#### 修复"))
 
-    def test_windows_version_includes_prerelease(self):
-        for options in ((), ("--json",)):
-            self.assertIn("Windows Version", self.rejected(
-                version="1.2.3-rc.4", windows_version="1.2.3", options=options))
+    def test_logs_are_read_only_from_the_requested_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=directory, encoding="utf-8").strip()
+
+            def metadata(*args):
+                return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], cwd=directory,
+                                      capture_output=True, encoding="utf-8")
+
+            git("init", "-q")
+            for name, content in [("CHANGELOG.md", "Unreleased"), ("CHANGELOG.zh-CN.md", "未发布")]:
+                text = (SAMPLE / name).read_text(encoding="utf-8")
+                (Path(directory) / name).write_text(f"## {content}\n\n" + text, encoding="utf-8")
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
+                "commit", "-qm", "Notes")
+            source = git("rev-parse", "HEAD")
+            tag = "v1.2.0-rc.2"
+            page = metadata(tag)
+            self.assertEqual(page.returncode, 0, page.stderr)
+            self.assertEqual(metadata("--latest").stdout, page.stdout)
+            (Path(directory) / "CHANGELOG.md").write_text("## Unreleased\n")
+            self.assertNotEqual(metadata(tag).returncode, 0)
+            self.assertNotEqual(metadata("--latest").returncode, 0)
+            self.assertEqual(metadata("--source", source, tag).stdout, page.stdout)
+            self.assertEqual(metadata("--source", source, "--json", tag).stdout,
+                             (SAMPLE / "release-notes.json").read_text(encoding="utf-8"))
+            self.assertNotEqual(metadata("--source", source, "v1.2.0").returncode, 0)
+            self.assertNotEqual(metadata("--source", "HEAD", tag).returncode, 0)
 
     def test_languages_must_match(self):
         self.assertIn("differ between languages", self.rejected(zh=ZH + "\n- 多一条"))
@@ -244,18 +267,42 @@ class ReleaseNotesTest(unittest.TestCase):
             with self.subTest(version=version):
                 self.assertIn("Expected a tag", self.rejected(version=version))
 
-    def test_the_version_code_grows(self):
-        def compare(code, earlier):
-            with tempfile.TemporaryDirectory() as directory:
-                (Path(directory) / "app").mkdir()
-                (Path(directory) / "app/build.gradle.kts").write_text(f"    versionCode = {code}\n")
-                (Path(directory) / "earlier").write_text(f"    versionCode = {earlier}\n")
-                return subprocess.run([sys.executable, "-I", str(SCRIPT), "--newer-than", "earlier"], cwd=directory,
-                                      capture_output=True, encoding="utf-8").returncode == 0
-        self.assertTrue(compare(100, 99))
-        for code, earlier in ((99, 99), (98, 99), ("base + 1", 99), (100, ""), ("100\n    versionCode = 101", 99)):
-            with self.subTest(code=code, earlier=earlier):
-                self.assertFalse(compare(code, earlier))
+    def test_the_version_code_grows_across_release_boundaries(self):
+        self.assertEqual(build(None), ("0.0.0-dev", 1))
+        self.assertEqual(build("v" + DEVELOPMENT), build(None))
+        cases = {"v0.3.1-rc.7": 30107, "v0.3.1-rc.8": 30108, "v0.3.1-rc.98": 30198, "v0.3.1": 30199,
+                 "v0.3.2-rc.1": 30201, "v0.3.99": 39999, "v0.4.0-rc.1": 40001, "v0.99.99": 999999,
+                 "v1.0.0-rc.1": 1000001, "v2099.99.99": 2099999999}
+        previous = ["v0.3.0"]
+        for tag, code in cases.items():
+            self.assertEqual(build(tag), (tag[1:], code))
+            self.assertEqual(newer(tag, previous), code)
+            previous.append(tag)
+        for tag in ("v0.0.0-dev", "v1.2.3-rc.99", "v1.2.3-rc.100", "v2100.0.0-rc.1", "v0.100.0", "v1.2.100"):
+            with self.subTest(tag=tag), self.assertRaises(SystemExit):
+                release_code(tag)
+        for tag, published in [("v0.0.1-rc.1", ["v0.0.0"]), ("v1.0.0", []), ("v1.0.0", ["bad"]),
+                               ("v1.0.0", ["v1.0.0"]), ("v1.0.0-rc.2", ["v1.0.0", "v1.0.0-rc.1"])]:
+            with self.subTest(tag=tag), self.assertRaises(SystemExit):
+                newer(tag, published)
+
+    def test_build_files_cannot_pin_a_release(self):
+        check_build_files(ROOT)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gradle, project = Path("app/build.gradle.kts"), Path("windows/app/MokeTerminal.csproj")
+            for name in (gradle, project):
+                (root / name).parent.mkdir(parents=True)
+                (root / name).write_bytes((ROOT / name).read_bytes())
+            for name, pattern, replacement in [(gradle, "versionCode = .*", "versionCode = 100"),
+                                               (gradle, "versionName = .*", 'versionName = "1.0.0"'),
+                                               (project, "<Version>.*</Version>", "<Version>1.0.0</Version>"),
+                                               (project, "</Version>", "</Version><Version>1.0.0</Version>")]:
+                original = (root / name).read_text()
+                (root / name).write_text(re.sub(pattern, replacement, original))
+                with self.subTest(field=pattern), self.assertRaises(SystemExit):
+                    check_build_files(root)
+                (root / name).write_text(original)
 
     def test_nothing_out_of_place(self):
         for line in ("Summary.", "- - -", "* B", "  continued", "### Other", "- "):

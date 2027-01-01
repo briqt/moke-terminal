@@ -24,7 +24,7 @@ python3 scripts/vt/native.py fetch
 bash macos/build.sh debug
 ```
 
-The last output line is the absolute path to the app. Use `release` to build an optimized app. The version and build number come from `app/build.gradle.kts`. An explicit tag must match the version in that file.
+The last output line is the absolute path to the app. Use `release` to build an optimized app. The optional tag sets the app version and build number. Without it, the app uses the development version.
 
 To build and verify a release image, set `tag` to the matching release tag, including the leading `v`. Use an empty output folder.
 

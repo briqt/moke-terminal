@@ -17,8 +17,9 @@ if ($UseCachedEngine -and $env:GITHUB_EVENT_NAME -ne 'pull_request') { throw 'Un
 $runTests = $Test -or $TestOnly
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $root
-$version = ([xml](Get-Content -Raw windows/app/MokeTerminal.csproj)).Project.PropertyGroup.Version
-if ($Tag -and "v$version" -cne $Tag) { throw 'Windows project version does not match the tag' }
+$version = if ($Tag) { python -I scripts/version.py --field name $Tag } else { python -I scripts/version.py --field name }
+if (!$version) { throw 'Missing application version' }
+$env:MOKE_RELEASE_TAG = "v$version"
 
 $out = "$root\build\windows"
 $payload = "$out\app"
@@ -223,7 +224,7 @@ Write-Host '::endgroup::'
 if (!$TestOnly) {
     Write-Host "::group::Publish the $Arch application"
     dotnet publish windows/app/MokeTerminal.csproj -c Release -r $rid "-p:Platform=$platform" `
-        -p:RestoreLockedMode=true -p:NativeDebugSymbols=false -o $payload
+        "-p:Version=$version" -p:RestoreLockedMode=true -p:NativeDebugSymbols=false -o $payload
     python -I scripts/windows/stage-conpty.py $payload --arch $Arch --check
     if ((Get-Item "$payload\MokeTerminal.exe").VersionInfo.ProductVersion -cne $version) { throw 'Wrong app version' }
     foreach ($file in 'moke-netbridge.exe','licenses\network.txt','MainWindow.xbf','MokeTerminal.pri','Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll',

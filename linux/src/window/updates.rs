@@ -41,7 +41,7 @@ impl Updates {
             .sensitive(false)
             .build();
         let row = adw::ActionRow::builder()
-            .title(format!("Moke Terminal {}", env!("MOKE_VERSION")))
+            .title(format!("Moke Terminal {}", moke_desktop::app_version()))
             .build();
         let button = gtk::Button::builder().valign(gtk::Align::Center).build();
         row.add_suffix(&button);
@@ -173,7 +173,7 @@ impl Window {
             return;
         }
         let u = &self.settings.updates;
-        let mut question = json!({"ask":"action","event":event,"current":env!("MOKE_VERSION"),
+        let mut question = json!({"ask":"action","event":event,"current":moke_desktop::app_version(),
             "language":tr("en","zh"),"model":u.state.borrow()["model"],
             "now":SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()});
         question[match event {
@@ -223,7 +223,7 @@ impl Window {
         }
         if page["run"] == true {
             let check =
-                json!({"ask":"check","current":env!("MOKE_VERSION"),"previews":page["previews"]});
+                json!({"ask":"check","current":moke_desktop::app_version(),"previews":page["previews"]});
             let target = u.target();
             let weak = Rc::downgrade(self);
             u.check.replace(Some(glib::spawn_future_local(async move {

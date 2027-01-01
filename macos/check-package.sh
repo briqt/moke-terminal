@@ -7,12 +7,10 @@ set -euo pipefail
 mac_fail() { printf 'macOS: %s\n' "$*" >&2; exit 1; }
 
 mac_version() {
-  local gradle=app/build.gradle.kts
-  version=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*$/\1/p' "$gradle")
-  build=$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+)[[:space:]]*$/\1/p' "$gradle")
-  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ &&
-     $build =~ ^[1-9][0-9]*$ ]] || mac_fail "Expected one release version and build number"
-  [[ $# == 0 || $1 == "v$version" ]] || mac_fail "Expected v$version"
+  local values
+  values=$(python3 -I scripts/version.py "$@") || mac_fail "Invalid application version"
+  read -r version build <<<"$values"
+  [[ -n $version && -n $build ]] || mac_fail "Missing application version"
 }
 
 mac_package_paths() {
