@@ -75,7 +75,7 @@ impl View {
             return Err("stale");
         }
         if !accept {
-            self.finish_input(End::Stop("cancelled")).await;
+            self.finish_input(End::Boundary).await;
             return Ok(());
         }
         if !self.can_paste()
@@ -90,7 +90,7 @@ impl View {
             return Err("stale");
         }
         let reply = t.reply.take().ok_or("stale")?;
-        self.finish_input(End::Blur).await;
+        self.finish_input(End::Approved).await;
         self.shared.events.notify(
             self.id,
             "pasteConfirm",
@@ -116,9 +116,6 @@ impl View {
                 self.finish_input(End::Missed).await;
             }
             return Err("busy");
-        }
-        if !matches!(action, Action::Copy { .. }) {
-            self.discarded = None;
         }
         let keep_selection = matches!(action, Action::Copy { automatic: true });
         let selection = if matches!(action, Action::Copy { .. }) {
@@ -311,8 +308,8 @@ pub(super) enum End {
     Boundary,
     /// Keep an active transfer. Nothing queued behind it may follow.
     Blur,
-    /// The refused input is missing even if the queue held only a prefix.
-    Full,
+    /// Discard keys held before the answer, keeping the approved paste.
+    Approved,
     /// The paste was rejected or replay stopped before its last key.
     Missed,
     /// The shell or a foreground lookup that held the keyboard is ready.
@@ -345,7 +342,7 @@ impl View {
         let mut pending = match end {
             // A foreground lookup can hold ordinary typing ahead of
             // a paste. Keep only that prefix on a change of focus.
-            End::Blur | End::Full | End::Boundary if self.shift_enter.is_some() => {
+            End::Blur | End::Boundary if self.shift_enter.is_some() => {
                 let split = self
                     .early
                     .iter()
@@ -360,8 +357,8 @@ impl View {
         };
         let (outcome, current) = match end {
             End::Resume => (Ok(Delivery::Inline), true),
-            End::Missed | End::Full => (Err("cancelled"), false),
-            End::Blur => (Ok(Delivery::Inline), false),
+            End::Missed => (Err("cancelled"), false),
+            End::Blur | End::Approved => (Ok(Delivery::Inline), false),
             End::Stop(_) | End::Boundary | End::Complete(_) => {
                 let completed = matches!(end, End::Complete(_));
                 let delivery = match end {
@@ -371,7 +368,11 @@ impl View {
                 };
                 let mut result = delivery.map(|_| ());
                 let mut current = completed;
-                if let Some(t) = self.transfer.take() {
+                // A copy owns the selection it already captured and
+                // does not require the original input binding.
+                if (active || !matches!(end, End::Boundary))
+                    && let Some(t) = self.transfer.take()
+                {
                     t.cancel.store(true, Ordering::Release);
                     drop(t.task);
                     if t.reply.take().is_some() {
@@ -432,9 +433,12 @@ impl View {
             }
         };
         let next = moke_desktop::transfer::release(outcome, current, &pending, begins_paste);
-        if matches!(end, End::Boundary) {
+        let overflowed = !matches!(end, End::Missed)
+            && (active || !matches!(end, End::Complete(_)))
+            && std::mem::take(&mut self.overflowed);
+        if matches!(end, End::Boundary | End::Approved) {
             self.discarded = None;
-        } else if next.incomplete {
+        } else if next.discard_queued(pending.len(), overflowed) {
             self.discarded = Some(self.shared.input_epoch.cut());
         }
         pending.drain(..next.skip);

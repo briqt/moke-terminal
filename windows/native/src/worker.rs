@@ -174,6 +174,7 @@ struct View {
     /// Last input generation invalidated by a missing part of a paste.
     discarded: Option<u64>,
     early: Vec<Message>,
+    overflowed: bool,
     shift_enter: Option<input::Stroke>,
     frame: Option<Arc<Frame>>,
     /// The colors which that picture was taken with.
@@ -255,6 +256,7 @@ impl View {
             detached: Default::default(),
             discarded: None,
             early: Vec::new(),
+            overflowed: false,
             shift_enter: None,
             frame: None,
             typed: false,
@@ -345,7 +347,9 @@ impl View {
         if self.shell.is_none() || self.pane_sample() == sample {
             return;
         }
-        self.finish_input(End::Stop("cancelled")).await;
+        if self.pasting() {
+            self.finish_input(End::Stop("cancelled")).await;
+        }
         self.preedit.clear();
         self.consumed.clear();
         self.motion.cancel_buttons();
@@ -624,7 +628,14 @@ impl View {
                 self.discarded = None;
             }
         }
-        self.dispatch_input(kernel, msg).await
+        // A menu or pointer may also start a new paste. A paste replayed
+        // from the retained prefix must never lift a later cutoff.
+        let independent = self.discarded.is_some() && !self.pasting();
+        let result = self.dispatch_input(kernel, msg).await;
+        if independent && self.pasting() {
+            self.discarded = None;
+        }
+        result
     }
 
     async fn dispatch_input(&mut self, _kernel: &Kernel, msg: Message) -> Result<()> {
@@ -658,8 +669,10 @@ impl View {
             && matches!(msg, Message::Key(..) | Message::Text(..))
         {
             if self.early.len() >= 256 {
-                self.finish_input(if paste { End::Full } else { End::Blur })
-                    .await;
+                self.overflowed = true;
+                if paste {
+                    self.finish_input(End::Missed).await;
+                }
                 return Err("busy");
             }
             self.early.push(msg);

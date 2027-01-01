@@ -38,6 +38,14 @@ pub struct Release {
     pub incomplete: bool,
 }
 
+impl Release {
+    /// Only a new paste *after* a gap separates the rest of the channel
+    /// from it. On overflow, the entire retained prefix precedes the gap.
+    pub fn discard_queued(&self, retained: usize, overflowed: bool) -> bool {
+        overflowed || self.incomplete && self.skip == retained
+    }
+}
+
 /// A successful write is insufficient if the target of the remaining
 /// input was lost. A new paste may start an independent sequence.
 pub fn release<T>(

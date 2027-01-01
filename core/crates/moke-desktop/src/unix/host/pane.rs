@@ -68,6 +68,7 @@ pub(super) struct Pane {
     pub discarded: Option<(Focus, u64)>,
     /// What was typed while a paste was on its way.
     pub early: Vec<Work>,
+    pub overflowed: bool,
     /// Opened in the place of a session that had ended or failed.
     pub again: bool,
     /// That session, until this one can be used.
@@ -245,6 +246,7 @@ impl Pane {
             transfer: None,
             discarded: None,
             early: vec![],
+            overflowed: false,
             again,
             previous: None,
             rolled_back: 0,

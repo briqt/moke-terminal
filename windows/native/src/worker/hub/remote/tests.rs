@@ -402,7 +402,8 @@ fn remote_uploads_discard_queued_return() {
                     modifiers: 0,
                 };
                 let stroke = input::Keys::default().claim(enter, false).unwrap();
-                view.action(&kernel, Message::Key(stroke, 0)).await.unwrap();
+                let enter = Message::Key(stroke, view.shared.input_epoch.stamp());
+                view.action(&kernel, enter).await.unwrap();
                 assert_eq!(view.early.len(), 1);
                 let result = transfer::next(&mut view.transfer).await;
                 assert_eq!(result, Ok(Delivery::Upload));
@@ -416,7 +417,6 @@ fn remote_uploads_discard_queued_return() {
         .unwrap();
     });
 }
-
 
 #[test]
 fn a_remote_pane_change_keeps_the_copy_of_the_old_selection() {

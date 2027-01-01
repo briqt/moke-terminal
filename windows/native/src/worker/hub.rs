@@ -1565,7 +1565,7 @@ mod tests {
 
     #[test]
     fn a_full_queue_keeps_the_prefix_but_not_the_return_at_completion() {
-        use super::super::tests::{RETURNS, TYPED};
+        use super::super::tests::{COPIED, RETURNS, TYPED};
         with_sample_hub(async |kernel, hub| {
             let clock = hub.shared.input_epoch.clone();
             let enter = || {
@@ -1582,7 +1582,7 @@ mod tests {
                     .await
                     .unwrap();
                 for i in 0..256 + r.excess {
-                    let msg = if i == 256 && r.paste_at_limit {
+                    let msg = if (i == 17 && r.accept) || (i == 256 && r.paste_at_limit) {
                         stroke(86, 47, 9)
                     } else {
                         Message::Text("x".to_owned().into(), clock.stamp())
@@ -1595,7 +1595,17 @@ mod tests {
                 assert!(outcome.is_ok());
                 v.resume_input(kernel, End::Complete(outcome)).await;
                 hub.message(kernel, old).await;
-                assert_eq!(TYPED.take(), "x".repeat(256), "{r:?}");
+                if r.accept {
+                    let v = &mut hub.views[0];
+                    assert!(v.pasting());
+                    let saved = COPIED.replace("x".into());
+                    let sent = transfer::next(&mut v.transfer).await;
+                    COPIED.set(saved);
+                    assert!(sent.is_ok());
+                    v.resume_input(kernel, End::Complete(sent)).await;
+                }
+                let typed = 256 - usize::from(r.accept);
+                assert_eq!(TYPED.take(), "x".repeat(typed), "{r:?}");
                 assert_eq!(RETURNS.get(), 0, "{r:?}");
                 hub.message(kernel, Message::Text(r.after.clone().into(), clock.stamp()))
                     .await;

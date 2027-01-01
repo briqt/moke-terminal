@@ -588,6 +588,7 @@ fn clipboard_failure_preserves_the_next_paste_but_not_an_orphaned_enter() {
     kernel.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(15), async {
             let mut view = command_view(&kernel).await;
+            let clock = view.shared.input_epoch.clone();
             let stroke = |vk, scan: u32, modifiers| {
                 let key = Key {
                     message: 256,
@@ -595,7 +596,10 @@ fn clipboard_failure_preserves_the_next_paste_but_not_an_orphaned_enter() {
                     scan_flags: scan << 16 | 1,
                     modifiers,
                 };
-                Message::Key(input::Keys::default().claim(key, false).unwrap(), 0)
+                Message::Key(
+                    input::Keys::default().claim(key, false).unwrap(),
+                    clock.stamp(),
+                )
             };
             for error in ["no_text", "clipboard", "cancelled"] {
                 view.start_transfer(Action::Paste(1), 0, Default::default())
@@ -603,9 +607,12 @@ fn clipboard_failure_preserves_the_next_paste_but_not_an_orphaned_enter() {
                     .unwrap();
                 view.action(&kernel, stroke(13, 28, 0)).await.unwrap();
                 view.action(&kernel, stroke(86, 47, 9)).await.unwrap();
-                view.action(&kernel, Message::Text("tail".to_owned().into(), 0))
-                    .await
-                    .unwrap();
+                view.action(
+                    &kernel,
+                    Message::Text("tail".to_owned().into(), clock.stamp()),
+                )
+                .await
+                .unwrap();
                 view.resume_input(&kernel, End::Complete(Err(error))).await;
                 assert!(view.pasting(), "{error}");
                 assert!(matches!(&view.early[..], [Message::Text(s, _)] if s.as_str() == "tail"));

@@ -478,7 +478,9 @@ fn a_full_queue_keeps_its_prefix_and_discards_return_up_to_completion() {
             assert_eq!(ui.begin_read(f, id), OK);
             w.handle(rx.try_recv().unwrap()).await;
             for index in 0..EARLY + r.excess {
-                assert_eq!(ui.text(f, "x", index == EARLY && r.paste_at_limit), OK);
+                // A paste in the retained prefix is older than the refusal.
+                let paste = (r.accept && index == 17) || (index == EARLY && r.paste_at_limit);
+                assert_eq!(ui.text(f, "x", paste), OK);
                 w.handle(rx.try_recv().unwrap()).await;
             }
             ui.finish_read(id, Ok(ClipboardData::Text("a".to_owned().into())));
@@ -492,8 +494,8 @@ fn a_full_queue_keeps_its_prefix_and_discards_return_up_to_completion() {
             w.handle(sent).await;
             assert_eq!(ui.text(f, &r.after, false), OK);
             assert_eq!(ui.key(f, enter()), OK);
-            while !rx.is_empty() {
-                w.handle(rx.try_recv().unwrap()).await;
+            while w.panes[&1].transfer.is_some() || !rx.is_empty() {
+                w.handle(rx.recv().await.unwrap()).await;
             }
             expected.push('a');
             expected.push_str(&"x".repeat(EARLY));

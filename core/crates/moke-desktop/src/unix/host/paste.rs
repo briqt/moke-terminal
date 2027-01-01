@@ -78,17 +78,20 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let epoch = p.window_epoch;
         let mut lost = None;
         let mut early = Vec::new();
+        let mut overflowed = false;
         let (focus, mut outcome, replay) = match end {
             End::Missed(f) => (f, Err("cancelled"), false),
             End::Blur(last) => {
                 let Some(t) = p.transfer.as_ref() else { return };
                 lost = Some(last);
+                overflowed = std::mem::take(&mut p.overflowed);
                 early = std::mem::take(&mut p.early);
                 (t.focus, Ok(Delivery::Inline), false)
             }
             End::Stop | End::Replace => {
                 let Some(t) = p.transfer.take() else { return };
                 early = std::mem::take(&mut p.early);
+                p.overflowed = false;
                 t.cancel.store(true, Ordering::Release);
                 if let Some((token, _)) = t.asked {
                     let over = json!({"token":token,"closed":true});
@@ -97,7 +100,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 let _ =
                     crate::transfer::finish(&p.session, t.cancel, t.opened, Err("cancelled")).await;
                 if matches!(end, End::Replace) {
-                    // The interrupt or new paste already separates old and new input.
+                    // This decision, interrupt or paste separates old and new input.
+                    p.discarded = None;
                     return;
                 }
                 (t.focus, Err("cancelled"), false)
@@ -122,6 +126,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     }
                     _ => unreachable!(),
                 };
+                // Reading text can start a send. Keep the gap with the
+                // deferred keys until that send has actually finished.
+                if let Some(p) = self.panes.get_mut(&view)
+                    && p.transfer.is_none()
+                {
+                    overflowed = std::mem::take(&mut p.overflowed);
+                }
                 (f, outcome, self.target(f).is_ok())
             }
         };
@@ -140,7 +151,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 pending.as_slice(),
                 begins_paste,
             );
-            if next.incomplete
+            if next.discard_queued(pending.len(), initial && overflowed)
                 && self.active.binding == focus.binding
                 && let Some(p) = self
                     .panes
@@ -180,7 +191,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         };
         let paste = epoch.is_none();
         if let Some(p) = self.panes.get_mut(&focus.view) {
-            if let Some((owner, last)) = p.discarded
+            // The retained prefix predates a refusal at capacity.
+            if !replaying
+                && let Some((owner, last)) = p.discarded
                 && owner == focus
             {
                 if !interrupt && epoch.is_some_and(|n| n <= last) {
@@ -212,8 +225,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     p.early.push(work);
                     return Ok(Delivery::Inline);
                 } else {
-                    let last = self.shared.input_epoch.cut();
-                    self.finish_input(focus.view, End::Blur(last)).await;
+                    p.overflowed = true;
+                    if paste {
+                        self.finish_input(focus.view, End::Missed(focus)).await;
+                    }
                     self.shared
                         .events
                         .notify(focus.view, "error", json!("busy"));
@@ -328,9 +343,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let t = p.transfer.as_mut().ok_or("stale")?;
         let (_, paste) = t.asked.take_if(token).ok_or("stale")?;
         let f = t.focus;
-        let sent = if c.args["accept"] != true {
-            Ok(())
-        } else if t.cancel.load(Ordering::Acquire) {
+        if c.args["accept"] != true {
+            self.finish_input(c.view, End::Replace).await;
+            return Ok(());
+        }
+        let sent = if t.cancel.load(Ordering::Acquire) {
             Err("stale")
         } else {
             match self.send_paste(f, paste) {
