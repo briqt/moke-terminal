@@ -6,7 +6,7 @@ Requires macOS 15 or later on Apple silicon.
 
 1. Download the arm64 disk image from the [release page](https://github.com/briqt/moke-terminal/releases) and verify its SHA-256 checksum against the published checksum.
 2. Open the disk image, drag **Moke Terminal** to **Applications**, then eject the image.
-3. Open **Moke Terminal** from **Applications**. The preview has an ad hoc signature and hasn't been notarized. If macOS can't verify the developer, check the source and checksum before proceeding. Within an hour of the first attempt, open **System Settings → Privacy & Security** and choose **Open Anyway** for this app. Confirm when prompted.
+3. Open **Moke Terminal** from **Applications**. The app has an ad hoc signature and hasn't been notarized. If macOS can't verify the developer, check the source and checksum before proceeding. Within an hour of the first attempt, open **System Settings → Privacy & Security** and choose **Open Anyway** for this app. Confirm when prompted.
 
 If macOS reports damaged or malicious software, stop and discard the download. A managed Mac may restrict installation. See [Apple’s guide to opening apps](https://support.apple.com/102445).
 

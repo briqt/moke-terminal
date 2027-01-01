@@ -6,13 +6,13 @@
 
 ## 安装
 
-需要搭载 Apple 芯片、运行 macOS 15 及以上版本的 Mac。从最新的[预览版](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)下载 `moke-terminal-<tag>-macos-arm64.dmg`。
+需要搭载 Apple 芯片、运行 macOS 15 及以上版本的 Mac。从 [Releases](https://github.com/briqt/moke-terminal/releases/latest) 下载 `moke-terminal-<tag>-macos-arm64.dmg`。
 
 [验证安装包](../SECURITY.md#中文)后打开磁盘映像，将 Moke Terminal 拖入「应用程序」。
 
 ## 首次打开
 
-预览版尚未公证。从「应用程序」打开时，若 macOS 提示无法验证应用，请先确认来源可信。在尝试打开后的 1 小时内，前往「系统设置 → 隐私与安全」，在 Moke Terminal 旁选择「仍要打开」。在确认框中再次选择「仍要打开」，然后输入管理员的用户名和密码。
+应用尚未公证。从「应用程序」打开时，若 macOS 提示无法验证应用，请先确认来源可信。在尝试打开后的 1 小时内，前往「系统设置 → 隐私与安全」，在 Moke Terminal 旁选择「仍要打开」。在确认框中再次选择「仍要打开」，然后输入管理员的用户名和密码。
 
 若系统提示应用已损坏或含恶意软件，请丢弃安装包。详见[苹果官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)。
 

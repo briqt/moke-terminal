@@ -6,7 +6,7 @@
 
 ## 安装与更新
 
-需要 **Windows 10 2004 及以上版本**。从最新的[预览版](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)下载与系统架构对应的安装程序。
+需要 **Windows 10 2004 及以上版本**。从 [Releases](https://github.com/briqt/moke-terminal/releases/latest) 下载与系统架构对应的安装程序。
 
 | 系统 | 安装程序 |
 |---|---|

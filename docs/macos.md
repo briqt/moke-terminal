@@ -6,13 +6,13 @@ See the [desktop guide](desktop.md) for connections, remote sessions, uploads an
 
 ## Installation
 
-You need a Mac with Apple silicon running macOS 15 or later. Download `moke-terminal-<tag>-macos-arm64.dmg` from the latest [preview release](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue).
+You need a Mac with Apple silicon running macOS 15 or later. Download `moke-terminal-<tag>-macos-arm64.dmg` from [Releases](https://github.com/briqt/moke-terminal/releases/latest).
 
 [Verify the download](../SECURITY.md#verifying-a-download), open the disk image and drag **Moke Terminal** to **Applications**.
 
 ## First launch
 
-The preview hasn’t been notarized. If macOS can’t verify the app when you open it from **Applications**, proceed only if you trust the source. Within an hour of the attempt, open **System Settings → Privacy & Security** and click **Open Anyway** next to Moke Terminal. Click **Open Anyway** again in the dialog, then enter an administrator’s username and password.
+The app hasn’t been notarized. If macOS can’t verify the app when you open it from **Applications**, proceed only if you trust the source. Within an hour of the attempt, open **System Settings → Privacy & Security** and click **Open Anyway** next to Moke Terminal. Click **Open Anyway** again in the dialog, then enter an administrator’s username and password.
 
 If macOS reports damage or malware, discard the download. See [Apple’s instructions](https://support.apple.com/102445).
 

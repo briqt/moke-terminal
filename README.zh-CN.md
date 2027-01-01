@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml)
 [![正式版](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver&label=%E6%AD%A3%E5%BC%8F%E7%89%88)](https://github.com/briqt/moke-terminal/releases/latest)
-[![预览版](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&sort=semver&label=%E9%A2%84%E8%A7%88%E7%89%88)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
+[![预览版](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&filter=*-rc.*&sort=semver&label=%E9%A2%84%E8%A7%88%E7%89%88)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
 [功能](#功能) · [下载](#下载) · [架构](#架构) · [隐私与安全](#隐私与安全) · [文档](#文档)
@@ -35,7 +35,7 @@
 
 | | Android | Windows | macOS | Linux |
 |---|:---:|:---:|:---:|:---:|
-| 状态 | 正式版 | 预览版 | 预览版 | 预览版 |
+| 状态 | 正式版 | 正式版 | 正式版 | 正式版 |
 | 原生框架 | Jetpack Compose | WinUI 3 | AppKit | GTK 4、libadwaita |
 | 本机 Shell | — | ✓ | ✓ | ✓ |
 | SSH、mosh、Telnet | ✓ | ✓ | ✓ | ✓ |
@@ -44,16 +44,16 @@
 | 远端文件管理 | ✓ | — | — | — |
 | 配置加密备份 | ✓ | — | — | — |
 
-iOS、iPadOS 与 HarmonyOS 版计划中。上表以预览版为准，正式版包含的功能见[更新日志](CHANGELOG.zh-CN.md)。
+iOS、iPadOS 与 HarmonyOS 版计划中。
 
 ## 下载
 
 | 平台 | 正式版 | 预览版 | 架构 | 系统要求 |
 |---|:---:|:---:|---|---|
 | Android | [下载][stable] | [下载][pre] | arm64 | Android 11 及以上 |
-| Windows | — | [下载][pre] | x64、arm64 | Windows 10 2004 及以上 |
-| macOS | — | [下载][pre] | arm64 | macOS 15 及以上，Apple 芯片 |
-| Linux | — | [下载][pre] | x64、arm64 | GTK 4.14、libadwaita 1.5 及以上 |
+| Windows | [下载][stable] | [下载][pre] | x64、arm64 | Windows 10 2004 及以上 |
+| macOS | [下载][stable] | [下载][pre] | arm64 | macOS 15 及以上，Apple 芯片 |
+| Linux | [下载][stable] | [下载][pre] | x64、arm64 | GTK 4.14、libadwaita 1.5 及以上 |
 
 安装说明：[Android](docs/android.zh-CN.md) · [Windows](docs/windows.zh-CN.md#安装与更新)（安装程序未签名） · [macOS](docs/macos.zh-CN.md#首次打开)（应用未公证） · [Linux](docs/linux.zh-CN.md#安装)（deb、rpm） · [验证安装包](SECURITY.md#中文)
 

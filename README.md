@@ -8,7 +8,7 @@ Native interfaces developed separately for Android, Windows, macOS and Linux, on
 
 [![CI](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml)
 [![Stable release](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver&label=stable)](https://github.com/briqt/moke-terminal/releases/latest)
-[![Preview](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&sort=semver&label=preview)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
+[![Preview](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&filter=*-rc.*&sort=semver&label=preview)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
 [Features](#features) · [Download](#download) · [Architecture](#architecture) · [Privacy and security](#privacy-and-security) · [Documentation](#documentation)
@@ -35,7 +35,7 @@ Native interfaces developed separately for Android, Windows, macOS and Linux, on
 
 | | Android | Windows | macOS | Linux |
 |---|:---:|:---:|:---:|:---:|
-| Status | Stable | Preview | Preview | Preview |
+| Status | Stable | Stable | Stable | Stable |
 | Native framework | Jetpack Compose | WinUI 3 | AppKit | GTK 4, libadwaita |
 | Local shells | — | ✓ | ✓ | ✓ |
 | SSH, mosh, Telnet | ✓ | ✓ | ✓ | ✓ |
@@ -44,16 +44,16 @@ Native interfaces developed separately for Android, Windows, macOS and Linux, on
 | Remote file management | ✓ | — | — | — |
 | Encrypted configuration backup | ✓ | — | — | — |
 
-Support for iOS, iPadOS and HarmonyOS is planned. The table describes the preview. See the [changelog](CHANGELOG.md) for what the stable release includes.
+Support for iOS, iPadOS and HarmonyOS is planned.
 
 ## Download
 
 | Platform | Stable | Preview | Architecture | Requirements |
 |---|:---:|:---:|---|---|
 | Android | [Download][stable] | [Download][pre] | arm64 | Android 11 or later |
-| Windows | — | [Download][pre] | x64, arm64 | Windows 10 version 2004 or later |
-| macOS | — | [Download][pre] | arm64 | macOS 15 or later on Apple silicon |
-| Linux | — | [Download][pre] | x64, arm64 | GTK 4.14 and libadwaita 1.5 or later |
+| Windows | [Download][stable] | [Download][pre] | x64, arm64 | Windows 10 version 2004 or later |
+| macOS | [Download][stable] | [Download][pre] | arm64 | macOS 15 or later on Apple silicon |
+| Linux | [Download][stable] | [Download][pre] | x64, arm64 | GTK 4.14 and libadwaita 1.5 or later |
 
 Installation: [Android](docs/android.md) · [Windows](docs/windows.md#install-and-update) (unsigned installer) · [macOS](docs/macos.md#first-launch) (not notarized) · [Linux](docs/linux.md#installation) (deb, rpm) · [Verify a download](SECURITY.md#verifying-a-download)
 

@@ -6,7 +6,7 @@ See the [desktop guide](desktop.md) for connections, remote sessions, uploads an
 
 ## Install and update
 
-Requires **Windows 10 version 2004 or later**. Download the installer for your system from the latest [preview release](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue).
+Requires **Windows 10 version 2004 or later**. Download the installer for your system from [Releases](https://github.com/briqt/moke-terminal/releases/latest).
 
 | System | Installer |
 |---|---|
