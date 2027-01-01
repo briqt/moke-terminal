@@ -109,7 +109,8 @@ impl PaneView {
         let text = offer
             .issue
             .map_or_else(|| text.to_owned(), |issue| format!("{issue}\n{text}"));
-        hint.text.set_single_line_mode(offer.issue.is_none());
+        hint.text
+            .set_single_line_mode(offer.issue.is_none() && !hint.text.wraps());
         hint.text.set_text(&text);
         hint.text.set_tooltip_text(Some(&text));
         hint.login.set_label(if offer.command.is_some() {
@@ -177,15 +178,15 @@ impl PaneView {
                 );
             }
         }
-        let current = p.view == self.focus.get().view;
+        let target = ui.pane_for(p.view);
         let finished = p.control.is_none() && p.prompt.is_none();
         drop(panes);
-        if current {
+        if let Some(target) = target {
             // Only from a button that goes. The user can be anywhere else by now.
-            let held = self.hint.bar.focus_child().is_some();
-            self.refresh();
+            let held = target.hint.bar.focus_child().is_some();
+            target.refresh();
             if finished && held {
-                self.focus_terminal();
+                target.focus_terminal();
             }
         }
         true

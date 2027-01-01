@@ -20,5 +20,9 @@
     <file alias="32x32/actions/software-update-available-symbolic.symbolic.png">software-update-available-32.png</file>
     <file alias="16x16/actions/utilities-terminal-symbolic.symbolic.png">utilities-terminal-16.png</file>
     <file alias="32x32/actions/utilities-terminal-symbolic.symbolic.png">utilities-terminal-32.png</file>
+    <file alias="16x16/actions/view-dual-symbolic.symbolic.png">view-dual-16.png</file>
+    <file alias="32x32/actions/view-dual-symbolic.symbolic.png">view-dual-32.png</file>
+    <file alias="16x16/actions/view-fullscreen-symbolic.symbolic.png">view-fullscreen-16.png</file>
+    <file alias="32x32/actions/view-fullscreen-symbolic.symbolic.png">view-fullscreen-32.png</file>
   </gresource>
 </gresources>

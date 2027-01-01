@@ -67,7 +67,7 @@ impl PaneView {
         else {
             return false;
         };
-        if self.screen.focus() != Some(focus) || !self.window.is_active() {
+        if !self.current() || self.screen.focus() != Some(focus) || !self.window.is_active() {
             return true;
         }
         let link = &event["data"]["link"];

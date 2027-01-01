@@ -278,7 +278,7 @@ impl Window {
                 json!({"op":"rename","view":view,"attempt":attempt,"title":text.as_str()}),
             );
         }
-        if save && self.pane.focus.get().view == view {
+        if save && self.pane().focus.get().view == view {
             self.restore_page_focus();
         }
     }

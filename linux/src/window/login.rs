@@ -9,6 +9,7 @@ pub(super) struct Login {
     pub remember: gtk::CheckButton,
     again: gtk::Label,
     pub ask: gtk::Box,
+    buttons: gtk::Box,
     pub question: Cell<Option<(u64, u64, u64)>>,
     pub detail: gtk::Label,
     pub identity: gtk::Label,
@@ -17,6 +18,21 @@ pub(super) struct Login {
     pub cancel_login: gtk::Button,
 }
 impl Login {
+    pub(super) fn fit_buttons(&self, width: i32) {
+        if !self.ask.is_visible() {
+            return;
+        }
+        use gtk::Orientation::{Horizontal, Vertical};
+        let needed = self.cancel_login.measure(Horizontal, -1).1
+            + self.buttons.spacing()
+            + self.answer.measure(Horizontal, -1).1;
+        self.buttons.set_orientation(if width - 2 * PAD < needed {
+            Vertical
+        } else {
+            Horizontal
+        });
+    }
+
     pub(super) fn new() -> Self {
         let ask = center();
         let identity = line();
@@ -34,7 +50,10 @@ impl Login {
         ask.append(&again);
         ask.append(&password);
         ask.append(&remember);
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        buttons.set_halign(gtk::Align::End);
         let login = Self {
+            buttons,
             remember,
             again,
             ask,
@@ -45,11 +64,9 @@ impl Login {
             cancel_login: gtk::Button::with_label(tr("Cancel", "取消")),
             question: Cell::default(),
         };
-        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        buttons.set_halign(gtk::Align::End);
-        buttons.append(&login.cancel_login);
-        buttons.append(&login.answer);
-        login.ask.append(&buttons);
+        login.buttons.append(&login.cancel_login);
+        login.buttons.append(&login.answer);
+        login.ask.append(&login.buttons);
         login
     }
 }
@@ -92,6 +109,9 @@ impl PaneView {
     }
 
     pub(super) fn focus_terminal(&self) {
+        if !self.current() {
+            return;
+        }
         let c = &self.login;
         if let Some(question) = self.pasting.borrow().as_ref() {
             question.accept.grab_focus();
@@ -192,6 +212,9 @@ impl PaneView {
             } else {
                 tr("Sign in", "登录")
             });
+            if let Some(d) = &ui.deck {
+                c.fit_buttons(d.slot(self.focus.get().view).width());
+            }
         }
         self.focus_terminal();
     }
@@ -205,7 +228,7 @@ impl PaneView {
         let Some((view, attempt, ask)) = c.question.get() else {
             return;
         };
-        if self.focus.get().view != view || !c.answer.is_sensitive() {
+        if !self.current() || self.focus.get().view != view || !c.answer.is_sensitive() {
             return;
         }
         let mut command = json!({"op":"answer","view":view,"attempt":attempt,"ask":ask});

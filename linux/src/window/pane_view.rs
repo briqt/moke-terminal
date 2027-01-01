@@ -26,6 +26,9 @@ pub(crate) struct PaneView {
     pub(super) size: Cell<Option<Size>>,
     pub(super) released: Cell<bool>,
     pub(super) closing: Cell<bool>,
+    pub(super) selecting: Cell<bool>,
+    #[cfg(test)]
+    pub(super) resizes: Cell<usize>,
     pub(super) clear_requests: RefCell<std::collections::HashSet<u64>>,
     pub(super) fingerprint_dialog: glib::WeakRef<adw::AlertDialog>,
     pub(super) pasting: RefCell<Option<paste::Question>>,
@@ -62,6 +65,9 @@ impl PaneView {
             size: Cell::default(),
             released: Cell::new(true),
             closing: Cell::default(),
+            selecting: Cell::default(),
+            #[cfg(test)]
+            resizes: Cell::default(),
             clear_requests: RefCell::default(),
             fingerprint_dialog: glib::WeakRef::new(),
             pasting: RefCell::default(),
@@ -71,9 +77,16 @@ impl PaneView {
     pub(super) fn install(self: &Rc<Self>) {
         self.install_control();
         self.install_login();
-        for panel in [&self.login.ask, &self.remote.panel] {
-            let scroll = gtk::ScrolledWindow::builder()
+        for (panel, width) in [(&self.login.ask, 320), (&self.remote.panel, 340)] {
+            let clamp = adw::Clamp::builder()
+                .maximum_size(width)
+                .tightening_threshold(width)
+                .margin_start(PAD)
+                .margin_end(PAD)
                 .child(panel)
+                .build();
+            let scroll = gtk::ScrolledWindow::builder()
+                .child(&clamp)
                 .hscrollbar_policy(gtk::PolicyType::Never)
                 .vexpand(true)
                 .build();
@@ -126,8 +139,15 @@ impl PaneView {
         true
     }
 
+    pub(crate) fn current(&self) -> bool {
+        self.owner
+            .upgrade()
+            .is_some_and(|ui| std::ptr::eq(ui.pane().as_ref(), self))
+    }
+
     pub(super) fn set_focus(&self, active: bool) {
         self.screen.sync_im();
+        self.screen.queue_draw();
         if !active {
             self.cancel_pointer();
         }
@@ -143,6 +163,7 @@ impl PaneView {
         self.end_paste();
         self.close_find(false);
         self.reset_pointer();
+        self.selecting.set(false);
         self.screen.accept(None);
         if !self.released.replace(true) {
             self.withdraw(self.focus.get());
@@ -227,15 +248,31 @@ impl PaneView {
         self.find.query.get()
     }
     pub fn text(&self, f: Focus, text: &str, paste: bool) {
-        if !text.is_empty() && self.screen.focus() == Some(f) {
+        if !text.is_empty() && self.current() && self.screen.focus() == Some(f) {
             self.submitted(self.host.text(f, text, paste));
         }
     }
     pub fn handle_key(&self, f: Focus, key: VtInput) {
-        if self.screen.focus() == Some(f) {
+        if self.current() && self.screen.focus() == Some(f) {
             self.submitted(self.host.key(f, key));
         }
     }
+    // The panels are overlays. Changing their arrangement must not
+    // change the terminal's allocation or its PTY size.
+    pub(super) fn fit_panels(&self, width: i32) {
+        use gtk::Orientation::{Horizontal, Vertical};
+        let compact = width < 340;
+        let direction = if compact { Vertical } else { Horizontal };
+        self.find.compact(compact);
+        self.hint.bar.set_orientation(direction);
+        self.hint.text.set_wrap(compact);
+        self.hint
+            .text
+            .set_single_line_mode(!compact && !self.hint.text.text().contains('\n'));
+        self.hint.text.set_lines(if compact { 3 } else { -1 });
+        self.login.fit_buttons(width);
+    }
+
     pub fn resize(self: &Rc<Self>, size: Size) {
         self.place_hint();
         if self.size.get() == Some(size) || self.closing.get() {
@@ -243,6 +280,8 @@ impl PaneView {
         }
         let f = self.focus.get();
         if f.view != 0 && self.bound() {
+            #[cfg(test)]
+            self.resizes.set(self.resizes.get() + 1);
             let status = self.host.surface(f, size);
             if status == protocol::BUSY {
                 glib::timeout_add_local_once(
@@ -286,7 +325,9 @@ impl PaneView {
             return;
         }
         self.body.set_visible(true);
-        ui.update_header(pane);
+        if self.current() {
+            ui.update_header(pane);
+        }
         self.screen
             .update_property(&[gtk::accessible::Property::Label(&pane.row.title())]);
         // A server can also ask in the terminal itself.
@@ -318,11 +359,18 @@ impl PaneView {
         let control = pane.control.clone();
         let state = pane.session.clone();
         drop(panes);
-        ui.select_current();
+        if self.current() {
+            ui.select_current();
+        }
         let pending = control.as_ref().is_some_and(|o| o.command.is_some());
         let changed = state["oldFingerprint"].is_string();
         let picker = self.remote_panel(&ui, &state, prompt.is_some() || pending || changed);
-        let typing = ready && !pending && !picker && prompt.is_none() && !self.closing.get();
+        let typing = ready
+            && !self.selecting.get()
+            && !pending
+            && !picker
+            && prompt.is_none()
+            && !self.closing.get();
         if !typing || self.screen.focus() != Some(f) {
             self.end_paste();
         }
@@ -368,6 +416,9 @@ impl PaneView {
     pub(super) fn receive(self: &Rc<Self>, view: u64, kind: &str, data: &Value) -> bool {
         if kind == "find" {
             self.find_result(view, data);
+            return true;
+        }
+        if !self.current() && matches!(kind, "openLink" | "primaryPaste" | "selectionReady") {
             return true;
         }
         if kind == "programCopy" {

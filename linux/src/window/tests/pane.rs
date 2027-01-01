@@ -5,8 +5,8 @@ use super::*;
 
 /// Use a real shell so a focus indicator alone cannot pass the test.
 pub(super) fn first_key(ui: &Rc<Window>) {
-    let screen = &ui.pane.screen;
-    let first = ui.pane.focus.get().view;
+    let screen = &ui.pane().screen;
+    let first = ui.pane().focus.get().view;
     assert_eq!(screen.accessible_role(), gtk::AccessibleRole::Terminal);
     enter(
         ui,
@@ -20,8 +20,8 @@ pub(super) fn first_key(ui: &Rc<Window>) {
         let echo = format!("focus-{key}");
         until(&echo, || screen.output().contains(&echo));
     };
-    ui.pane.open_find();
-    until("find", || ui.pane.find.entry.focus_child().is_some());
+    ui.pane().open_find();
+    until("find", || ui.pane().find.entry.focus_child().is_some());
     for label in [
         tr("Previous match", "上一处"),
         tr("Next match", "下一处"),
@@ -34,7 +34,7 @@ pub(super) fn first_key(ui: &Rc<Window>) {
         });
     }
     send_key("Escape");
-    until("find closed", || !ui.pane.find.bar.is_visible());
+    until("find closed", || !ui.pane().find.bar.is_visible());
     check("a");
 
     ui.confirm_close(first, "Test");
@@ -64,11 +64,11 @@ pub(super) fn first_key(ui: &Rc<Window>) {
 
     ui.open_pane(None);
     until("another session", || {
-        ui.pane.focus.get().view != first
+        ui.pane().focus.get().view != first
             && screen.context().is_some()
             && !screen.output().trim().is_empty()
     });
-    let second = ui.pane.focus.get().view;
+    let second = ui.pane().focus.get().view;
     assert!(ui.select(first));
     until("original shell", || {
         screen.output().contains("focus-c") && screen.context().is_some()
@@ -78,7 +78,7 @@ pub(super) fn first_key(ui: &Rc<Window>) {
 }
 
 fn independent(ui: &Rc<Window>, second: u64) {
-    let pane = &ui.pane;
+    let pane = &ui.pane();
     let first = pane.focus.get();
     let controllers = ui.window.observe_controllers();
     let count = controllers.n_items();
@@ -200,7 +200,7 @@ pub(super) fn preview(
 }
 
 pub(super) fn covered_controls(ui: &Rc<Window>) {
-    let pane = &ui.pane;
+    let pane = &ui.pane();
     let view = pane.focus.get().view;
     pane.open_find();
     pane.hint.bar.set_visible(true);
@@ -208,7 +208,11 @@ pub(super) fn covered_controls(ui: &Rc<Window>) {
     pane.uploads.body.set_visible(true);
     pane.receive(view, "pasteConfirm", &json!({"token":47,"first":["test"]}));
     assert!(pane.pasting.borrow().is_some());
-    for widget in [&pane.find.bar, &pane.hint.bar, &pane.uploads.body] {
+    for widget in [
+        pane.find.bar.upcast_ref::<gtk::Widget>(),
+        pane.hint.bar.upcast_ref(),
+        pane.uploads.body.upcast_ref(),
+    ] {
         assert!(!widget.is_sensitive());
     }
     assert!(!pane.find.entry.grab_focus());

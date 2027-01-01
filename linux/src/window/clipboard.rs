@@ -11,7 +11,7 @@ pub(super) struct Clipboard {
 
 impl Window {
     pub(super) fn watch_clipboard(self: &Rc<Self>) {
-        self.pane.screen.clipboard().connect_changed(glib::clone!(
+        self.pane().screen.clipboard().connect_changed(glib::clone!(
             #[weak(rename_to=ui)]
             self,
             move |_| ui.clipboard_changed()
@@ -49,7 +49,8 @@ impl PaneView {
             return;
         };
         let Some(f) = self.screen.focus() else { return };
-        if self.window.is_active()
+        if self.current()
+            && self.window.is_active()
             && !ui.sight.covered()
             && self.screen.is_mapped()
             && !self.screen.reading_clipboard()

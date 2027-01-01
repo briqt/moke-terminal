@@ -102,6 +102,10 @@ impl PaneView {
                     .map(Offer::Files)
                     .or_else(|| value.get::<gdk::Texture>().ok().map(Offer::Picture));
                 let Some(offer) = offer else { return false };
+                ui.activate();
+                if !ui.current() || ui.screen.focus() != Some(f) {
+                    return false;
+                }
                 ui.screen.grab_focus();
                 ui.receive_offer(f, offer)
             }

@@ -92,7 +92,9 @@ impl Window {
 
     fn look_again(self: &Rc<Self>) {
         self.clipboard_visibility();
-        self.pane.refresh();
+        for v in self.views() {
+            v.refresh();
+        }
         self.keep_time();
     }
 
@@ -142,10 +144,11 @@ impl PaneView {
     pub(super) fn withdraw(self: &Rc<Self>, focus: Focus) {
         let status = self.host.withdraw(focus);
         if status == protocol::BUSY {
-            let ui = Rc::downgrade(self);
+            // The pane itself may have been removed before the queue has room.
+            let weak = self.owner.clone();
             glib::timeout_add_local_once(Duration::from_millis(16), move || {
-                if let Some(ui) = ui.upgrade() {
-                    ui.withdraw(focus);
+                if let Some(ui) = weak.upgrade().filter(|ui| !ui.closing.get()) {
+                    ui.pane().withdraw(focus);
                 }
             });
         } else {
@@ -212,7 +215,7 @@ impl PaneView {
         };
         focus.binding = owner.next();
         let mut status = self.host.surface(focus, self.last_size());
-        if status == protocol::OK {
+        if status == protocol::OK && self.current() {
             status = self.host.current(focus);
             if status != protocol::OK {
                 self.withdraw(focus);

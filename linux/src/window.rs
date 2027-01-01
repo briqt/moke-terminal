@@ -6,7 +6,9 @@ mod colors;
 pub(crate) mod content;
 mod context;
 mod controls;
+mod deck;
 mod defaults;
+mod dividers;
 mod editor;
 mod find;
 mod hint;
@@ -14,11 +16,14 @@ mod hosts;
 mod import;
 mod keys;
 mod launcher;
+mod layout;
 mod links;
 mod login;
 mod marks;
 mod network;
 mod operations;
+mod pane_actions;
+mod pane_titles;
 mod pane_view;
 mod paste;
 pub(crate) use pane_view::PaneView;
@@ -81,6 +86,8 @@ struct Pane {
     config: bool,
     address: String,
     row: adw::ActionRow,
+    tab_button: Option<gtk::Button>,
+    host_icon: Option<gtk::Image>,
     path_detail: Cell<bool>,
     editor: gtk::Entry,
     edit_attempt: Cell<Option<u64>>,
@@ -148,7 +155,9 @@ impl Trust {
 
 pub struct Window {
     pub(super) host: Rc<Host<Bell>>,
-    pane: Rc<PaneView>,
+    // The keyboard owner is first. Take a snapshot before calling into GTK.
+    views: RefCell<Vec<Rc<PaneView>>>,
+    deck: Option<deck::Deck>,
     toast: adw::ToastOverlay,
     messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
     uploads: RefCell<std::collections::HashMap<u64, Value>>,
@@ -304,7 +313,13 @@ impl Window {
             toast: adw::ToastOverlay::new(),
             messages: RefCell::default(),
             uploads: RefCell::default(),
-            pane: PaneView::new(owner.clone(), host.clone(), window.clone(), screen),
+            views: RefCell::new(vec![PaneView::new(
+                owner.clone(),
+                host.clone(),
+                window.clone(),
+                screen,
+            )]),
+            deck: (std::env::var("MOKE_SPLITS").as_deref() == Ok("1")).then(deck::Deck::new),
             host,
             window,
             split,
@@ -402,7 +417,12 @@ impl Window {
             owner,
             move |window| {
                 owner.clipboard_visibility();
-                owner.pane.set_focus(window.is_active());
+                if !window.is_active() {
+                    owner.cancel_drag();
+                }
+                for pane in owner.views() {
+                    pane.set_focus(window.is_active());
+                }
                 if window.is_active() {
                     owner.reload_sources();
                 }
@@ -418,7 +438,7 @@ impl Window {
                 Propagation::Stop
             }
         ));
-        owner.pane.screen.connect_map(glib::clone!(
+        owner.pane().screen.connect_map(glib::clone!(
             #[weak]
             owner,
             move |_| {
@@ -479,8 +499,20 @@ impl Window {
         self.toast.add_toast(toast);
     }
 
+    fn pane(&self) -> Rc<PaneView> {
+        self.views.borrow()[0].clone()
+    }
+
+    fn views(&self) -> Vec<Rc<PaneView>> {
+        self.views.borrow().clone()
+    }
+
     fn pane_for(&self, view: u64) -> Option<Rc<PaneView>> {
-        (self.pane.focus.get().view == view).then(|| self.pane.clone())
+        self.views
+            .borrow()
+            .iter()
+            .find(|v| v.focus.get().view == view)
+            .cloned()
     }
 
     fn submitted(&self, status: i32) -> bool {
@@ -531,6 +563,18 @@ impl Window {
         clean: bool,
         directory: Option<String>,
     ) {
+        self.open_in(card, shell, duplicate, clean, directory, None);
+    }
+
+    fn open_in(
+        self: &Rc<Self>,
+        card: Option<Value>,
+        shell: Option<&str>,
+        duplicate: Option<(u64, u64)>,
+        clean: bool,
+        directory: Option<String>,
+        split: Option<Value>,
+    ) {
         if self.closing.get()
             || self.checking.get().is_some()
             || self.restore_request.get().is_some()
@@ -553,10 +597,10 @@ impl Window {
                 return;
             }
         }
-        self.pane.screen.resize();
+        self.pane().screen.resize();
         let view = self.next();
         self.add_row(view, card.as_ref());
-        let from = self.pane.focus.get();
+        let from = self.pane().focus.get();
         let mut command = json!({"op":"open","view":view});
         if let Some(path) = directory {
             command["directory"] = path.into();
@@ -581,9 +625,16 @@ impl Window {
             command["after"] = from.view.into();
             command["sourceAttempt"] = from.attempt.into();
         }
-        if self.select(view)
+        let selecting = split.is_none();
+        if let Some(position) = split {
+            command["split"] = position;
+        }
+        if (!selecting || self.select(view))
             && let Some(id) = self.request(command)
         {
+            if !selecting && let Some(deck) = &self.deck {
+                deck.opening(view, id);
+            }
             let mut panes = self.panes.borrow_mut();
             panes.iter_mut().find(|p| p.view == view).unwrap().opening = id;
         } else {
@@ -624,7 +675,28 @@ impl Window {
         let mark = marks::Mark::new();
         row.add_suffix(&mark.place);
         row.add_suffix(&close);
-        let current = self.pane.focus.get().view;
+        let tab_button = self.deck.as_ref().map(|_| {
+            let button = gtk::Button::builder()
+                .css_classes(["flat", "tab-fold"])
+                .visible(false)
+                .valign(gtk::Align::Center)
+                .focus_on_click(false)
+                .build();
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.fold_tab(ui.first_view(view));
+                }
+            });
+            row.add_prefix(&button);
+            button
+        });
+        let host_icon = self.deck.as_ref().map(|_| {
+            let icon = gtk::Image::builder().visible(false).pixel_size(16).build();
+            row.add_prefix(&icon);
+            icon
+        });
+        let current = self.pane().focus.get().view;
         let mut panes = self.panes.borrow_mut();
         let after = panes.iter().position(|p| p.view == current);
         let place = after.map_or(panes.len(), |i| i + 1);
@@ -636,6 +708,8 @@ impl Window {
                 config,
                 address: address.unwrap_or_default(),
                 row,
+                tab_button,
+                host_icon,
                 path_detail: Cell::new(false),
                 editor,
                 edit_attempt: Cell::default(),
@@ -657,7 +731,10 @@ impl Window {
     fn select(self: &Rc<Self>, view: u64) -> bool {
         let visible = self.visible_view(view);
         // An exit can precede the snapshot that clears its zoom.
-        let view = if visible != view && self.panes.borrow().iter().any(|p| p.view == visible) {
+        let view = if self.deck.is_none()
+            && visible != view
+            && self.panes.borrow().iter().any(|p| p.view == visible)
+        {
             visible
         } else {
             view
@@ -667,14 +744,39 @@ impl Window {
         }) {
             return false;
         }
-        if !self.turn_to(view) {
+        if !self.panes.borrow().iter().any(|p| p.view == view) {
             return false;
         }
         self.cancel_form();
+        if let Some(deck) = &self.deck {
+            deck.navigated();
+            if self.visible_view(view) != view
+                && self
+                    .panes
+                    .borrow()
+                    .iter()
+                    .any(|p| p.view == self.visible_view(view))
+            {
+                for v in self.views() {
+                    v.pause();
+                }
+                if !self.reveal_pane(view, None) {
+                    self.reconcile();
+                    self.restore_page_focus();
+                    return false;
+                }
+                return true;
+            }
+        }
+        if !self.turn_to(view) {
+            return false;
+        }
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
         }
-        self.pane.refresh();
+        if self.deck.is_none() {
+            self.pane().refresh();
+        }
         if self
             .panes
             .borrow()
@@ -682,7 +784,7 @@ impl Window {
             .any(|p| p.view == view && p.deferred)
         {
             self.resume_tab(view);
-            self.pane.refresh();
+            self.pane().refresh();
         }
         self.restore_page_focus();
         true
@@ -706,7 +808,7 @@ impl Window {
                 .group
                 .clone()
         };
-        if view != self.pane.focus.get().view {
+        if view != self.pane().focus.get().view {
             if let Some(offer) = self
                 .panes
                 .borrow_mut()
@@ -716,7 +818,12 @@ impl Window {
             {
                 offer.dismissed = false;
             }
-            self.pane.bind(view);
+            if self.deck.is_none() {
+                self.pane().bind(view);
+            }
+        }
+        if self.deck.is_some() {
+            self.show_panes(view);
         }
         self.unfold(group.as_deref());
         self.select_current();
@@ -727,7 +834,7 @@ impl Window {
             let panes = self.panes.borrow();
             let Some(i) = panes
                 .iter()
-                .position(|p| p.view == self.pane.focus.get().view)
+                .position(|p| p.view == self.pane().focus.get().view)
             else {
                 return;
             };
@@ -757,9 +864,9 @@ impl Window {
             self.checking.set(None);
             self.window.set_sensitive(true);
         }
-        if self.pane.focus.get().view == view {
-            self.pane.end_paste();
-            self.pane.screen.clear();
+        if self.pane().focus.get().view == view {
+            self.pane().end_paste();
+            self.pane().screen.clear();
             if let Some(next) = next {
                 if self.controls.form.is_visible() {
                     self.turn_to(next);
@@ -767,9 +874,9 @@ impl Window {
                     self.select(next);
                 }
             } else if self.controls.form.is_visible() {
-                self.pane.focus.set(Focus::default());
-                self.pane.login.password.set_text("");
-                self.pane.login.question.set(None);
+                self.pane().focus.set(Focus::default());
+                self.pane().login.password.set_text("");
+                self.pane().login.question.set(None);
             } else {
                 self.shutdown();
             }
@@ -801,7 +908,9 @@ impl Window {
                         continue;
                     };
                     if item["event"] == "stopped" {
-                        self.pane.finish();
+                        for v in self.views() {
+                            v.finish();
+                        }
                         self.window.destroy();
                         return ControlFlow::Break;
                     }
@@ -812,7 +921,9 @@ impl Window {
                 _ => {
                     // Nothing more will come from there.
                     self.shutdown();
-                    self.pane.finish();
+                    for v in self.views() {
+                        v.finish();
+                    }
                     self.window.destroy();
                     return ControlFlow::Break;
                 }
@@ -838,6 +949,7 @@ impl Window {
         let kind = event["event"].as_str().unwrap_or_default();
         if kind == "tabs" {
             self.tabs(data);
+            self.reconcile();
             return;
         }
         if kind == "sections" {
@@ -869,7 +981,11 @@ impl Window {
             return;
         }
         let target = self.pane_for(view);
-        if kind == "pasteConfirm" && target.is_none() {
+        if kind == "pasteConfirm"
+            && (view != self.pane().focus.get().view
+                || self.controls.form.is_visible()
+                || self.checking.get().is_some())
+        {
             if data["closed"] != true {
                 self.request(
                     json!({"op":"pasteDecision","view":view,"token":data["token"],"accept":false}),
@@ -992,6 +1108,7 @@ impl Window {
         }
         if let Some(target) = target {
             target.refresh();
+            self.update_titles();
         }
     }
 
@@ -1004,7 +1121,8 @@ impl Window {
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if self.pane.completed(id, &event)
+        if self.layout_result(id, &event)
+            || self.views().iter().any(|v| v.completed(id, &event))
             || self.restored(id, &event)
             || self.close_result(id, &event)
             || self.import_result(id, &event)
@@ -1025,7 +1143,7 @@ impl Window {
                 .find(|p| p.opening == id && p.view != actual && p.session.is_null())
                 .map(|p| p.view);
             if let Some(view) = provisional {
-                if self.pane.focus.get().view == view && !self.controls.form.is_visible() {
+                if self.pane().focus.get().view == view && !self.controls.form.is_visible() {
                     self.select(actual);
                 }
                 self.remove(view);
@@ -1084,16 +1202,20 @@ impl Window {
                 p.session["reason"] = code.into();
                 p.prompt = None;
                 p.failure = Some(self.session_error(code, p.config));
+                let view = p.view;
                 p.display();
                 drop(panes);
-                self.pane.refresh();
+                if let Some(target) = self.pane_for(view) {
+                    target.refresh();
+                }
+                self.update_titles();
             } else if !ok {
                 self.report("terminal", code, true);
             }
         }
     }
     fn restart(self: &Rc<Self>, alternative: bool) {
-        let focus = self.pane.focus.get();
+        let focus = self.pane().focus.get();
         let mut command = json!({"op":"restart","view":focus.view});
         if alternative {
             let panes = self.panes.borrow();
@@ -1122,7 +1244,7 @@ impl Window {
                 p.session["stage"] = "connecting".into();
                 p.session["reason"] = "".into();
             }
-            self.pane.refresh();
+            self.pane().refresh();
             // The button that was pressed is gone, and the server can ask at once.
             self.restore_page_focus();
         }
@@ -1141,6 +1263,7 @@ impl Window {
         self.inspect_close(view, false);
     }
     fn inspect_close(self: &Rc<Self>, view: u64, force: bool) {
+        self.cancel_drag();
         if self.closing.get() || self.confirming.get() || self.checking.get().is_some() {
             return;
         }
@@ -1227,8 +1350,8 @@ impl Window {
         if view == 0 {
             self.shutdown();
         } else {
-            if self.pane.focus.get().view == view {
-                self.pane.login.password.set_text("");
+            if self.pane().focus.get().view == view {
+                self.pane().login.password.set_text("");
             }
             self.request(json!({"op":"close","view":view}));
         }
@@ -1254,7 +1377,9 @@ impl Window {
         self.transport.take();
         self.stop_network_panel();
         self.checking.take();
-        self.pane.stop();
+        for v in self.views() {
+            v.stop();
+        }
         self.controls.change.set_text("");
         gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);
         self.window.set_sensitive(false);

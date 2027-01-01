@@ -62,3 +62,9 @@ impl Window {
         }
     }
 }
+
+impl Shortcuts {
+    pub(super) fn repeat(&self, code: u32) -> bool {
+        self.held.replace(Some(code)) == Some(code)
+    }
+}

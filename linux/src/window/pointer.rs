@@ -42,7 +42,7 @@ impl Window {
             Propagation::Proceed,
             move |_, key, _, state| {
                 if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
-                    ui.pane.hover(state | gdk::ModifierType::CONTROL_MASK);
+                    ui.pane().hover(state | gdk::ModifierType::CONTROL_MASK);
                 }
                 Propagation::Proceed
             }
@@ -52,7 +52,7 @@ impl Window {
             self,
             move |_, key, _, _| {
                 if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
-                    ui.pane.hover(gdk::ModifierType::empty());
+                    ui.pane().hover(gdk::ModifierType::empty());
                 }
             }
         ));
@@ -332,7 +332,7 @@ impl PaneView {
         ) else {
             return;
         };
-        if !self.window.is_active() || self.screen.asked() {
+        if !self.current() || !self.window.is_active() || self.screen.asked() {
             return;
         }
         if let Some(previous) = self.mouse.transfer.get() {
@@ -452,7 +452,7 @@ impl PaneView {
                     #[weak(rename_to=ui)]
                     self,
                     move || {
-                        if ui.screen.focus() != Some(focus) {
+                        if !ui.current() || ui.screen.focus() != Some(focus) {
                             return;
                         }
                         ui.screen.grab_focus();

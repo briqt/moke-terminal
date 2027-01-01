@@ -87,8 +87,9 @@ impl Others {
 pub(super) struct Sidebar {
     /// As the host arranged them last.
     sections: RefCell<Vec<Value>>,
-    revision: Cell<Option<u64>>,
-    members: RefCell<HashMap<u64, Tab>>,
+    pub(super) revision: Cell<Option<u64>>,
+    members: RefCell<HashMap<u64, Rc<Tab>>>,
+    undo: Cell<bool>,
     headings: RefCell<HashMap<String, Heading>>,
     others: RefCell<HashMap<String, Others>>,
     folded: RefCell<HashSet<String>>,
@@ -98,11 +99,12 @@ pub(super) struct Sidebar {
     scrolled: Cell<f64>,
 }
 
-/// Only the first and zoomed views are needed to present a tab in the list.
-#[derive(Clone, Copy)]
-struct Tab {
-    first: u64,
-    zoom: Option<u64>,
+pub(super) struct Tab {
+    pub first: u64,
+    pub zoom: Option<u64>,
+    pub views: Vec<u64>,
+    pub tree: Value,
+    pub index: usize,
 }
 
 /// What is known of the remote sessions that are not open, in a word or a number.
@@ -201,7 +203,7 @@ impl Window {
         let Ok(panes) = self.panes.try_borrow() else {
             return;
         };
-        let current = self.pane.focus.get().view;
+        let current = self.pane().focus.get().view;
         let row = panes
             .iter()
             .find(|p| p.view == current && !self.controls.form.is_visible())
@@ -241,7 +243,7 @@ impl Window {
         self.sidebar.sections.replace(sections);
         self.arrange();
         self.show_remotes();
-        self.pane.refresh();
+        self.pane().refresh();
     }
 
     /// The name of the host of a session, as it is above its sessions.
@@ -263,12 +265,15 @@ impl Window {
         let Some(revision) = snapshot["revision"].as_u64() else {
             return;
         };
-        if self
-            .sidebar
-            .revision
-            .get()
-            .is_some_and(|old| revision <= old)
+        if let Some(old) = self.sidebar.revision.get()
+            && revision <= old
         {
+            // Layout replies can arrive before the event that carries undo.
+            if old == revision
+                && let Some(undo) = snapshot.get("undo")
+            {
+                self.sidebar.undo.set(!undo.is_null());
+            }
             return;
         }
         let answer = moke_desktop::layout::query(&json!({"ask":"members","tabs":snapshot["tabs"]}));
@@ -276,25 +281,38 @@ impl Window {
             return;
         };
         let mut members = HashMap::new();
-        for tab in tabs {
+        for (index, tab) in tabs.iter().enumerate() {
             let Some(first) = tab["views"][0].as_u64() else {
                 return;
             };
-            let tab_info = Tab {
+            let views = tab["views"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_u64)
+                .collect();
+            let tab_info = Rc::new(Tab {
                 first,
                 zoom: tab["zoom"].as_u64(),
-            };
-            for id in tab["views"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_u64)
-            {
-                members.insert(id, tab_info);
+                views,
+                tree: snapshot["tabs"][index].clone(),
+                index,
+            });
+            for id in &tab_info.views {
+                members.insert(*id, tab_info.clone());
             }
         }
+        self.sidebar.undo.set(!snapshot["undo"].is_null());
         self.sidebar.members.replace(members);
         self.sidebar.revision.set(Some(revision));
+    }
+
+    pub(super) fn tab(&self, view: u64) -> Option<Rc<Tab>> {
+        self.sidebar.members.borrow().get(&view).cloned()
+    }
+
+    pub(super) fn can_undo_layout(&self) -> bool {
+        self.sidebar.undo.get()
     }
 
     pub(super) fn visible_view(&self, view: u64) -> u64 {
@@ -397,6 +415,7 @@ impl Window {
             .collect();
         panes.sort_by_key(|p| order.iter().position(|view| *view == p.view));
 
+        let tabs = self.tab_rows(&panes);
         let mut headings = side.headings.borrow_mut();
         let mut others = side.others.borrow_mut();
         let mut folded = side.folded.borrow_mut();
@@ -436,7 +455,63 @@ impl Window {
                 .update_state(&[gtk::accessible::State::Expanded(Some(!fold))]);
             lines.push(heading.row.clone());
             for pane in rows {
-                pane.row.set_visible(!fold);
+                let mut visible = !fold;
+                if let Some(control) = &pane.tab_button {
+                    let first = self.first_view(pane.view);
+                    let member = tabs.get(&pane.view);
+                    let folded = self.deck.as_ref().unwrap().folded.borrow().contains(&first);
+                    let leading = member.is_some() && (pane.view == first || folded);
+                    control.set_visible(leading);
+                    control.set_icon_name(if folded {
+                        "pan-end-symbolic"
+                    } else {
+                        "pan-down-symbolic"
+                    });
+                    let title = if folded {
+                        tr("Expand Tab", "展开标签")
+                    } else {
+                        tr("Collapse Tab", "折叠标签")
+                    };
+                    control.set_tooltip_text(Some(title));
+                    control.update_property(&[gtk::accessible::Property::Label(title)]);
+                    let icon = pane.host_icon.as_ref().unwrap();
+                    icon.set_visible(false);
+                    if let Some(data) = member {
+                        pane.display();
+                        visible &= !data.is_null();
+                        if !data.is_null() {
+                            let cross = data["crossHost"] == true;
+                            icon.set_visible(cross || !leading);
+                            if cross {
+                                icon.remove_css_class("tab-member");
+                                icon.set_icon_name(Some(if pane.group.is_none() {
+                                    "utilities-terminal-symbolic"
+                                } else {
+                                    "network-server-symbolic"
+                                }));
+                            } else if !leading {
+                                icon.clear();
+                                icon.add_css_class("tab-member");
+                            }
+                            let text = pane_titles::fit(
+                                &pane.row,
+                                &data["captions"],
+                                self.split.min_sidebar_width() as i32 - 116,
+                            );
+                            if !gtk::prelude::WidgetExt::is_visible(&pane.editor)
+                                && !text.is_empty()
+                            {
+                                pane.row.set_title(text);
+                            }
+                            if data["mark"] == "attention" {
+                                pane.mark.show("attention");
+                            }
+                        }
+                    } else {
+                        pane.display();
+                    }
+                }
+                pane.row.set_visible(visible);
                 lines.push(pane.row.clone().upcast());
             }
             if let Some(remote) = section.map(|s| &s["remote"]).filter(|r| r.is_object()) {
@@ -481,5 +556,57 @@ impl Window {
         }
         drop((panes, headings, others, folded, sections));
         self.select_current();
+    }
+}
+
+impl Window {
+    fn tab_rows(&self, rows: &[Pane]) -> HashMap<u64, Value> {
+        let mut result = HashMap::new();
+        let Some(d) = &self.deck else { return result };
+        d.folded.borrow_mut().retain(|id| {
+            self.tab(*id)
+                .is_some_and(|t| t.first == *id && t.views.len() > 1)
+        });
+        for row in rows {
+            let Some(tab) = self
+                .tab(row.view)
+                .filter(|t| t.first == row.view && t.views.len() > 1)
+            else {
+                continue;
+            };
+            let members: Vec<_> = tab
+                .views
+                .iter()
+                .filter_map(|id| rows.iter().find(|p| p.view == *id))
+                .map(|p| self.caption(p))
+                .collect();
+            if members.len() != tab.views.len() {
+                continue;
+            }
+            let answer = moke_desktop::layout::query(&json!({"ask":"tabRows","rows":members,
+                "current":self.pane().focus.get().view,"zoom":tab.zoom,"folded":d.folded.borrow().contains(&row.view)}));
+            if let Some(shown) = answer["rows"].as_array() {
+                for id in &tab.views {
+                    result.insert(
+                        *id,
+                        shown
+                            .iter()
+                            .find(|v| v["view"] == *id)
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
+                }
+            }
+        }
+        result
+    }
+
+    pub(super) fn fold_tab(self: &Rc<Self>, first: u64) {
+        if let Some(d) = &self.deck {
+            if !d.folded.borrow_mut().insert(first) {
+                d.folded.borrow_mut().remove(&first);
+            }
+            self.arrange();
+        }
     }
 }

@@ -394,7 +394,9 @@ impl Window {
                     };
                     adw::StyleManager::default().set_color_scheme(scheme);
                     if let Some(size) = data["font"].as_u64() {
-                        self.pane.screen.set_font(size as i32);
+                        for v in self.views() {
+                            v.screen.set_font(size as i32);
+                        }
                     }
                 } else if kind == Request::Save {
                     self.unsaved(error_code(event));

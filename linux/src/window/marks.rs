@@ -238,7 +238,7 @@ impl Window {
     pub fn next_waiting(self: &Rc<Self>) {
         let target = {
             let panes = self.panes.borrow();
-            let current = self.pane.focus.get().view;
+            let current = self.pane().focus.get().view;
             let start = panes.iter().position(|p| p.view == current).unwrap_or(0);
             let (before, after) = panes.split_at((start + 1).min(panes.len()));
             let mut all = after.iter().chain(before);

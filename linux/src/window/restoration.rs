@@ -106,6 +106,13 @@ impl Window {
                 start.push(view);
             }
         }
+        if let Some(d) = &self.deck
+            && let Some(selected) = selected
+        {
+            d.restore.replace(Some((selected, start)));
+            self.restore_panes();
+            return true;
+        }
         for view in start {
             // The plan can also start visible remote siblings.
             let focus = Focus {
@@ -113,15 +120,49 @@ impl Window {
                 binding: self.next(),
                 ..Focus::default()
             };
-            self.submitted(self.host.surface(focus, self.pane.last_size()));
+            self.submitted(self.host.surface(focus, self.pane().last_size()));
             self.resume_tab(view);
-            self.pane.withdraw(focus);
+            self.pane().withdraw(focus);
         }
         if let Some(id) = selected {
             self.select(id);
         }
         self.finish_launch();
         true
+    }
+
+    pub(super) fn restore_panes(self: &Rc<Self>) {
+        let Some(d) = &self.deck else { return };
+        let Some((selected, start)) = d.restore.take() else {
+            return;
+        };
+        if self.tab(selected).is_none() {
+            d.restore.replace(Some((selected, start)));
+            return;
+        }
+        for id in start {
+            if self.first_view(id) == self.first_view(selected) && self.visible_view(id) == id {
+                if let Some(p) = self.panes.borrow_mut().iter_mut().find(|p| p.view == id) {
+                    p.deferred = true;
+                }
+                continue;
+            }
+            let size = self
+                .tab(id)
+                .and_then(|tab| layout::Layout::new(self, &tab, true))
+                .and_then(|l| l.size(&self.pane().screen.grid(), id))
+                .unwrap_or_else(|| self.pane().last_size());
+            let f = Focus {
+                view: id,
+                binding: self.next(),
+                ..Focus::default()
+            };
+            self.submitted(self.host.surface(f, size));
+            self.resume_tab(id);
+            self.pane().withdraw(f);
+        }
+        self.select(selected);
+        self.finish_launch();
     }
 
     pub(super) fn resume_tab(self: &Rc<Self>, view: u64) {

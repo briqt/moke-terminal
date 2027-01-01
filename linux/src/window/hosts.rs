@@ -416,7 +416,8 @@ impl Window {
         let room = width - 2 * inset - h.header.measure(Horizontal, -1).1 - h.toolbar.spacing();
         let inline = room >= h.filter.measure(Horizontal, -1).1.max(240);
         if inline != (h.toolbar.orientation() == Horizontal) {
-            h.toolbar.set_orientation(if inline { Horizontal } else { Vertical });
+            h.toolbar
+                .set_orientation(if inline { Horizontal } else { Vertical });
             h.toolbar
                 .reorder_child_after(&h.filter, (!inline).then_some(&h.header));
         }
@@ -466,11 +467,12 @@ impl Window {
     }
 
     pub(super) fn back_to_terminal(self: &Rc<Self>) {
-        if self.pane.focus.get().view == 0 {
+        if self.pane().focus.get().view == 0 {
             self.open_pane(None);
         } else {
             self.cancel_form();
-            self.pane.refresh();
+            self.reconcile();
+            self.pane().refresh();
             self.restore_page_focus();
         }
     }
@@ -1310,7 +1312,9 @@ impl Window {
                     self,
                     #[weak]
                     card,
-                    move || ui.host_card_menu(&target).show(&card, 0., f64::from(card.height()))
+                    move || ui
+                        .host_card_menu(&target)
+                        .show(&card, 0., f64::from(card.height()))
                 ),
             );
             card.append(&info);

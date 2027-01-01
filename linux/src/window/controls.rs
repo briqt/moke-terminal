@@ -68,8 +68,6 @@ pub(super) fn center() -> gtk::Box {
     gtk::Box::builder()
         .orientation(Vertical)
         .spacing(16)
-        .width_request(320)
-        .halign(gtk::Align::Center)
         .valign(gtk::Align::Center)
         .visible(false)
         .build()
@@ -491,11 +489,17 @@ impl Window {
         }
         let content = gtk::Box::new(Vertical, 0);
         content.append(&c.form);
-        self.pane.install();
+        self.pane().install();
         self.install_modifiers();
-        content.append(&self.pane.body);
         let main = adw::ToolbarView::new();
-        main.add_top_bar(&bar);
+        if let Some(deck) = &self.deck {
+            self.install_deck(deck, &bar);
+            main.add_top_bar(&deck.header);
+            content.append(&deck.area);
+        } else {
+            main.add_top_bar(&bar);
+            content.append(&self.pane().body);
+        }
         main.set_content(Some(&self.with_toasts(&content)));
         self.split.set_content(Some(&main));
         self.window.set_content(Some(&self.split));
@@ -504,7 +508,7 @@ impl Window {
             #[weak(rename_to=ui)]
             self,
             move |window, direction| {
-                if window.visible_dialog().is_none() && ui.pane.move_focus(direction) {
+                if window.visible_dialog().is_none() && ui.pane().move_focus(direction) {
                     window.stop_signal_emission_by_name("move-focus");
                 }
             }
@@ -528,16 +532,21 @@ impl Window {
                 use gdk::{Key, ModifierType as M};
                 if ui.window.visible_dialog().is_some()
                     || ui
-                        .pane
+                        .pane()
                         .pasting
                         .borrow()
                         .as_ref()
                         .is_some_and(|q| q.layer.focus_child().is_some())
-                    || ui.pane.screen.has_focus() && ui.pane.screen.composing()
                     || state.intersects(M::SUPER_MASK | M::META_MASK)
                     || gtk::prelude::GtkWindowExt::focus(&ui.window)
                         .is_some_and(|f| f.ancestor(gtk::Popover::static_type()).is_some())
                 {
+                    return Propagation::Proceed;
+                }
+                if ui.pane_shortcut(key, code, state) {
+                    return Propagation::Stop;
+                }
+                if ui.pane().screen.has_focus() && ui.pane().screen.composing() {
                     return Propagation::Proceed;
                 }
                 let mods = state & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK);
@@ -546,11 +555,11 @@ impl Window {
                     return Propagation::Stop;
                 }
                 let key = if command || mods == M::CONTROL_MASK {
-                    crate::input::shortcut_key(&ui.pane.screen.display(), key, code)
+                    crate::input::shortcut_key(&ui.pane().screen.display(), key, code)
                 } else {
                     key
                 };
-                if key == Key::F6 && mods == M::CONTROL_MASK && ui.pane.screen.has_focus() {
+                if key == Key::F6 && mods == M::CONTROL_MASK && ui.pane().screen.has_focus() {
                     if ui.split.shows_sidebar() {
                         ui.list.grab_focus();
                     } else {
@@ -558,12 +567,12 @@ impl Window {
                     }
                 } else if key == Key::F6
                     && mods.is_empty()
-                    && !ui.pane.screen.has_focus()
-                    && (ui.pane.screen.focus().is_some()
-                        || ui.pane.login.ask.is_visible()
-                        || ui.pane.remote.panel.is_visible())
+                    && !ui.pane().screen.has_focus()
+                    && (ui.pane().screen.focus().is_some()
+                        || ui.pane().login.ask.is_visible()
+                        || ui.pane().remote.panel.is_visible())
                 {
-                    ui.pane.focus_terminal();
+                    ui.pane().focus_terminal();
                 } else if command && key.to_lower() == Key::h {
                     ui.show_hosts();
                 } else if command && key.to_lower() == Key::b {
@@ -579,32 +588,32 @@ impl Window {
                 {
                     return Propagation::Stop;
                 } else if command && key.to_lower() == Key::f {
-                    ui.pane.open_find();
-                } else if key == Key::Escape && ui.pane.find.bar.is_visible() {
-                    ui.pane.close_find(true);
+                    ui.pane().open_find();
+                } else if key == Key::Escape && ui.pane().find.bar.is_visible() {
+                    ui.pane().close_find(true);
                 } else if matches!(key, Key::Return | Key::KP_Enter)
-                    && ui.pane.find.bar.is_visible()
+                    && ui.pane().find.bar.is_visible()
                     && gtk::prelude::GtkWindowExt::focus(&ui.window).is_some_and(|w| {
-                        w == ui.pane.find.entry || w.is_ancestor(&ui.pane.find.entry)
+                        w == ui.pane().find.entry || w.is_ancestor(&ui.pane().find.entry)
                     })
                 {
-                    ui.pane.find_step(mods.contains(M::SHIFT_MASK));
+                    ui.pane().find_step(mods.contains(M::SHIFT_MASK));
                 } else if command && key.to_lower() == Key::j {
                     ui.next_waiting();
                 } else if command && key.to_lower() == Key::t {
                     ui.open_pane(None);
                 } else if command && key.to_lower() == Key::w {
                     if !ui.controls.form.is_visible() {
-                        ui.request_close(ui.pane.focus.get().view);
+                        ui.request_close(ui.pane().focus.get().view);
                     }
                 } else if (mods == M::CONTROL_MASK || command)
                     && matches!(key, Key::Tab | Key::ISO_Left_Tab)
                 {
                     ui.cycle(mods.contains(M::SHIFT_MASK));
-                } else if key == Key::Escape && ui.pane.login.ask.is_visible() {
-                    ui.pane.cancel_login();
-                } else if key == Key::Escape && ui.pane.remote.panel.is_visible() {
-                    ui.close(ui.pane.focus.get().view);
+                } else if key == Key::Escape && ui.pane().login.ask.is_visible() {
+                    ui.pane().cancel_login();
+                } else if key == Key::Escape && ui.pane().remote.panel.is_visible() {
+                    ui.close(ui.pane().focus.get().view);
                 } else if key == Key::Escape && ui.controls.form.is_visible() {
                     if ui.controls.hosts.editing_page() {
                         ui.cancel_editor();
@@ -629,11 +638,19 @@ impl Window {
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
         }
-        self.pane.pause();
+        self.cancel_drag();
+        for pane in self.views() {
+            pane.pause();
+        }
+        if let Some(deck) = &self.deck {
+            deck.area.set_visible(false);
+            deck.navigated();
+        }
         let c = &self.controls;
         c.invalid.set_visible(false);
         c.hosts.pages.set_visible_child_name("list");
         c.form.set_visible(true);
+        self.update_titles();
         self.title.set_title(tr("Hosts", "主机"));
         self.title.set_subtitle("");
         self.select_current();
@@ -1066,6 +1083,9 @@ impl Window {
         self.clear_conflict();
         self.controls.login_command.buffer().set_text("");
         self.controls.form.set_visible(false);
+        if let Some(d) = &self.deck {
+            d.area.set_visible(true);
+        }
         self.controls.form.set_sensitive(true);
         self.controls.hosts.pages.set_visible_child_name("list");
         self.edit_host(None);
@@ -1180,7 +1200,7 @@ impl Window {
                 c.hosts.filter.grab_focus();
             }
         } else {
-            self.pane.focus_terminal();
+            self.pane().focus_terminal();
         }
     }
     pub(super) fn confirm_close(self: &Rc<Self>, view: u64, note: &str) {
@@ -1202,6 +1222,7 @@ impl Window {
                 self,
                 move |_, response| {
                     ui.confirming.set(false);
+                    ui.reconcile();
                     if response == "close" {
                         ui.close(view);
                     } else if !ui.controls.form.is_visible() {
@@ -1210,7 +1231,7 @@ impl Window {
                 }
             ),
         );
-        self.pane.refuse_paste();
+        self.pane().refuse_paste();
         dialog.present(Some(&self.window));
     }
 }

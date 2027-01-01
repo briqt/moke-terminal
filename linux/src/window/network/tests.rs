@@ -59,9 +59,9 @@ fn connected() -> (Rc<Window>, PathBuf, u64, Value) {
     app.register(gio::Cancellable::NONE).unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
     until("local shell", || {
-        ui.pane.screen.focus().is_some() && !ui.pane.screen.output().is_empty()
+        ui.pane().screen.focus().is_some() && !ui.pane().screen.output().is_empty()
     });
-    let local = ui.pane.focus.get().view;
+    let local = ui.pane().focus.get().view;
     let network = command(
         &ui,
         json!({"op":"networkSave","kind":"PROXY","name":"Office",
@@ -75,19 +75,19 @@ fn connected() -> (Rc<Window>, PathBuf, u64, Value) {
     );
     ui.open_pane(Some(host));
     until("host key", || {
-        ui.pane.login.question.get().is_some() && ui.pane.login.detail.is_visible()
+        ui.pane().login.question.get().is_some() && ui.pane().login.detail.is_visible()
     });
-    assert!(ui.pane.login.detail.text().contains(pin.trim()));
-    ui.pane.login.answer.emit_clicked();
+    assert!(ui.pane().login.detail.text().contains(pin.trim()));
+    ui.pane().login.answer.emit_clicked();
     until("login", || {
-        ui.pane.login.password.is_visible() && ui.pane.login.answer.is_sensitive()
+        ui.pane().login.password.is_visible() && ui.pane().login.answer.is_sensitive()
     });
-    ui.pane.login.password.set_text(&password);
-    ui.pane.login.answer.emit_clicked();
+    ui.pane().login.password.set_text(&password);
+    ui.pane().login.answer.emit_clicked();
     until("remote shell", || {
-        ui.pane.focus.get().view != local
-            && ui.pane.screen.context().is_some()
-            && !ui.pane.screen.output().is_empty()
+        ui.pane().focus.get().view != local
+            && ui.pane().screen.context().is_some()
+            && !ui.pane().screen.output().is_empty()
     });
     (ui, dir, local, network)
 }
@@ -153,7 +153,7 @@ fn deleting_a_network_during_upload_cleans_the_batch_before_disconnect() {
     let remote = PathBuf::from(env::var_os("MOKE_TEST_UPLOAD_DIR").unwrap());
     let input = PathBuf::from(env::var_os("MOKE_TEST_INPUT").unwrap());
     let (ui, dir, local, network) = connected();
-    let focus = ui.pane.focus.get();
+    let focus = ui.pane().focus.get();
     let first = dir.join("first.txt");
     let second = dir.join("second.bin");
     fs::write(&first, b"sample").unwrap();
@@ -179,7 +179,7 @@ fn deleting_a_network_during_upload_cleans_the_batch_before_disconnect() {
     until("upload confirmation", || {
         ui.upload_state(focus.view) == "asking"
     });
-    ui.pane
+    ui.pane()
         .uploads
         .body
         .last_child()

@@ -11,6 +11,10 @@ pub(super) struct ClosedTabs {
 }
 
 impl Window {
+    pub(super) fn last_closed(&self) -> Option<u64> {
+        self.closed.borrow().saved.last().map(|(_, pane)| pane.view)
+    }
+
     pub(super) fn unconfirmed_close(&self, view: u64, mut command: Value) {
         let Some(attempt) = self
             .panes
@@ -76,10 +80,14 @@ impl Window {
                     let at = index.min(self.panes.borrow().len());
                     self.panes.borrow_mut().insert(at, pane);
                     self.arrange();
-                    if !self.controls.form.is_visible() {
+                    if self.controls.form.is_visible() {
+                        if self.pane().focus.get().view == 0 {
+                            self.turn_to(view);
+                        }
+                    } else if let Some(deck) = &self.deck {
+                        deck.opening(view, 0);
+                    } else {
                         self.select(view);
-                    } else if self.pane.focus.get().view == 0 {
-                        self.turn_to(view);
                     }
                 }
             }
@@ -130,6 +138,7 @@ impl Window {
         };
         let session = &p.session;
         let attempt = session["attempt"].clone();
+        self.pane_actions(menu, view);
         let main = menu.section();
         type Action = Box<dyn Fn(&Rc<Window>, u64, &Value)>;
         let add = |section: &gio::Menu, name: &str, title: &str, action: Action| {
@@ -144,7 +153,7 @@ impl Window {
                     #[strong]
                     attempt,
                     move || {
-                        if focus.is_some_and(|origin| ui.pane.screen.focus() != Some(origin)) {
+                        if focus.is_some_and(|origin| ui.pane().screen.focus() != Some(origin)) {
                             return;
                         }
                         let session = ui
@@ -171,7 +180,7 @@ impl Window {
                     let attempt = state["attempt"].clone();
                     glib::idle_add_local_once(move || {
                         if let Some(ui) = owner.upgrade()
-                            && focus.is_none_or(|origin| ui.pane.focus.get() == origin)
+                            && focus.is_none_or(|origin| ui.pane().focus.get() == origin)
                             && ui
                                 .panes
                                 .borrow()

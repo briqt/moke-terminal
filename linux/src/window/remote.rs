@@ -72,7 +72,6 @@ impl Browser {
         let body = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(12)
-            .width_request(340)
             .build();
         body.append(&title);
         body.append(&search);
@@ -111,8 +110,10 @@ impl Picker {
     pub fn new() -> Self {
         let browser = Browser::new();
         browser.title.add_css_class("title-2");
+        browser.title.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        browser.title.set_wrap(true);
+        browser.title.set_justify(gtk::Justification::Center);
         let panel = browser.body.clone();
-        panel.set_halign(gtk::Align::Center);
         panel.set_valign(gtk::Align::Center);
         panel.set_visible(false);
         Self { panel, browser }
@@ -166,10 +167,12 @@ impl Window {
                 return;
             }
             self.cancel_form();
-            self.pane.refresh();
+            self.reconcile();
+            self.pane().refresh();
         }
         self.close_remotes();
         let browser = Rc::new(Browser::new());
+        browser.body.set_width_request(340);
         browser.title.add_css_class("heading");
         let scroll = gtk::ScrolledWindow::builder()
             .child(&browser.body)
@@ -213,7 +216,7 @@ impl Window {
                 target: view,
                 draft: None,
                 from: view,
-                shown: self.pane.focus.get().view,
+                shown: self.pane().focus.get().view,
                 fresh: false,
                 refresh: true,
                 quiet: true,
@@ -317,7 +320,10 @@ impl Window {
             browser.list.append(&row);
             // Return is enough, unless something is being typed elsewhere.
             let typing = |w: gtk::Widget| w.is_mapped() && w.is::<gtk::Text>();
-            if fresh && !gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(typing) {
+            if fresh
+                && self.pane().focus.get().view == view
+                && !gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(typing)
+            {
                 row.grab_focus();
             }
             browser.first.replace(Some(row));
@@ -548,7 +554,7 @@ impl Window {
         if !refresh {
             self.close_remotes();
         }
-        let from = self.pane.focus.get().view;
+        let from = self.pane().focus.get().view;
         let list = &choice.session["remoteList"];
         let mut cmd = json!({"op":op,"view":choice.view,"attempt":choice.session["attempt"],"generation":list["generation"]});
         if let Some(name) = name {
@@ -614,7 +620,7 @@ impl Window {
                         (choice.view, item, name.to_owned())
                     }),
                     from,
-                    shown: self.pane.focus.get().view,
+                    shown: self.pane().focus.get().view,
                     fresh,
                     refresh,
                     quiet: false,
@@ -682,7 +688,7 @@ impl Window {
                     }
                 ),
             );
-            self.pane.refuse_paste();
+            self.pane().refuse_paste();
             dialog.present(Some(&self.window));
             return true;
         }
@@ -700,7 +706,7 @@ impl Window {
             return false;
         };
         let ok = event["status"] == "ok";
-        let active = self.pane.focus.get().view == shown && !self.controls.form.is_visible();
+        let active = self.pane().focus.get().view == shown && !self.controls.form.is_visible();
         let mut provisional = false;
         if let Some(pane) = self
             .panes
@@ -733,7 +739,7 @@ impl Window {
         } else if !ok && !quiet {
             self.report("manage", error_code(event), active);
         }
-        self.pane.refresh();
+        self.pane().refresh();
         true
     }
 
@@ -768,7 +774,7 @@ impl Window {
             view: source,
             session,
         });
-        self.pane.refresh();
+        self.pane().refresh();
         self.remote_name(choice, item, Some((name, text)));
         true
     }

@@ -262,7 +262,7 @@ impl Window {
                 if let Some(key) = ui.controls.keys.selected()
                     && let Some(text) = key["publicKey"].as_str().filter(|s| !s.is_empty())
                 {
-                    ui.pane.screen.clipboard().set_text(text);
+                    ui.pane().screen.clipboard().set_text(text);
                 }
             }
         ));

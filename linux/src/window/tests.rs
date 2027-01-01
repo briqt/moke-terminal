@@ -61,13 +61,13 @@ fn whole(label: &gtk::Label) -> bool {
 }
 
 fn enter(ui: &Window, command: &str) {
-    ui.pane
+    ui.pane()
         .screen
         .context()
         .unwrap()
         .emit_by_name::<()>("commit", &[&command]);
-    ui.pane.handle_key(
-        ui.pane.focus.get(),
+    ui.pane().handle_key(
+        ui.pane().focus.get(),
         VtInput::Physical {
             key: "ENTER".into(),
             modifiers: 0,
@@ -145,11 +145,11 @@ fn desktop_session() {
     )
     .unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
-    let screen = &ui.pane.screen;
+    let screen = &ui.pane().screen;
     until("login shell", || screen.focus().is_some());
     until("local prompt", || !screen.output().trim().is_empty());
     until("keyboard focus", || screen.context().is_some());
-    let local = ui.pane.focus.get();
+    let local = ui.pane().focus.get();
     clipboard_sources(&ui);
     selection_and_search(&ui, &dir);
     paste_preview(&ui, &dir);
@@ -172,8 +172,8 @@ fn desktop_session() {
     assert!(Path::new(&format!("/proc/{pid}")).exists());
     capture(&ui, &dir, "shell.png");
     let menu = ui
-        .pane
-        .terminal_menu(ui.pane.focus.get(), (0., 0.), &Value::Null);
+        .pane()
+        .terminal_menu(ui.pane().focus.get(), (0., 0.), &Value::Null);
     assert!(menu.actions.is_action_enabled("duplicate") && menu.actions.is_action_enabled("close"));
     capture_menu(&ui, menu, &dir, "terminal-menu.png");
     screen.preedit("never sent");
@@ -239,19 +239,19 @@ fn desktop_session() {
     assert_eq!(c.user.text(), user.as_str());
     c.connect.emit_clicked();
     until("fingerprint", || {
-        ui.pane.login.question.get().is_some() && ui.pane.login.detail.is_visible()
+        ui.pane().login.question.get().is_some() && ui.pane().login.detail.is_visible()
     });
-    assert!(ui.pane.login.detail.text().contains(fingerprint.trim()));
-    assert!(whole(&ui.pane.login.detail));
-    assert!(ui.pane.login.cancel_login.has_focus());
-    assert!(!ui.pane.login.answer.has_css_class("suggested-action"));
+    assert!(ui.pane().login.detail.text().contains(fingerprint.trim()));
+    assert!(whole(&ui.pane().login.detail));
+    assert!(ui.pane().login.cancel_login.has_focus());
+    assert!(!ui.pane().login.answer.has_css_class("suggested-action"));
     capture(&ui, &dir, "fingerprint.png");
-    pane::arrows(&ui, &ui.pane.login.ask);
-    ui.pane.login.answer.emit_clicked();
+    pane::arrows(&ui, &ui.pane().login.ask);
+    ui.pane().login.answer.emit_clicked();
     until("password", || {
-        ui.pane.login.password.is_visible() && ui.pane.login.answer.is_sensitive()
+        ui.pane().login.password.is_visible() && ui.pane().login.answer.is_sensitive()
     });
-    assert!(ui.pane.login.answer.has_css_class("suggested-action"));
+    assert!(ui.pane().login.answer.has_css_class("suggested-action"));
     cancel_login(&ui);
     ui.show_hosts();
     until("saved host", || {
@@ -282,16 +282,16 @@ fn desktop_session() {
     let reference = c.cards.borrow()[0].clone();
     ui.open_pane(Some(reference));
     until("password after cancel", || {
-        ui.pane.login.password.is_visible() && ui.pane.login.answer.is_sensitive()
+        ui.pane().login.password.is_visible() && ui.pane().login.answer.is_sensitive()
     });
-    pane::arrows(&ui, &ui.pane.login.ask);
-    ui.pane.login.password.set_text(&secret);
-    ui.pane.login.answer.emit_clicked();
-    assert!(ui.pane.login.password.text().is_empty());
+    pane::arrows(&ui, &ui.pane().login.ask);
+    ui.pane().login.password.set_text(&secret);
+    ui.pane().login.answer.emit_clicked();
+    assert!(ui.pane().login.password.text().is_empty());
     until("SSH prompt", || {
         screen.context().is_some() && !screen.output().trim().is_empty()
     });
-    let remote = ui.pane.focus.get();
+    let remote = ui.pane().focus.get();
     assert_ne!(remote.view, local.view);
     old.emit_by_name::<()>("commit", &[&"stale"]);
     enter(&ui, r#"printf '%s %s\n' 'SSH' '已连接'"#);
@@ -299,23 +299,23 @@ fn desktop_session() {
     assert!(!screen.output().contains("stale"));
     remote_clipboard(&ui, &dir);
     capture(&ui, &dir, "ssh.png");
-    let dimensions = || (screen.width(), screen.height(), ui.pane.size.get());
+    let dimensions = || (screen.width(), screen.height(), ui.pane().size.get());
     let connected = dimensions();
     enter(&ui, "exit");
-    until("disconnected", || ui.pane.hint.action.is_visible());
+    until("disconnected", || ui.pane().hint.action.is_visible());
     capture(&ui, &dir, "disconnected.png");
     assert_eq!(dimensions(), connected);
-    ui.pane.hint.action.grab_focus();
-    ui.pane.hint.action.emit_clicked();
+    ui.pane().hint.action.grab_focus();
+    ui.pane().hint.action.emit_clicked();
     // A question of the server can be next, and that is answered in the terminal.
     assert!(screen.has_focus());
     until("new login attempt", || {
-        ui.pane.login.password.is_visible() && ui.pane.login.answer.is_sensitive()
+        ui.pane().login.password.is_visible() && ui.pane().login.answer.is_sensitive()
     });
-    assert_eq!(remote.view, ui.pane.focus.get().view);
-    assert_ne!(remote.attempt, ui.pane.focus.get().attempt);
-    ui.pane.login.password.set_text(&secret);
-    ui.pane.login.answer.emit_clicked();
+    assert_eq!(remote.view, ui.pane().focus.get().view);
+    assert_ne!(remote.attempt, ui.pane().focus.get().attempt);
+    ui.pane().login.password.set_text(&secret);
+    ui.pane().login.answer.emit_clicked();
     until("reconnected", || screen.context().is_some());
     enter(&ui, r#"printf '%s %s\n' 'SSH' 'reconnected'"#);
     until("new remote shell", || {
@@ -328,8 +328,8 @@ fn desktop_session() {
         screen.context().is_some() && screen.output().contains("中文 可用")
     });
     assert!(!screen.composing());
-    assert_eq!(ui.pane.focus.get().view, local.view);
-    assert!(ui.pane.focus.get().binding > remote.binding);
+    assert_eq!(ui.pane().focus.get().view, local.view);
+    assert!(ui.pane().focus.get().binding > remote.binding);
     other.emit_by_name::<()>("commit", &[&"stale"]);
     enter(
         &ui,
@@ -362,7 +362,7 @@ fn desktop_session() {
     if env::var_os("MOKE_TEST_PAINT").is_some() {
         measure(&ui);
     }
-    ui.pane.login.password.set_text("unsubmitted");
+    ui.pane().login.password.set_text("unsubmitted");
     ui.window.close();
     until("close confirmation", || {
         ui.window.visible_dialog().is_some()
@@ -376,7 +376,7 @@ fn desktop_session() {
     assert_eq!(dialog.close_response(), "cancel");
     respond(&ui, &dialog, "close");
     assert!(ui.closing.get());
-    assert!(ui.pane.login.password.text().is_empty());
+    assert!(ui.pane().login.password.text().is_empty());
     until("stopped", || ui.host.drained());
     assert!(!Path::new(&format!("/proc/{pid}")).exists());
 }
@@ -394,7 +394,7 @@ fn key_actions(ui: &Rc<Window>, dir: &Path) {
     assert_eq!(keys.records.borrow().len(), 1);
     keys.copy.emit_clicked();
     let copied = Rc::new(RefCell::new(None));
-    ui.pane.screen.clipboard().read_text_async(
+    ui.pane().screen.clipboard().read_text_async(
         gio::Cancellable::NONE,
         glib::clone!(
             #[strong]
@@ -449,7 +449,7 @@ fn key_actions(ui: &Rc<Window>, dir: &Path) {
 fn key_from_a_copied_file(ui: &Rc<Window>, dir: &Path) {
     let files = gdk::FileList::from_array(&[gio::File::for_path("/tmp/id_ed25519")]);
     let copied = gdk::ContentProvider::for_value(&files.to_value());
-    ui.pane
+    ui.pane()
         .screen
         .clipboard()
         .set_content(Some(&copied))
@@ -477,14 +477,14 @@ fn key_from_a_copied_file(ui: &Rc<Window>, dir: &Path) {
 
 fn selection_and_search(ui: &Rc<Window>, dir: &Path) {
     use moke_desktop::unix::host::PointerAction::{Down, Move, Smooth, Up};
-    let screen = &ui.pane.screen;
+    let screen = &ui.pane().screen;
     enter(ui, r#"printf '\033[2J\033[H%s%s\n' 选择 文本"#);
     until("text for selection", || {
         screen.output().contains("选择文本")
     });
     capture(ui, dir, "selection-before.png");
     let point = |action, col: i32| {
-        ui.pane.point(
+        ui.pane().point(
             action,
             (
                 (PAD + col * screen.grid().width + 1).into(),
@@ -524,14 +524,14 @@ fn selection_and_search(ui: &Rc<Window>, dir: &Path) {
     assert_eq!(read(&primary), "选择文本");
     assert_eq!(read(&regular), "retain");
     capture(ui, dir, "selection.png");
-    ui.pane.copy(false);
+    ui.pane().copy(false);
     until("copy receipt", || screen.selection().is_none());
     assert_eq!(read(&regular), "选择文本");
-    ui.pane.open_find();
-    ui.pane.find.entry.set_text("选择文本");
-    until("match", || ui.pane.find.count.text() == "1/1");
+    ui.pane().open_find();
+    ui.pane().find.entry.set_text("选择文本");
+    until("match", || ui.pane().find.count.text() == "1/1");
     capture(ui, dir, "find.png");
-    ui.pane.close_find(true);
+    ui.pane().close_find(true);
     until("focus after search", || screen.context().is_some());
     enter(
         ui,
@@ -539,17 +539,17 @@ fn selection_and_search(ui: &Rc<Window>, dir: &Path) {
     );
     until("scrollback", || screen.output().contains("history ready"));
     capture(ui, dir, "bottom.png");
-    ui.pane
+    ui.pane()
         .point(Smooth, (20., 20.), 0, 0, gdk::ModifierType::empty(), 60);
     until("fractional row", || screen.crop() > 0.);
-    ui.pane
+    ui.pane()
         .point(Smooth, (20., 20.), 0, 0, gdk::ModifierType::empty(), -60);
     until("bottom", || screen.crop() == 0.);
 }
 
 fn clipboard_sources(ui: &Rc<Window>) {
-    let screen = &ui.pane.screen;
-    let f = ui.pane.focus.get();
+    let screen = &ui.pane().screen;
+    let f = ui.pane().focus.get();
     until("displayed shell", || {
         screen.fitted() && screen.presented().is_some()
     });
@@ -580,7 +580,7 @@ fn clipboard_sources(ui: &Rc<Window>) {
     until("primary", || screen.output().contains("primary"));
     screen.paste(None);
     until("clipboard", || screen.output().contains("primaryregular"));
-    ui.pane.handle_key(
+    ui.pane().handle_key(
         f,
         VtInput::Character {
             scalar: 'u' as u32,
@@ -630,39 +630,39 @@ fn paste_preview(ui: &Rc<Window>, dir: &Path) {
         r#"bind 'set enable-bracketed-paste off'; printf '%s %s\n' ready now"#,
     );
     until("unbracketed prompt", || {
-        ui.pane.screen.output().contains("ready now")
+        ui.pane().screen.output().contains("ready now")
     });
-    let size = ui.pane.size.get();
-    ui.pane
-        .text(ui.pane.focus.get(), "echo first\r\necho 中文\n", true);
-    until("paste preview", || ui.pane.pasting.borrow().is_some());
+    let size = ui.pane().size.get();
+    ui.pane()
+        .text(ui.pane().focus.get(), "echo first\r\necho 中文\n", true);
+    until("paste preview", || ui.pane().pasting.borrow().is_some());
     assert!(
         ui.window.visible_dialog().is_none(),
         "paste belongs to its pane"
     );
-    let asked = || ui.pane.pasting.borrow().as_ref().map(|q| q.layer.clone());
+    let asked = || ui.pane().pasting.borrow().as_ref().map(|q| q.layer.clone());
     let layer = asked().unwrap();
-    let accept = ui.pane.pasting.borrow().as_ref().unwrap().accept.clone();
+    let accept = ui.pane().pasting.borrow().as_ref().unwrap().accept.clone();
     let cancel = find_widget::<gtk::Button>(layer.upcast_ref(), &|b| {
         b.label().as_deref() == Some(tr("Cancel", "取消"))
     })
     .unwrap();
     until("pane question", || accept.has_focus() && accept.width() > 0);
-    assert!(layer.is_ancestor(&ui.pane.body));
+    assert!(layer.is_ancestor(&ui.pane().body));
     assert_eq!(layer.accessible_role(), gtk::AccessibleRole::AlertDialog);
     assert!(
         find_widget::<gtk::Label>(layer.upcast_ref(), &|label| label.text()
             == "echo first\necho 中文")
         .is_some()
     );
-    assert_eq!(ui.pane.size.get(), size);
-    let panel = layer.compute_bounds(&ui.pane.screen).unwrap();
+    assert_eq!(ui.pane().size.get(), size);
+    let panel = layer.compute_bounds(&ui.pane().screen).unwrap();
     assert_eq!((panel.x(), panel.y()), (0., 0.));
     assert_eq!(
         (panel.width(), panel.height()),
         (
-            ui.pane.screen.width() as f32,
-            ui.pane.screen.height() as f32
+            ui.pane().screen.width() as f32,
+            ui.pane().screen.height() as f32
         )
     );
     capture(ui, dir, "paste.png");
@@ -670,18 +670,18 @@ fn paste_preview(ui: &Rc<Window>, dir: &Path) {
     send_key("Return");
     until("paste dismissed", || asked().is_none());
     until("paste focus restored", || {
-        ui.pane.screen.context().is_some()
+        ui.pane().screen.context().is_some()
     });
-    assert_eq!(ui.pane.size.get(), size);
+    assert_eq!(ui.pane().size.get(), size);
     // The host takes a question back when something is typed past it, and asks about the last one.
     let paste = || {
-        ui.pane
-            .text(ui.pane.focus.get(), "echo first\necho second\n", true)
+        ui.pane()
+            .text(ui.pane().focus.get(), "echo first\necho second\n", true)
     };
     paste();
     until("asked", || asked().is_some());
     let first = asked().unwrap();
-    let stale = ui.pane.pasting.borrow().as_ref().unwrap().accept.clone();
+    let stale = ui.pane().pasting.borrow().as_ref().unwrap().accept.clone();
     paste();
     until("asked about the last one", || {
         asked().is_some_and(|dialog| dialog != first)
@@ -692,47 +692,50 @@ fn paste_preview(ui: &Rc<Window>, dir: &Path) {
         key: "ENTER".into(),
         modifiers: 0,
     };
-    ui.pane.handle_key(ui.pane.focus.get(), past);
+    ui.pane().handle_key(ui.pane().focus.get(), past);
     until("no question", || asked().is_none());
     until("focus restored again", || {
-        ui.pane.screen.context().is_some()
+        ui.pane().screen.context().is_some()
     });
-    assert!(ui.pane.pasting.borrow().is_none());
-    assert!(!ui.pane.screen.output().contains("second"));
+    assert!(ui.pane().pasting.borrow().is_none());
+    assert!(!ui.pane().screen.output().contains("second"));
     paste();
     until("another preview", || asked().is_some());
     pane::arrows(ui, &asked().unwrap());
     send_key("Escape");
     until("cancel restores input", || {
-        asked().is_none() && ui.pane.screen.context().is_some()
+        asked().is_none() && ui.pane().screen.context().is_some()
     });
-    ui.pane
-        .text(ui.pane.focus.get(), "printf 'accepted-%s\\n' paste\n", true);
+    ui.pane().text(
+        ui.pane().focus.get(),
+        "printf 'accepted-%s\\n' paste\n",
+        true,
+    );
     until("ready to confirm", || asked().is_some());
     send_key("Return");
     until("accepted text", || {
-        ui.pane.screen.output().contains("accepted-paste")
+        ui.pane().screen.output().contains("accepted-paste")
     });
-    assert!(!ui.pane.screen.output().contains("second"));
-    assert!(asked().is_none() && ui.pane.screen.has_focus());
+    assert!(!ui.pane().screen.output().contains("second"));
+    assert!(asked().is_none() && ui.pane().screen.has_focus());
 
     // Hold the clipboard reply until after the next command. The paste must not ask any more.
-    let focus = ui.pane.focus.get();
-    let ticket = ui.pane.start_read(focus).unwrap();
+    let focus = ui.pane().focus.get();
+    let ticket = ui.pane().start_read(focus).unwrap();
     ui.confirm_close(focus.view, "Test");
     let dialog = ui.window.visible_dialog();
     let dialog = dialog.and_downcast::<adw::AlertDialog>().unwrap();
     respond(ui, &dialog, "cancel");
     until("close cancelled", || {
-        ui.window.visible_dialog().is_none() && ui.pane.screen.context().is_some()
+        ui.window.visible_dialog().is_none() && ui.pane().screen.context().is_some()
     });
     enter(ui, "printf 'resumed-%s\\n' typing");
     let late = content::Offer::Text("echo second\necho third\n".into());
     ui.host.finish_read(ticket, late.data());
     until("typing after the close was cancelled", || {
-        ui.pane.screen.output().contains("resumed-typing")
+        ui.pane().screen.output().contains("resumed-typing")
     });
-    assert!(asked().is_none() && !ui.pane.screen.output().contains("second"));
+    assert!(asked().is_none() && !ui.pane().screen.output().contains("second"));
 }
 
 fn send_key(key: &str) {
@@ -746,12 +749,12 @@ fn send_key(key: &str) {
 }
 
 fn exit_during_close_check(ui: &Rc<Window>) {
-    let original = ui.pane.focus.get().view;
+    let original = ui.pane().focus.get().view;
     ui.open_pane(None);
     until("second shell", || {
-        ui.pane.screen.context().is_some() && !ui.pane.screen.output().trim().is_empty()
+        ui.pane().screen.context().is_some() && !ui.pane().screen.output().trim().is_empty()
     });
-    let view = ui.pane.focus.get().view;
+    let view = ui.pane().focus.get().view;
     assert_ne!(view, original);
     // Submit both commands in the same UI turn. The exit necessarily precedes
     // the foreground result, even if the worker completes both immediately.
@@ -762,15 +765,15 @@ fn exit_during_close_check(ui: &Rc<Window>) {
             && ui.retired.borrow().is_empty()
             && ui.panes.borrow().len() == 1
     });
-    assert_eq!(ui.pane.focus.get().view, original);
+    assert_eq!(ui.pane().focus.get().view, original);
     assert!(!ui.confirming.get());
     assert!(ui.window.is_sensitive());
-    until("restored focus", || ui.pane.screen.context().is_some());
+    until("restored focus", || ui.pane().screen.context().is_some());
 }
 
 fn cancel_login(ui: &Rc<Window>) {
-    let view = ui.pane.focus.get().view;
-    ui.pane.login.password.set_text("not submitted");
+    let view = ui.pane().focus.get().view;
+    ui.pane().login.password.set_text("not submitted");
     assert!(
         std::process::Command::new("wtype")
             .args(["-k", "Escape"])
@@ -779,15 +782,15 @@ fn cancel_login(ui: &Rc<Window>) {
             .success()
     );
     until("Escape clears the password", || {
-        ui.pane.login.password.text().is_empty()
+        ui.pane().login.password.text().is_empty()
     });
     until("cancelled login", || {
-        ui.pane.focus.get().view != view && ui.pane.screen.context().is_some()
+        ui.pane().focus.get().view != view && ui.pane().screen.context().is_some()
     });
 }
 
 fn measure(ui: &Window) {
-    let grid = ui.pane.screen.grid();
+    let grid = ui.pane().screen.grid();
     let (w, h) = (grid.width * 200 + PAD * 2, grid.height * 60 + PAD * 2);
     let size = grid.size(w, h, 1);
     let renderer = ui.window.renderer().unwrap();
@@ -805,7 +808,7 @@ fn measure(ui: &Window) {
             let frame = vt.read_rows(vt.version(), 0, 60).unwrap();
             let start = Instant::now();
             let snap = gtk::Snapshot::new();
-            grid.draw(&snap, &frame, (w, h), "", runs, (&[], 0., false));
+            grid.draw(&snap, &frame, (w, h), "", runs, (&[], 0., false, true));
             let node = snap.to_node().unwrap();
             let build = start.elapsed();
             let texture = renderer.render_texture(&node, None);
@@ -831,7 +834,7 @@ fn measure(ui: &Window) {
 // insertion point. The terminal remains usable while the image is prepared.
 fn hold_picture(ui: &Window, path: &Path) -> impl FnOnce() + use<> {
     let png = fs::read(path).unwrap();
-    let f = ui.pane.focus.get();
+    let f = ui.pane().focus.get();
     let (send, wait) = std::sync::mpsc::channel();
     let status = ui.host.picture(f, move || {
         wait.recv_timeout(Duration::from_secs(60))
@@ -859,8 +862,8 @@ fn multiplex_session() {
         .build();
     app.register(gio::Cancellable::NONE).unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
-    until("local shell", || ui.pane.screen.context().is_some());
-    let local = ui.pane.focus.get().view;
+    until("local shell", || ui.pane().screen.context().is_some());
+    let local = ui.pane().focus.get().view;
     ui.show_hosts();
     let c = &ui.controls;
     let r = &c.remote;
@@ -873,32 +876,32 @@ fn multiplex_session() {
     r.enable.set_active(true);
     c.connect.emit_clicked();
     until("fingerprint", || {
-        ui.pane.login.question.get().is_some() && ui.pane.login.detail.is_visible()
+        ui.pane().login.question.get().is_some() && ui.pane().login.detail.is_visible()
     });
-    assert!(ui.pane.login.detail.text().contains(fingerprint.trim()));
-    ui.pane.login.answer.emit_clicked();
+    assert!(ui.pane().login.detail.text().contains(fingerprint.trim()));
+    ui.pane().login.answer.emit_clicked();
     let covered = Cell::new(false);
     let login = || {
-        if ui.pane.login.question.get().is_some()
-            && ui.pane.login.password.is_visible()
-            && ui.pane.login.answer.is_sensitive()
+        if ui.pane().login.question.get().is_some()
+            && ui.pane().login.password.is_visible()
+            && ui.pane().login.answer.is_sensitive()
         {
             // It can be asked for in the place of a terminal that goes on.
-            let view = ui.pane.focus.get().view;
+            let view = ui.pane().focus.get().view;
             let running = |p: &Pane| p.view == view && p.session["stage"] == "ready";
             if ui.panes.borrow().iter().any(running) {
-                assert!(!ui.pane.has_picture());
+                assert!(!ui.pane().has_picture());
                 covered.set(true);
             }
-            ui.pane.login.password.set_text(&secret);
-            ui.pane.login.answer.emit_clicked();
+            ui.pane().login.password.set_text(&secret);
+            ui.pane().login.answer.emit_clicked();
         }
     };
     let state = || {
         ui.panes
             .borrow()
             .iter()
-            .find(|p| p.view == ui.pane.focus.get().view)
+            .find(|p| p.view == ui.pane().focus.get().view)
             .unwrap()
             .session
             .clone()
@@ -909,7 +912,7 @@ fn multiplex_session() {
         s["remoteList"]["state"] == "known" && s["remoteList"]["busy"] == false
     };
     until("empty remote list", || {
-        known() && ui.pane.remote.panel.is_visible()
+        known() && ui.pane().remote.panel.is_visible()
     });
     let s = state();
     assert_eq!(s["remoteList"]["items"].as_array().unwrap().len(), 0);
@@ -917,7 +920,7 @@ fn multiplex_session() {
     // The list beside the last line of the host, or that in the place of the terminal.
     let list = || match &*r.others.borrow() {
         Some(others) => others.browser.list.clone(),
-        None => ui.pane.remote.browser.list.clone(),
+        None => ui.pane().remote.browser.list.clone(),
     };
     let beside = || {
         let mut lines = (0..).map_while(|i| ui.list.row_at_index(i));
@@ -949,7 +952,7 @@ fn multiplex_session() {
         respond(&ui, &dialog, "apply");
     };
     // There is none yet, so it asks for nothing but a name, with one to begin with.
-    let first = ui.pane.remote.browser.list.row_at_index(0).unwrap();
+    let first = ui.pane().remote.browser.list.row_at_index(0).unwrap();
     let first = first.downcast::<adw::EntryRow>().unwrap();
     assert_eq!(
         first.text(),
@@ -957,24 +960,24 @@ fn multiplex_session() {
     );
     until("ready for a name", || first.focus_child().is_some());
     capture(&ui, &dir, "remote-first.png");
-    pane::arrows(&ui, &ui.pane.remote.panel);
+    pane::arrows(&ui, &ui.pane().remote.panel);
     first.set_text("work");
     first.emit_by_name::<()>("entry-activated", &[]);
     until("attached shell", || {
         login();
-        ui.pane.screen.context().is_some() && state()["destination"] == "remote"
+        ui.pane().screen.context().is_some() && state()["destination"] == "remote"
     });
     enter(
         &ui,
         "export SAMPLE=retained; printf '%s %s\\n' session started",
     );
     until("remote output", || {
-        ui.pane.screen.output().contains("session started")
+        ui.pane().screen.output().contains("session started")
     });
     beside();
     until("verified session", || {
         known()
-            && ui.pane.has_picture()
+            && ui.pane().has_picture()
             && state()["remoteList"]["items"][0]["canManage"] == true
             && state()["remoteList"]["ownToken"] == state()["remoteList"]["items"][0]["token"]
     });
@@ -1004,7 +1007,7 @@ fn multiplex_session() {
     edit(row.upcast_ref()).unwrap().emit_clicked();
     until("rename dialog", || ui.window.visible_dialog().is_some());
     // The list changes while the name is typed, so it is not sent.
-    let focus = ui.pane.focus.get();
+    let focus = ui.pane().focus.get();
     ui.request(json!({"op":"remoteRefresh","view":focus.view,"attempt":focus.attempt}));
     until("list read again", || {
         known() && state()["remoteList"]["generation"] != generation
@@ -1024,13 +1027,13 @@ fn multiplex_session() {
     respond(&ui, &asked().unwrap(), "apply");
     until("renamed", || {
         login();
-        state()["remoteName"] == "renamed" && ui.pane.screen.context().is_some()
+        state()["remoteName"] == "renamed" && ui.pane().screen.context().is_some()
     });
-    let attached = ui.pane.focus.get().view;
+    let attached = ui.pane().focus.get().view;
     ui.split.set_show_sidebar(false);
     let terminal = || {
-        ui.pane
-            .terminal_menu(ui.pane.focus.get(), (0., 0.), &Value::Null)
+        ui.pane()
+            .terminal_menu(ui.pane().focus.get(), (0., 0.), &Value::Null)
     };
     terminal().actions.activate_action("remote", None);
     until("remote list without sidebar", || {
@@ -1043,7 +1046,9 @@ fn multiplex_session() {
     let body = r.others.borrow().as_ref().unwrap().browser.body.clone();
     capture_part(&ui, &body, &dir, "terminal-remotes.png");
     ui.close_remotes();
-    until("return to terminal", || ui.pane.screen.context().is_some());
+    until("return to terminal", || {
+        ui.pane().screen.context().is_some()
+    });
     terminal().actions.activate_action("rename", None);
     until("rename without sidebar", || asked().is_some());
     let dialog = asked().unwrap();
@@ -1052,7 +1057,7 @@ fn multiplex_session() {
     respond(&ui, &dialog, "cancel");
     ui.split.set_show_sidebar(true);
     until("return to sidebar", || {
-        asked().is_none() && ui.pane.screen.context().is_some()
+        asked().is_none() && ui.pane().screen.context().is_some()
     });
     // The menu of its row opens the same list, and it stays open.
     let at = |p: &Pane| (p.view == attached).then(|| p.row.clone());
@@ -1066,7 +1071,7 @@ fn multiplex_session() {
     until("reuse session", || known() && line("renamed").is_some());
     activate("renamed");
     until("reused", || {
-        ui.pane.screen.context().is_some() && ui.pane.focus.get().view == attached
+        ui.pane().screen.context().is_some() && ui.pane().focus.get().view == attached
     });
     assert_eq!(ui.panes.borrow().len(), 2);
     // Until it is known that it was the one, there is no way back from closing it.
@@ -1081,7 +1086,7 @@ fn multiplex_session() {
         .unwrap();
     respond(&ui, &dialog, "disconnect");
     until("detached", || {
-        ui.pane.focus.get().view == local && ui.window.visible_dialog().is_none()
+        ui.pane().focus.get().view == local && ui.window.visible_dialog().is_none()
     });
     ui.open_pane(Some(host.clone()));
     until("retained session", || {
@@ -1090,14 +1095,14 @@ fn multiplex_session() {
     activate("renamed");
     until("reattached", || {
         login();
-        ui.pane.screen.context().is_some() && state()["destination"] == "remote"
+        ui.pane().screen.context().is_some() && state()["destination"] == "remote"
     });
     // The tab that was just closed still had it.
-    assert_eq!(ui.pane.focus.get().view, attached);
+    assert_eq!(ui.pane().focus.get().view, attached);
     until("one tab for it", || ui.panes.borrow().len() == 2);
     enter(&ui, r#"printf '%s %s\n' session "$SAMPLE""#);
     until("same process", || {
-        ui.pane.screen.output().contains("session retained")
+        ui.pane().screen.output().contains("session retained")
     });
     capture(&ui, &dir, "remote-return.png");
     assert!(covered.get(), "nothing was asked for over a terminal");
@@ -1105,27 +1110,27 @@ fn multiplex_session() {
     // A new destination on the same host must not inherit the old upload.
     enter(&ui, "tmux new-session -d -s other && echo made''other");
     until("another session", || {
-        ui.pane.screen.output().contains("madeother")
+        ui.pane().screen.output().contains("madeother")
     });
     let finish = hold_picture(&ui, &dir.join("remote-return.png"));
     enter(&ui, "exit");
     until("remote session ended", || {
-        ui.pane.hint.action.is_visible()
-            || ui.pane.remote.panel.is_visible()
-            || ui.pane.focus.get().view == local
+        ui.pane().hint.action.is_visible()
+            || ui.pane().remote.panel.is_visible()
+            || ui.pane().focus.get().view == local
     });
-    if ui.pane.focus.get().view == local {
+    if ui.pane().focus.get().view == local {
         ui.open_pane(Some(host));
-    } else if ui.pane.hint.action.is_visible() {
-        ui.pane.hint.action.emit_clicked();
+    } else if ui.pane().hint.action.is_visible() {
+        ui.pane().hint.action.emit_clicked();
     }
     until("another choice", || {
-        known() && ui.pane.remote.panel.is_visible() && line("other").is_some()
+        known() && ui.pane().remote.panel.is_visible() && line("other").is_some()
     });
     activate("other");
     until("other terminal", || {
         login();
-        ui.pane.screen.context().is_some() && state()["remoteName"] == "other"
+        ui.pane().screen.context().is_some() && state()["remoteName"] == "other"
     });
     finish();
     until("previous upload settled", || {
@@ -1136,9 +1141,9 @@ fn multiplex_session() {
     });
     enter(&ui, "echo other''ready");
     until("new session still usable", || {
-        ui.pane.screen.output().contains("otherready")
+        ui.pane().screen.output().contains("otherready")
     });
-    assert!(!ui.pane.screen.output().contains("/tmp/moke-terminal-"));
+    assert!(!ui.pane().screen.output().contains("/tmp/moke-terminal-"));
     capture(&ui, &dir, "upload-other.png");
     ui.shutdown();
     until("stopped", || ui.host.drained());
@@ -1150,7 +1155,7 @@ fn settings_and_directory(ui: &Rc<Window>, dir: &Path) {
     until("settings", || s.ready() && s.dialog.is_mapped());
     s.font.set_value(12.);
     until("new font", || {
-        s.ready() && ui.pane.screen.grid().font_size == 24 && ui.pane.screen.fitted()
+        s.ready() && ui.pane().screen.grid().font_size == 24 && ui.pane().screen.fitted()
     });
     until("settings controls", || {
         let Some(rect) = s.font.compute_bounds(&ui.window) else {
@@ -1174,35 +1179,35 @@ fn settings_and_directory(ui: &Rc<Window>, dir: &Path) {
     let pair = &catalog.pairs[1];
     ui.patch(json!({"schemeDark":pair.dark,"schemeLight":pair.light}));
     until("paired colors", || {
-        s.ready() && ui.pane.screen.has_colors(&pair.dark, true)
+        s.ready() && ui.pane().screen.has_colors(&pair.dark, true)
     });
     let extra = &catalog.more[0];
     ui.patch(json!({"schemeDark":extra.id}));
     until("extra dark colors", || {
-        s.ready() && ui.pane.screen.has_colors(&extra.id, true)
+        s.ready() && ui.pane().screen.has_colors(&extra.id, true)
     });
     s.theme.set_selected(1);
     s.colors.contrast.set_active(false);
     until("preserved light colors", || {
-        s.ready() && ui.pane.screen.has_colors(&pair.light, false)
+        s.ready() && ui.pane().screen.has_colors(&pair.light, false)
     });
     s.theme.set_selected(0);
     ui.patch(json!({"schemeDark":"default","schemeLight":"default_light"}));
     s.font.set_value(10.5);
     until("reset font", || {
-        s.ready() && ui.pane.screen.grid().font_size == 21 && ui.pane.screen.fitted()
+        s.ready() && ui.pane().screen.grid().font_size == 21 && ui.pane().screen.fitted()
     });
     s.dialog.close();
     until("settings dismissed", || {
-        ui.window.visible_dialog().is_none() && ui.pane.screen.context().is_some()
+        ui.window.visible_dialog().is_none() && ui.pane().screen.context().is_some()
     });
-    let original = ui.pane.focus.get().view;
+    let original = ui.pane().focus.get().view;
     enter(
         ui,
         "mkdir nested && cd nested && printf '%s %s\\n' directory ready",
     );
     until("nested directory", || {
-        ui.pane.screen.output().contains("directory ready")
+        ui.pane().screen.output().contains("directory ready")
     });
     for at_home in [false, true] {
         ui.patch(json!({"newTabAtHome":at_home}));
@@ -1211,11 +1216,11 @@ fn settings_and_directory(ui: &Rc<Window>, dir: &Path) {
         });
         ui.open_pane(None);
         until("new tab", || {
-            ui.pane.screen.context().is_some() && !ui.pane.screen.output().trim().is_empty()
+            ui.pane().screen.context().is_some() && !ui.pane().screen.output().trim().is_empty()
         });
         enter(ui, "pwd >$HOME/path; printf '%s %s\\n' path recorded");
         until("recorded path", || {
-            ui.pane.screen.output().contains("path recorded")
+            ui.pane().screen.output().contains("path recorded")
         });
         let path = fs::read_to_string(dir.join("path")).unwrap();
         assert_eq!(
@@ -1226,9 +1231,9 @@ fn settings_and_directory(ui: &Rc<Window>, dir: &Path) {
                 dir.join("nested")
             }
         );
-        ui.close(ui.pane.focus.get().view);
+        ui.close(ui.pane().focus.get().view);
         until("source tab", || {
-            ui.pane.focus.get().view == original && ui.pane.screen.context().is_some()
+            ui.pane().focus.get().view == original && ui.pane().screen.context().is_some()
         });
     }
     ui.patch(json!({"newTabAtHome":false}));
@@ -1239,7 +1244,7 @@ fn settings_and_directory(ui: &Rc<Window>, dir: &Path) {
 }
 
 fn remote_clipboard(ui: &Window, dir: &Path) {
-    let screen = &ui.pane.screen;
+    let screen = &ui.pane().screen;
     let uri = gio::File::for_path(dir.join("missing.png")).uri();
     let path = uri.as_str();
     let file = gdk::ContentProvider::for_bytes(
@@ -1268,8 +1273,8 @@ fn remote_clipboard(ui: &Window, dir: &Path) {
     screen.paste(None);
     until("remote text", || screen.output().contains("text-only"));
     assert!(!screen.output().contains(path));
-    ui.pane.handle_key(
-        ui.pane.focus.get(),
+    ui.pane().handle_key(
+        ui.pane().focus.get(),
         VtInput::Character {
             scalar: 'u' as u32,
             physical: true,
@@ -1301,13 +1306,13 @@ fn session_rows() {
             ui.open_pane(None);
         }
         until("shell", || {
-            ui.pane.screen.context().is_some() && !ui.pane.screen.output().trim().is_empty()
+            ui.pane().screen.context().is_some() && !ui.pane().screen.output().trim().is_empty()
         });
-        let view = ui.pane.focus.get().view;
+        let view = ui.pane().focus.get().view;
         views.push(view);
         enter(&ui, &format!("printf '%s %s\\n' session {n}"));
         until("session marker", || {
-            ui.pane.screen.output().contains(&format!("session {n}"))
+            ui.pane().screen.output().contains(&format!("session {n}"))
         });
     }
     let titles = || {
@@ -1334,8 +1339,8 @@ fn session_rows() {
     capture(&ui, &dir, "six.png");
     ui.split.set_show_sidebar(false);
     let actions = ui
-        .pane
-        .terminal_menu(ui.pane.focus.get(), (0., 0.), &Value::Null);
+        .pane()
+        .terminal_menu(ui.pane().focus.get(), (0., 0.), &Value::Null);
     actions.actions.activate_action("edit", None);
     until("title without a sidebar", || {
         ui.window.visible_dialog().is_some_and(|d| d.is_mapped())
@@ -1357,7 +1362,7 @@ fn session_rows() {
     respond(&ui, &dialog, "cancel");
     ui.split.set_show_sidebar(true);
     until("back to sessions", || {
-        ui.window.visible_dialog().is_none() && ui.pane.screen.context().is_some()
+        ui.window.visible_dialog().is_none() && ui.pane().screen.context().is_some()
     });
 
     let press = |key: gdk::Key, code: u32, state: gdk::ModifierType| {
@@ -1370,34 +1375,34 @@ fn session_rows() {
     };
     let ctrl = gdk::ModifierType::CONTROL_MASK;
     let command = ctrl | gdk::ModifierType::SHIFT_MASK;
-    assert!(ui.pane.screen.has_focus());
+    assert!(ui.pane().screen.has_focus());
     let select = ctrl | gdk::ModifierType::ALT_MASK;
-    ui.pane.screen.preedit("zhong");
+    ui.pane().screen.preedit("zhong");
     assert!(!press(gdk::Key::_1, 10, select));
     assert!(!press(gdk::Key::Tab, 23, ctrl));
     assert!(!press(gdk::Key::F, 41, command));
-    assert!(ui.pane.screen.composing() && !ui.pane.find.bar.is_visible());
-    assert_eq!(ui.pane.focus.get().view, views[5]);
-    ui.pane.screen.preedit("");
+    assert!(ui.pane().screen.composing() && !ui.pane().find.bar.is_visible());
+    assert_eq!(ui.pane().focus.get().view, views[5]);
+    ui.pane().screen.preedit("");
     assert!(press(gdk::Key::_1, 10, select));
     ui.released(10);
     until("numbered session after composition", || {
-        ui.pane.focus.get().view == views[0]
+        ui.pane().focus.get().view == views[0]
     });
     ui.select(views[5]);
     assert!(!press(gdk::Key::_9, 18, command));
     assert!(press(gdk::Key::Tab, 23, ctrl));
     until("cycle after composition", || {
-        ui.pane.focus.get().view == views[0]
+        ui.pane().focus.get().view == views[0]
     });
     ui.select(views[5]);
     for (n, view) in views.iter().enumerate() {
         ui.cycle(false);
         until("correct session", || {
-            ui.pane.screen.context().is_some()
-                && ui.pane.focus.get().view == *view
+            ui.pane().screen.context().is_some()
+                && ui.pane().focus.get().view == *view
                 && ui
-                    .pane
+                    .pane()
                     .screen
                     .output()
                     .contains(&format!("session {}", n + 1))
@@ -1444,7 +1449,7 @@ fn session_rows() {
     field.set_text("");
     field.emit_activate();
     until("restore automatic title", || {
-        titles()[4] != "Build" && ui.pane.screen.context().is_some()
+        titles()[4] != "Build" && ui.pane().screen.context().is_some()
     });
     enter(
         &ui,
@@ -1481,11 +1486,11 @@ fn session_rows() {
         ui.panes.borrow().len() == 4 || ui.confirming.get()
     });
     assert!(!ui.confirming.get());
-    let view = ui.pane.focus.get().view;
-    until("active terminal", || ui.pane.screen.context().is_some());
+    let view = ui.pane().focus.get().view;
+    until("active terminal", || ui.pane().screen.context().is_some());
     enter(&ui, "sh -c 'echo running-\"\"now; exec cat'");
     until("program in foreground", || {
-        ui.pane.screen.output().contains("running-now")
+        ui.pane().screen.output().contains("running-now")
     });
     ui.inspect_close(view, true);
     until("running asks", || {
@@ -1507,20 +1512,20 @@ fn session_rows() {
     let cancel = reachable(&ui, &question);
     capture(&ui, &dir, "confirm.png");
     ui.open_directory(dir.to_str().unwrap().to_owned());
-    assert_eq!(ui.pane.focus.get().view, view);
+    assert_eq!(ui.pane().focus.get().view, view);
     assert_eq!(ui.panes.borrow().len(), 4);
     cancel.emit_clicked();
     until("directory after cancelling close", || {
         !ui.confirming.get()
             && ui.panes.borrow().len() == 5
-            && ui.pane.focus.get().view != view
-            && ui.pane.screen.context().is_some()
+            && ui.pane().focus.get().view != view
+            && ui.pane().screen.context().is_some()
     });
-    ui.close(ui.pane.focus.get().view);
+    ui.close(ui.pane().focus.get().view);
     until("previous session", || {
-        ui.panes.borrow().len() == 4 && ui.pane.screen.context().is_some()
+        ui.panes.borrow().len() == 4 && ui.pane().screen.context().is_some()
     });
-    assert_eq!(ui.pane.focus.get().view, view);
+    assert_eq!(ui.pane().focus.get().view, view);
     ui.show_hosts();
     until("editor available", || ui.controls.hosts.add.is_sensitive());
     ui.controls.hosts.add.emit_clicked();
@@ -1569,7 +1574,7 @@ fn logout_drains_pending_saves_before_the_application_returns() {
             Some(ProfileData::Saved(std::sync::Arc::new(store)))
         })
         .unwrap();
-        until("initial shell", || ui.pane.screen.context().is_some());
+        until("initial shell", || ui.pane().screen.context().is_some());
         ui.show_hosts();
         until("host list", || ui.controls.hosts.add.is_sensitive());
         (app, ui)
@@ -1605,14 +1610,14 @@ fn logout_drains_pending_saves_before_the_application_returns() {
 }
 
 fn hint_geometry(ui: &Rc<Window>, dir: &Path) {
-    let hint = &ui.pane.hint;
-    let screen = &ui.pane.screen;
-    let bounds = || (screen.width(), screen.height(), ui.pane.size.get());
+    let hint = &ui.pane().hint;
+    let screen = &ui.pane().screen;
+    let bounds = || (screen.width(), screen.height(), ui.pane().size.get());
     let before = bounds();
     let settings = json!({"stage":"ready","moshWait":"server","moshSeconds":12});
     let draw = |s: &Value, name: &str, expected| {
         hint.update(s, None, true);
-        ui.pane.place_hint();
+        ui.pane().place_hint();
         until(name, || {
             let Some(bounds) = hint.bar.compute_bounds(screen) else {
                 return false;
@@ -1645,7 +1650,7 @@ fn hint_geometry(ui: &Rc<Window>, dir: &Path) {
     // Nothing drives it away from there, so it does not jump.
     draw(&settings, "hint-stays.png", gtk::Align::End);
     hint.hide();
-    ui.pane.place_hint();
+    ui.pane().place_hint();
     draw(&settings, "hint-above.png", gtk::Align::Start);
     draw(
         &json!({"stage":"disconnected","phase":"ended"}),
@@ -1665,7 +1670,7 @@ fn hint_geometry(ui: &Rc<Window>, dir: &Path) {
 /// A host of the SSH configuration asks there, as ssh does.
 fn question_in_the_terminal(ui: &Rc<Window>, secret: &str) {
     let c = &ui.controls;
-    let before = ui.pane.focus.get().view;
+    let before = ui.pane().focus.get().view;
     ui.show_hosts();
     let listed = || c.configured.borrow().first().cloned();
     until("configuration", || {
@@ -1673,44 +1678,44 @@ fn question_in_the_terminal(ui: &Rc<Window>, secret: &str) {
     });
     ui.open_pane(listed());
     until("its fingerprint", || {
-        ui.pane.login.question.get().is_some() && ui.pane.login.detail.is_visible()
+        ui.pane().login.question.get().is_some() && ui.pane().login.detail.is_visible()
     });
-    ui.pane.login.answer.emit_clicked();
+    ui.pane().login.answer.emit_clicked();
     until("the question", || {
-        ui.pane.focus.get().question != 0 && ui.pane.screen.context().is_some()
+        ui.pane().focus.get().question != 0 && ui.pane().screen.context().is_some()
     });
-    assert!(ui.pane.login.question.get().is_none());
+    assert!(ui.pane().login.question.get().is_none());
     // Whatever an input method holds back is never seen, and nothing takes the keyboard away.
-    let screen = &ui.pane.screen;
+    let screen = &ui.pane().screen;
     let purpose = || screen.context().unwrap().input_purpose();
     assert_eq!(purpose(), gtk::InputPurpose::Password);
     screen.preedit("mi");
     assert!(screen.composing() && screen.composed().is_empty());
     screen.preedit("");
-    ui.pane.open_find();
-    assert!(!ui.pane.find.bar.is_visible() && screen.has_focus());
+    ui.pane().open_find();
+    assert!(!ui.pane().find.bar.is_visible() && screen.has_focus());
     let offered = |ui: &Rc<Window>| {
-        ui.pane.keyboard_menu(ui.pane.focus.get());
-        let pop = ui.pane.screen.last_child().unwrap();
+        ui.pane().keyboard_menu(ui.pane().focus.get());
+        let pop = ui.pane().screen.last_child().unwrap();
         let pop = pop.downcast::<gtk::PopoverMenu>().unwrap();
         let model = pop.menu_model().unwrap();
         let first = model.item_link(0, gio::MENU_LINK_SECTION).unwrap();
         assert_eq!(first.n_items(), 4);
         let menu = ui
-            .pane
-            .terminal_menu(ui.pane.focus.get(), (0., 0.), &Value::Null);
+            .pane()
+            .terminal_menu(ui.pane().focus.get(), (0., 0.), &Value::Null);
         let enabled =
             ["copy", "paste", "select", "find"].map(|name| menu.actions.is_action_enabled(name));
         pop.popdown();
-        until("no menu", || ui.pane.screen.last_child().is_none());
-        ui.pane.screen.grab_focus();
+        until("no menu", || ui.pane().screen.last_child().is_none());
+        ui.pane().screen.grab_focus();
         enabled
     };
     assert_eq!(offered(ui), [false, true, false, false]);
     until("the keyboard is back", || screen.context().is_some());
     enter(ui, secret);
     until("its shell", || {
-        ui.pane.focus.get().question == 0 && ui.pane.screen.context().is_some()
+        ui.pane().focus.get().question == 0 && ui.pane().screen.context().is_some()
     });
     assert_ne!(purpose(), gtk::InputPurpose::Password);
     screen.preedit("mi");
@@ -1720,19 +1725,21 @@ fn question_in_the_terminal(ui: &Rc<Window>, secret: &str) {
     until("the keyboard is back again", || screen.context().is_some());
     enter(ui, r#"printf '%s %s\n' 'answered' 'there'"#);
     until("its output", || {
-        ui.pane.screen.output().contains("answered there")
+        ui.pane().screen.output().contains("answered there")
     });
-    ui.close(ui.pane.focus.get().view);
+    ui.close(ui.pane().focus.get().view);
     until("closed", || {
-        ui.pane.focus.get().view != 0 && ui.panes.borrow().len() == 2
+        ui.pane().focus.get().view != 0 && ui.panes.borrow().len() == 2
     });
     ui.select(before);
-    until("the session before", || ui.pane.screen.context().is_some());
+    until("the session before", || {
+        ui.pane().screen.context().is_some()
+    });
 }
 
 fn background_trust_notice(ui: &Rc<Window>, dir: &Path, view: u64) {
-    let active = ui.pane.focus.get();
-    let size = ui.pane.size.get();
+    let active = ui.pane().focus.get();
+    let size = ui.pane().size.get();
     let attempt = ui
         .panes
         .borrow()
@@ -1777,8 +1784,8 @@ fn background_trust_notice(ui: &Rc<Window>, dir: &Path, view: u64) {
                 "host-notice.png"
             },
         );
-        assert_eq!(active, ui.pane.focus.get());
-        assert_eq!(size, ui.pane.size.get());
+        assert_eq!(active, ui.pane().focus.get());
+        assert_eq!(size, ui.pane().size.get());
         toast.dismiss();
         drop(toast);
         until("cleared notice", || {
@@ -1798,7 +1805,7 @@ fn terminal_keys() {
         .build();
     app.register(gio::Cancellable::NONE).unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
-    let screen = &ui.pane.screen;
+    let screen = &ui.pane().screen;
     until("keyboard", || {
         screen.context().is_some() && !screen.output().trim().is_empty()
     });
@@ -1898,7 +1905,7 @@ fn terminal_symbols() {
         .build();
     app.register(gio::Cancellable::NONE).unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
-    let screen = &ui.pane.screen;
+    let screen = &ui.pane().screen;
     until("symbol terminal", || {
         screen.context().is_some() && !screen.output().trim().is_empty()
     });
@@ -1926,7 +1933,7 @@ fn terminal_symbols() {
         data
     };
     // Compare the terminal with a label layout at the same size and origin.
-    let label = ui.pane.find.count.create_pango_layout(Some("X"));
+    let label = ui.pane().find.count.create_pango_layout(Some("X"));
     label.set_font_description(Some(&crate::paint::text_font(&label.context(), 21)));
     let reference = gtk::Snapshot::new();
     reference.append_color(
@@ -2019,29 +2026,29 @@ fn control_offer_returns_focus_to_the_terminal() {
         .build();
     app.register(gio::Cancellable::NONE).unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
-    until("terminal", || ui.pane.screen.context().is_some());
-    let view = ui.pane.focus.get().view;
-    let f = ui.pane.focus.get();
+    until("terminal", || ui.pane().screen.context().is_some());
+    let view = ui.pane().focus.get().view;
+    let f = ui.pane().focus.get();
     let offer = json!({"event":"controlRequired","view":view,
         "value":{"attempt":f.attempt,"challenge":false}});
     ui.receive(offer.clone());
-    let hint = &ui.pane.hint;
+    let hint = &ui.pane().hint;
     assert!(hint.dismiss.grab_focus());
     hint.dismiss.emit_clicked();
-    assert!(ui.pane.screen.has_focus());
+    assert!(ui.pane().screen.has_focus());
 
     // A saved credential can complete without a prompt.
     let start = || {
         ui.receive(offer.clone());
         let id = ui.next();
         ui.panes.borrow_mut()[0].control.as_mut().unwrap().command = Some(id);
-        ui.pane.refresh();
+        ui.pane().refresh();
         assert!(hint.login.grab_focus());
         id
     };
     let id = start();
     ui.completed(id, json!({"status":"ok"}));
-    assert!(ui.pane.screen.has_focus());
+    assert!(ui.pane().screen.has_focus());
 
     // Whoever went on elsewhere meanwhile stays there.
     until("title", || {
@@ -2063,7 +2070,7 @@ fn control_offer_returns_focus_to_the_terminal() {
     assert!(c.name.focus_child().is_some() && !hint.bar.is_visible());
     ui.show_browse_page();
     ui.select(view);
-    assert!(ui.pane.screen.has_focus());
+    assert!(ui.pane().screen.has_focus());
     ui.shutdown();
     until("shutdown", || !ui.window.is_visible());
 }
@@ -2305,7 +2312,7 @@ fn hosts_parity() {
     .unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
     until("initial local shell", || {
-        ui.pane.screen.context().is_some() && !ui.pane.screen.output().trim().is_empty()
+        ui.pane().screen.context().is_some() && !ui.pane().screen.output().trim().is_empty()
     });
     let c = &ui.controls;
 
@@ -2487,7 +2494,7 @@ fn hosts_parity() {
 
     ui.open_editor(None);
     c.name.set_text("Temporary draft");
-    let view = ui.pane.focus.get().view;
+    let view = ui.pane().focus.get().view;
     assert!(!ui.select(view));
     let dialog = ui
         .window
@@ -2912,9 +2919,9 @@ fn hosts_parity() {
     // 8. A session that is closed or comes back leaves an open page alone. The cards count it.
     ui.open_target(None, None);
     until("second shell", || {
-        ui.panes.borrow().len() == 2 && ui.pane.screen.context().is_some()
+        ui.panes.borrow().len() == 2 && ui.pane().screen.context().is_some()
     });
-    let second = ui.pane.focus.get().view;
+    let second = ui.pane().focus.get().view;
     ui.show_hosts();
     let counted = |n: usize| {
         let mut texts = Vec::new();
@@ -2925,7 +2932,7 @@ fn hosts_parity() {
     until("two sessions", || counted(2));
     ui.unconfirmed_close(second, json!({"op":"close","view":second}));
     until("closed behind the page", || ui.panes.borrow().len() == 1);
-    assert!(c.form.is_visible() && counted(1) && ui.pane.focus.get().view != second);
+    assert!(c.form.is_visible() && counted(1) && ui.pane().focus.get().view != second);
     ui.open_editor(None);
     c.name.set_text("Kept");
     ui.request(json!({"op":"undo","view":second})).unwrap();
@@ -2938,13 +2945,13 @@ fn hosts_parity() {
     assert!(counted(2));
     c.hosts.back.emit_clicked();
     until("the session that was left", || {
-        ui.pane.screen.context().is_some()
+        ui.pane().screen.context().is_some()
     });
 
     // The last shell can exit while a host is being edited.
     ui.close(second);
     until("one shell", || ui.panes.borrow().len() == 1);
-    let last = ui.pane.focus.get().view;
+    let last = ui.pane().focus.get().view;
     ui.show_hosts();
     until("hosts again", || ui.listing.get().is_none());
     ui.open_editor(None);
@@ -2952,11 +2959,11 @@ fn hosts_parity() {
     ui.close(last);
     until("last exit", || ui.panes.borrow().is_empty());
     assert!(!ui.closing.get() && c.hosts.editing_page() && c.name.text() == "Unsaved");
-    assert_eq!(ui.pane.focus.get().view, 0);
+    assert_eq!(ui.pane().focus.get().view, 0);
     ui.show_browse_page();
     c.hosts.back.emit_clicked();
     until("replacement shell", || {
-        ui.pane.focus.get().view != 0 && ui.pane.screen.focus().is_some()
+        ui.pane().focus.get().view != 0 && ui.pane().screen.focus().is_some()
     });
 
     // An unsupported default is still a remote tab. An explicit local card
@@ -2965,9 +2972,9 @@ fn hosts_parity() {
     until("remote default", || ui.settings.ready());
     ui.open_pane(None);
     until("unsupported configuration", || {
-        ui.pane.hint.action.is_visible()
+        ui.pane().hint.action.is_visible()
     });
-    let remote = ui.pane.focus.get().view;
+    let remote = ui.pane().focus.get().view;
     assert!(
         ui.panes
             .borrow()
@@ -2975,15 +2982,15 @@ fn hosts_parity() {
             .any(|p| p.view == remote && p.group.is_some() && p.row.title() == "far")
     );
     assert_eq!(
-        ui.pane.hint.action.label().as_deref(),
+        ui.pane().hint.action.label().as_deref(),
         Some(tr("Reconnect", "重新连接"))
     );
     capture(&ui, &dir, "unavailable.png");
     ui.open_target(None, Some(""));
     until("explicit local shell", || {
-        ui.pane.screen.context().is_some()
+        ui.pane().screen.context().is_some()
     });
-    assert_ne!(ui.pane.focus.get().view, remote);
+    assert_ne!(ui.pane().focus.get().view, remote);
 
     ui.patch(json!({"defaultShell":{"host":"removed"},"defaultHostName":"Build"}));
     until("saved default", || ui.settings.ready());
@@ -3015,10 +3022,10 @@ fn hosts_parity() {
     capture(&ui, &dir, "missing-default.png");
     ui.settings.dialog.close();
     until("settings closed", || ui.window.visible_dialog().is_none());
-    let local = ui.pane.focus.get().view;
+    let local = ui.pane().focus.get().view;
     ui.open_pane(None);
     until("missing host opens local shell", || {
-        ui.pane.focus.get().view != local && ui.pane.screen.context().is_some()
+        ui.pane().focus.get().view != local && ui.pane().screen.context().is_some()
     });
     capture(&ui, &dir, "fallback.png");
     ui.shutdown();
@@ -3043,7 +3050,7 @@ fn upload_clipboard() {
         .build();
     app.register(gio::Cancellable::NONE).unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
-    let screen = &ui.pane.screen;
+    let screen = &ui.pane().screen;
     until("shell", || screen.context().is_some());
     ui.show_hosts();
     let c = &ui.controls;
@@ -3056,15 +3063,15 @@ fn upload_clipboard() {
     until("connect", || c.connect.is_sensitive());
     c.connect.emit_clicked();
     until("fingerprint", || {
-        ui.pane.login.question.get().is_some() && ui.pane.login.detail.is_visible()
+        ui.pane().login.question.get().is_some() && ui.pane().login.detail.is_visible()
     });
-    assert!(ui.pane.login.detail.text().contains(fingerprint.trim()));
-    ui.pane.login.answer.emit_clicked();
+    assert!(ui.pane().login.detail.text().contains(fingerprint.trim()));
+    ui.pane().login.answer.emit_clicked();
     until("password", || {
-        ui.pane.login.password.is_visible() && ui.pane.login.answer.is_sensitive()
+        ui.pane().login.password.is_visible() && ui.pane().login.answer.is_sensitive()
     });
-    ui.pane.login.password.set_text(&secret);
-    ui.pane.login.answer.emit_clicked();
+    ui.pane().login.password.set_text(&secret);
+    ui.pane().login.answer.emit_clicked();
     until("remote prompt", || {
         screen.context().is_some() && !screen.output().trim().is_empty()
     });
@@ -3081,7 +3088,7 @@ fn upload_clipboard() {
             .unwrap();
         screen.paste(None);
     };
-    let bar = &ui.pane.uploads.body;
+    let bar = &ui.pane().uploads.body;
     let decide = |primary| {
         let buttons = bar.last_child().unwrap();
         let button = if primary {
@@ -3104,10 +3111,10 @@ fn upload_clipboard() {
         .collect();
     offer(&batch);
     until("upload preview", || bar.is_visible());
-    let f = ui.pane.focus.get();
+    let f = ui.pane().focus.get();
     ui.cover(true);
     ui.cover(false);
-    assert_eq!(ui.pane.focus.get(), f);
+    assert_eq!(ui.pane().focus.get(), f);
     assert_eq!(ui.upload_state(f.view), "asking");
     capture(&ui, &dir, "upload.png");
     assert_eq!(shape, (screen.width(), screen.height()));
@@ -3123,8 +3130,8 @@ fn upload_clipboard() {
     assert!(!screen.output().contains(path.to_str().unwrap()));
     capture(&ui, &dir, "inserted.png");
     let clear_line = || {
-        ui.pane.handle_key(
-            ui.pane.focus.get(),
+        ui.pane().handle_key(
+            ui.pane().focus.get(),
             VtInput::Character {
                 scalar: 117,
                 physical: true,
@@ -3137,9 +3144,9 @@ fn upload_clipboard() {
     let picture = dir.join("upload.png");
     let finish = hold_picture(&ui, &picture);
     ui.cover(true);
-    assert!(!ui.pane.has_picture());
+    assert!(!ui.pane().has_picture());
     ui.cover(false);
-    assert_eq!(ui.pane.focus.get(), f);
+    assert_eq!(ui.pane().focus.get(), f);
     finish();
     until("insert after uncovering", || {
         screen.output().contains(".png") && !bar.is_visible()
@@ -3154,14 +3161,14 @@ fn upload_clipboard() {
     until("hosts open", || {
         c.form.is_visible() && ui.listing.get().is_none()
     });
-    assert!(!ui.pane.has_picture());
+    assert!(!ui.pane().has_picture());
     finish();
     until("upload behind hosts", || ui.upload_state(f.view) == "sent");
     c.hosts.back.emit_clicked();
     until("uninserted upload", || {
         screen.context().is_some() && bar.is_visible()
     });
-    assert_ne!(ui.pane.focus.get().binding, f.binding);
+    assert_ne!(ui.pane().focus.get().binding, f.binding);
     assert_eq!(ui.upload_state(f.view), "sent");
     assert!(!screen.output().contains("/tmp/moke-terminal-"));
     capture(&ui, &dir, "upload-after-hosts.png");
@@ -3171,8 +3178,8 @@ fn upload_clipboard() {
     let texture = gdk::Texture::from_file(&gio::File::for_path(dir.join("upload.png"))).unwrap();
     screen.preedit("text");
     assert!(
-        ui.pane
-            .receive_offer(ui.pane.focus.get(), content::Offer::Picture(texture))
+        ui.pane()
+            .receive_offer(ui.pane().focus.get(), content::Offer::Picture(texture))
     );
     until("manual insertion", || {
         bar.is_visible()
@@ -3195,22 +3202,22 @@ fn upload_clipboard() {
     // A failed upload can arrive before the disconnect snapshot.
     let failed = json!({"state":"failed","token":101,"code":"disconnected",
         "title":message("upload.disconnected"),"dismiss":tr("Close","关闭"),"button":tr("Retry","重试"),"action":"confirm"});
-    ui.upload_event(ui.pane.focus.get().view, &failed);
+    ui.upload_event(ui.pane().focus.get().view, &failed);
     let buttons = || bar.last_child().unwrap().observe_children().n_items();
     assert_eq!(buttons(), 2);
     clear_line();
     enter(&ui, "exit");
-    until("disconnected", || ui.pane.hint.action.is_visible());
+    until("disconnected", || ui.pane().hint.action.is_visible());
     assert!(bar.is_visible());
     assert_eq!(buttons(), 1);
     capture(&ui, &dir, "interrupted.png");
-    ui.pane.hint.action.emit_clicked();
+    ui.pane().hint.action.emit_clicked();
     until("new login", || {
-        ui.pane.login.password.is_visible() && ui.pane.login.answer.is_sensitive()
+        ui.pane().login.password.is_visible() && ui.pane().login.answer.is_sensitive()
     });
     assert!(!bar.is_visible());
-    ui.pane.login.password.set_text(&secret);
-    ui.pane.login.answer.emit_clicked();
+    ui.pane().login.password.set_text(&secret);
+    ui.pane().login.answer.emit_clicked();
     until("retry available", || {
         screen.context().is_some() && bar.is_visible()
     });

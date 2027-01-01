@@ -77,6 +77,15 @@ impl Window {
         model.append_section(Some(tr("Hosts", "主机")), &hosts);
         let more = gio::Menu::new();
         more.append(Some(tr("All hosts…", "全部主机…")), Some("launcher.hosts"));
+        if self.deck.is_some() {
+            more.append(
+                Some(tr(
+                    "Alt-click an item to split right",
+                    "按住 Alt 单击一项，向右拆分",
+                )),
+                None,
+            );
+        }
         model.append_section(None, &more);
         let popup = gtk::PopoverMenu::from_model(Some(&model));
         popup.connect_map(glib::clone!(
@@ -104,7 +113,7 @@ impl Window {
                 ];
                 ui.launcher.replace(Some(Launcher {
                     popup: menu.clone(),
-                    origin: ui.pane.focus.get(),
+                    origin: ui.pane().focus.get(),
                     actions,
                     sections: [shells.clone(), hosts.clone()],
                     requests,
@@ -151,7 +160,7 @@ impl Window {
         };
         p.requests[group] = None;
         let origin = p.origin;
-        if origin != self.pane.focus.get() || reply["status"] != "ok" {
+        if origin != self.pane().focus.get() || reply["status"] != "ok" {
             return true;
         }
         let data = &reply["data"];
@@ -174,6 +183,8 @@ impl Window {
             };
             let name = format!("item-{group}-{}", section.n_items());
             let action = gio::SimpleAction::new(&name, None);
+            let split = Rc::new(Cell::new(false));
+            let alt = split.clone();
             action.connect_activate(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
@@ -181,7 +192,25 @@ impl Window {
                 popup,
                 move |_, _| {
                     popup.popdown();
-                    if ui.pane.focus.get() != origin || ui.closing.get() {
+                    if ui.pane().focus.get() != origin || ui.closing.get() {
+                        return;
+                    }
+                    if alt.replace(false) {
+                        if let Some(req) = ui.split_request(origin.view, "right") {
+                            match &target {
+                                Target::Host(card) => ui.open_in(
+                                    Some(card.clone()),
+                                    None,
+                                    None,
+                                    false,
+                                    None,
+                                    Some(req),
+                                ),
+                                Target::Shell(id) => {
+                                    ui.open_in(None, Some(id), None, clean, None, Some(req))
+                                }
+                            }
+                        }
                         return;
                     }
                     match &target {
@@ -203,6 +232,20 @@ impl Window {
                 text.set_xalign(0.);
                 text.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 text.set_max_width_chars(40);
+            }
+            if self.deck.is_some() {
+                let input = gtk::EventControllerLegacy::new();
+                input.set_propagation_phase(gtk::PropagationPhase::Capture);
+                input.connect_event(move |_, event| {
+                    if matches!(
+                        event.event_type(),
+                        gdk::EventType::ButtonPress | gdk::EventType::KeyPress
+                    ) {
+                        split.set(event.modifier_state().contains(gdk::ModifierType::ALT_MASK));
+                    }
+                    Propagation::Proceed
+                });
+                button.add_controller(input);
             }
             self.default_menu(&button, key, label.to_owned(), clean);
             popup.add_child(&button, &name);

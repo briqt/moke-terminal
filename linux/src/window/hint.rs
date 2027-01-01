@@ -96,11 +96,20 @@ impl Window {
         let owner = Rc::downgrade(self);
         layer.connect_get_child_position(move |layer, _| {
             let ui = owner.upgrade()?;
-            let bar = &ui.pane.hint.bar;
-            if !bar.is_visible() || bar.valign() != gtk::Align::End {
-                return None;
-            }
-            let top = bar.compute_bounds(layer)?.y() as i32;
+            let top = ui
+                .views
+                .borrow()
+                .iter()
+                .filter_map(|pane| {
+                    let bar = &pane.hint.bar;
+                    if !bar.is_mapped() || bar.valign() != gtk::Align::End {
+                        return None;
+                    }
+                    let bounds = bar.compute_bounds(layer)?;
+                    (bounds.y() + bounds.height() + MARGIN as f32 >= layer.height() as f32)
+                        .then_some(bounds.y() as i32)
+                })
+                .min()?;
             Some(gdk::Rectangle::new(0, 0, layer.width(), top.max(0)))
         });
         // Keep the native dismiss shortcut after the focused control has had Escape.
@@ -116,7 +125,7 @@ impl Window {
 
 impl Hint {
     pub fn update(&self, session: &Value, failure: Option<&str>, remote: bool) {
-        self.text.set_single_line_mode(true);
+        self.text.set_single_line_mode(!self.text.wraps());
         self.login.set_visible(false);
         self.dismiss.set_visible(false);
         let changed = session["oldFingerprint"].is_string();
@@ -227,7 +236,9 @@ impl PaneView {
         let view = self.focus.get().view;
         let was = hint.below.get().filter(|(of, _)| *of == view);
         // Overlay measurement includes both outside margins.
-        let height = bar.measure(gtk::Orientation::Vertical, -1).1;
+        let height = bar
+            .measure(gtk::Orientation::Vertical, self.screen.width().max(1))
+            .1;
         let prefer_bottom = hint.prefer_bottom.get();
         let below = self
             .screen
@@ -273,7 +284,7 @@ impl Window {
     pub(super) fn report_session(&self, view: u64, code: &str) {
         use moke_desktop::notice::{Route, route};
         let (place, code) = code.split_once('.').unwrap_or(("terminal", code));
-        let looking = self.pane.focus.get().view == view;
+        let looking = self.pane().focus.get().view == view;
         // Nobody waits for a paste into a terminal they have left.
         let there = looking || !matches!(place, "paste" | "drop");
         if looking || route(place, code, there) == Route::Float {

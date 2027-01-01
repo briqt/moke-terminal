@@ -175,7 +175,7 @@ impl Grid {
         (width, height): (i32, i32),
         preedit: &str,
         crop: f64,
-        query: Option<u64>,
+        (query, focused): (Option<u64>, bool),
     ) {
         let frame = &image.frame;
         let mut marks = Vec::new();
@@ -207,7 +207,7 @@ impl Grid {
             (width, height),
             preedit,
             true,
-            (&marks, crop as f32, image.high_contrast),
+            (&marks, crop as f32, image.high_contrast, focused),
         );
     }
 
@@ -218,7 +218,7 @@ impl Grid {
         (width, height): (i32, i32),
         preedit: &str,
         runs: bool,
-        (marks, crop, high_contrast): (&[u8], f32, bool),
+        (marks, crop, high_contrast, focused): (&[u8], f32, bool, bool),
     ) {
         let paint = moke_vt::engine::grid_paint(frame);
         let channels = |argb: u32| {
@@ -232,6 +232,7 @@ impl Grid {
         rect(rgb(paper), 0, 0, width, height);
         let (cw, ch) = (self.width, self.height);
         let cursor = self.cursor(frame);
+        let shape = moke_desktop::session::cursor_shape(frame.visible, frame.shape, focused);
         out.push_clip(&Rect::new(
             PAD as f32,
             PAD as f32,
@@ -292,7 +293,7 @@ impl Grid {
                 }
                 let w = i32::from(cols) * cw;
                 let cursor_color = moke_vt::engine::caret(frame.colors[258], bg);
-                if at_cursor && frame.shape == 1 {
+                if at_cursor && shape == Some(1) {
                     fg = bg;
                     bg = cursor_color;
                 }
@@ -301,10 +302,10 @@ impl Grid {
                 }
                 if at_cursor {
                     let ink = rgb(cursor_color);
-                    match frame.shape {
-                        0 => rect(ink, x, y, 2, ch),
-                        2 => rect(ink, x, y + ch - 2, w, 2),
-                        3 => {
+                    match shape {
+                        Some(0) => rect(ink, x, y, 2, ch),
+                        Some(2) => rect(ink, x, y + ch - 2, w, 2),
+                        Some(3) => {
                             rect(ink, x, y, w, 1);
                             rect(ink, x, y + ch - 1, w, 1);
                             rect(ink, x, y, 1, ch);

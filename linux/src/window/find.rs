@@ -4,16 +4,32 @@
 use super::*;
 
 pub(super) struct Find {
-    pub bar: gtk::Box,
+    pub bar: gtk::Grid,
     pub entry: gtk::SearchEntry,
     pub count: gtk::Label,
     pub query: Cell<Option<u64>>,
 }
 impl Find {
+    // Keep all focusable controls in one tab order even before the first
+    // allocation. In a narrow pane the entry spans the row above the actions.
+    pub(super) fn compact(&self, compact: bool) {
+        let cell = self
+            .bar
+            .layout_manager()
+            .unwrap()
+            .layout_child(&self.entry)
+            .downcast::<gtk::GridLayoutChild>()
+            .unwrap();
+        cell.set_row(if compact { 0 } else { 1 });
+        cell.set_column(if compact { 1 } else { 0 });
+        cell.set_column_span(if compact { 4 } else { 1 });
+        self.entry.set_width_request(if compact { -1 } else { 140 });
+    }
+
     pub fn new() -> Self {
-        let bar = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .spacing(4)
+        let bar = gtk::Grid::builder()
+            .column_spacing(4)
+            .row_spacing(4)
             .halign(gtk::Align::End)
             .valign(gtk::Align::Start)
             .margin_end(8)
@@ -26,9 +42,11 @@ impl Find {
             .width_request(140)
             .build();
         entry.update_property(&[gtk::accessible::Property::Label(tr("Find", "查找"))]);
-        let count = gtk::Label::new(None);
-        bar.append(&entry);
-        bar.append(&count);
+        let count = gtk::Label::builder()
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        bar.attach(&entry, 0, 1, 1, 1);
+        bar.attach(&count, 1, 1, 1, 1);
         Self {
             bar,
             entry,
@@ -51,7 +69,7 @@ impl PaneView {
             self,
             move |_| ui.close_find(true)
         ));
-        for (icon, label, step) in [
+        for (index, (icon, label, step)) in [
             (
                 "go-up-symbolic",
                 tr("Previous match", "上一处"),
@@ -59,7 +77,10 @@ impl PaneView {
             ),
             ("go-down-symbolic", tr("Next match", "下一处"), Some(true)),
             ("window-close-symbolic", tr("Close find", "关闭查找"), None),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let b = gtk::Button::builder()
                 .icon_name(icon)
                 .tooltip_text(label)
@@ -77,7 +98,7 @@ impl PaneView {
                     }
                 }
             ));
-            find.bar.append(&b);
+            find.bar.attach(&b, index as i32 + 2, 1, 1, 1);
         }
     }
     pub(crate) fn open_find(&self) {
@@ -135,10 +156,11 @@ impl PaneView {
         }
     }
     pub(super) fn close_find(&self, focus: bool) {
+        let restore = focus && self.current() && self.find.bar.focus_child().is_some();
         self.stop_query();
         self.find.bar.set_visible(false);
         self.find.entry.set_text("");
-        if focus {
+        if restore {
             self.screen.grab_focus();
         }
     }

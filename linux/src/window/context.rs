@@ -59,8 +59,11 @@ impl Menu {
                 if pop.parent().as_ref() != Some(&anchor) {
                     return;
                 }
+                // Focus may still be inside the closing menu. Unparenting
+                // it first would move focus to an unrelated toolbar button.
+                let restore = anchor.has_focus() || pop.focus_child().is_some();
                 pop.unparent();
-                if let Some(before) = before.filter(|w| anchor.has_focus() && w.is_mapped()) {
+                if let Some(before) = before.filter(|w| restore && w.is_mapped()) {
                     before.grab_focus();
                 }
             });

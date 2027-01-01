@@ -210,7 +210,7 @@ fn a_menu_opens_where_the_click_ends() {
     assert!(menus(&ui).is_empty());
 
     // The terminal and the cards of hosts and local shells.
-    mouse.go(&ui, middle(&ui.pane.screen));
+    mouse.go(&ui, middle(&ui.pane().screen));
     mouse.button(RIGHT, true);
     mouse.go(&ui, middle(&row(1)));
     mouse.button(RIGHT, false);
@@ -227,7 +227,7 @@ fn a_menu_opens_where_the_click_ends() {
     open(
         &mut mouse,
         "the menu of the terminal",
-        ui.pane.screen.upcast_ref(),
+        ui.pane().screen.upcast_ref(),
     );
     ui.show_hosts();
     let sections = &ui.controls.hosts.sections;
@@ -352,7 +352,7 @@ fn nothing_covers_an_open_menu() {
     clear(
         &mut mouse,
         RIGHT,
-        ui.pane.screen.upcast_ref(),
+        ui.pane().screen.upcast_ref(),
         "of the terminal",
     );
     let main = told(tr("Main menu", "主菜单"));
@@ -415,14 +415,17 @@ fn a_mouse_that_is_pulled_out_opens_no_menu() {
     let view = ui.panes.borrow()[1].view;
     mouse.button(LEFT, true);
     mouse.button(LEFT, false);
-    until("the click", || ui.pane.focus.get().view == view);
+    until("the click", || ui.pane().focus.get().view == view);
     arrive(&ui, &mut mouse, &row(2));
     assert!(menus(&ui).is_empty());
     capture(&ui, &dir, "pulled-out.png");
-    until("shell after click", || ui.pane.screen.context().is_some());
-    ui.pane.receive(view, "pasteConfirm", &json!({"token":71,"first":["test"]}));
-    let accept = ui.pane.pasting.borrow().as_ref().unwrap().accept.clone();
-    until("preview button", || accept.has_focus() && accept.width() > 0);
+    until("shell after click", || ui.pane().screen.context().is_some());
+    ui.pane()
+        .receive(view, "pasteConfirm", &json!({"token":71,"first":["test"]}));
+    let accept = ui.pane().pasting.borrow().as_ref().unwrap().accept.clone();
+    until("preview button", || {
+        accept.has_focus() && accept.width() > 0
+    });
     let heading = ui.list.row_at_index(0).unwrap();
     arrive(&ui, &mut mouse, &heading);
     mouse.button(LEFT, true);
@@ -430,7 +433,8 @@ fn a_mouse_that_is_pulled_out_opens_no_menu() {
     until("sidebar after click", || ui.list.focus_child().is_some());
     send_key("F6");
     until("F6 returns to the preview", || accept.has_focus());
-    ui.pane.receive(view, "pasteConfirm", &json!({"token":71,"closed":true}));
+    ui.pane()
+        .receive(view, "pasteConfirm", &json!({"token":71,"closed":true}));
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }
@@ -483,4 +487,544 @@ fn a_gliding_list_stops_for_the_session_on_show() {
     capture(&ui, &dir, "after-gliding.png");
     ui.shutdown();
     until("stopped", || ui.host.drained());
+}
+
+#[test]
+#[ignore = "requires an isolated display"]
+fn split_terminals() {
+    use gdk::{Key, ModifierType as M};
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let ui = sidebar::window(&dir);
+    let first = sidebar::shell(&ui, true, "");
+    let d = ui.deck.as_ref().expect("split workspace");
+    until("first tab", || {
+        ui.tab(first).is_some() && d.area.width() > 0
+    });
+    let ready = |count| {
+        until("visible terminals", || {
+            ui.views().len() == count
+                && ui
+                    .views()
+                    .iter()
+                    .all(|v| v.bound() && v.screen.fitted() && v.screen.presented().is_some())
+                && ui.pane().screen.context().is_some()
+        })
+    };
+    let split = |key, count| {
+        assert!(ui.pane_shortcut(key, 15, M::ALT_MASK | M::SHIFT_MASK));
+        ui.released(15);
+        ready(count);
+        ui.pane().focus.get().view
+    };
+    assert!(!ui.pane_shortcut(Key::Left, 0, M::ALT_MASK));
+    assert!(!ui.pane_shortcut(Key::Right, 0, M::ALT_MASK | M::SHIFT_MASK));
+    assert!(!ui.pane_shortcut(Key::Z, 0, M::CONTROL_MASK | M::SHIFT_MASK));
+    assert!(!ui.pane_shortcut(Key::F10, 0, M::SHIFT_MASK));
+    let right = split(Key::plus, 2);
+    assert_ne!(first, right);
+    let left = ui.pane_for(first).unwrap();
+    let second = ui.pane();
+    let views = [left.clone(), second.clone()];
+    let start_reader = |id| {
+        ui.select(id);
+        // The foreground reader reports SIGINT itself. Writing another
+        // command immediately after Ctrl+C can race the terminal input flush.
+        enter(
+            &ui,
+            r#"stty -echo; sh -c 'trap "echo stopped-$1; exit" INT; echo read$2; cat' sh cat ing"#,
+        );
+        until("reader", || ui.pane().screen.output().contains("reading"));
+    };
+    start_reader(first);
+    start_reader(right);
+    let title = |id| {
+        d.titles
+            .borrow()
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .buttons
+            .clone()
+    };
+    let actions = |id| title(id).iter().map(|b| b.is_visible()).collect::<Vec<_>>();
+    capture(&ui, &dir, "pair.png");
+    assert_eq!(actions(first), [false; 4]);
+    assert_eq!(actions(right), [true; 4]);
+    for button in title(right) {
+        let image = button.child().and_downcast::<gtk::Image>().unwrap();
+        assert!(image.is_mapped() && image.width() > 1 && image.height() > 1);
+    }
+    assert!(second.screen.context().is_some() && left.screen.context().is_none());
+    cursor_edges(&ui, &left, &dir, false);
+    cursor_edges(&ui, &second, &dir, true);
+    second.open_find();
+    until("focus in find", || {
+        second.find.entry.focus_child().is_some()
+    });
+    cursor_edges(&ui, &second, &dir, false);
+    // The old find editor can still have focus while keyboard ownership
+    // changes. Closing it must not reclaim the keyboard for its terminal.
+    ui.turn_to(first);
+    assert!(second.find.bar.focus_child().is_some());
+    second.close_find(true);
+    assert!(!second.screen.has_focus());
+    ui.select(right);
+    ready(2);
+    let old = second.screen.context().unwrap();
+    second.screen.preedit("draft");
+    assert!(ui.pane_shortcut(Key::Left, 0, M::ALT_MASK));
+    assert!(!second.screen.composing() && left.screen.context().is_some());
+    old.emit_by_name::<()>("commit", &[&"stale"]);
+    enter(&ui, "only-left");
+    until("first key", || left.screen.output().contains("only-left"));
+    assert!(!second.screen.output().contains("only-left"));
+    left.text(left.focus.get(), "unsafe\ninput\n", true);
+    until("paste preview", || left.pasting.borrow().is_some());
+    ui.select(right);
+    assert!(left.pasting.borrow().is_none());
+    enter(&ui, "only-right");
+    until("new keyboard", || {
+        second.screen.output().contains("only-right")
+    });
+    assert!(!left.screen.output().contains("unsafe"));
+    assert!(views.iter().all(|p| !p.screen.output().contains("stale")));
+    let file = dir.join("drop-test");
+    fs::write(&file, []).unwrap();
+    let list = gdk::FileList::from_array(&[gio::File::for_path(&file)]);
+    let target = left
+        .screen
+        .observe_controllers()
+        .iter::<glib::Object>()
+        .filter_map(Result::ok)
+        .find_map(|c| c.downcast::<gtk::DropTarget>().ok())
+        .unwrap();
+    assert!(target.emit_by_name::<bool>(
+        "drop",
+        &[&glib::BoxedValue(list.to_value()), &1.0f64, &1.0f64]
+    ));
+    assert!(left.current());
+    left.handle_key(
+        left.focus.get(),
+        VtInput::Physical {
+            key: "ENTER".into(),
+            modifiers: 0,
+        },
+    );
+    until("file in target", || {
+        left.screen.output().contains("drop-test")
+    });
+    assert!(!second.screen.output().contains("drop-test"));
+    ui.select(right);
+    let prompt = json!({"attempt":left.focus.get().attempt,"ask":7,"kind":"password"});
+    ui.receive(json!({"event":"ask","view":first,"value":prompt}));
+    assert!(left.login.ask.is_visible() && second.screen.has_focus());
+    ui.select(first);
+    left.login.password.set_text("unsent");
+    ui.show_hosts();
+    assert!(!left.bound() && !second.bound());
+    ui.back_to_terminal();
+    assert_eq!(left.login.password.text(), "unsent");
+    ui.show_hosts();
+    ui.receive(json!({"event":"dismiss","view":first,"value":prompt}));
+    assert!(left.login.password.text().is_empty());
+    ui.select(right);
+    ready(2);
+    assert!(left.login.password.text().is_empty());
+    if env::var_os("WAYLAND_DISPLAY").is_some() {
+        full(&ui);
+        ready(2);
+        let mut mouse = Mouse::new();
+        arrive(&ui, &mut mouse, &left.screen);
+        mouse.button(LEFT, true);
+        until("press selects the pane", || {
+            left.current() && left.screen.has_focus()
+        });
+        mouse.button(LEFT, false);
+        mouse.button(RIGHT, true);
+        mouse.button(RIGHT, false);
+        until("context menu", || !menus(&ui).is_empty());
+        send_key("Escape");
+        until("focus after menu", || {
+            menus(&ui).is_empty() && left.screen.context().is_some()
+        });
+        let bounds = d.area.compute_bounds(&ui.window).unwrap();
+        let x = bounds.x() as u32 + left.screen.width() as u32;
+        let y = bounds.center().y() as u32;
+        let original = left.size.get().unwrap();
+        let old = views.each_ref().map(|p| p.resizes.get());
+        mouse.go(&ui, (x, y));
+        mouse.button(LEFT, true);
+        until("divider hit", || d.drag.borrow().is_some());
+        mouse.go(&ui, (x + 50, y));
+        until("resize preview", || {
+            d.drag
+                .borrow()
+                .as_ref()
+                .is_some_and(|p| p.preview.is_some())
+        });
+        assert_eq!(left.size.get(), Some(original));
+        capture(&ui, &dir, "preview.png");
+        assert_eq!(views.each_ref().map(|p| p.resizes.get()), old);
+        mouse.button(LEFT, false);
+        until("resize committed", || {
+            left.size.get().unwrap().cols > original.cols
+        });
+        ready(2);
+        assert_eq!(
+            views.each_ref().map(|p| p.resizes.get()),
+            old.map(|n| n + 1)
+        );
+        ui.window.unfullscreen();
+        until("normal", || ui.window.width() < 1600);
+    }
+    ui.select(right);
+    for p in &views {
+        ui.select(p.focus.get().view);
+        p.handle_key(
+            p.focus.get(),
+            VtInput::Character {
+                scalar: 99,
+                physical: true,
+                modifiers: 4,
+            },
+        );
+        until("interrupt", || p.screen.output().contains("stopped-cat"));
+    }
+    // At some display scales twenty default columns need over 200 points.
+    // Choose a smaller terminal font to reach both compact header sizes.
+    ui.patch(json!({"font":16}));
+    until("compact grid", || {
+        ui.views()
+            .iter()
+            .all(|v| v.screen.grid().font_size == 16 && v.screen.fitted())
+    });
+    let resize = |delta: i32| {
+        let mut cmd = d.layout.borrow().as_ref().unwrap().measurements.clone();
+        let old = ui.sidebar.revision.get();
+        cmd["divider"] = 0.into();
+        cmd["delta"] = (delta * d.area.scale_factor()).into();
+        ui.edit_layout(right, "resize", cmd);
+        until("new size", || ui.sidebar.revision.get() != old);
+        ready(2);
+    };
+    for (width, actions_wanted) in [
+        (245, vec![false, false, true, false]),
+        (184, vec![false; 4]),
+    ] {
+        let previous = d.slot(right).width();
+        resize(previous - width);
+        assert!((d.slot(right).width() - width).abs() <= 1);
+        assert_eq!(actions(right), actions_wanted);
+        capture(&ui, &dir, &format!("compact-{width}.png"));
+        check_compact_pane(&ui, &dir, width);
+        ready(2);
+    }
+    ui.edit_layout(right, "equalize", json!({}));
+    until("two equal panes", || {
+        (d.slot(right).width() - d.slot(first).width()).abs() <= 1
+    });
+    ready(2);
+    ui.patch(json!({"font":21}));
+    until("initial grid", || {
+        ui.views()
+            .iter()
+            .all(|v| v.screen.grid().font_size == 21 && v.screen.fitted())
+    });
+    let bottom = split(Key::underscore, 3);
+    capture(&ui, &dir, "three.png");
+    if env::var_os("WAYLAND_DISPLAY").is_some() {
+        pane_title_clicks(&ui, first, bottom);
+        ready(3);
+    }
+    ui.select(first);
+    let last = split(Key::minus, 4);
+    capture(&ui, &dir, "four.png");
+    ui.fold_tab(first);
+    assert_eq!(
+        ui.panes
+            .borrow()
+            .iter()
+            .filter(|p| p.row.is_visible())
+            .count(),
+        1
+    );
+    capture(&ui, &dir, "fold.png");
+    ui.fold_tab(first);
+    ui.patch(json!({"theme":"dark"}));
+    until("dark", || {
+        ui.settings.ready() && adw::StyleManager::default().is_dark()
+    });
+    capture(&ui, &dir, "dark.png");
+    let hidden = ui
+        .views()
+        .into_iter()
+        .filter(|p| !p.current())
+        .collect::<Vec<_>>();
+    ui.zoom(last);
+    ready(1);
+    assert!(
+        hidden
+            .iter()
+            .all(|p| !p.bound() && p.screen.presented().is_none())
+    );
+    capture(&ui, &dir, "zoom.png");
+    ui.show_hosts();
+    ui.select(bottom);
+    until("zoom another", || {
+        ui.views().len() == 1
+            && ui.pane().focus.get().view == bottom
+            && ui.pane().screen.context().is_some()
+    });
+    // Queue a layout change without draining its reply. Selecting the
+    // covered pane must retry with the new revision and return the keyboard.
+    assert!(ui.zoom(last));
+    assert!(ui.select(first));
+    assert!(!ui.pane().bound());
+    until("stale selection retried", || {
+        d.edits.borrow().is_empty()
+            && ui.pane().focus.get().view == first
+            && ui.pane().screen.has_focus()
+    });
+    assert_eq!(ui.tab(first).unwrap().zoom, Some(first));
+    ui.zoom(first);
+    ready(4);
+    ui.select(bottom);
+    ui.pane().open_find();
+    let search = ui.pane().find.entry.clone();
+    ui.close(last);
+    until("close a sibling", || ui.views().len() == 3);
+    assert!(search.focus_child().is_some());
+    ui.pane().close_find(true);
+    ready(3);
+    until("undoable", || ui.last_closed() == Some(last));
+    ui.request(json!({"op":"undo","view":last})).unwrap();
+    ready(4);
+    assert_eq!(ui.pane().focus.get().view, last);
+    let menu = context::Menu::new();
+    ui.pane_actions(&menu, last);
+    assert!(menu.actions.is_action_enabled("detach"));
+    menu.actions.activate_action("detach", None);
+    until("detach", || {
+        ui.tab(last).is_some_and(|t| t.views.len() == 1) && ui.can_undo_layout()
+    });
+    let menu = context::Menu::new();
+    ui.pane_actions(&menu, last);
+    menu.actions.activate_action("undo-layout", None);
+    ready(4);
+    ui.zoom(last);
+    ready(1);
+    let app = ui
+        .window
+        .application()
+        .unwrap()
+        .downcast::<adw::Application>()
+        .unwrap();
+    ui.patch(json!({"restoreWindow":true}));
+    until("restore enabled", || ui.settings.ready());
+    ui.shutdown();
+    until("closed", || ui.host.drained());
+    std::mem::drop(ui);
+    let restored = Window::open(&app, Some(dir.clone())).unwrap();
+    until("restored zoom", || {
+        restored.views().len() == 1
+            && restored.panes.borrow().len() == 4
+            && restored
+                .panes
+                .borrow()
+                .iter()
+                .all(|p| p.session["stage"] == "ready")
+            && restored
+                .tab(restored.pane().focus.get().view)
+                .is_some_and(|t| t.zoom.is_some())
+    });
+    restored.zoom(restored.pane().focus.get().view);
+    until("reveal", || {
+        restored.views().len() == 4 && restored.views().iter().all(|p| p.screen.fitted())
+    });
+    restored.shutdown();
+    until("restored window stopped", || restored.host.drained());
+}
+
+// Use the compositor's pointer. Direct invocation of a click handler
+// would miss a competing window gesture on the same press.
+fn pane_title_clicks(ui: &Rc<Window>, top: u64, lower: u64) {
+    full(ui);
+    let d = ui.deck.as_ref().unwrap();
+    let mut mouse = Mouse::new();
+    let mut click = |id, text: bool, button, twice| {
+        let bar = d
+            .titles
+            .borrow()
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .bar
+            .clone();
+        let clock = ui.window.frame_clock().unwrap();
+        let start = clock.frame_counter();
+        until("title allocation", || {
+            ui.window.queue_draw();
+            clock.frame_counter() >= start + 2
+                && bar.is_mapped()
+                && bar.width() > 200
+                && ui.views().iter().all(|p| p.screen.fitted())
+        });
+        let (x, y) = middle(&bar);
+        let x = if text {
+            x - bar.width() as u32 / 2 + 38
+        } else {
+            x
+        };
+        mouse.go(ui, (x, y));
+        mouse.button(button, true);
+        mouse.button(button, false);
+        if twice {
+            mouse.button(button, true);
+            mouse.button(button, false);
+        }
+    };
+    for (id, other, text) in [(lower, top, false), (top, lower, true)] {
+        ui.select(other);
+        click(id, text, LEFT, false);
+        until("select by title", || ui.pane().focus.get().view == id);
+        assert_eq!(ui.tab(id).unwrap().zoom, None);
+        click(id, text, RIGHT, false);
+        until("pane menu", || {
+            menus(ui).iter().any(|pop| {
+                pop.is_mapped()
+                    && pop.width() > 0
+                    && pop.parent().is_some_and(|w| w.has_css_class("pane-head"))
+            })
+        });
+        send_key("Escape");
+        until("dismiss pane menu", || {
+            menus(ui).is_empty() && ui.pane().screen.has_focus()
+        });
+        click(id, text, LEFT, true);
+        until("zoom by title", || ui.tab(id).unwrap().zoom == Some(id));
+        assert!(!ui.window.is_maximized());
+        ui.zoom(id);
+        until("restore by command", || {
+            ui.tab(id).unwrap().zoom.is_none() && ui.views().len() == 3
+        });
+    }
+    ui.window.unfullscreen();
+    until("leave fullscreen", || ui.window.width() < 1600);
+}
+
+fn check_compact_pane(ui: &Rc<Window>, dir: &Path, width: i32) {
+    // Use the actual split allocation, with a separate widget tree so
+    // incoming shell status cannot replace the simulated remote panels.
+    let live = ui.pane();
+    let v = PaneView::new(
+        Rc::downgrade(ui),
+        ui.host.clone(),
+        ui.window.clone(),
+        Terminal::new(),
+    );
+    v.install();
+    v.fit_panels(width);
+    v.focus.set(live.focus.get());
+    live.screen.set_opacity(0.);
+    live.content.add_overlay(&v.body);
+    let attempt = v.focus.get().attempt;
+    let bounds = |child: &gtk::Widget| {
+        assert!(
+            (v.body.width() - width).abs() <= 1,
+            "panel width {} in {width}",
+            v.body.width()
+        );
+        let rect = child.compute_bounds(&v.body).unwrap();
+        assert!(
+            child.is_mapped()
+                && rect.width() > 0.
+                && rect.x() >= -0.5
+                && rect.x() + rect.width() <= v.body.width() as f32 + 0.5,
+            "{} outside {}: {rect:?}",
+            child.type_(),
+            v.body.width()
+        );
+    };
+    for kind in ["password", "trust"] {
+        let fingerprint = "SHA256:0123456789012345678901234567890123456789012";
+        let value = json!({"attempt":attempt,"ask":32,"kind":kind,"user":"dev","address":"server.example.com","port":22,
+            "algorithm":"ssh-ed25519","fingerprint":fingerprint});
+        v.show_prompt(Some(&value));
+        until("login panel", || {
+            v.login.ask.is_mapped() && v.login.answer.width() > 0
+        });
+        capture(ui, dir, &format!("{kind}-{width}.png"));
+        for child in [
+            v.login.ask.upcast_ref(),
+            v.login.answer.upcast_ref(),
+            v.login.cancel_login.upcast_ref(),
+        ] {
+            bounds(child);
+            let rect = child.compute_bounds(&v.body).unwrap();
+            assert!(
+                rect.height() > 0.
+                    && rect.y() >= -0.5
+                    && rect.y() + rect.height() <= v.body.height() as f32 + 0.5
+            );
+        }
+        if kind == "password" {
+            bounds(v.login.password.upcast_ref());
+        } else {
+            let label = &v.login.detail;
+            bounds(label.upcast_ref());
+            assert!(label.text().contains(fingerprint) && !label.layout().is_ellipsized());
+            assert!(label.layout().pixel_size().1 <= label.height());
+        }
+        v.show_prompt(None);
+    }
+    let rows = (0..10)
+        .map(|n| json!({"name":format!("session {n}"),"windows":1}))
+        .collect::<Vec<_>>();
+    let state = json!({"stage":"selecting","attempt":attempt,"remoteList":{"state":"known","items":rows,"shell":true}});
+    v.remote_panel(ui, &state, false);
+    v.show_prompt(None);
+    capture(ui, dir, &format!("picker-{width}.png"));
+    bounds(v.remote.panel.upcast_ref());
+    bounds(v.remote.browser.list.upcast_ref());
+    let empty = json!({"stage":"selecting","attempt":attempt,"remoteList":{"state":"known","items":[],"canCreate":true,"defaultName":"shell"}});
+    v.remote_panel(ui, &empty, false);
+    capture(ui, dir, &format!("new-remote-{width}.png"));
+    bounds(v.remote.browser.list.upcast_ref());
+    v.remote.panel.set_visible(false);
+    v.show_prompt(None);
+    v.screen.accept(Some(v.focus.get()));
+    v.open_find();
+    capture(ui, dir, &format!("find-{width}.png"));
+    bounds(v.find.bar.upcast_ref());
+    bounds(v.find.entry.upcast_ref());
+    assert!(v.find.entry.width() >= 80);
+    v.close_find(true);
+    v.hint.update(
+        &json!({"stage":"disconnected"}),
+        Some(tr("Connection closed.", "连接已断开。")),
+        true,
+    );
+    v.details.set_visible(true);
+    v.place_hint();
+    capture(ui, dir, &format!("hint-{width}.png"));
+    bounds(v.hint.bar.upcast_ref());
+    assert!(!v.hint.text.layout().is_ellipsized());
+    live.content.remove_overlay(&v.body);
+    live.screen.set_opacity(1.);
+    live.focus_terminal();
+}
+
+fn cursor_edges(ui: &Window, pane: &PaneView, dir: &Path, filled: bool) {
+    let screen = &pane.screen;
+    let cursor = screen.cursor_rect().unwrap();
+    capture_part(ui, screen, dir, "caret.png");
+    let texture = gdk::Texture::from_file(&gio::File::for_path(dir.join("caret.png"))).unwrap();
+    let stride = texture.width() as usize * 4;
+    let mut data = vec![0; stride * texture.height() as usize];
+    texture.download(&mut data, stride);
+    let y = (cursor.y() + cursor.height() / 2) as usize;
+    let pixel = |x: i32| &data[y * stride + x as usize * 4..][..4];
+    let ink = pixel(cursor.x());
+    assert_ne!(ink, pixel(0), "the cursor outline must be visible");
+    assert_eq!(pixel(cursor.x() + cursor.width() / 2) == ink, filled);
 }

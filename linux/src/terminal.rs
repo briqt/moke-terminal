@@ -48,9 +48,20 @@ mod imp {
                 let query = owner.as_ref().and_then(|w| w.find_query());
                 let crop = f64::from(image.crop) / f64::from(widget.scale_factor());
                 self.crop.set(crop);
-                widget
-                    .grid()
-                    .paint(out, image, (w, h), &widget.composed(), crop, query);
+                widget.grid().paint(
+                    out,
+                    image,
+                    (w, h),
+                    &widget.composed(),
+                    crop,
+                    (
+                        query,
+                        widget.has_focus()
+                            && owner
+                                .as_ref()
+                                .is_some_and(|p| p.current() && p.window.is_active()),
+                    ),
+                );
                 let focus = Focus {
                     view: image.view,
                     binding: image.binding,
@@ -105,7 +116,15 @@ impl Terminal {
             );
             let _ = self.imp().fonts.set(settings);
         }
-        self.connect_has_focus_notify(|view| view.sync_im());
+        self.connect_has_focus_notify(|view| {
+            if view.has_focus()
+                && let Some(owner) = view.owner()
+            {
+                owner.activate();
+            }
+            view.sync_im();
+            view.queue_draw();
+        });
         input::install(self);
     }
     pub fn grid(&self) -> Rc<Grid> {
@@ -332,7 +351,7 @@ impl Terminal {
         crate::window::content::read(&clipboard, &cancel, finish);
     }
 
-    fn discard(&self) {
+    pub(crate) fn discard(&self) {
         for cancel in self.imp().paste.take() {
             cancel.cancel();
         }
@@ -349,7 +368,9 @@ impl Terminal {
     }
     pub fn sync_im(&self) {
         if !self.has_focus()
-            || self.owner().is_none_or(|w| !w.window.is_active())
+            || self
+                .owner()
+                .is_none_or(|w| !w.window.is_active() || !w.current())
             || self.focus().is_none()
         {
             self.discard_composition();
