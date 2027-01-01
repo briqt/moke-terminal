@@ -1,0 +1,168 @@
+// Copyright (C) 2026 郑州墨客智能科技有限公司
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Local file operations for the desktop file panel. Keep native names and
+//! object identities separate from the strings shown by the UI.
+
+use moke_domain::EntryKind;
+use std::{
+    ffi::{OsStr, OsString},
+    io,
+    path::{Path, PathBuf},
+};
+mod worker;
+use worker::Work;
+pub use worker::{Disk, Request};
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "unix.rs"]
+mod platform;
+
+pub const BLOCK: usize = 2000;
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Changed,
+    Exists,
+    Invalid,
+    Missing,
+    Denied,
+    InUse,
+    Full,
+    Mount,
+    Unsupported,
+    Offline,
+    Cancelled,
+    Timeout,
+    Busy,
+    Io,
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        use io::ErrorKind::*;
+        match e.kind() {
+            AlreadyExists => Self::Exists,
+            NotFound => Self::Missing,
+            PermissionDenied | ReadOnlyFilesystem => Self::Denied,
+            StorageFull | QuotaExceeded => Self::Full,
+            InvalidInput | InvalidFilename => Self::Invalid,
+            NotADirectory | IsADirectory | DirectoryNotEmpty | StaleNetworkFileHandle => {
+                Self::Changed
+            }
+            ResourceBusy | ExecutableFileBusy => Self::InUse,
+            CrossesDevices => Self::Mount,
+            Unsupported => Self::Unsupported,
+            TimedOut => Self::Timeout,
+            _ => Self::Io,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Identity {
+    volume: u64,
+    file: u128,
+    generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Directory {
+    path: PathBuf,
+    id: Identity,
+}
+impl Directory {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// A mutation needs this record from the attributes pass, including the
+/// identity of the parent the name was found in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    directory: Directory,
+    name: OsString,
+    id: Identity,
+    kind: EntryKind,
+}
+impl Item {
+    pub fn directory(&self) -> &Directory {
+        &self.directory
+    }
+    pub fn name(&self) -> &OsStr {
+        &self.name
+    }
+    pub fn kind(&self) -> EntryKind {
+        self.kind
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Name {
+    pub name: OsString,
+    pub kind: EntryKind,
+}
+
+#[derive(Debug, Clone)]
+pub struct Attributes {
+    pub item: Item,
+    pub size: Option<u64>,
+    /// Seconds since the Unix epoch.
+    pub modified: Option<i64>,
+    pub mode: Option<u32>,
+    pub hidden: bool,
+    pub package: bool,
+    pub offline: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Detail {
+    pub name: OsString,
+    pub attributes: Result<Attributes>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Operation {
+    Roots,
+    List(PathBuf),
+    Watch(Directory),
+    /// Recheck the item immediately before a native action such as trash.
+    Check(Item),
+    Create {
+        directory: Directory,
+        name: OsString,
+        folder: bool,
+    },
+    Rename {
+        item: Item,
+        name: OsString,
+    },
+    /// Permanent removal only, after confirmation by the caller.
+    Remove(Item),
+    /// None means create exclusively. A replacement must be the named item.
+    Copy {
+        source: PathBuf,
+        directory: Directory,
+        name: OsString,
+        replace: Option<Item>,
+    },
+}
+
+#[derive(Debug)]
+pub enum Update {
+    Roots(Vec<PathBuf>),
+    Opened(Directory),
+    Names(Vec<Name>),
+    Details(Vec<Detail>),
+    Watching,
+    Changed,
+    Removed(u64),
+    /// A timeout can leave a system call in flight. The count covers only
+    /// removals the system has already acknowledged.
+    Finished {
+        result: Result<()>,
+        removed: u64,
+    },
+}

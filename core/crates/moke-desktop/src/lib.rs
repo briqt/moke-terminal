@@ -32,6 +32,8 @@ mod color_abi;
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod device;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod disk;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod diagnostics;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
