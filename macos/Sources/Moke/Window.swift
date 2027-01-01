@@ -72,16 +72,13 @@ import CMoke
     let feedback = Notice()
     private(set) var card: NSView?
     private weak var fingerprintPanel: NSView?
-    private weak var passwordField: NSSecureTextField?
     private var inactive = false
     private weak var paste: PasteAnswer?
-    private var complete: (() -> Void)?
-    private var cancel: (() -> Void)?
     private var stopped: () -> Void
     #if DEBUG
     var awaitingConfirmation: Bool { checking && card != nil && inspection == nil }
     var asking: Bool { card != nil }
-    func respond(_ yes: Bool) { if yes { acceptPanel() } else { rejectPanel() } }
+    func respond(_ yes: Bool) { (card as? QuestionPanel)?.respond(yes) }
     var inspect: ((Payload) -> Void)?
     var snapshot: ((Screen) -> Void)?
     #endif
@@ -995,69 +992,15 @@ import CMoke
                        destructive: Bool = false, cancelByDefault: Bool = false, accept: @escaping () -> Void, reject: (() -> Void)? = nil) {
         dismiss()
         terminal.acceptsInput = false
-        let pane = PanelView()
-        pane.escape = reject
-        pane.material = .contentBackground
-        pane.blendingMode = .withinWindow
-        pane.frame = content.view.bounds
-        pane.autoresizingMask = [.width, .height]
-        let heading = NSTextField(labelWithString: title)
-        heading.font = .systemFont(ofSize: 19, weight: .semibold)
-        let notes = NSTextField(wrappingLabelWithString: detail)
-        notes.lineBreakMode = .byCharWrapping
-        notes.isSelectable = true
-        notes.textColor = .secondaryLabelColor
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12
-        stack.addArrangedSubview(heading)
-        if !detail.isEmpty { stack.addArrangedSubview(notes) }
-        for field in fields {
-            field.target = self
-            field.action = #selector(acceptPanel)
-            stack.addArrangedSubview(field)
-            field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
-        if let accessory { stack.addArrangedSubview(accessory) }
-        let actions = NSStackView()
-        let yes = NSButton(title: confirm, target: self, action: #selector(acceptPanel))
-        yes.hasDestructiveAction = destructive
-        var standard = yes
-        if reject != nil {
-            let no = NSButton(title: label("cancel"), target: self, action: #selector(rejectPanel))
-            if destructive || cancelByDefault { standard = no }
-            actions.addArrangedSubview(no)
-        }
-        standard.keyEquivalent = "\r"
-        actions.addArrangedSubview(yes)
-        stack.addArrangedSubview(actions)
-        pane.addSubview(stack)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let width = stack.widthAnchor.constraint(equalToConstant: 372)
-        width.priority = .defaultHigh
-        NSLayoutConstraint.activate([width, stack.centerXAnchor.constraint(equalTo: pane.centerXAnchor),
-                                     stack.centerYAnchor.constraint(equalTo: pane.centerYAnchor),
-                                     stack.widthAnchor.constraint(lessThanOrEqualTo: pane.widthAnchor, constant: -48)])
-        if !detail.isEmpty { notes.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
-        content.view.addSubview(pane)
-        card = pane
+        let question = QuestionPanel(title, detail: detail, fields: fields, accessory: accessory, confirm: confirm,
+                                     destructive: destructive, cancelByDefault: cancelByDefault, accept: accept, reject: reject)
+        card = question
         feedback.connection(nil)
-        passwordField = fields.first { $0 is NSSecureTextField } as? NSSecureTextField
-        complete = accept
-        cancel = reject
-        window.makeFirstResponder((fields.first as NSView?) ?? standard)
+        question.show(in: content.view)
     }
-    @objc private func acceptPanel() { complete?() }
-    @objc private func rejectPanel() { cancel?() }
     private func clearPanel() {
-        complete = nil
-        cancel = nil
-        if let passwordField {
-            passwordField.discardSecret()
-            self.passwordField = nil
-        }
-        card?.removeFromSuperview()
+        if let question = card as? QuestionPanel { question.dismiss() }
+        else { card?.removeFromSuperview() }
         card = nil
     }
     private func dismiss() {
@@ -1231,16 +1174,6 @@ import CMoke
         guard !given else { return }
         given = true
         host.send(["op":"pasteDecision", "view":view, "token":token, "accept":yes])
-    }
-}
-
-/// Escape cancels whichever button Return belongs to.
-private final class PanelView: NSVisualEffectView {
-    var escape: (() -> Void)?
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.keyCode == 53, let escape { escape(); return true }
-        return super.performKeyEquivalent(with: event)
     }
 }
 
