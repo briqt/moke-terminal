@@ -43,7 +43,7 @@ impl Disk {
         self.dispatch(op, LIMIT, platform::run)
     }
 
-    fn dispatch(
+    pub(super) fn dispatch(
         &self,
         op: Operation,
         limit: Duration,
@@ -160,6 +160,16 @@ impl Request {
                 break Err(error);
             }
             let end = *self.control.deadline.lock().unwrap();
+            // Closing a file after a successful rename can itself stall.
+            // Do not wait on an expired timer or undo known publication.
+            if end.is_some_and(|t| Instant::now() >= t)
+                && self.control.publication.load(Ordering::Acquire) == PUBLISHED
+            {
+                break Ok(Update::Finished {
+                    result: Ok(()),
+                    removed: self.control.removed.load(Ordering::Acquire),
+                });
+            }
             tokio::select! {
                 _=self.control.wake.notified()=>continue,
                 _=async {if let Some(t)=end{tokio::time::sleep_until(t.into()).await}},if end.is_some()=>continue,
@@ -261,6 +271,13 @@ impl Drop for Work {
 
 impl Work {
     pub(super) fn check(&self) -> Result<()> {
+        // The receiver waits for a pending publication; the worker may
+        // still abandon it up to the last check before the system call.
+        if self.control.publication.load(Ordering::Acquire) == PUBLISHING
+            && self.control.cancelled.load(Ordering::Acquire)
+        {
+            return Err(Error::Cancelled);
+        }
         self.control.check()
     }
 
@@ -379,6 +396,9 @@ impl Work {
 
     pub(super) fn removed(&self) -> Result<()> {
         let count = self.control.removed.fetch_add(1, Ordering::AcqRel) + 1;
+        if self.control.publication.load(Ordering::Acquire) == PUBLISHED {
+            return Ok(());
+        }
         self.report(Update::Removed(count))
     }
     pub(super) fn copied(&self, bytes: u64) -> Result<()> {

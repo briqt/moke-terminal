@@ -1,0 +1,488 @@
+// Copyright (C) 2026 郑州墨客智能科技有限公司
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use std::{
+    cell::Cell,
+    fs,
+    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink},
+    time::{Duration, Instant},
+};
+use tokio::time::timeout;
+
+const BOUND: Duration = Duration::from_secs(15);
+
+/// Only a new, private child of the system temporary directory is eligible
+/// for any of these tests. Verify it again before cleanup.
+struct Scratch(PathBuf, (u64, u64));
+fn temporary(path: &Path) -> bool {
+    let Ok(root) = std::env::temp_dir().canonicalize() else {
+        return false;
+    };
+    let system = root == Path::new("/tmp")
+        || root == Path::new("/private/tmp")
+        || (cfg!(target_os = "macos")
+            && root.starts_with("/private/var/folders")
+            && root.ends_with("T"));
+    system
+        && path.parent() == Some(root.as_path())
+        && path
+            .file_name()
+            .is_some_and(|name| name.as_bytes().starts_with(b"moke-disk-"))
+}
+impl Scratch {
+    fn new() -> Self {
+        let mut bytes = [0u8; 8];
+        getrandom::getrandom(&mut bytes).unwrap();
+        let dir = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("moke-disk-{:016x}", u64::from_ne_bytes(bytes)));
+        assert!(temporary(&dir));
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let meta = dir.symlink_metadata().unwrap();
+        let root = Self(dir, (meta.dev(), meta.ino()));
+        root.path();
+        root
+    }
+    fn path(&self) -> &Path {
+        assert!(temporary(&self.0));
+        let m = self.0.symlink_metadata().unwrap();
+        assert!(m.is_dir() && (m.dev(), m.ino()) == self.1);
+        &self.0
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        fs::remove_dir_all(self.path()).unwrap();
+    }
+}
+
+async fn next(req: &mut Request) -> Update {
+    timeout(BOUND, req.next()).await.unwrap().unwrap()
+}
+async fn finish(mut req: Request) -> (Result<()>, u64) {
+    loop {
+        if let Update::Finished { result, removed } = next(&mut req).await {
+            return (result, removed);
+        }
+    }
+}
+async fn run(op: Operation) -> (Result<()>, u64) {
+    finish(Disk::default().start(op)).await
+}
+
+async fn listing(path: &Path) -> (Directory, Vec<Item>, Request) {
+    let mut req = Disk::default().start(Operation::List(path.into()));
+    let Update::Opened(dir) = next(&mut req).await else {
+        panic!("directory not opened")
+    };
+    let mut names = vec![];
+    let mut items = vec![];
+    loop {
+        match next(&mut req).await {
+            Update::Names(block) => {
+                assert!(items.is_empty() && !block.is_empty() && block.len() <= BLOCK);
+                names.extend(block.into_iter().map(|n| n.name));
+            }
+            Update::Details(block) => {
+                assert!(!block.is_empty() && block.len() <= BLOCK);
+                items.extend(block.into_iter().map(|d| d.attributes.unwrap().item));
+            }
+            Update::Listed { watching: true } => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(items.iter().map(Item::name).eq(names.iter()));
+    (dir, items, req)
+}
+
+#[test]
+fn outside_the_test_area_is_refused() {
+    assert!(!temporary(Path::new("/")));
+    assert!(!temporary(Path::new("/home/moke-disk-other")));
+    assert!(!temporary(&std::env::temp_dir()));
+}
+
+#[tokio::test]
+async fn native_names_links_and_one_shot_events() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    #[cfg(target_os = "linux")]
+    let name = OsStr::from_bytes(b"a\xffb");
+    #[cfg(target_os = "macos")]
+    let name = OsStr::new("a b");
+    fs::write(root.join(name), "first").unwrap();
+    fs::write(root.join("a�b"), "second").unwrap();
+    let (dir, items, mut req) = listing(root).await;
+    assert_eq!(items.len(), 2);
+    let item = items.into_iter().find(|i| i.name() == name).unwrap();
+    assert_eq!(
+        run(Operation::Rename {
+            item,
+            name: "actual".into()
+        })
+        .await
+        .0,
+        Ok(())
+    );
+    assert!(matches!(next(&mut req).await, Update::Changed));
+    assert_eq!(fs::read(root.join("actual")).unwrap(), b"first");
+    assert_eq!(fs::read(root.join("a�b")).unwrap(), b"second");
+    let new = |name: &str| Operation::Create {
+        directory: dir.clone(),
+        name: name.into(),
+        folder: true,
+    };
+    assert_eq!(run(new("../escape")).await.0, Err(Error::Invalid));
+    assert_eq!(run(new("tree")).await.0, Ok(()));
+    assert_eq!(run(new("tree")).await.0, Err(Error::Exists));
+    symlink(root, root.join("tree/alias")).unwrap();
+    let fifo = CString::new(root.join("tree/pipe").as_os_str().as_bytes()).unwrap();
+    // SAFETY: the path is inside the private temporary directory.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let (_, inside, _) = listing(&root.join("tree")).await;
+    assert!(inside.iter().any(|i| i.kind() == EntryKind::Other));
+    let (_, items, _) = listing(root).await;
+    let tree = items
+        .into_iter()
+        .find(|i| i.kind() == EntryKind::Directory)
+        .unwrap();
+    assert_eq!(run(Operation::Remove(tree)).await, (Ok(()), 3));
+    assert!(root.join("actual").exists());
+}
+
+#[tokio::test]
+async fn a_retargeted_directory_and_a_replaced_leaf_fail_closed() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    for name in ["a", "b"] {
+        fs::create_dir(root.join(name)).unwrap();
+        fs::write(root.join(name).join("file"), name).unwrap();
+    }
+    let link = root.join("via");
+    symlink(root.join("a"), &link).unwrap();
+    let (dir, mut items, _) = listing(&link).await;
+    assert_eq!(dir.path(), link);
+    fs::remove_file(&link).unwrap();
+    symlink(root.join("b"), &link).unwrap();
+    assert_eq!(
+        run(Operation::Remove(items.pop().unwrap())).await.0,
+        Err(Error::Changed)
+    );
+    let (_, mut items, _) = listing(&link).await;
+    fs::rename(root.join("b/file"), root.join("b/old")).unwrap();
+    fs::write(root.join("b/file"), "replacement").unwrap();
+    assert_eq!(
+        run(Operation::Remove(items.pop().unwrap())).await.0,
+        Err(Error::Changed)
+    );
+    assert_eq!(fs::read(root.join("b/file")).unwrap(), b"replacement");
+    assert_eq!(fs::read(root.join("a/file")).unwrap(), b"a");
+}
+
+#[tokio::test]
+async fn no_clobber_and_case_only_rename() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    fs::write(root.join("lower"), b"a").unwrap();
+    let (_, items, _) = listing(root).await;
+    let rename = |name: &str| Operation::Rename {
+        item: items[0].clone(),
+        name: name.into(),
+    };
+    fs::write(root.join("new"), b"b").unwrap();
+    assert_eq!(run(rename("new")).await.0, Err(Error::Exists));
+    assert_eq!(fs::read(root.join("new")).unwrap(), b"b");
+    eprintln!("case insensitive: {}", root.join("LOWER").exists());
+    assert_eq!(run(rename("LOWER")).await.0, Ok(()));
+    assert!(
+        fs::read_dir(root)
+            .unwrap()
+            .any(|e| e.unwrap().file_name() == "LOWER")
+    );
+    assert_eq!(fs::read(root.join("LOWER")).unwrap(), b"a");
+}
+
+#[tokio::test]
+async fn deletion_stops_at_a_mount_or_a_swapped_ancestor() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    fs::create_dir(root.join("tree")).unwrap();
+    fs::create_dir(root.join("other")).unwrap();
+    for name in ["first", "second"] {
+        fs::write(root.join("tree").join(name), "inside").unwrap();
+        fs::write(root.join("other").join(name), "outside").unwrap();
+    }
+    let (dir, items, _) = listing(root).await;
+    let item = items.into_iter().find(|i| i.name() == "tree").unwrap();
+    let op = Operation::Remove(item.clone());
+    let id = item.id;
+    let volume = dir.id.volume;
+    let mount = Disk::default().dispatch(op.clone(), BOUND, move |_, w| {
+        remove_at(
+            w,
+            &dir.checked()?,
+            c"tree",
+            id,
+            volume.wrapping_add(1),
+            &|| Ok(()),
+            0,
+        )
+    });
+    assert_eq!(finish(mount).await, (Err(Error::Mount), 0));
+    let path = root.to_owned();
+    let swap = Disk::default().dispatch(op, BOUND, move |_, w| {
+        let once = Cell::new(false);
+        let before = || {
+            if once.replace(true) {
+                fs::rename(path.join("tree"), path.join("moved"))?;
+                symlink(path.join("other"), path.join("tree"))?;
+            }
+            Ok(())
+        };
+        remove_at(
+            w,
+            &item.directory.checked()?,
+            c"tree",
+            id,
+            volume,
+            &before,
+            0,
+        )
+    });
+    assert_eq!(finish(swap).await, (Err(Error::Changed), 1));
+    assert_eq!(fs::read_dir(root.join("moved")).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(root.join("other")).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn partial_staging_is_never_the_destination() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let source = root.join("source");
+    fs::write(&source, b"complete").unwrap();
+    fs::write(root.join("same"), b"original").unwrap();
+    let (dir, items, _) = listing(root).await;
+    let old = items.into_iter().find(|i| i.name() == "same").unwrap();
+    let copy = |replace| Operation::Copy {
+        source: source.clone(),
+        directory: dir.clone(),
+        name: "same".into(),
+        replace,
+    };
+    assert_eq!(run(copy(None)).await.0, Err(Error::Exists));
+    for code in [libc::ENOSPC, libc::EACCES] {
+        let fault = Disk::default().dispatch(copy(Some(old.clone())), BOUND, move |op, w| {
+            let Operation::Copy {
+                source,
+                directory,
+                name,
+                replace,
+            } = op
+            else {
+                unreachable!()
+            };
+            copy_with(w, &source, directory, &name, replace, |_| {
+                Err(io::Error::from_raw_os_error(code).into())
+            })
+        });
+        assert_eq!(
+            finish(fault).await.0,
+            Err(if code == libc::ENOSPC {
+                Error::Full
+            } else {
+                Error::Denied
+            })
+        );
+        assert_eq!(fs::read(root.join("same")).unwrap(), b"original");
+        assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+    }
+    assert_eq!(run(copy(Some(old.clone()))).await.0, Ok(()));
+    assert_eq!(fs::read(root.join("same")).unwrap(), b"complete");
+    assert_eq!(run(copy(Some(old))).await.0, Err(Error::Changed));
+    let locked = root.join("locked");
+    fs::create_dir(&locked).unwrap();
+    let (directory, _, _) = listing(&locked).await;
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+    // SAFETY: only queries this process's effective uid.
+    if unsafe { libc::geteuid() } != 0 {
+        let create = Operation::Create {
+            directory,
+            name: "blocked".into(),
+            folder: false,
+        };
+        assert_eq!(run(create).await.0, Err(Error::Denied));
+    }
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "local directory throughput measurement"]
+async fn listing_cost() {
+    for count in [10_000, 50_000] {
+        let tmp = Scratch::new();
+        let root = tmp.path();
+        for i in 0..count {
+            File::create_new(root.join(format!("sample-{i}.txt"))).unwrap();
+        }
+        let start = Instant::now();
+        let mut req = Disk::default().start(Operation::List(root.into()));
+        let mut names = 0;
+        let mut details = 0;
+        let mut max_apply = Duration::ZERO;
+        let mut rows = Vec::new();
+        loop {
+            let event = next(&mut req).await;
+            let received = Instant::now();
+            match event {
+                Update::Opened(_) => (),
+                Update::Names(block) => {
+                    if names == 0 {
+                        eprintln!("{count} first {:?}", start.elapsed());
+                    }
+                    assert!(block.len() <= BLOCK);
+                    names += block.len();
+                    rows.extend(
+                        block
+                            .into_iter()
+                            .map(|n| n.name.to_string_lossy().into_owned()),
+                    );
+                }
+                Update::Details(block) => {
+                    assert_eq!(names, count);
+                    assert!(block.len() <= BLOCK);
+                    details += block.len();
+                    for d in block {
+                        assert!(d.attributes.is_ok());
+                    }
+                }
+                Update::Listed { .. } => break,
+                other => panic!("{other:?}"),
+            }
+            max_apply = max_apply.max(received.elapsed());
+        }
+        assert_eq!((names, details, rows.len()), (count, count, count));
+        eprintln!(
+            "{count} all {:?} max consumer {:?} block {BLOCK}",
+            start.elapsed(),
+            max_apply
+        );
+    }
+}
+
+#[tokio::test]
+async fn replacing_the_target_during_copy_cannot_overwrite_the_new_entry() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    fs::write(root.join("target"), "old").unwrap();
+    fs::write(root.join("source"), "new").unwrap();
+    let (directory, items, _) = listing(root).await;
+    let item = items.into_iter().find(|i| i.name() == "target").unwrap();
+    let op = Operation::Copy {
+        source: root.join("source"),
+        directory,
+        name: item.name.clone(),
+        replace: Some(item),
+    };
+    let path = root.to_owned();
+    let req = Disk::default().dispatch(op.clone(), BOUND, move |op, w| {
+        let Operation::Copy {
+            source,
+            directory,
+            name,
+            replace,
+        } = op
+        else {
+            unreachable!()
+        };
+        copy_with(w, &source, directory, &name, replace, |_| {
+            fs::rename(path.join("target"), path.join("saved"))?;
+            fs::write(path.join("target"), "unrelated")?;
+            Ok(())
+        })
+    });
+    assert_eq!(finish(req).await.0, Err(Error::Changed));
+    assert_eq!(fs::read(root.join("target")).unwrap(), b"unrelated");
+    assert_eq!(fs::read(root.join("saved")).unwrap(), b"old");
+    assert_eq!(fs::read_dir(root).unwrap().count(), 3);
+}
+
+#[tokio::test]
+async fn cancelling_during_sync_cleans_staging() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    fs::write(root.join("source"), "new").unwrap();
+    let (directory, _, _) = listing(root).await;
+    let op = Operation::Copy {
+        source: root.join("source"),
+        directory,
+        name: "target".into(),
+        replace: None,
+    };
+    let (flushing, ready) = tokio::sync::oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let (finished, done) = tokio::sync::oneshot::channel();
+    let req = Disk::default().dispatch(op, BOUND, move |op, w| {
+        let Operation::Copy {
+            source,
+            directory,
+            name,
+            replace,
+        } = op
+        else {
+            unreachable!()
+        };
+        let signal = Cell::new(Some(flushing));
+        let result = copy_with(w, &source, directory, &name, replace, |_| {
+            signal.take().unwrap().send(()).unwrap();
+            held.recv_timeout(BOUND).unwrap();
+            Ok(())
+        });
+        finished.send(result).unwrap();
+        result
+    });
+    timeout(BOUND, ready).await.unwrap().unwrap();
+    assert!(!root.join("target").exists());
+    req.cancel();
+    release.send(()).unwrap();
+    assert_eq!(
+        timeout(BOUND, done).await.unwrap().unwrap(),
+        Err(Error::Cancelled)
+    );
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn cancelling_a_silent_directory_releases_the_monitor() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (ready, started) = tokio::sync::oneshot::channel();
+    let mut req = Disk::default().dispatch(Operation::List(root.into()), BOUND, move |op, w| {
+        let Operation::List(path) = op else {
+            unreachable!()
+        };
+        let file = folder(&path)?;
+        let queue = watch::arm(&file)?;
+        ready.send(()).unwrap();
+        let result = watch::wait(queue, w);
+        tx.send(result).unwrap();
+        result
+    });
+    timeout(BOUND, started).await.unwrap().unwrap();
+    let mut rx = rx;
+    assert!(timeout(Duration::from_millis(250), &mut rx).await.is_err());
+    req.cancel();
+    assert_eq!(
+        timeout(Duration::from_secs(1), rx).await.unwrap().unwrap(),
+        Err(Error::Cancelled)
+    );
+    assert!(matches!(
+        next(&mut req).await,
+        Update::Finished {
+            result: Err(Error::Cancelled),
+            ..
+        }
+    ));
+}

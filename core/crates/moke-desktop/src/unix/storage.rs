@@ -46,7 +46,7 @@ pub struct Storage {
     waiting: Option<tokio::sync::mpsc::UnboundedSender<std::thread::ThreadId>>,
 }
 
-pub(super) fn at(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
+pub(crate) fn at(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
     // SAFETY: name is terminated and relative to the live directory.
     let fd = unsafe {
         libc::openat(

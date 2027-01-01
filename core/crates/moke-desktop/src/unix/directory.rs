@@ -193,6 +193,9 @@ impl Entries {
         }
     }
     pub(crate) fn next(&mut self) -> io::Result<Option<&CStr>> {
+        Ok(self.next_typed()?.map(|(name, _)| name))
+    }
+    pub(crate) fn next_typed(&mut self) -> io::Result<Option<(&CStr, u8)>> {
         // SAFETY: the stream is exclusively borrowed until the name is no
         // longer in use. Clear this thread's errno to distinguish EOF.
         unsafe {
@@ -209,7 +212,10 @@ impl Entries {
                     Err(io::Error::last_os_error())
                 };
             }
-            Ok(Some(CStr::from_ptr((*entry).d_name.as_ptr())))
+            Ok(Some((
+                CStr::from_ptr((*entry).d_name.as_ptr()),
+                (*entry).d_type,
+            )))
         }
     }
 }

@@ -73,6 +73,21 @@ struct Queue {
 pub(crate) struct Changes(Option<Mutex<Queue>>);
 
 impl Changes {
+    /// A single folder, consumed on the first event. The caller keeps the
+    /// folder descriptor open until the queue is dropped.
+    pub(crate) fn directory_events(folder: &File) -> io::Result<File> {
+        let mut queue = Queue::empty()?;
+        #[cfg(target_os = "macos")]
+        queue.register(folder, true, 0)?;
+        #[cfg(target_os = "linux")]
+        queue.watch(
+            folder,
+            libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE | libc::IN_MODIFY | libc::IN_ONESHOT,
+            0,
+        )?;
+        Ok(queue.queue)
+    }
+
     pub(super) fn file(&mut self, file: &File) -> io::Result<()> {
         self.queue()?.add(file, false).map(|_| ())
     }
@@ -262,15 +277,18 @@ impl Queue {
 
     #[cfg(target_os = "linux")]
     fn register(&mut self, file: &File, folder: bool, index: usize) -> io::Result<()> {
+        let mask = if folder {
+            libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE | libc::IN_ONESHOT
+        } else {
+            libc::IN_MODIFY
+        };
+        self.watch(file, mask, index)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn watch(&mut self, file: &File, mask: u32, index: usize) -> io::Result<()> {
         let path = CString::new(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
-        let itself = libc::IN_ATTRIB | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
-        // What is written to a file is told by its own watch.
-        let mask = itself
-            | if folder {
-                libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVE | libc::IN_ONESHOT
-            } else {
-                libc::IN_MODIFY
-            };
+        let mask = mask | libc::IN_ATTRIB | libc::IN_DELETE_SELF | libc::IN_MOVE_SELF;
         // SAFETY: the path is terminated and the descriptor stays open as long as the queue.
         let watch = unsafe { libc::inotify_add_watch(self.queue.as_raw_fd(), path.as_ptr(), mask) };
         if watch < 0 {
