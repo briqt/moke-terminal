@@ -26,16 +26,16 @@ struct TelnetMenu: Equatable {
     @objc private func choose() { pick() }
 }
 
-extension Workspace {
+extension PaneView {
     func addTelnetMenu(_ menu: NSMenu) {
-        guard let row = current, let coding = row.telnet, row.stage == "ready" else { return }
+        guard let row = session, let coding = row.telnet, row.stage == "ready" else { return }
         let attempt = row.attempt
         func group(_ key: String, _ selected: String, _ options: [(String, String)]) {
             let submenu = NSMenu(title: label(key))
             menu.addItem(withTitle: label(key), action: nil, keyEquivalent: "").submenu = submenu
             for (title, value) in options {
                 submenu.addItem(CodingItem(title, selected: value == selected) { [weak self, weak row] in
-                    guard let self, let row, self.current === row, row.attempt == attempt,
+                    guard let self, let row, self.session === row, row.attempt == attempt,
                           let latest = row.telnet, row.stage == "ready", self.terminal.acceptsInput else { return }
                     self.host.send(["op":"telnetCoding", "view":row.id, "attempt":attempt,
                                     "telnetCharset":key == "telnetCharset" ? value : latest.charset,

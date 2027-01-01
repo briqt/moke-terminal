@@ -111,7 +111,7 @@ extension Bundle {
             controller.startWindow(directories: self.directories)
             self.directories.removeAll()
             guard let id else { return }
-            controller.feedback.crash { [weak self] in
+            controller.pane.feedback.crash { [weak self] in
                 self?.settings?.showAbout(reportID: id)
             }
         }

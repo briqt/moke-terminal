@@ -153,14 +153,14 @@ import Network
             guard let host = Host(isolatedHome: home.path, testKey: key) else { throw Failure.failed("layout profile") }
             let state = WindowCheck()
             let window = Workspace(host:host) { [state] in state.stopped = true }
-            window.snapshot = { [weak window] screen in window?.terminal.didPresent(screen) }
+            window.pane.snapshot = { [weak window] screen in window?.pane.terminal.didPresent(screen) }
             host.send(["op":"settings"]) { [state, weak window] reply in
                 window?.applySettings(reply.data)
                 state.applied = true
             }
             try wait("layout settings") { state.applied }
             window.startWindow()
-            try wait("layout start") { window.current?.stage == "ready" && window.terminal.image != nil }
+            try wait("layout start") { window.current?.stage == "ready" && window.pane.terminal.image != nil }
             if loading {
                 try wait("restored shells") { window.rows.count == 2 && window.rows.allSatisfy { $0.stage == "ready" } }
                 try require(window.rows.first?.userTitle == "Build" && window.current === window.rows.last, "titles and selection")
@@ -171,7 +171,7 @@ import Network
                         charactersIgnoringModifiers:text,isARepeat:false,keyCode:code) else { throw Failure.failed("key") }
                     return window.routeShortcut(event)
                 }
-                let input = window.terminal
+                let input = window.pane.terminal
                 try require(window.window.makeFirstResponder(input), "terminal focus")
                 input.setMarkedText("zhong", selectedRange:NSRange(location:5,length:0),
                                     replacementRange:NSRange(location:NSNotFound,length:0))
@@ -184,14 +184,14 @@ import Network
                 try require(try !key(97,"\u{f709}",.function),"plain F6 reaches the shell")
                 try wait("shell choices") { !window.launcher.local.isEmpty }
                 try require(try key(18,"&",[.command,.option]), "numbered shell")
-                try wait("third tab") { window.rows.count == 3 && window.current?.stage == "ready" && window.terminal.image != nil }
+                try wait("third tab") { window.rows.count == 3 && window.current?.stage == "ready" && window.pane.terminal.image != nil }
                 try capture(window, directory.appendingPathComponent("shortcut.png"))
                 let first = window.rows[0]
                 window.host.event?(["event":"fallback","view":first.id,
                     "value":["name":"sh","remote":false,"missing":"old-shell"] as Payload])
                 window.select(first)
-                try require(window.feedback.text.contains("old-shell") && first.fallback == nil, "background shell notice")
-                try wait("background shell frame") { window.terminal.image != nil }
+                try require(window.pane.feedback.text.contains("old-shell") && first.fallback == nil, "background shell notice")
+                try wait("background shell frame") { window.pane.terminal.image != nil }
                 try capture(window, directory.appendingPathComponent("missing-shell.png"))
                 let manual = window.restoredRow(["view":42, "manual":true])
                 try require(manual.detail == sharedText("manual"), "manual entry")
@@ -215,7 +215,7 @@ import Network
                 window.rename(window.current!,title:"Build")
                 try wait("custom title") { window.current?.userTitle == "Build" }
                 window.newShell()
-                try wait("another shell") { window.rows.count == 2 && window.current?.stage == "ready" && window.terminal.image != nil }
+                try wait("another shell") { window.rows.count == 2 && window.current?.stage == "ready" && window.pane.terminal.image != nil }
             }
             if loading {
                 window.connect()
@@ -261,8 +261,8 @@ import Network
         // The notice must be present before any restart reply can arrive.
         let remote: Payload = ["source":"saved", "id":"gone", "name":"Remote"]
         restored.installTabs([["view":1, "host":remote]], active:0)
-        try require(restored.current?.openID != nil && restored.feedback.superview != nil &&
-                    restored.feedback.text == label("connecting"), "restored tab shows connection progress immediately")
+        try require(restored.current?.openID != nil && restored.pane.feedback.superview != nil &&
+                    restored.pane.feedback.text == label("connecting"), "restored tab shows connection progress immediately")
         host.shutdown()
         try withExtendedLifetime(restored) {
             try wait("reopened host stopped") { check.stopped }
@@ -293,10 +293,10 @@ import Network
         workspace.inspect = { value in
             if value.string("event") == "error" { errors.append(value.string("code")) }
         }
-        workspace.snapshot = { [weak workspace] screen in
+        workspace.pane.snapshot = { [weak workspace] screen in
             let f = screen.frame
             if let bytes = f.text { text = String(decoding: UnsafeBufferPointer(start: bytes, count: f.bytes), as: UTF8.self) }
-            workspace?.terminal.didPresent(screen)
+            workspace?.pane.terminal.didPresent(screen)
         }
         var applied: Payload?
         let settings = Settings(host: host) { [weak workspace] data in
@@ -310,7 +310,7 @@ import Network
         workspace.startWindow()
         try wait("local prompt") { workspace.current?.stage == "ready" && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard let original = workspace.current else { throw Failure.failed("initial view") }
-        let input = workspace.terminal
+        let input = workspace.pane.terminal
         try wait("local shell menu") { !workspace.launcher.local.isEmpty }
         let firstShell = workspace.launcher.local[0]
         try require(workspace.launcher.menu().items.first?.title == firstShell.string("name"), "shell menu order")
@@ -327,8 +327,8 @@ import Network
         try require(settings.window?.isVisible == false, "background settings")
         log("Settings, diagnostics, font reflow and reset passed")
         func command(_ line: String) {
-            workspace.terminal.sendText?(line, false)
-            workspace.terminal.sendKey?(36, 13, 0)
+            workspace.pane.terminal.sendText?(line, false)
+            workspace.pane.terminal.sendKey?(36, 13, 0)
         }
         command("stty -echo; export PS1='~ %% '; clear; case $0 in -*) printf 'login %s\\n' ok;; esac")
         try wait("login mode") { text.contains("login ok") }
@@ -372,12 +372,12 @@ import Network
         try wait("cursor as before") { input.shown?.frame.cursor == plain.cursor }
         let cols = input.shown?.frame.cols
         workspace.showFind()
-        guard let bar = workspace.findBar else { throw Failure.failed("find bar") }
+        guard let bar = workspace.pane.findBar else { throw Failure.failed("find bar") }
         bar.field.stringValue = "中文"
         bar.changed?("中文")
         try wait("find result") { bar.count.stringValue == "1/1" && input.shown?.frame.find_query == input.findQuery }
         try require(input.shown?.frame.cols == cols, "stable grid")
-        workspace.hideFind()
+        workspace.pane.closeFind()
         try wait("remove matches") { input.shown?.frame.find_query == 0 }
         guard let frame = input.shown?.frame else { throw Failure.failed("shown frame") }
         let focus = MokeFocus(view: frame.view, binding: frame.binding, attempt: frame.attempt, question: 0)
@@ -388,7 +388,7 @@ import Network
         try wait("line selection") { (input.shown?.frame.selection ?? 0) > 0 }
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        workspace.copySelection(to: board)
+        workspace.pane.copySelection(to: board)
         try wait("copy receipt") { input.shown?.frame.selection == 0 }
         try require(board.string(forType: .string)?.contains("中文") == true, "copied Chinese line")
         guard let below = input.shown?.frame else { throw Failure.failed("frame below") }
@@ -399,7 +399,7 @@ import Network
                                                           action: action, button: 1, clicks: 2, modifiers: 2))
         }
         try wait("blank selection") { (input.shown?.frame.selection ?? 0) > 0 }
-        workspace.copySelection(to: board)
+        workspace.pane.copySelection(to: board)
         try wait("blank receipt") { input.shown?.frame.selection == 0 }
         try require(board.string(forType: .string) == "kept", "blank cells keep the clipboard")
         board.clearContents()
@@ -424,7 +424,7 @@ import Network
         workspace.windowDidResignKey(Notification(name:NSWindow.didResignKeyNotification))
         try require(!input.acceptsInput && input.drop(board,operations:.copy), "drop into an inactive window")
         workspace.windowDidBecomeKey(Notification(name:NSWindow.didBecomeKeyNotification))
-        try require(workspace.terminal === input, "activation keeps the paste binding")
+        try require(workspace.pane.terminal === input, "activation keeps the paste binding")
         // This window is deliberately never ordered on screen.
         host.activity(2,0)
         command("&& echo drag''ok")
@@ -463,7 +463,7 @@ import Network
         workspace.inspect = nil
         for code in ["busy", "stale", "changed"] {
             host.event?(["event":"error", "view":original.id, "code":code])
-            try require(workspace.feedback.superview == nil && input.acceptsInput, "quiet transient")
+            try require(workspace.pane.feedback.superview == nil && input.acceptsInput, "quiet transient")
         }
         for _ in 0..<2 { host.event?(["event":"error", "view":original.id, "code":"too_large"]) }
         workspace.inspect = inspect
@@ -472,17 +472,17 @@ import Network
                     before?.rows == input.shown?.frame.rows && before?.cols == input.shown?.frame.cols,
                     "notification preserves terminal and focus")
         try capture(workspace, directory.appendingPathComponent("notice.png"))
-        try require(abs(workspace.feedback.frame.midX - input.frame.midX) < 1, "center notice")
-        workspace.feedback.dismiss()
+        try require(abs(workspace.pane.feedback.frame.midX - input.frame.midX) < 1, "center notice")
+        workspace.pane.feedback.dismiss()
         command("clear; printf 'top %s' ready")
         try wait("top row") { text.contains("top ready") && (input.shown?.frame.y ?? 4) < 2 }
         let states = ["first", "server", "ack", "offline", "unreachable"].map { SessionRow.waiting($0, seconds: 12) }
         try require(Set(states).count == 5 && !states.contains("") && SessionRow.waiting("", seconds: 0).isEmpty &&
                     states.map { $0.contains("12") } == [false, true, true, false, false], "mosh states")
-        workspace.feedback.connection(states[1])
-        try require(workspace.feedback.frame.minY == 10 && area == input.frame, "notice avoids input")
+        workspace.pane.feedback.connection(states[1])
+        try require(workspace.pane.feedback.frame.minY == 10 && area == input.frame, "notice avoids input")
         try capture(workspace, directory.appendingPathComponent("waiting.png"))
-        workspace.feedback.connection(nil)
+        workspace.pane.feedback.connection(nil)
         log("Empty clipboard, silent transient states and stable notification geometry passed")
         log("Find, confirmed selection and isolated copy passed")
         input.setMarkedText("pending", selectedRange: .init(location: 7, length: 0), replacementRange: replacement)
@@ -524,7 +524,7 @@ import Network
         host.send(["op":"saveHost", "address":"127.0.0.2", "port":22, "user":"check", "tmux":false]) { stored = $0.ok }
         host.send(["op":"hosts"]) { listed = $0.ok }
         workspace.select(original)
-        try wait("back while the store is held") { workspace.terminal.shown?.frame.view == original.id }
+        try wait("back while the store is held") { workspace.pane.terminal.shown?.frame.view == original.id }
         let begun = ContinuousClock.now
         command("clear; printf 'typed %s\\n' meanwhile")
         try wait("typing while the store is held") { text.contains("typed meanwhile") }
@@ -568,7 +568,7 @@ import Network
                 host.send(answer)
             }
         } else { workspace.newShell() }
-        try wait("second ready") { workspace.current?.stage == "ready" && workspace.terminal.image != nil }
+        try wait("second ready") { workspace.current?.stage == "ready" && workspace.pane.terminal.image != nil }
         try require(!input.hasMarkedText(), "switch must discard composition")
         input.insertText("leak", replacementRange: replacement)
         command("stty -echo; export PS1='$ '; clear; printf 'session %s\\n' 02; printf '远端 · %s\\n' ok")
@@ -582,48 +582,48 @@ import Network
             // If Return overtakes the path, the shell sees an incomplete
             // test command and the following "&&" cannot succeed.
             func deferred(_ offer: TerminalOffer) throws {
-                guard let target = workspace.terminal.readTarget, let ticket = host.beginRead(target)
+                guard let target = workspace.pane.terminal.readTarget, let ticket = host.beginRead(target)
                 else { throw Failure.failed("begin remote paste") }
-                workspace.terminal.sendKey?(36,13,0)
+                workspace.pane.terminal.sendKey?(36,13,0)
                 host.finishRead(target,ticket,offer)
             }
             func action(_ name: String) throws {
-                guard let panel = workspace.uploadPanel, let upload = row.upload,
+                guard let panel = workspace.pane.uploadPanel, let upload = row.upload,
                       let button = panel.subviews.compactMap({$0 as? HostButton}).first(where: { $0.title == upload.string(name) })
                 else { throw Failure.failed("upload action") }
                 button.invoke()
             }
-            let shape = workspace.terminal.frame
+            let shape = workspace.pane.terminal.frame
             let batch = try (1...7).map { index in
                 let file = home.appendingPathComponent("sample \(index).txt")
                 try Data("sample".utf8).write(to:file)
                 return file.path
             }
             workspace.windowDidResignKey(Notification(name:NSWindow.didResignKeyNotification))
-            workspace.terminal.receive(.files(batch))
+            workspace.pane.terminal.receive(.files(batch))
             try wait("file preview") { row.upload?.string("state") == "asking" }
-            try require(!workspace.terminal.acceptsInput && workspace.uploadPanel != nil, "inactive file preview")
+            try require(!workspace.pane.terminal.acceptsInput && workspace.pane.uploadPanel != nil, "inactive file preview")
             try require((row.upload?["files"] as? [Payload])?.count == 5 && row.upload?.number("count") == 7 &&
                         row.upload?.string("more").contains("2") == true, "bounded file preview")
-            try require(shape == workspace.terminal.frame && workspace.window.firstResponder === workspace.terminal, "stable grid and responder")
+            try require(shape == workspace.pane.terminal.frame && workspace.window.firstResponder === workspace.pane.terminal, "stable grid and responder")
             try capture(workspace,directory.appendingPathComponent("upload.png"))
             workspace.windowDidBecomeKey(Notification(name:NSWindow.didBecomeKeyNotification))
             host.activity(2,0)
             try action("dismiss")
             try wait("cancel preview") { row.upload == nil }
-            workspace.terminal.sendText?("test -s ",false)
+            workspace.pane.terminal.sendText?("test -s ",false)
             try deferred(.files([sample.path]))
             try wait("confirm file") { row.upload?.string("state") == "asking" }
             try action("button")
             try wait("uploaded file") { row.upload == nil }
             command("&& echo file''ok")
             try wait("inserted remote file") { text.contains("fileok") }
-            workspace.terminal.sendText?("test -s ",false)
-            workspace.terminal.composing?(true)
+            workspace.pane.terminal.sendText?("test -s ",false)
+            workspace.pane.terminal.composing?(true)
             try deferred(.picture(try Data(contentsOf:directory.appendingPathComponent("local.png"))))
             try wait("manual insertion") { row.upload?.string("state") == "sent" }
             try capture(workspace,directory.appendingPathComponent("sent.png"))
-            workspace.terminal.composing?(false)
+            workspace.pane.terminal.composing?(false)
             try action("button")
             try wait("manual insertion complete") { row.upload == nil }
             command("&& echo picture''ok")
@@ -631,24 +631,24 @@ import Network
             try require(!text.contains(home.path), "local path sent")
             log("Confirmed remote file and manual picture insertion passed")
             let old = row.attempt
-            let bounds = workspace.terminal.frame
+            let bounds = workspace.pane.terminal.frame
             host.event?(["event":"trustNotSaved","view":row.id,"value":["attempt":old+1,"jump":false] as Payload])
-            try require(workspace.feedback.superview == nil, "ignore unrelated trust warning")
+            try require(workspace.pane.feedback.superview == nil, "ignore unrelated trust warning")
             host.event?(["event":"trustNotSaved","view":row.id,"value":["attempt":old,"jump":false] as Payload])
-            try require(workspace.feedback.text.contains(row.hopName) && workspace.window.firstResponder === workspace.terminal,
+            try require(workspace.pane.feedback.text.contains(row.hopName) && workspace.window.firstResponder === workspace.pane.terminal,
                         "addressed trust notice without another question")
             try capture(workspace, directory.appendingPathComponent("unsaved.png"))
-            workspace.feedback.dismiss()
+            workspace.pane.feedback.dismiss()
             command("exit")
             try wait("disconnected") { row.stage == "disconnected" }
-            try require(workspace.terminal.frame == bounds, "end actions leave grid in place")
+            try require(workspace.pane.terminal.frame == bounds, "end actions leave grid in place")
             try capture(workspace, directory.appendingPathComponent("ended.png"))
             // Deliver a failed upload after the terminal has already disconnected.
             let failed: Payload = ["token":101,"state":"failed","code":"disconnected",
                                    "title":hostError("upload.disconnected"),"button":"Retry","action":"confirm","dismiss":label("close")]
             host.event?(["event":"upload","view":row.id,"value":failed])
             func uploadButtons() -> [String] {
-                workspace.uploadPanel?.subviews.compactMap { ($0 as? HostButton)?.title } ?? []
+                workspace.pane.uploadPanel?.subviews.compactMap { ($0 as? HostButton)?.title } ?? []
             }
             try require(uploadButtons() == [label("close")], "disconnected upload has no retry")
             try capture(workspace, directory.appendingPathComponent("interrupted.png"))
@@ -660,7 +660,7 @@ import Network
             try wait("late credential") { stale != nil }
             try require(stale?.string("code") == "stale", "old attempt rejected")
             host.send(["op":"answer","view":row.id,"attempt":row.attempt,"ask":prompt.number("ask"),"value":fixturePassword,"save":true])
-            try wait("restart") { row.stage == "ready" && workspace.terminal.image != nil }
+            try wait("restart") { row.stage == "ready" && workspace.pane.terminal.image != nil }
             try require(uploadButtons() == [label("close"),"Retry"], "retry after reconnect")
             host.event?(["event":"upload","view":row.id,"value":["state":"closed"] as Payload])
             command("printf 'restarted %s\\n' ok")
@@ -694,7 +694,7 @@ import Network
             }
         }
         workspace.select(original)
-        try wait("return to original") { workspace.terminal.image != nil }
+        try wait("return to original") { workspace.pane.terminal.image != nil }
         command("printf 'return %s\\n' \"$token\"")
         try wait("same process") { text.contains("return 中文") }
         try require(!text.contains("pending") && !text.contains("leak"), "abandoned composition")
@@ -702,8 +702,8 @@ import Network
         workspace.window.setContentSize(NSSize(width: 504, height: 432))
         workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
         workspace.split.view.layoutSubtreeIfNeeded()
-        workspace.terminal.updateSize()
-        try wait("compact") { workspace.side.isCollapsed && (workspace.terminal.image?.frame.cols ?? 120) < 80 }
+        workspace.pane.terminal.updateSize()
+        try wait("compact") { workspace.side.isCollapsed && (workspace.pane.terminal.image?.frame.cols ?? 120) < 80 }
         func navigationItems() -> [String] {
             (workspace.window.toolbar?.items ?? []).map { $0.itemIdentifier.rawValue }
                 .filter { ["chooseSession", "ssh", "current"].contains($0) }
@@ -713,14 +713,14 @@ import Network
         workspace.window.setContentSize(NSSize(width: 1233, height: 564))
         workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
         workspace.split.view.layoutSubtreeIfNeeded()
-        workspace.terminal.updateSize()
-        try wait("wide") { !workspace.side.isCollapsed && (workspace.terminal.image?.frame.cols ?? 0) >= 80 }
+        workspace.pane.terminal.updateSize()
+        try wait("wide") { !workspace.side.isCollapsed && (workspace.pane.terminal.image?.frame.cols ?? 0) >= 80 }
         try require(navigationItems() == ["chooseSession", "current"], "hosts in the sidebar only")
         log("Switch, late commit and return passed")
         try checkPasswordDismissal(workspace, original)
         for _ in workspace.rows.count..<6 {
             workspace.newShell()
-            try wait("ready for rename") { workspace.current?.stage == "ready" && workspace.terminal.image != nil }
+            try wait("ready for rename") { workspace.current?.stage == "ready" && workspace.pane.terminal.image != nil }
         }
         command("clear; printf 'session %s\\n' six; stty size; printf 'tabs %s\\n' ready")
         try wait("last prompt") { text.contains("tabs ready") }
@@ -749,7 +749,7 @@ import Network
             if workspace.rows.count > 2 { try require(last.sessionTitle == savedTitle, "stable copy number") }
         }
         workspace.select(original)
-        try wait("original ready") { workspace.terminal.image != nil }
+        try wait("original ready") { workspace.pane.terminal.image != nil }
         log("Six distinct rows, rename, restore and stable copy numbers passed")
         command("sh -c 'printf \"foreground %s\\n\" running; exec cat'")
         try wait("foreground") { text.contains("foreground running") }
@@ -771,7 +771,7 @@ import Network
             try capture(workspace, directory.appendingPathComponent("\(question).png"))
             workspace.respond(false)
         }
-        workspace.terminal.sendKey?(8, 99, 4)
+        workspace.pane.terminal.sendKey?(8, 99, 4)
         command("printf 'interrupt %s\\n' ok")
         try wait("interrupt") { text.contains("interrupt ok") }
         log("Running asks, cancellation and Control-C passed")
@@ -786,7 +786,7 @@ import Network
         let duplicate = workspace.current
         let firstAttempt = duplicate?.attempt
         workspace.closeCurrent()
-        try wait("closed duplicate") { workspace.current !== duplicate && !workspace.closed.button.isHidden && workspace.terminal.image != nil }
+        try wait("closed duplicate") { workspace.current !== duplicate && !workspace.closed.button.isHidden && workspace.pane.terminal.image != nil }
         try capture(workspace, directory.appendingPathComponent("undo.png"))
         workspace.closed.button.performClick(nil)
         try wait("undo restores session") { workspace.current === duplicate && workspace.current?.attempt == firstAttempt }
@@ -809,7 +809,7 @@ import Network
             guard let pending = workspace.current else { throw Failure.failed("pending session") }
             // The selection is not the last tab, so closing a transient tab cannot select it by accident.
             workspace.open(nil, local:true)
-            try wait("intervening shell") { workspace.current?.stage == "ready" && workspace.terminal.image != nil }
+            try wait("intervening shell") { workspace.current?.stage == "ready" && workspace.pane.terminal.image != nil }
             let state = WindowCheck()
             let patch: Payload = ["defaultShell":remoteCard.defaultTarget, "defaultHostName":remoteCard.hostName]
             host.send(["op":"set","patch":patch]) { [state] in state.applied = $0.ok }
@@ -901,7 +901,7 @@ import Network
         workspace.respond(true)
         try wait("disconnected session leaves") { !workspace.rows.contains(row) }
         let attempt = row.attempt
-        try wait("session behind it") { workspace.terminal.image != nil }
+        try wait("session behind it") { workspace.pane.terminal.image != nil }
         try capture(workspace, directory.appendingPathComponent("remote-undo.png"))
         workspace.closed.button.performClick(nil)
         try wait("restored remote session") { workspace.current === row && row.stage == "ready" }
@@ -945,17 +945,17 @@ import Network
             try wait("question about \(key)") { row.prompt?.string("kind") == "trust" }
             guard let prompt = row.prompt, prompt.string("fingerprint") == key else { throw Failure.failed("another key than \(key)") }
             host.send(["op":"answer", "view":row.id, "attempt":prompt.number("attempt"), "ask":prompt.number("ask"), "accept":true])
-            try wait("signed in") { row.stage == "ready" && workspace.terminal.image != nil }
+            try wait("signed in") { row.stage == "ready" && workspace.pane.terminal.image != nil }
         }
         /// Another key from the next connection on, which is refused.
         func change(from old: String, to new: String) throws {
-            workspace.terminal.sendText?("touch other-key; while [ -e other-key ]; do sleep 0.1; done; exit", false)
-            workspace.terminal.sendKey?(36, 13, 0)
+            workspace.pane.terminal.sendText?("touch other-key; while [ -e other-key ]; do sleep 0.1; done; exit", false)
+            workspace.pane.terminal.sendKey?(36, 13, 0)
             try wait("signed out") { row.stage == "disconnected" }
             workspace.reconnect()
             try wait("refused") { row.stage == "disconnected" && row.openID == nil }
             try require(row.reason == "changed" && (row.oldFingerprint, row.newFingerprint) == (old, new) &&
-                        workspace.feedback.text == hostError("session.changed"), "\(row.reason): \(workspace.feedback.text)")
+                        workspace.pane.feedback.text == hostError("session.changed"), "\(row.reason): \(workspace.pane.feedback.text)")
         }
         func press(_ key: String, in view: NSView?) throws {
             guard let view, let button = find(NSButton.self, in: view, { $0.title == label(key) && $0.isEnabled }) else { throw Failure.failed(key) }
@@ -969,7 +969,7 @@ import Network
         try wait("second refusal") { sibling.stage == "disconnected" && sibling.openID == nil }
         try require(sibling.oldFingerprint == keys[0] && sibling.newFingerprint == keys[1], "same rejected key")
         workspace.select(row)
-        try press("clearPin", in: workspace.feedback)
+        try press("clearPin", in: workspace.pane.feedback)
         try require(find(NSTextField.self, in: workspace.card ?? NSView()) { $0.stringValue.contains(keys[0]) && $0.stringValue.contains(keys[1]) } != nil,
                     "both keys to compare")
         try capture(workspace, directory.appendingPathComponent("key-compare.png"))
@@ -980,26 +980,26 @@ import Network
         workspace.select(sibling)
         try wait("comparison retired") {
             sibling.oldFingerprint.isEmpty && sibling.newFingerprint.isEmpty &&
-                workspace.feedback.text == sharedText("disconnected")
+                workspace.pane.feedback.text == sharedText("disconnected")
         }
         try capture(workspace, directory.appendingPathComponent("key-trusted-elsewhere.png"))
         workspace.closeCurrent()
         try wait("second tab closed") { !workspace.rows.contains(sibling) }
         workspace.select(row)
-        try wait("original tab") { workspace.terminal.image?.frame.view == row.id }
+        try wait("original tab") { workspace.pane.terminal.image?.frame.view == row.id }
         try change(from: keys[1], to: keys[0])
         // Removal retires the comparison without another connection attempt.
         card["op"] = "deleteHost"
         _ = try saved(card)
         try wait("only that it is gone") {
-            workspace.feedback.text == sharedText("session.missing") && row.oldFingerprint.isEmpty &&
-                find(NSButton.self, in: workspace.feedback) { $0.title == label("clearPin") } == nil
+            workspace.pane.feedback.text == sharedText("session.missing") && row.oldFingerprint.isEmpty &&
+                find(NSButton.self, in: workspace.pane.feedback) { $0.title == label("clearPin") } == nil
         }
         try capture(workspace, directory.appendingPathComponent("key-changed-gone.png"))
         workspace.closeCurrent()
         try wait("closed") { !workspace.rows.contains(row) }
         workspace.select(before)
-        try wait("session as before") { workspace.terminal.image != nil }
+        try wait("session as before") { workspace.pane.terminal.image != nil }
         log("A changed host key is refused, compared, cleared and trusted again")
     }
 
@@ -1007,17 +1007,17 @@ import Network
         guard let host = Host(isolatedHome: home.path, testKey:key) else { throw Failure.failed("reopen profile") }
         let state = WindowCheck()
         let window = Workspace(host:host) { [state] in state.stopped = true }
-        window.snapshot = { [weak window] screen in window?.terminal.didPresent(screen) }
+        window.pane.snapshot = { [weak window] screen in window?.pane.terminal.didPresent(screen) }
         window.startWindow()
         try wait("restored picker") { window.card is RemotePicker && window.current?.remote.items.count == 1 }
         guard let row = window.current, let picker = window.card as? RemotePicker,
               let table = find(NSTableView.self, in:picker) else { throw Failure.failed("restored picker") }
         table.selectRowIndexes([0], byExtendingSelection:false)
         find(HostButton.self, in:picker) { $0.title == label("openRemote") }?.performClick(nil)
-        try wait("selected after restore") { row.stage == "ready" && row.remoteName == "work" && window.terminal.image != nil }
+        try wait("selected after restore") { row.stage == "ready" && row.remoteName == "work" && window.pane.terminal.image != nil }
         let attempt = row.attempt
-        window.terminal.sendText?("tmux detach-client", false)
-        window.terminal.sendKey?(36, 13, 0)
+        window.pane.terminal.sendText?("tmux detach-client", false)
+        window.pane.terminal.sendKey?(36, 13, 0)
         try wait("detached") { row.stage == "disconnected" }
         window.reconnect()
         try wait("reconnect to the chosen session") {
@@ -1043,9 +1043,9 @@ import Network
         workspace.host.activity(5, 0)
         func run(_ row: SessionRow, _ command: String) throws {
             workspace.select(row)
-            try wait("ready for a command") { workspace.terminal.image != nil && workspace.terminal.acceptsInput }
-            workspace.terminal.sendText?(command, false)
-            workspace.terminal.sendKey?(36, 13, 0)
+            try wait("ready for a command") { workspace.pane.terminal.image != nil && workspace.pane.terminal.acceptsInput }
+            workspace.pane.terminal.sendText?(command, false)
+            workspace.pane.terminal.sendKey?(36, 13, 0)
             // What the terminal shows of the command itself is no news.
             let start = ContinuousClock.now
             try wait("echo") { ContinuousClock.now - start > .milliseconds(300) }
@@ -1094,8 +1094,8 @@ import Network
             try wait("at the prompt") { row.mark == .none && row.state.string("program").isEmpty }
         }
         workspace.select(rows[4])
-        try wait("ready to stop it") { workspace.terminal.image != nil && workspace.terminal.acceptsInput }
-        workspace.terminal.sendKey?(8, 99, 4)
+        try wait("ready to stop it") { workspace.pane.terminal.image != nil && workspace.pane.terminal.acceptsInput }
+        workspace.pane.terminal.sendKey?(8, 99, 4)
         try wait("stopped") { rows[4].state.string("program").isEmpty }
         log("Marks of sessions, hidden list, next one that waits and a window behind passed")
     }
@@ -1160,20 +1160,20 @@ import Network
 
     /// The next frame comes even if nothing tells that the last one reached a display.
     private static func checkUnconfirmed(_ workspace: Workspace) throws {
-        let snapshot = workspace.snapshot
-        workspace.snapshot = nil
-        workspace.terminal.untold = true
+        let snapshot = workspace.pane.snapshot
+        workspace.pane.snapshot = nil
+        workspace.pane.terminal.untold = true
         defer {
-            workspace.terminal.untold = false
-            workspace.snapshot = snapshot
-            if let image = workspace.terminal.image { workspace.terminal.didPresent(image) }
+            workspace.pane.terminal.untold = false
+            workspace.pane.snapshot = snapshot
+            if let image = workspace.pane.terminal.image { workspace.pane.terminal.didPresent(image) }
         }
         let start = ContinuousClock.now
         for _ in 0..<5 {
-            guard let serial = workspace.terminal.image?.frame.serial else { throw Failure.failed("frame") }
-            workspace.terminal.sendText?(" ", false)
-            workspace.terminal.draw()
-            try wait("the next frame") { workspace.terminal.image?.frame.serial != serial }
+            guard let serial = workspace.pane.terminal.image?.frame.serial else { throw Failure.failed("frame") }
+            workspace.pane.terminal.sendText?(" ", false)
+            workspace.pane.terminal.draw()
+            try wait("the next frame") { workspace.pane.terminal.image?.frame.serial != serial }
         }
         try require(ContinuousClock.now - start < .seconds(3), "frames without a display")
         log("Frames follow each other without a display")
@@ -1184,23 +1184,23 @@ import Network
         guard let row = workspace.current else { throw Failure.failed("session") }
         for code in ["busy", "stale", "changed", "cancelled", "paste.no_text"] { workspace.report(terminal: code, about: row) }
         workspace.report("copy", "changed")
-        try require(workspace.feedback.superview == nil, "nothing to tell")
+        try require(workspace.pane.feedback.superview == nil, "nothing to tell")
         workspace.report(terminal: "input", about: row)
-        try require(workspace.feedback.text == sharedText("terminal.input"), "in its own words")
-        workspace.feedback.dismiss()
+        try require(workspace.pane.feedback.text == sharedText("terminal.input"), "in its own words")
+        workspace.pane.feedback.dismiss()
         workspace.connect()
         workspace.report(terminal: "input", about: row)
         workspace.report(terminal: "paste.clipboard", about: row)
         workspace.report("manage", "closed", about: row)
-        try require(workspace.feedback.superview == nil, "not beside another page")
+        try require(workspace.pane.feedback.superview == nil, "not beside another page")
         workspace.report("manage", "exists", about: row)
-        try require(workspace.feedback.superview != nil && workspace.feedback.text == sharedText("manage.exists"), "a remote session")
-        workspace.feedback.dismiss()
+        try require(workspace.pane.feedback.superview != nil && workspace.pane.feedback.text == sharedText("manage.exists"), "a remote session")
+        workspace.pane.feedback.dismiss()
         workspace.report("copy", "clipboard")
-        try require(workspace.feedback.superview != nil && workspace.feedback.text == sharedText("copy.clipboard"), "told there as well")
+        try require(workspace.pane.feedback.superview != nil && workspace.pane.feedback.text == sharedText("copy.clipboard"), "told there as well")
         workspace.select(row)
-        try require(workspace.feedback.superview == nil, "gone with the page")
-        try wait("terminal again") { workspace.terminal.image != nil }
+        try require(workspace.pane.feedback.superview == nil, "gone with the page")
+        try wait("terminal again") { workspace.pane.terminal.image != nil }
     }
 
     /// What an attempt found out is told before the answer that it failed, and stays. One that
@@ -1215,7 +1215,7 @@ import Network
             guard let reply, reply.ok else { throw Failure.failed("host to connect to") }
             return reply.data
         }
-        func ways() -> [String] { workspace.feedback.subviews.compactMap { ($0 as? NSButton)?.title } }
+        func ways() -> [String] { workspace.pane.feedback.subviews.compactMap { ($0 as? NSButton)?.title } }
         func address(_ name: String) -> Payload {
             ["op":"saveHost", "address":"127.0.0.1", "port":1, "user":"u", "name":name, "tmux":false]
         }
@@ -1225,10 +1225,10 @@ import Network
         guard let row = workspace.current else { throw Failure.failed("session of a host") }
         try wait("no server") { row.stage == "disconnected" && row.openID == nil }
         func told(_ reason: String) -> Bool {
-            workspace.feedback.text == row.hopName + " · " + hostError("session." + reason) && row.hopName.contains("u@127.0.0.1")
+            workspace.pane.feedback.text == row.hopName + " · " + hostError("session." + reason) && row.hopName.contains("u@127.0.0.1")
         }
         try require(told("jumpRefused") && !row.failureDetail.isEmpty && ways() == [label("failureDetails"), label("reconnect")],
-                    "refused by the jump host: \(workspace.feedback.text) \(ways())")
+                    "refused by the jump host: \(workspace.pane.feedback.text) \(ways())")
         try capture(workspace, directory.appendingPathComponent("failed-jump.png"))
         let state = row.state
         for var gone in [card, hop] {
@@ -1239,7 +1239,7 @@ import Network
         row.state["newFingerprint"] = "new"
         workspace.reconnect()
         try wait("only why") {
-            workspace.feedback.text == sharedText("session.missing") && ways() == [label("close"), label("hosts")]
+            workspace.pane.feedback.text == sharedText("session.missing") && ways() == [label("close"), label("hosts")]
         }
         try require(row.failureDetail.isEmpty && !row.jump && row.oldFingerprint.isEmpty, "nothing of the attempt before")
         // No server changes its key here, so what is told of that is made up, in the order it comes in.
@@ -1249,12 +1249,12 @@ import Network
         host.deliver(["event":"session", "view":row.id, "value":state.merging(changed) { $1 }])
         host.deliver(["id":id, "status":"error", "code":"changed"])
         try require(row.openID == nil && told("changed") && !row.failureDetail.isEmpty &&
-                    ways() == ["close", "clearPin", "reconnect"].map { label($0) }, "changed key: \(workspace.feedback.text) \(ways())")
+                    ways() == ["close", "clearPin", "reconnect"].map { label($0) }, "changed key: \(workspace.pane.feedback.text) \(ways())")
         try capture(workspace, directory.appendingPathComponent("failed-changed.png"))
         workspace.closeCurrent()
         try wait("closed") { !workspace.rows.contains(row) }
         workspace.select(shell)
-        try wait("terminal again") { workspace.terminal.image != nil }
+        try wait("terminal again") { workspace.pane.terminal.image != nil }
         log("What a failed attempt found out is told, and nothing about one that never began")
     }
 
@@ -1273,12 +1273,12 @@ import Network
             opened.append(row)
         }
         // The host is not there, so the way on is to the hosts.
-        try require(workspace.feedback.text == sharedText("session.missing"), "why it can't be opened: \(workspace.feedback.text)")
-        let ways = workspace.feedback.subviews.compactMap { $0 as? NSButton }
+        try require(workspace.pane.feedback.text == sharedText("session.missing"), "why it can't be opened: \(workspace.pane.feedback.text)")
+        let ways = workspace.pane.feedback.subviews.compactMap { $0 as? NSButton }
         try require(ways.map(\.title) == [label("close"), label("hosts")], "ways on without a host")
         try capture(workspace, directory.appendingPathComponent("missing-host.png"))
         for button in ways {
-            let clear = try contrast(button, in: workspace.feedback)
+            let clear = try contrast(button, in: workspace.pane.feedback)
             try require(clear >= 4.5, "\(button.title) can be read, \(clear)")
         }
         try checkStrip(workspace, ways[1], directory)
@@ -1302,7 +1302,7 @@ import Network
         try capture(workspace, directory.appendingPathComponent("sections-folded.png"))
         try require(!outline.isItemExpanded(group), "news leave it folded")
         workspace.nextWaiting()
-        try wait("shown again") { workspace.terminal.image != nil }
+        try wait("shown again") { workspace.pane.terminal.image != nil }
         try require(outline.isItemExpanded(group) && workspace.current === local[2], "going there shows it")
         try capture(workspace, directory.appendingPathComponent("sections.png"))
         workspace.select(local[local.count - 1])
@@ -1336,7 +1336,7 @@ import Network
         }
         func shown(_ list: Payload, _ name: String) throws -> RemotePicker {
             row.remote = RemoteList(list)
-            let picker = workspace.remotePicker(row, inline: false)
+            let picker = workspace.remoteMenu(row)
             try draw(picker, name)
             return picker
         }
@@ -1409,7 +1409,7 @@ import Network
                                  "canManage":true, "landing":0]
         row.remote = RemoteList(["state":"known", "generation":1, "items":[longItem]])
         for inline in [false, true] {
-            let view = workspace.remotePicker(row, inline: inline)
+            let view = inline ? workspace.pane.remotePicker(row) : workspace.remoteMenu(row)
             try draw(view, inline ? "-narrow" : "-long", size: inline ? NSSize(width: 440, height: 360) : nil)
             guard let list = find(NSTableView.self, in: view),
                   let cell = list.view(atColumn: 0, row: 0, makeIfNecessary: true),
@@ -1479,7 +1479,7 @@ import Network
             try require(field.stringValue.isEmpty && editor.string.isEmpty, "discard password")
             if switching { workspace.select(row) }
         }
-        try require(workspace.terminal.acceptsInput, "return from login")
+        try require(workspace.pane.terminal.acceptsInput, "return from login")
     }
 
     private static func checkExitDuringClose(_ workspace: Workspace, running: () -> Bool) throws {
@@ -1488,13 +1488,13 @@ import Network
         defer { workspace.cancelledQuit = nil }
         for confirming in [true, false] {
             workspace.newShell()
-            try wait("extra shell") { workspace.current?.stage == "ready" && workspace.terminal.image != nil }
+            try wait("extra shell") { workspace.current?.stage == "ready" && workspace.pane.terminal.image != nil }
             guard let row = workspace.current, row !== previous else { throw Failure.failed("close target") }
             var cancelled = false
             workspace.cancelledQuit = { cancelled = true }
             if confirming {
-                workspace.terminal.sendText?("test \"${PWD##*/}\" = test-cwd && sh -c 'printf \"closing %s\\n\" running; exec cat'", false)
-                workspace.terminal.sendKey?(36, 13, 0)
+                workspace.pane.terminal.sendText?("test \"${PWD##*/}\" = test-cwd && sh -c 'printf \"closing %s\\n\" running; exec cat'", false)
+                workspace.pane.terminal.sendKey?(36, 13, 0)
                 try wait("busy shell", until: running)
                 workspace.requestClose()
                 try wait("confirm window close") { workspace.awaitingConfirmation }
@@ -1506,7 +1506,7 @@ import Network
             var closed = false
             host.send(["op":"close","view":row.id]) { closed = $0.ok }
             try wait("exit during close") { closed }
-            try require(cancelled && workspace.current === previous && workspace.terminal.acceptsInput &&
+            try require(cancelled && workspace.current === previous && workspace.pane.terminal.acceptsInput &&
                         !workspace.awaitingConfirmation, "exit releases confirmation")
         }
     }
@@ -1514,8 +1514,8 @@ import Network
     /// Whatever takes the question about a paste away, the terminal takes keys again.
     private static func checkPasteQuestion(_ workspace: Workspace, _ directory: URL, text: () -> String) throws {
         guard let row = workspace.current else { throw Failure.failed("paste target") }
-        workspace.terminal.sendText?("sh -c 'printf \"reads %s\\n\" lines; exec cat'", false)
-        workspace.terminal.sendKey?(36, 13, 0)
+        workspace.pane.terminal.sendText?("sh -c 'printf \"reads %s\\n\" lines; exec cat'", false)
+        workspace.pane.terminal.sendKey?(36, 13, 0)
         try wait("reads lines") { text().contains("reads lines") }
         func key(_ code: UInt16, _ character: String) throws {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -1524,10 +1524,10 @@ import Network
                                                isARepeat: false, keyCode: code) else { throw Failure.failed("key") }
             _ = workspace.window.performKeyEquivalent(with: event)
         }
-        func paste() { workspace.terminal.sendText?("pasted one\npasted two\n", true) }
+        func paste() { workspace.pane.terminal.sendText?("pasted one\npasted two\n", true) }
         func types(_ word: String) throws {
-            workspace.terminal.sendText?(word, false)
-            workspace.terminal.sendKey?(36, 13, 0)
+            workspace.pane.terminal.sendText?(word, false)
+            workspace.pane.terminal.sendKey?(36, 13, 0)
             try wait(word) { text().contains(word) }
             try require(!text().contains("pasted"), "nothing pasted")
         }
@@ -1559,15 +1559,15 @@ import Network
         paste()
         try wait("paste asks at last") { workspace.asking }
         // The host takes a question back that nobody seems to see.
-        workspace.terminal.sendKey?(36, 13, 0)
+        workspace.pane.terminal.sendKey?(36, 13, 0)
         try wait("question taken back") { !workspace.asking }
         paste()
         try wait("paste asks for good") { workspace.asking }
         workspace.respond(true)
         try wait("pasted") { text().contains("pasted one") && text().contains("pasted two") }
-        workspace.terminal.sendKey?(8, 99, 4)
-        workspace.terminal.sendText?("printf 'left %s\\n' cat", false)
-        workspace.terminal.sendKey?(36, 13, 0)
+        workspace.pane.terminal.sendKey?(8, 99, 4)
+        workspace.pane.terminal.sendText?("printf 'left %s\\n' cat", false)
+        workspace.pane.terminal.sendKey?(36, 13, 0)
         try wait("shell again") { text().contains("left cat") }
         log("Paste question replaced, refused, taken back and answered")
     }
@@ -1576,23 +1576,23 @@ import Network
     private static func checkRestart(_ workspace: Workspace, _ directory: URL, _ home: URL, text: () -> String) throws {
         guard let row = workspace.current, row.hostID == nil else { throw Failure.failed("restart target") }
         let attempt = row.attempt
-        workspace.terminal.sendText?("printf 'last %s\\n' words; exit", false)
-        workspace.terminal.sendKey?(36, 13, 0)
+        workspace.pane.terminal.sendText?("printf 'last %s\\n' words; exit", false)
+        workspace.pane.terminal.sendKey?(36, 13, 0)
         try wait("shell ended") { row.stage == "disconnected" && text().contains("last words") }
         func buttons(_ view: NSView) -> [NSButton] {
             (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
         }
         func restart() -> NSButton? {
-            buttons(workspace.feedback).first { $0.title == label("restart") && $0.isEnabled }
+            buttons(workspace.pane.feedback).first { $0.title == label("restart") && $0.isEnabled }
         }
-        try require(!workspace.terminal.acceptsInput && restart() != nil, "restart offered")
+        try require(!workspace.pane.terminal.acceptsInput && restart() != nil, "restart offered")
         try capture(workspace, directory.appendingPathComponent("restart.png"))
         restart()?.performClick(nil)
-        try require(workspace.terminal.image != nil, "last picture while it starts")
-        try wait("started again") { row.stage == "ready" && row.attempt > attempt && workspace.terminal.acceptsInput }
-        try require(workspace.current === row && workspace.feedback.superview == nil, "same session")
-        workspace.terminal.sendText?("printf 'next %s\\n' shell", false)
-        workspace.terminal.sendKey?(36, 13, 0)
+        try require(workspace.pane.terminal.image != nil, "last picture while it starts")
+        try wait("started again") { row.stage == "ready" && row.attempt > attempt && workspace.pane.terminal.acceptsInput }
+        try require(workspace.current === row && workspace.pane.feedback.superview == nil, "same session")
+        workspace.pane.terminal.sendText?("printf 'next %s\\n' shell", false)
+        workspace.pane.terminal.sendKey?(36, 13, 0)
         try wait("next shell") { text().contains("next shell") }
         try checkFailedRestart(workspace, home, text: text)
         log("Local shell ended and started again in its place")
@@ -1602,12 +1602,12 @@ import Network
     private static func checkFailedRestart(_ workspace: Workspace, _ folder: URL, text: () -> String) throws {
         guard let row = workspace.current else { throw Failure.failed("restart target") }
         func end() throws {
-            workspace.terminal.sendText?("exit", false)
-            workspace.terminal.sendKey?(36, 13, 0)
+            workspace.pane.terminal.sendText?("exit", false)
+            workspace.pane.terminal.sendKey?(36, 13, 0)
             try wait("ended again") { row.stage == "disconnected" }
         }
         func live(_ step: String) throws {
-            try require(row.retained == nil && workspace.terminal.presented != nil && !workspace.terminal.acceptsInput, step)
+            try require(row.retained == nil && workspace.pane.terminal.presented != nil && !workspace.pane.terminal.acceptsInput, step)
         }
         try end()
 
@@ -1623,9 +1623,9 @@ import Network
         try require(row.detail == hostError("busy"), "why it was refused")
         host.event = deliver
         held.forEach { deliver?($0) }
-        try wait("the one on its way") { row.stage == "ready" && workspace.terminal.acceptsInput && workspace.terminal.image != nil }
-        workspace.terminal.sendText?("printf 'other %s\\n' shell", false)
-        workspace.terminal.sendKey?(36, 13, 0)
+        try wait("the one on its way") { row.stage == "ready" && workspace.pane.terminal.acceptsInput && workspace.pane.terminal.image != nil }
+        workspace.pane.terminal.sendText?("printf 'other %s\\n' shell", false)
+        workspace.pane.terminal.sendKey?(36, 13, 0)
         try wait("other shell") { text().contains("other shell") }
         try end()
 
@@ -1643,7 +1643,7 @@ import Network
             try live("ended shell after a failed start")
             try require(row.detail == hostError("launch.start") && row.detail != hostError("connect"), "words of a local shell")
             try require(row.line == label("ended"), "its row")
-            try wait("last picture") { workspace.terminal.image != nil && text().contains("other shell") }
+            try wait("last picture") { workspace.pane.terminal.image != nil && text().contains("other shell") }
         }
 
         // The next one ends before it could be used.
@@ -1654,12 +1654,12 @@ import Network
                                "value":["attempt":attempt + 1, "stage":"disconnected", "phase":"ended"] as Payload])
         try require(row.attempt == attempt + 1, "next attempt")
         try live("shell that ended at once")
-        try wait("usable after all") { row.stage == "ready" && workspace.terminal.acceptsInput }
+        try wait("usable after all") { row.stage == "ready" && workspace.pane.terminal.acceptsInput }
     }
 
     /// What a button of the strip shows of its state, and that the strip follows the theme by itself.
     private static func checkStrip(_ workspace: Workspace, _ button: NSButton, _ directory: URL) throws {
-        let strip = workspace.feedback, window = workspace.window, theme = window.appearance
+        let strip = workspace.pane.feedback, window = workspace.window, theme = window.appearance
         /// The light at a place in the button, from 0 to 1.
         func light(_ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
             guard let picture = strip.bitmapImageRepForCachingDisplay(in: strip.bounds) else { throw Failure.failed("strip") }
@@ -1698,7 +1698,7 @@ import Network
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         try require(abs(edge - plain) > 0.3, "edge with more contrast: \(plain), \(edge)")
         // No picture comes that could tell of another theme.
-        try require(workspace.terminal.image == nil, "nothing drawn")
+        try require(workspace.pane.terminal.image == nil, "nothing drawn")
         for name in [NSAppearance.Name.darkAqua, .aqua] {
             window.appearance = NSAppearance(named: name)
             let dark = name == .darkAqua
@@ -1753,10 +1753,10 @@ import Network
             return button
         }
         for action in ["cancel", "escape", "clear"] {
-            try button("clearPin", in: workspace.feedback).performClick(nil)
+            try button("clearPin", in: workspace.pane.feedback).performClick(nil)
             guard let card = workspace.card else { throw Failure.failed("verify fingerprint") }
             let reason = find(NSTextField.self, in: card) { $0.stringValue.contains(hostError("changed")) }
-            try require(!workspace.terminal.acceptsInput && reason != nil, "fingerprint changed on a live terminal")
+            try require(!workspace.pane.terminal.acceptsInput && reason != nil, "fingerprint changed on a live terminal")
             if action == "escape" {
                 guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                 windowNumber: workspace.window.windowNumber, context: nil,
@@ -1770,16 +1770,16 @@ import Network
                     try button("ok", in: workspace.card).performClick(nil)
                 }
             }
-            try require(workspace.card == nil && workspace.terminal.acceptsInput &&
-                        workspace.window.firstResponder === workspace.terminal, "terminal after \(action)")
-            _ = try button("clearPin", in: workspace.feedback)
+            try require(workspace.card == nil && workspace.pane.terminal.acceptsInput &&
+                        workspace.window.firstResponder === workspace.pane.terminal, "terminal after \(action)")
+            _ = try button("clearPin", in: workspace.pane.feedback)
         }
         // The picker can refresh with the same comparison before a clear reply.
         row.tmux = true
         var choosing = changed
         choosing["stage"] = "selecting"
         show(choosing)
-        try button("clearPin", in: workspace.feedback).performClick(nil)
+        try button("clearPin", in: workspace.pane.feedback).performClick(nil)
         workspace.respond(true)
         guard let clearID = row.clearID else { throw Failure.failed("clear request") }
         choosing["remoteList"] = ["state":"known", "generation":2, "items":[Payload]()] as Payload
@@ -1787,25 +1787,25 @@ import Network
         try require(workspace.card is RemotePicker && row.clearing, "picker while clearing")
         host.deliver(["id":clearID, "status":"ok"])
         try require(!row.clearing && row.oldFingerprint == "old", "release clear without losing the current comparison")
-        _ = try button("clearPin", in: workspace.feedback)
+        _ = try button("clearPin", in: workspace.pane.feedback)
         show(changed)
         row.tmux = false
-        try button("clearPin", in: workspace.feedback).performClick(nil)
+        try button("clearPin", in: workspace.pane.feedback).performClick(nil)
         try capture(workspace, directory.appendingPathComponent("key-live.png"))
         changed["newFingerprint"] = "replacement"
         show(changed)
         try require(workspace.card == nil && row.newFingerprint == "replacement", "comparison replaced")
-        try button("clearPin", in: workspace.feedback).performClick(nil)
+        try button("clearPin", in: workspace.pane.feedback).performClick(nil)
         show(original)
         try capture(workspace, directory.appendingPathComponent("key-retired.png"))
-        try require(row.oldFingerprint.isEmpty && workspace.card == nil && workspace.terminal.acceptsInput &&
-                    workspace.feedback.superview == nil, "retired comparison on a live terminal")
+        try require(row.oldFingerprint.isEmpty && workspace.card == nil && workspace.pane.terminal.acceptsInput &&
+                    workspace.pane.feedback.superview == nil, "retired comparison on a live terminal")
     }
 
     /// Hosts page local shells, protocol/Telnet/forward/login form fields, and save conflict comparison.
     /// The offer to sign in again waits behind the hosts page. Once it is gone, the terminal has the keyboard.
     private static func checkControlOffer(_ workspace: Workspace, _ row: SessionRow) throws {
-        let notice = workspace.feedback
+        let notice = workspace.pane.feedback
         func offer() {
             workspace.host.event?(["event":"controlRequired", "view":row.id,
                                    "value":["attempt":row.attempt, "challenge":false] as Payload])
@@ -1818,16 +1818,16 @@ import Network
         offer()
         try require(row.control != nil && notice.superview == nil, "no offer over the hosts page")
         workspace.select(row)
-        try require(notice.text == label("controlLogin") && workspace.window.firstResponder === workspace.terminal,
+        try require(notice.text == label("controlLogin") && workspace.window.firstResponder === workspace.pane.terminal,
                     "offer on return, keyboard in the terminal")
         try button("close").performClick(nil)
-        try require(notice.superview == nil && workspace.window.firstResponder === workspace.terminal, "offer closed")
+        try require(notice.superview == nil && workspace.window.firstResponder === workspace.pane.terminal, "offer closed")
         // The keyboard can also have been on the button.
         offer()
         let close = try button("close")
         try require(workspace.window.makeFirstResponder(close), "button reached")
         close.performClick(nil)
-        try require(notice.superview == nil && workspace.window.firstResponder === workspace.terminal,
+        try require(notice.superview == nil && workspace.window.firstResponder === workspace.pane.terminal,
                     "terminal after a button that is gone")
         row.resetControl()
     }
@@ -2145,7 +2145,7 @@ import Network
     }
 
     private static func draw(_ workspace: Workspace) throws -> NSBitmapImageRep {
-        let terminal = workspace.terminal
+        let terminal = workspace.pane.terminal
         guard let painter = GridPainter.shared, let f = terminal.image?.frame else { throw Failure.failed("frame") }
         let scale = workspace.window.backingScaleFactor
         let width = Int(terminal.bounds.width * scale)
@@ -2169,7 +2169,7 @@ import Network
     /// The color of the cursor and of the margin, as 0xRRGGBB.
     private static func colors(_ workspace: Workspace) throws -> (cursor: UInt32, margin: UInt32) {
         let grid = try draw(workspace)
-        let terminal = workspace.terminal
+        let terminal = workspace.pane.terminal
         guard let f = terminal.image?.frame, let pixels = grid.bitmapData else { throw Failure.failed("frame") }
         let scale = workspace.window.backingScaleFactor
         func pixel(_ x: CGFloat, _ y: CGFloat) -> UInt32 {
@@ -2182,7 +2182,7 @@ import Network
     }
 
     private static func capture(_ workspace: Workspace, _ url: URL) throws {
-        let terminal = workspace.terminal
+        let terminal = workspace.pane.terminal
         guard let view = workspace.window.contentView?.superview else { throw Failure.failed("frame") }
         view.layoutSubtreeIfNeeded()
         // A session that never opened has nothing to draw.

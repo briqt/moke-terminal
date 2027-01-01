@@ -85,15 +85,15 @@ import CMoke
     }
 }
 
-extension Workspace {
+extension PaneView {
     func updateUpload(_ target: MokeFocus, disconnected: Bool) {
         uploadPanel?.removeFromSuperview()
         uploadPanel = nil
-        guard let row = current, let data = row.upload, let area = terminal.superview,
+        guard let row = session, let data = row.upload, let area = terminal.superview,
               (terminal.acceptsFiles && !terminal.hiddenInput) ||
               (disconnected && data.string("state") == "failed") else { return }
         let panel = UploadPanel(data, disconnected: disconnected) { [weak self, weak row, weak terminal] action in
-            guard let self, let row, current === row, self.terminal === terminal,
+            guard let self, let row, session === row, self.terminal === terminal,
                   row.upload?.number("token") == data.number("token") else { return }
             host.send(["op":"upload", "view":row.id, "binding":target.binding, "attempt":target.attempt,
                        "token":data.number("token"), "action":action]) { [weak self, weak row] reply in

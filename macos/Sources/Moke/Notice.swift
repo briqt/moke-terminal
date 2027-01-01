@@ -221,7 +221,7 @@ extension Workspace {
         let there = looking || !["paste", "drop", "manage"].contains(place) && (row.map(rows.contains) ?? true)
         let route = moke_notice(place, code, there ? 1 : 0)
         guard !closing, route == 2 || route == 1 && looking else { return }
-        feedback.show(text ?? sharedText(place + "." + code) ?? hostError("operation"))
+        pane.feedback.show(text ?? sharedText(place + "." + code) ?? hostError("operation"))
     }
     /// The same for a code that can name its place itself, as in `upload.folder`.
     func report(terminal code: String, about row: SessionRow) {

@@ -10,7 +10,7 @@ import AppKit
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown { owner?.resumeSession() }
         if event.type == .keyDown, let owner, owner.composing {
-            owner.terminal.keyDown(with:event)
+            owner.pane.handleKey(event)
             return true
         }
         return super.performKeyEquivalent(with:event)
@@ -23,7 +23,7 @@ import AppKit
         default: break
         }
         if event.type == .keyDown, let owner {
-            if owner.composing { owner.terminal.keyDown(with:event); return }
+            if owner.composing { owner.pane.handleKey(event); return }
             if owner.routeShortcut(event) { return }
         }
         super.sendEvent(event)
@@ -43,7 +43,7 @@ extension Workspace {
         sidebar.focusSessions()
     }
 
-    var composing: Bool { window.firstResponder === terminal && terminal.hasMarkedText() }
+    var composing: Bool { pane.composing }
 
     private func numberIndex(_ event: NSEvent) -> Int? {
         if let digit = event.charactersIgnoringModifiers?.first?.wholeNumberValue, (1...9).contains(digit) {
@@ -68,15 +68,12 @@ extension Workspace {
             focusSessions()
             return true
         }
-        if mods.isEmpty && event.keyCode == 97 && window.firstResponder !== terminal &&
-            hostsPage == nil && card == nil && findBar == nil {
-            window.makeFirstResponder(terminal)
-            return true
-        }
-        if mods.isEmpty && event.charactersIgnoringModifiers == "\u{f735}" &&
-            window.firstResponder === terminal, let menu = terminal.menu(for:event) {
-            menu.popUp(positioning:nil,at:NSPoint(x:terminal.bounds.midX,y:terminal.bounds.midY),in:terminal)
-            return true
+        if mods.isEmpty && hostsPage == nil && card == nil {
+            if event.keyCode == 97, window.firstResponder !== pane.terminal, pane.findBar == nil {
+                pane.focusTerminal()
+                return true
+            }
+            if event.charactersIgnoringModifiers == "\u{f735}" { return pane.showMenu(event) }
         }
         guard card == nil, hostsPage == nil, mods == .command || mods == [.command,.option],
               let index = numberIndex(event) else { return false }
@@ -85,6 +82,18 @@ extension Workspace {
             guard shells.indices.contains(index) else { return false }
             if !event.isARepeat { launcher.open(shells[index]) }
         } else if rows.indices.contains(index) && !event.isARepeat { select(rows[index]) }
+        return true
+    }
+}
+
+extension PaneView {
+    var composing: Bool { window?.firstResponder === terminal && terminal.hasMarkedText() }
+
+    func handleKey(_ event: NSEvent) { terminal.keyDown(with: event) }
+
+    func showMenu(_ event: NSEvent) -> Bool {
+        guard window?.firstResponder === terminal, let menu = terminal.menu(for: event) else { return false }
+        menu.popUp(positioning: nil, at: NSPoint(x: terminal.bounds.midX, y: terminal.bounds.midY), in: terminal)
         return true
     }
 }

@@ -53,7 +53,7 @@ extension SessionRow {
     }
 }
 
-extension Workspace {
+extension PaneView {
     func controlNotice(_ row: SessionRow, refresh: @escaping () -> Void) -> Bool {
         guard let offer = row.control, !offer.dismissed, row.phase == "ready",
               row.openID == offer.command, row.prompt == nil else { return false }
@@ -67,9 +67,9 @@ extension Workspace {
         var buttons = [StripButton]()
         if !offer.challenge {
             buttons.append(StripButton(label("login")) { [weak self, weak row, weak offer] in
-                guard let self, let row, let offer, self.current === row,
+                guard let self, let row, let offer, self.session === row,
                       row.control === offer, row.attempt == attempt, row.openID == nil,
-                      row.phase == "ready", !offer.challenge, self.hostsPage == nil else { return }
+                      row.phase == "ready", !offer.challenge else { return }
                 let args: Payload = ["op":"controlLogin","view":row.id,"attempt":attempt]
                 guard let id = self.host.send(args, completion: { [weak row, weak offer] result in
                     guard let row, let offer, row.control === offer, row.attempt == attempt,

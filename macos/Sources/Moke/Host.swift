@@ -49,6 +49,14 @@ private final class Endpoint {
     private let endpoint = Endpoint()
     private var handle: OpaquePointer? { endpoint.handle }
     private var nextID: UInt64 = 0
+    // Bindings are monotonic across the entire host, including restored tabs.
+    private var lastBinding: UInt64 = 0
+    let programCopy = ProgramCopy()
+    func nextBinding() -> UInt64 {
+        lastBinding += 1
+        return lastBinding
+    }
+
     private var completions = [UInt64: (Payload) -> Void]()
     private var buffer = [UInt8](repeating: 0, count: 4096)
     var event: ((Payload) -> Void)?
