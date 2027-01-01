@@ -46,7 +46,7 @@ jobs:
         if: steps.select.outputs.notes == 'true'
         run: python3 -I scripts/ci-plan.py notes
       - name: Check CI selection and release tools
-        if: steps.select.outputs.notes != 'true'
+        if: steps.select.outputs.notes != 'true' || (steps.select.outputs.skip == '' && steps.select.outputs.sources == '')
         run: |
           python3 -I scripts/test-ci-plan.py
           python3 -I scripts/test-release-metadata.py
@@ -286,7 +286,8 @@ jobs:
           path: distribution.txt
           if-no-files-found: error
 
-      - name: Save verified inputs
+      - &save_inputs
+        name: Save verified inputs
         if: env.CI_SOURCE == '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.inputs.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -417,6 +418,7 @@ jobs:
           echo "$digest" > distribution.txt
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - *distribution
+      - *save_inputs
 
   android:
     needs: [plan, core, go]

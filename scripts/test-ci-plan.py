@@ -192,7 +192,7 @@ class PlanTest(unittest.TestCase):
                          .update(conclusion="skipped") for name in ci.MAIN]]:
             saved = deepcopy(self.saved)
             change(saved)
-            self.assertEqual(self.push(saved), {})
+            self.assertEqual(self.push(saved), {"notes": True})
             with self.assertRaises(ValueError):
                 saved.main(self.base)
 

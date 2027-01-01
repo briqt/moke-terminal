@@ -101,8 +101,8 @@ def selected(base, head):
     jobs = COMMON.copy()
     for path in paths:
         name = path.rsplit("/", 1)[-1].lower()
-        if (re.search(r"(^|[.-])lock([.-]|$)", name) or name.endswith((".sum", ".lockfile"))
-                or name in {"package.resolved", "cargo.toml", "build.rs", "gradle.lockfile"}
+        if (re.search(r"(^|[.-])lock(b|file)?([.-]|$)", name) or name.endswith(".sum")
+                or name in {"package.resolved", "cargo.toml", "build.rs"}
                 or path.startswith(("app/src/main/res/font/", "app/src/main/assets/notices/",
                                     "app/src/test/resources/", ".github/")) or path in FIELDS):
             return None
@@ -207,6 +207,7 @@ class Evidence:
 
 def plan(event, base, head, evidence):
     """This boundary is also used to replay real revisions with saved API responses."""
+    jobs = None
     try:
         require(re.fullmatch(SHA, base) and re.fullmatch(SHA, head), "Invalid revision")
         require(event in {"push", "pull_request"}, "Unexpected event")
@@ -242,7 +243,7 @@ def plan(event, base, head, evidence):
     except Exception as error:
         # No partial decisions or untrusted API response data in workflow commands.
         print(f"Full CI required ({type(error).__name__})", file=sys.stderr)
-        return {}
+        return {"notes": True} if jobs == set() else {}
 
 
 def main():
