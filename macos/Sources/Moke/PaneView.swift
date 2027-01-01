@@ -105,13 +105,16 @@ import CMoke
     }
 
     func rebind() {
-        guard session != nil && !closing else { return }
+        guard let row = session, !closing else { return }
         closeFind()
         copyTicket = nil
         withdraw()
         terminal.removeFromSuperview()
         binding = host.nextBinding()
         let next = TerminalView()
+        next.setAccessibilityElement(true)
+        next.setAccessibilityRole(.group)
+        next.setAccessibilityLabel(row.sessionTitle)
         terminal = next
         updateInput()
         next.telnetMenu = { [weak self] menu in self?.addTelnetMenu(menu) }
@@ -264,6 +267,7 @@ import CMoke
         if comparing && change.pin { dismiss() }
         if (change.connection || (change.wasSelecting && !row.selecting && card is RemotePicker)) && !checking { dismiss() }
         if change.rebind { rebind() }
+        else if terminal.accessibilityLabel() != row.sessionTitle { terminal.setAccessibilityLabel(row.sessionTitle) }
         showFallback(row)
         enableInput()
         if !checking && (!comparing || change.pin || change.connection) &&

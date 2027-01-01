@@ -16,7 +16,9 @@ extension PaneView {
             let save = NSButton(checkboxWithTitle: label("savePassword"), target: nil, action: nil)
             let canSave = !trust && !passphrase && !row.fromConfig
             let retry = prompt["again"] as? Bool == true ? "\n" + hostError("passwordRejected") : ""
-            password.placeholderString = label(passphrase ? "passphrase" : "password")
+            let name = label(passphrase ? "passphrase" : "password")
+            password.placeholderString = name
+            password.setAccessibilityLabel(name)
             let network = prompt.string("networkName")
             let detail = (prompt["jump"] as? Bool == true ? label("jumpHost") + " · " : "") + prompt.endpointWithPort
                 + (network.isEmpty ? "" : " · " + network)

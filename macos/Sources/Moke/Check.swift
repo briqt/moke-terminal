@@ -279,6 +279,7 @@ import Network
                                                  attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: home) }
         try checkRestoredWindow(home, directory)
+        try checkIndependentPanes(home)
         try Host.checkOwnership(home: home.path)
         try checkStorage(home)
         let profileKey = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
@@ -312,6 +313,7 @@ import Network
         guard let original = workspace.current else { throw Failure.failed("initial view") }
         let input = workspace.pane.terminal
         try wait("local shell menu") { !workspace.launcher.local.isEmpty }
+        try checkPaneKeys(workspace)
         let firstShell = workspace.launcher.local[0]
         try require(workspace.launcher.menu().items.first?.title == firstShell.string("name"), "shell menu order")
         try require(workspace.launcher.shellMenu(firstShell).items.count == 2, "default and clean launch")
@@ -343,6 +345,9 @@ import Network
         try require(input.hasMarkedText() && input.markedRange().length == 5 && !text.contains("zhong"), "preedit")
         let rect = input.firstRect(forCharacterRange: input.selectedRange(), actualRange: nil)
         try require(rect.height > 0 && rect.origin.x.isFinite, "candidate position")
+        let start = input.firstRect(forCharacterRange: NSRange(location: 0, length: 0), actualRange: nil)
+        let areaInScreen = workspace.window.convertToScreen(input.convert(input.bounds, to: nil))
+        try require(rect.minX > start.minX && areaInScreen.contains(rect.origin), "candidate follows marked text in this pane")
         input.unmarkText()
         input.sendText?("token=", false)
         input.setMarkedText("zhongwen", selectedRange: .init(location: 8, length: 0), replacementRange: replacement)
@@ -377,7 +382,9 @@ import Network
         bar.changed?("中文")
         try wait("find result") { bar.count.stringValue == "1/1" && input.shown?.frame.find_query == input.findQuery }
         try require(input.shown?.frame.cols == cols, "stable grid")
+        try checkFindFocus(bar,workspace.window)
         workspace.pane.closeFind()
+        try firstInput(workspace, after:"closing search")
         try wait("remove matches") { input.shown?.frame.find_query == 0 }
         guard let frame = input.shown?.frame else { throw Failure.failed("shown frame") }
         let focus = MokeFocus(view: frame.view, binding: frame.binding, attempt: frame.attempt, question: 0)
@@ -425,6 +432,7 @@ import Network
         try require(!input.acceptsInput && input.drop(board,operations:.copy), "drop into an inactive window")
         workspace.windowDidBecomeKey(Notification(name:NSWindow.didBecomeKeyNotification))
         try require(workspace.pane.terminal === input, "activation keeps the paste binding")
+        try firstInput(workspace, after:"reactivation")
         // This window is deliberately never ordered on screen.
         host.activity(2,0)
         command("&& echo drag''ok")
@@ -562,6 +570,10 @@ import Network
                                 "Return must not trust a host")
                     let trust = find(NSButton.self, in: workspace.content.view) { $0.title == label("trust") }
                     try require(trust?.keyEquivalent == "" && trust?.bezelColor == nil, "ordinary trust button")
+                } else {
+                    let field = find(NSSecureTextField.self, in: workspace.pane)
+                    try require(field?.accessibilityLabel() == label("password") && field?.currentEditor() != nil &&
+                                field?.currentEditor() === workspace.window.firstResponder, "login field name and focus")
                 }
                 var answer: Payload = ["op":"answer","view":target.id,"attempt":prompt.number("attempt"),"ask":prompt.number("ask")]
                 if kind == "trust" { answer["accept"] = true } else { answer["value"] = password }
@@ -695,6 +707,7 @@ import Network
         }
         workspace.select(original)
         try wait("return to original") { workspace.pane.terminal.image != nil }
+        try firstInput(workspace, after:"switching tabs")
         command("printf 'return %s\\n' \"$token\"")
         try wait("same process") { text.contains("return 中文") }
         try require(!text.contains("pending") && !text.contains("leak"), "abandoned composition")
@@ -914,6 +927,7 @@ import Network
         workspace.open(saved.data)
         try wait("session in the list") { picker() != nil && workspace.current?.remote.items.count == 1 }
         guard let list = picker(), let table = find(NSTableView.self, in: list) else { throw Failure.failed("list") }
+        try require(table.accessibilityLabel() == label("remoteSessions"), "remote list name")
         table.selectRowIndexes([0], byExtendingSelection: false)
         find(HostButton.self, in: list) { $0.title == label("openRemote") }?.performClick(nil)
         try wait("same tab again") { workspace.current === row && row.stage == "ready" && !workspace.rows.contains { $0.selecting } }
@@ -1544,6 +1558,7 @@ import Network
         // Return stays with Cancel where something would be lost.
         try key(36, "\r")
         try require(!workspace.asking && workspace.rows.contains(row), "return keeps the window")
+        try firstInput(workspace, after:"closing the confirmation")
         try types("replaced")
         paste()
         workspace.requestClose()
@@ -1561,6 +1576,7 @@ import Network
         // The host takes a question back that nobody seems to see.
         workspace.pane.terminal.sendKey?(36, 13, 0)
         try wait("question taken back") { !workspace.asking }
+        try firstInput(workspace, after:"withdrawing the paste question")
         paste()
         try wait("paste asks for good") { workspace.asking }
         workspace.respond(true)
