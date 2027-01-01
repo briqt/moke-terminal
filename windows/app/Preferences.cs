@@ -155,7 +155,7 @@ public sealed partial class MainWindow
         transparent.Toggled += (_, _) =>
         {
             if (loading) return;
-            materialFailed = false;
+            RetryMaterial();
             ApplyTheme();
             UpdateMaterialControls();
             Resize(true);
@@ -196,7 +196,7 @@ public sealed partial class MainWindow
         fontDelay.Tick += (_, _) => SaveFont();
     }
 
-    private void MeasurePreview(double scale)
+    internal void MeasurePreview(double scale)
     {
         // The sample has three lines of up to 36 cells. Leave room for the cursor.
         const uint cols = 37;
@@ -367,7 +367,7 @@ public sealed partial class MainWindow
         if (page == about) ShowAbout(reportId);
         UpdateHeader();
         Root.UpdateLayout();
-        Bind(page == appearance ? Native.Preview : 0, page == appearance ? preview : null);
+        Bind(page == appearance ? Native.Preview : 0);
         if (entering) EnterPage(navigation);
         (entering ? SettingsBack : CurrentSettingsButton).Focus(FocusState.Programmatic);
     }
@@ -396,7 +396,7 @@ public sealed partial class MainWindow
         }
         var previous = pageFocus;
         var row = browsing ? null : current;
-        if (!Bind(row?.Id ?? 0, row == null ? null : Panel)) return;
+        if (!Bind(row?.Id ?? 0)) return;
         SetSettingsVisible(false);
         UpdateHeader();
         Root.UpdateLayout();

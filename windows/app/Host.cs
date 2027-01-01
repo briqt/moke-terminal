@@ -22,6 +22,9 @@ internal sealed class Host
     private byte[] buffer = new byte[4096];
     private int dispatched;
     private ulong serial;
+    // Material tokens increase across every panel, including the preview.
+    private ulong nextSurface;
+    internal ulong NextSurface() => ++nextSurface;
     private nint handle;
     private bool polling;
     private readonly DispatcherQueueTimer shutdownTimer;

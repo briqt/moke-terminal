@@ -24,13 +24,16 @@ public sealed partial class MainWindow : Window
     private readonly nint hwnd;
     private TerminalKeys? keys;
     private bool active, focus;
-    private ulong bound, next;
-    private bool attached => bound != 0 && bound != Native.Preview;
+    private ulong next;
+    private readonly TerminalSurface terminalSurface;
+    private ulong bound => terminalSurface.Bound;
+    internal bool SettingsVisible => settings;
+    internal uint TerminalFont => (uint)font;
+    private bool attached => bound != 0;
     private nint lastInput;
     private readonly Windows.UI.ViewManagement.AccessibilitySettings accessibility = new();
     private uint button;
     private char high;
-    private Native.Size last;
     private readonly MenuFlyout menu = new();
     private readonly MenuFlyoutItem copy = new() { Text = Strings.Copy };
     private readonly MenuFlyoutItem select = new() { Text = Strings.SelectAll };
@@ -60,6 +63,8 @@ public sealed partial class MainWindow : Window
         Frame.Language = Strings.Language == "zh" ? "zh-Hans-CN" : "en-US";
         hwnd = WindowNative.GetWindowHandle(this);
         host = processHost;
+        terminalSurface = new(this, host, hwnd, Panel, TerminalPlane, TerminalPaper);
+        previewSurface = new(this, host, hwnd, preview, previewPlane);
         SessionsLabel.Text = Strings.Sessions;
         SettingsLabel.Text = Strings.Settings;
         ExtendsContentIntoTitleBar = true;
@@ -103,12 +108,8 @@ public sealed partial class MainWindow : Window
                 if (browsing) ConfigurationChanged();
             }
             else SetFocus(false);
-            if (paperSurface != null || (active && materialAvailable && terminalTransparent.IsOn &&
-                transparent.IsOn && !accessibility.HighContrast))
-            {
-                if (active) materialFailed = false;
-                Resize(true);
-            }
+            terminalSurface.ActivationChanged(active);
+            previewSurface.ActivationChanged(active);
         };
         Terminal.PointerEntered += (_, e) => TrackLink(Pointer(e, 5));
         Terminal.PointerExited += (_, _) => TrackLink(null);
@@ -254,7 +255,11 @@ public sealed partial class MainWindow : Window
         if (kind == "configChanged") { ConfigurationChanged(); return; }
         if (kind is "surfaceReady" or "surfaceReleased" or "surfaceFallback")
         {
-            if (value.ValueKind == JsonValueKind.Number && value.TryGetUInt64(out ulong token)) PaperEvent(kind, token);
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetUInt64(out ulong token))
+            {
+                terminalSurface.PaperEvent(kind, token);
+                previewSurface.PaperEvent(kind, token);
+            }
             return;
         }
         if (kind == "sections") { Sections(value); return; }
@@ -480,7 +485,7 @@ public sealed partial class MainWindow : Window
             if (settings) SetSettingsVisible(false);
             Root.UpdateLayout();
         }
-        if (bound != row.Id && !Bind(row.Id, Panel)) return false;
+        if (bound != row.Id && !Bind(row.Id)) return false;
         current = row;
         if (!opening && row.Remote is { Deferred: true }) StartConnection(row);
         folded.Remove(row.GroupId);
@@ -542,7 +547,7 @@ public sealed partial class MainWindow : Window
         RestoreFocus();
     }
 
-    private bool Bind(ulong id, SwapChainPanel? target)
+    private bool Bind(ulong id)
     {
         if (host.Closing) return false;
         if (button != 0)
@@ -553,29 +558,21 @@ public sealed partial class MainWindow : Window
         SetFocus(false);
         ClearPaste();
         CloseFind(false);
-        if (bound == 0 && id == 0) return true;
-        // Reassign a live panel in one call. Only removing the panel
-        // from the window releases its display resources.
-        var previous = bound == Native.Preview ? preview : Panel;
-        if (bound != 0 && !ReferenceEquals(previous, target))
+        var previous = bound != 0 ? bound : previewSurface.Bound;
+        if (id == Native.Preview)
         {
-            if (!host.Check(Native.moke_surface(host.Handle, bound, 0, 0))) return false;
-            RetirePaper();
+            if (!terminalSurface.Detach() || !previewSurface.Bind(id)) return false;
         }
-        if (target != null)
+        else
         {
-            int status = Native.moke_surface(host.Handle, id, hwnd, ((IWinRTObject)target).NativeObject.ThisPtr);
-            GC.KeepAlive(target);
-            if (!host.Check(status)) { bound = 0; return false; }
+            if (!previewSurface.Detach()) return false;
+            if (!(id == 0 ? terminalSurface.Detach() : terminalSurface.Bind(id))) return false;
         }
-        if (id != bound) ++navigationEpoch;
-        bound = id;
+        if (id != previous) ++navigationEpoch;
         ++inputEpoch;
         focus = false;
         high = default;
-        last = default;
         clicks = 0;
-        Resize();
         // The row can be current while a prompt or sidebar holds the keyboard.
         return !attached || host.Check(Native.moke_focus(host.Handle, bound, 0));
     }
@@ -619,35 +616,14 @@ public sealed partial class MainWindow : Window
 
     private void Resize(bool moved = false)
     {
-        if (bound == 0 || host.Closing || Root.XamlRoot == null || settings != (bound == Native.Preview)) return;
-        var panel = bound == Native.Preview ? preview : Panel;
-        double scale = Root.XamlRoot.RasterizationScale;
-        var org = panel.TransformToVisual(null).TransformPoint(new Point(0, 0));
-        bool show = Native.IsIconic(hwnd) == 0;
-        var size = new Native.Size
-        {
-            X = (int)Math.Round(org.X * scale),
-            Y = (int)Math.Round(org.Y * scale),
-            Width = show ? (uint)Math.Round(panel.ActualWidth * scale) : 0,
-            Height = show ? (uint)Math.Round(panel.ActualHeight * scale) : 0,
-            Dpi = (uint)Math.Round(scale * 96),
-            Font = (uint)font
-        };
-        if (!moved && size.Equals(last)) return;
-        if (bound == Native.Preview && size.Width > 0)
-        {
-            MeasurePreview(scale);
-            // SizeChanged will submit the frame after the sample reflows.
-            if (size.Height != Math.Round(preview.Height * scale)) return;
-        }
-        int status = DrawSurface(size);
-        if (status == Native.Busy) DispatcherQueue.TryEnqueue(() => Resize(moved));
-        else if (host.Check(status)) last = size;
+        terminalSurface.Resize(moved);
+        previewSurface.Resize(moved);
     }
+
     private ulong PrepareShutdown(bool flush)
     {
-        var view = bound;
-        bound = 0;
+        var view = terminalSurface.Stop();
+        var sample = previewSurface.Stop();
         focus = false;
         edge.Stop();
         passing.Stop();
@@ -674,14 +650,18 @@ public sealed partial class MainWindow : Window
             SaveBounds();
         }
         else fontDelay.Stop();
-        return view;
+        return view != 0 ? view : sample;
     }
 
     private void Finish()
     {
         try
         {
-            if (host.Destroyed) FinishMaterial();
+            if (host.Destroyed)
+            {
+                terminalSurface.Finish();
+                previewSurface.Finish();
+            }
             mica?.Dispose();
         }
         finally { Close(); }
@@ -771,8 +751,8 @@ public sealed partial class MainWindow : Window
         {
             var now = Environment.TickCount64;
             if (clicks >= 3 || now - lastDown > Native.GetDoubleClickTime() ||
-                Math.Abs(packet.X - downX) * 2 > Native.GetSystemMetricsForDpi(36, last.Dpi) ||
-                Math.Abs(packet.Y - downY) * 2 > Native.GetSystemMetricsForDpi(37, last.Dpi)) clicks = 0;
+                Math.Abs(packet.X - downX) * 2 > Native.GetSystemMetricsForDpi(36, terminalSurface.Last.Dpi) ||
+                Math.Abs(packet.Y - downY) * 2 > Native.GetSystemMetricsForDpi(37, terminalSurface.Last.Dpi)) clicks = 0;
             lastDown = now;
             downX = packet.X;
             downY = packet.Y;
@@ -803,7 +783,7 @@ public sealed partial class MainWindow : Window
         drag = Pointer(e, 0);
         if (button == 0) TrackLink(drag);
         e.Handled = Native.moke_pointer(host.Handle, bound, drag) == 0;
-        if (button == 1 && (drag.Y < 0 || drag.Y >= last.Height)) edge.Start(); else edge.Stop();
+        if (button == 1 && (drag.Y < 0 || drag.Y >= terminalSurface.Last.Height)) edge.Start(); else edge.Stop();
     }
     private void Wheel(object sender, PointerRoutedEventArgs e)
     {

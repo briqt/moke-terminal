@@ -110,7 +110,7 @@ public sealed partial class MainWindow
     private void ShowHosts()
     {
         bool entering = !browsing;
-        if (!remoteEnabled || host.Closing || modal || !Bind(0, null)) return;
+        if (!remoteEnabled || host.Closing || modal || !Bind(0)) return;
         if (narrow && expandOnce)
         {
             expandOnce = false;
