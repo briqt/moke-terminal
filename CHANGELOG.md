@@ -2,15 +2,71 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Versions up to 0.3.1-rc.3 are described in [Chinese](CHANGELOG.zh-CN.md) only.
 
-## Unreleased
+## [0.3.1-rc.8] - 2027-01-02
 
 ### Desktop
 
+- Fixes for sessions missing from restored windows and for undoing a close, and fewer failed uploads when you paste files.
+
 #### Fixed
 
-- Local shells now receive the app version in `TERM_PROGRAM_VERSION` instead of the internal component version.
+- Restoring the previous window now includes sessions that were waiting for a password or host key confirmation.
 - You can undo closing a session within five seconds even if the only other session is still connecting.
-- Restoring the last window now brings back sessions that were waiting for a password or host key confirmation.
+- When you paste or drop files into a remote terminal, the app retries if the server has temporarily reached its limit on SFTP channels.
+- Cancelling the upload of pasted files no longer sends the data still in the queue.
+- Local shells now report the app version in `TERM_PROGRAM_VERSION`.
+
+#### Known issues
+
+- Split panes, browsing remote files and configuration backup aren't available yet.
+- Remote sessions aren't supported on Linux servers that lack tools such as `stat`, `tty` or `base64`, including a default OpenWrt installation. Use a plain shell on these servers.
+
+### Windows
+
+#### Known issues
+
+- If you upgrade from a version that didn't offer **Open in Moke Terminal**, the command stays off in File Explorer. Turn on **Show in the context menu** in **Settings → Terminal and input**.
+- The installer isn't signed. Windows may warn about an unknown publisher.
+
+### macOS
+
+- Fixes lost keystrokes when you start typing as soon as the paste prompt closes.
+
+#### Changed
+
+- Screen readers can identify the terminal by its session title and distinguish password fields from key passphrase fields.
+
+#### Fixed
+
+- Text typed in the terminal immediately after the paste prompt closes automatically is no longer lost.
+
+#### Known issues
+
+- The app isn't notarized. The [macOS guide](https://github.com/briqt/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
+- The app checks for updates but doesn't install them. Download new versions from GitHub.
+
+### Linux
+
+- Paste confirmation moves into the terminal. In dark mode, terminal text no longer shows through the Find bar.
+
+#### Changed
+
+- The paste preview and confirmation buttons appear inside the current terminal.
+- Screen readers can identify the terminal by its session title, the Find controls, and the password and key passphrase fields.
+
+#### Fixed
+
+- The Find bar and paste prompt have opaque backgrounds in dark mode.
+- Arrow keys keep focus within the active panel when signing in, selecting a remote session or confirming a paste.
+- Text typed in the terminal immediately after the paste prompt closes automatically is no longer lost.
+
+#### Known issues
+
+- The GNOME file manager doesn't offer **Open in Moke Terminal**. Run `moke-terminal` followed by the folder path in a terminal.
+- Saving hosts and keys requires a desktop keyring with Secret Service. Without it, new hosts last only until you quit.
+- The app checks for updates but doesn't install them. Download new versions from GitHub.
+
+[0.3.1-rc.8]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.8
 
 ## [0.3.1-rc.7] - 2027-01-01
 
