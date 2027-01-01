@@ -2,6 +2,178 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Versions up to 0.3.1-rc.3 are described in [Chinese](CHANGELOG.zh-CN.md) only.
 
+## [0.3.1] - 2027-01-02
+
+### All platforms
+
+#### Added
+
+- Remote sessions now work on Linux servers with tmux and only the BusyBox utilities.
+- Remote sessions support SSH servers running Dropbear.
+- On macOS servers, the app can find tmux and mosh installed with Homebrew or MacPorts.
+
+#### Known issues
+
+- Remote sessions require tools such as `stat` and `tty` on Linux servers. Remote sessions over Dropbear also require `base64`. Use a plain shell on a default OpenWrt installation.
+
+### Desktop
+
+- The first stable release for Windows, macOS and Linux supports local shells, SSH, mosh, Telnet and tmux remote sessions.
+- Import hosts from your SSH configuration, connect through built-in Tailscale or a proxy, and switch remote sessions in the sidebar.
+
+#### Added
+
+- A local shell, a saved host or a host from your SSH configuration can be the default session. The menu beside **+** lists recent hosts.
+- Open a local shell in a folder from the file manager or the command line. If the app is already open, the new session opens in the same window.
+- The sidebar groups sessions by host and shows running programs, sessions that need attention and completed commands.
+- Right-click the terminal to edit the title, duplicate a local session or close the session. You have five seconds to undo a close unless it was the last session.
+- Window restoration is on by default. The app restores the session list and titles at startup and restarts local shells in their previous folders when available. Local programs and terminal contents aren't restored.
+- Only the previously selected remote session reconnects automatically. Other remote sessions connect when selected. Restoring a connection skips startup and post-login commands.
+- SSH supports passwords, private keys and SSH agent authentication, with one jump host.
+- **Hosts** lists entries from your SSH configuration automatically. Connect directly or import hosts, a jump host and private keys. The original files stay unchanged.
+- You can duplicate a saved host or copy its connection command. The command never includes a password or private key.
+- **Hosts → Network** supports Tailscale and HTTP, HTTPS, SOCKS4 and SOCKS5 proxies. These settings apply only to Moke Terminal.
+- Saved SSH and mosh hosts support port forwarding. Forwarded ports are accessible only from this computer.
+- On an SSH or mosh host with tmux installed, set **Terminal multiplexer** to **tmux** to create, switch between and rename remote sessions. Programs in those sessions keep running after you disconnect.
+- Paste pictures and files or drag files into the terminal. Local sessions insert local paths. SSH and mosh sessions upload files over SFTP and insert the remote paths. If you switch sessions or type during the upload, you can insert the paths manually.
+- Press Ctrl+Shift+F to find text in the terminal and Ctrl+click to open a link. On macOS, use Command+F and Command+click.
+- Choose from eight light and dark color scheme pairs and nine dark schemes. **High contrast** is available separately.
+- **Settings → About** lets you check for updates and read the release notes.
+- Crash reports stay on this computer. You can view them in **Settings → About**.
+
+#### Known issues
+
+- Split panes, browsing remote files and configuration backup aren't available yet.
+- Uploads don't support folders, Telnet sessions or Windows servers.
+
+### Android
+
+- The app has a new package name and installs alongside the old app. Keep the old app installed. In the new app, tap **Start moving** or **Update old app and move**.
+- View, open and create remote sessions from the session list. Selecting a remote session can reuse the current SSH connection.
+- Save your configuration to an encrypted file. The terminal adds matching light and dark color schemes and a high contrast option.
+
+#### Added
+
+- Move hosts, keys, networks, host fingerprints, settings, fonts and built-in Tailscale sign-ins from the old app.
+- For versions earlier than 0.3.0, tap **Update old app and move**. Updating the old app interrupts its sessions and transfers.
+- If the new app can't reach the old one, tap **Open old app**. The new app retries once when you return.
+- **Replace and move** overwrites the hosts, keys, networks and settings already in the new app. This can't be undone.
+- **Settings → Config backup → Export to file** saves an encrypted backup you can share. It includes hosts, keys, networks, host fingerprints and preferences. Tailscale sign-ins and downloaded fonts are excluded.
+- **Restore from file** lets you preview changes and choose what to restore without a WebDAV connection.
+- Tap the terminal title to open a session under **Other remote sessions** on the current host or create a new one. The session sidebar on tablets offers the same actions.
+- **High contrast** is available in **Settings → Appearance**. It also takes effect when high contrast is on in the system settings.
+- HTML previews can display images in the same folder and its subfolders. A list shows which files couldn't be displayed and why.
+
+#### Changed
+
+- The old app will receive no further updates. Once the move is complete, the old app is disabled and its data stays in place. After checking your data, tap **Uninstall old app** in the new app.
+- When sessions are grouped by **Host**, hosts with identical names have separate headings. Even a host with a single session gets a heading. Disconnecting, reconnecting or closing a session preserves the order of the other hosts.
+- **Other remote sessions** expands in place in the session list and switcher. With **Project (current folder)** or no grouping, it appears at the end of the list.
+- To rename or end a remote session, choose **Remote sessions on this host…** from the session menu.
+- **Select remote session** moves from a bottom sheet to a full page. If you leave before choosing, tap the entry in the session list to resume.
+- Remote sessions show their status beside the name, with activity and connection counts below. If a session fails to open, the error appears on its entry.
+- **New remote session** and **Use a plain shell** appear at the bottom of the selection page, side by side when space permits. On short screens, they move above the list.
+- Selecting a remote session over SSH reuses the current connection when possible, saving a second sign-in.
+- The terminal stops polling for remote sessions while a plain shell is idle.
+- Sessions have the same names in the list, switcher and notifications. Sessions with the same name are numbered in the order opened. For idle sessions, the second line shows the folder or the host and connection type.
+- One list offers eight light and dark pairs and nine dark-only schemes. Selecting a pair makes it follow the theme. Existing choices are preserved.
+- The default scheme is now called Moke and has a lighter background in light mode.
+- **Alert notifications** in **Settings → Terminal & input** and the **Terminal alerts** notification category are now both called **Session alerts**.
+- In host settings, **Run on login** is now **Post-login command**. The Simplified Chinese label for **None** under **Terminal multiplexer** has also changed.
+- **Detach all clients** is now **Close all connections** in the remote session menu. The remote session keeps running.
+- In **Config backup**, **Backups** is now **Backups on WebDAV**, and **Remove WebDAV setup** is now **Remove WebDAV settings**.
+- The Simplified Chinese labels for **Send path to terminal**, **Find in file** and **Wrap lines** have changed.
+- **Open source & licenses** is now **Open source licenses** in **Settings → About**.
+- The update panel starts with a summary for Android. Expand **Changelog** for the full list. The notes appear in Chinese when the app language is Chinese and in English otherwise.
+- The update panel offers **Download from GitHub** alongside **Download and install**.
+- **Include pre-releases** defaults to on for preview builds. Your existing choice takes precedence.
+- The host menu hides **Copy connect command** if the username or address needs escaping.
+- Uploads and downloads use straight progress bars.
+- The selection highlight moves smoothly between options and panel tabs. It switches immediately when system animations are off.
+- The keyboard or link menu opens as soon as you lift your finger after a tap in the terminal.
+
+#### Removed
+
+- **Send crash report** has been removed. Crash reports stay on the device. You can copy them or attach them to a GitHub issue.
+
+#### Fixed
+
+- Reconnecting to a remote session that has ended no longer risks terminating other sessions on tmux 3.2 or 3.2a.
+- Remote sessions are listed correctly when tmux 2.7 through 3.1c uses its default folder.
+- **Use a plain shell** is available when the server doesn't have tmux installed.
+- If the server disconnects during the remote session check, you can reconnect with **Use a plain shell**.
+- Choosing **Use a plain shell** on the selection page runs the host's **Post-login command**.
+- If a reconnect fails because host settings are temporarily unreadable, retrying targets the original remote session.
+- Creating a remote session leaves the original session name intact.
+- Tapping a session that has already ended displays **Remote session ended**.
+- Renaming a remote session to a name already in use now reports the conflict.
+- Over mosh, a **Startup command** containing several commands now runs in full on servers without tmux.
+- Local echo over mosh is less likely to leave stray characters after a redraw.
+- If a paste doesn't arrive in full, keystrokes already queued behind it are discarded to avoid running an incomplete command.
+- Enter commits the word being composed by the input method before running the command.
+- Input methods that couldn't delete text in the terminal can now do so.
+- Fixed a case where a fast swipe scrolled one line too few in the running program.
+- Programs that request color change notifications now receive them in every open session.
+- A background color set by a program fills the terminal.
+- Resetting the terminal restores the default text, background and cursor colors.
+- Fixed a case where moving the app to the background could cause it to quit and interrupt sessions.
+- Changing the app language on wide screens preserves unsaved form input.
+- Changing the system font size or weight preserves unsaved form input.
+- When the keyboard closes, menus no longer cover the top bar or cut off the last item.
+- Titles and buttons on backup and editor pages fit at large font sizes.
+- Fixed a crash when an accessibility service filled in the **Group** field for a host.
+- If GitHub rate-limits API requests, the app checks the release page or feed for updates.
+
+#### Security
+
+- HTML previews restrict unencrypted WebSocket connections from scripts in the page.
+
+### Windows
+
+- Available for x64 and arm64 on Windows 10 version 2004 or later, with in-app updates.
+
+#### Added
+
+- The app installs for the current user only. Administrator rights aren't required.
+- Local shells include PowerShell, Command Prompt, WSL and Git Bash.
+- Right-click a folder or empty space inside it in File Explorer and choose **Open in Moke Terminal**. On Windows 11, look under **Show more options**.
+- With **Transparency effects** enabled in **Settings → Appearance**, turn on **Transparent terminal background** to adjust its opacity. It is off by default.
+- Choose **Restart and update** to install a downloaded update. Restarting ends programs running in local shells.
+
+#### Known issues
+
+- The installer isn't signed. Windows may warn about an unknown publisher. Smart App Control blocks the installer when enabled.
+
+### macOS
+
+- Available for Macs with Apple silicon running macOS 15 or later.
+
+#### Added
+
+- Select one or more folders in Finder and choose **Services → Open in Moke Terminal** to start a local session in each folder.
+
+#### Known issues
+
+- The app isn't notarized. The [macOS guide](https://github.com/briqt/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
+- The app checks for updates but doesn't install them. Download new versions from GitHub.
+
+### Linux
+
+- Available as deb and rpm packages for x64 and arm64. Requires GTK 4.14 or later and libadwaita 1.5 or later.
+
+#### Added
+
+- In Dolphin, Nemo, Thunar and PCManFM, open a local terminal from a folder's context menu or **Send To**.
+- Run `moke-terminal --version` to print the version.
+
+#### Known issues
+
+- Saving hosts, fingerprints and private keys requires a desktop keyring with Secret Service. Without it, new hosts last only until you quit.
+- The GNOME file manager doesn't offer **Open in Moke Terminal**. Run `moke-terminal` followed by the folder path in a terminal.
+- The app checks for updates but doesn't install them. Download new versions from GitHub.
+
+[0.3.1]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1
+
 ## [0.3.1-rc.8] - 2027-01-01
 
 ### Desktop
