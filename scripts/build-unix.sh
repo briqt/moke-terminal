@@ -24,9 +24,12 @@ RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' core/rust-toolchain.toml)
 export RUSTUP_TOOLCHAIN MOKE_VT_NATIVE="$PWD/build/vt-host"
 
 # APT verifies the signature of the index and the hash of each package in it.
+# The runner image adds other repositories. Nothing here comes from them, and
+# an outage of one would fail the build.
 install_packages() {
-  sudo apt-get --error-on=any update
-  sudo apt-get install -y --no-install-recommends "$@"
+  local ubuntu=(-o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+  sudo apt-get "${ubuntu[@]}" --error-on=any update
+  sudo apt-get "${ubuntu[@]}" install -y --no-install-recommends "$@"
   dpkg-query -W "$@"
 }
 
