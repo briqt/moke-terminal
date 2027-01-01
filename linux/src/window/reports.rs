@@ -18,7 +18,7 @@ impl Window {
             self,
             move |_| ui.reports()
         ));
-        self.pane.toast.add_toast(toast);
+        self.toast.add_toast(toast);
     }
 
     pub(super) fn show_reports(self: &Rc<Self>, data: &Value) {

@@ -165,7 +165,7 @@ fn session_out_of_sight() {
 fn toast_above_hint(ui: &Window, dir: &Path, name: &str) {
     let bar = &ui.pane.hint.bar;
     let message = || {
-        find_widget::<gtk::Widget>(ui.pane.toast.upcast_ref(), &|w| {
+        find_widget::<gtk::Widget>(ui.toast.upcast_ref(), &|w| {
             w.css_name() == "toast" && w.is_mapped()
         })
     };
@@ -343,8 +343,7 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     ui.receive(json!({"id":second,"status":"error","code":"busy"}));
     ui.retired.borrow_mut().insert(second);
     assert!(
-        ui.pane
-            .messages
+        ui.messages
             .borrow()
             .iter()
             .filter_map(|m| m.upgrade())

@@ -496,9 +496,7 @@ impl Window {
         content.append(&self.pane.body);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);
-        main.set_content(Some(
-            &self.pane.hint.with_toasts(&content, &self.pane.toast),
-        ));
+        main.set_content(Some(&self.with_toasts(&content)));
         self.split.set_content(Some(&main));
         self.window.set_content(Some(&self.split));
         context::keep_menus_clear(&self.window);
@@ -631,7 +629,7 @@ impl Window {
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
         }
-        self.pane.detach();
+        self.pane.pause();
         let c = &self.controls;
         c.invalid.set_visible(false);
         c.hosts.pages.set_visible_child_name("list");

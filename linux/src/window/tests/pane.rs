@@ -108,13 +108,10 @@ fn independent(ui: &Rc<Window>, second: u64) {
         .hint
         .update(&json!({"stage":"disconnected"}), None, false);
     assert!(other.hint.bar.is_visible() && !pane.hint.bar.is_visible());
-    other.receive(
-        second,
-        "upload",
-        &json!({"state":"failed","title":"transfer"}),
-    );
-    assert_eq!(other.uploads.state(second), "failed");
-    assert!(pane.uploads.state(second).is_null());
+    ui.upload_event(second, &json!({"state":"failed","title":"transfer"}));
+    assert_eq!(ui.upload_state(second), "failed");
+    assert!(ui.upload_state(first.view).is_null() && !pane.uploads.body.is_visible());
+    ui.upload_event(second, &json!({"state":"closed"}));
     other.receive(
         second,
         "pasteConfirm",
@@ -126,6 +123,8 @@ fn independent(ui: &Rc<Window>, second: u64) {
     assert!(other.pasting.borrow().is_none());
     other.show_prompt(Some(&json!({"attempt":1,"ask":3,"kind":"password"})));
     other.login.password.set_text("discard");
+    other.pause();
+    assert_eq!(other.login.password.text(), "discard");
     other.bind(second);
     assert!(other.login.question.get().is_none() && other.login.password.text().is_empty());
     other.detach();

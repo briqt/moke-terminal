@@ -4,8 +4,8 @@
 mod clipboard;
 mod colors;
 pub(crate) mod content;
-mod controls;
 mod context;
+mod controls;
 mod defaults;
 mod editor;
 mod find;
@@ -149,6 +149,9 @@ impl Trust {
 pub struct Window {
     pub(super) host: Rc<Host<Bell>>,
     pane: Rc<PaneView>,
+    toast: adw::ToastOverlay,
+    messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
+    uploads: RefCell<std::collections::HashMap<u64, Value>>,
     pub(super) window: adw::ApplicationWindow,
     split: adw::OverlaySplitView,
     placement: placement::Placement,
@@ -298,6 +301,9 @@ impl Window {
             .build();
         let host = Rc::new(host);
         let owner = Rc::new_cyclic(|owner| Self {
+            toast: adw::ToastOverlay::new(),
+            messages: RefCell::default(),
+            uploads: RefCell::default(),
             pane: PaneView::new(owner.clone(), host.clone(), window.clone(), screen),
             host,
             window,
@@ -454,8 +460,29 @@ impl Window {
         n
     }
     fn error(&self, message: &str) {
-        self.pane.error(message);
+        let mut messages = self.messages.borrow_mut();
+        messages.retain(|weak| weak.upgrade().is_some());
+        if messages
+            .iter()
+            .filter_map(|w| w.upgrade())
+            .any(|t| t.title().as_deref() == Some(message))
+        {
+            return;
+        }
+        let toast = adw::Toast::builder()
+            .title(message)
+            .use_markup(false)
+            .timeout(5)
+            .build();
+        messages.push(toast.downgrade());
+        drop(messages);
+        self.toast.add_toast(toast);
     }
+
+    fn pane_for(&self, view: u64) -> Option<Rc<PaneView>> {
+        (self.pane.focus.get().view == view).then(|| self.pane.clone())
+    }
+
     fn submitted(&self, status: i32) -> bool {
         if status == protocol::OK {
             return true;
@@ -792,7 +819,9 @@ impl Window {
             }
         }
         for image in images {
-            self.pane.display(image);
+            if let Some(pane) = self.pane_for(image.view) {
+                pane.display(image);
+            }
         }
         self.ask_frames(1);
         ControlFlow::Continue
@@ -823,17 +852,35 @@ impl Window {
             self.reload_sources();
             return;
         }
+        if kind == "upload" {
+            self.upload_event(view, data);
+            return;
+        }
+        if kind == "exit" {
+            self.upload_event(view, &json!({"state":"closed"}));
+        }
         if self.launch_notice(view, kind, data) || self.undo_event(kind, view, data) {
             self.update_host_cards();
             return;
         }
         if kind == "exit" {
-            self.pane.upload_event(view, &json!({"state":"closed"}));
             self.detach(view, data);
             self.update_host_cards();
             return;
         }
-        if self.pane.receive(view, kind, data) {
+        let target = self.pane_for(view);
+        if kind == "pasteConfirm" && target.is_none() {
+            if data["closed"] != true {
+                self.request(
+                    json!({"op":"pasteDecision","view":view,"token":data["token"],"accept":false}),
+                );
+            }
+            return;
+        }
+        if target
+            .as_ref()
+            .is_some_and(|pane| pane.receive(view, kind, data))
+        {
             return;
         }
         let mut panes = self.panes.borrow_mut();
@@ -842,7 +889,9 @@ impl Window {
         };
         match kind {
             "session" => {
-                self.pane.session_changed(view, &p.session, data);
+                if let Some(target) = &target {
+                    target.session_changed(view, &p.session, data);
+                }
                 if p.session["attempt"] != data["attempt"] {
                     p.control = None;
                     p.failure = None;
@@ -941,8 +990,8 @@ impl Window {
             self.arrange();
             self.show_remotes();
         }
-        if self.pane.focus.get().view == view {
-            self.pane.refresh();
+        if let Some(target) = target {
+            target.refresh();
         }
     }
 

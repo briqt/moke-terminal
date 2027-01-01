@@ -157,16 +157,7 @@ impl PaneView {
         let Some(owner) = self.owner.upgrade() else {
             return;
         };
-        self.dismiss_fingerprint();
-        self.end_paste();
-        self.close_find(false);
-        self.reset_pointer();
-        self.login.password.set_text("");
-        self.login.question.set(None);
-        self.screen.clear();
-        if !self.released.replace(true) {
-            self.withdraw(self.focus.get());
-        }
+        self.detach();
         self.focus.set(Focus {
             view,
             binding: owner.next(),

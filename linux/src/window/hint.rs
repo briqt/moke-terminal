@@ -80,8 +80,11 @@ impl Hint {
             prefer_bottom: Cell::default(),
         }
     }
+}
 
-    pub fn with_toasts(&self, content: &gtk::Box, toast: &adw::ToastOverlay) -> gtk::Overlay {
+impl Window {
+    pub(super) fn with_toasts(self: &Rc<Self>, content: &gtk::Box) -> gtk::Overlay {
+        let toast = &self.toast;
         // A margin on the toast itself still lets it slide across the buttons.
         // Keep its whole animation inside the space above the notice.
         let layer = gtk::Overlay::new();
@@ -90,8 +93,10 @@ impl Hint {
         toast.set_valign(gtk::Align::End);
         toast.set_overflow(gtk::Overflow::Hidden);
         layer.add_overlay(toast);
-        let bar = self.bar.clone();
+        let owner = Rc::downgrade(self);
         layer.connect_get_child_position(move |layer, _| {
+            let ui = owner.upgrade()?;
+            let bar = &ui.pane.hint.bar;
             if !bar.is_visible() || bar.valign() != gtk::Align::End {
                 return None;
             }
@@ -107,7 +112,9 @@ impl Hint {
         content.add_controller(keys);
         layer
     }
+}
 
+impl Hint {
     pub fn update(&self, session: &Value, failure: Option<&str>, remote: bool) {
         self.text.set_single_line_mode(true);
         self.login.set_visible(false);
@@ -238,7 +245,7 @@ impl PaneView {
             if let Some(overlay) = bar.parent() {
                 overlay.queue_allocate();
             }
-            if let Some(layer) = self.toast.parent() {
+            if let Some(layer) = self.owner.upgrade().and_then(|w| w.toast.parent()) {
                 layer.queue_allocate();
             }
         }

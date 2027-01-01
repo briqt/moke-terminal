@@ -105,7 +105,7 @@ impl Window {
                     ui.request(json!({"op":"undo","view":id}));
                 }
             ));
-            self.pane.toast.add_toast(message.clone());
+            self.toast.add_toast(message.clone());
             closed.message = Some(message);
         }
         true

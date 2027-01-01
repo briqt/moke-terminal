@@ -177,7 +177,7 @@ fn deleting_a_network_during_upload_cleans_the_batch_before_disconnect() {
         "attempt":focus.attempt,"paths":[first,second]}),
     );
     until("upload confirmation", || {
-        ui.pane.uploads.state(focus.view) == "asking"
+        ui.upload_state(focus.view) == "asking"
     });
     ui.pane
         .uploads
@@ -196,7 +196,7 @@ fn deleting_a_network_during_upload_cleans_the_batch_before_disconnect() {
             .is_ok_and(|m| m.len() > 0 && m.len() < 128 << 20)
     };
     until("second file in progress", || {
-        ui.pane.uploads.state(focus.view) == "sending" && partial()
+        ui.upload_state(focus.view) == "sending" && partial()
     });
     assert_eq!(fs::read(remote.join("first.txt")).unwrap(), b"sample");
     let panel = confirm_delete(&ui, &network);
@@ -205,7 +205,7 @@ fn deleting_a_network_during_upload_cleans_the_batch_before_disconnect() {
         !panel.writing.get() && !ui.panes.borrow().iter().any(|p| p.view == focus.view)
     });
     assert!(ui.panes.borrow().iter().any(|p| p.view == local));
-    assert!(ui.pane.uploads.state(focus.view).is_null());
+    assert!(ui.upload_state(focus.view).is_null());
     assert!(
         fs::read(input).unwrap().is_empty(),
         "a path reached the terminal"

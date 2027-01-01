@@ -105,15 +105,10 @@ fn capture_part(ui: &Window, part: &impl IsA<gtk::Widget>, dir: &Path, name: &st
 
 fn capture_menu(ui: &Window, menu: context::Menu, dir: &Path, name: &str) {
     let popup = menu.popover();
-    popup.set_parent(&ui.pane.toast);
+    popup.set_parent(&ui.toast);
     // A point near the top leaves room for the complete menu. Anchoring to
     // the entire window gives the compositor no space on either side.
-    popup.set_pointing_to(Some(&gdk::Rectangle::new(
-        ui.pane.toast.width() / 2,
-        16,
-        1,
-        1,
-    )));
+    popup.set_pointing_to(Some(&gdk::Rectangle::new(ui.toast.width() / 2, 16, 1, 1)));
     popup.set_position(gtk::PositionType::Bottom);
     popup.popup();
     until("menu visible", || {
@@ -565,7 +560,7 @@ fn clipboard_sources(ui: &Rc<Window>) {
     standard.set_content(gdk::ContentProvider::NONE).unwrap();
     screen.paste(None);
     until("empty clipboard", || !screen.reading_clipboard());
-    assert!(ui.pane.messages.borrow().is_empty());
+    assert!(ui.messages.borrow().is_empty());
     primary.set_text("primary");
     standard.set_text("regular");
     let serial = screen.presented().unwrap();
@@ -844,9 +839,7 @@ fn hold_picture(ui: &Window, path: &Path) -> impl FnOnce() + use<> {
         Ok(png)
     });
     assert_eq!(status, protocol::OK);
-    until("picture reserved", || {
-        ui.pane.uploads.state(f.view) == "reading"
-    });
+    until("picture reserved", || ui.upload_state(f.view) == "reading");
     move || send.send(()).unwrap()
 }
 
@@ -1044,7 +1037,8 @@ fn multiplex_session() {
         r.others.borrow().as_ref().is_some_and(|o| {
             let body = &o.browser.body;
             body.is_mapped() && body.width() > 0 && body.height() > 0
-        }) && line("renamed").is_some() && r.idle()
+        }) && line("renamed").is_some()
+            && r.idle()
     });
     let body = r.others.borrow().as_ref().unwrap().browser.body.clone();
     capture_part(&ui, &body, &dir, "terminal-remotes.png");
@@ -1136,7 +1130,7 @@ fn multiplex_session() {
     finish();
     until("previous upload settled", || {
         matches!(
-            ui.pane.uploads.state(attached).as_str(),
+            ui.upload_state(attached).as_str(),
             None | Some("failed" | "sent")
         )
     });
@@ -1261,8 +1255,7 @@ fn remote_clipboard(ui: &Window, dir: &Path) {
     // The missing file must be handled as a file, never as its URI.
     // Its failure belongs to this action, before the next notice is tested.
     let missing = || {
-        ui.pane
-            .messages
+        ui.messages
             .borrow()
             .iter()
             .filter_map(|m| m.upgrade())
@@ -1764,15 +1757,9 @@ fn background_trust_notice(ui: &Rc<Window>, dir: &Path, view: u64) {
         let event = |n: u64, j: bool| json!({"event":"trustNotSaved","view":view,"value":{"attempt":n,"jump":j}});
         ui.receive(event(attempt + 1, jump));
         ui.receive(event(attempt, !jump));
-        assert!(
-            ui.pane
-                .messages
-                .borrow()
-                .iter()
-                .all(|w| w.upgrade().is_none())
-        );
+        assert!(ui.messages.borrow().iter().all(|w| w.upgrade().is_none()));
         ui.receive(event(attempt, jump));
-        let toast = ui.pane.messages.borrow().last().unwrap().upgrade().unwrap();
+        let toast = ui.messages.borrow().last().unwrap().upgrade().unwrap();
         let text = toast.title().unwrap();
         assert!(text.contains(host) && text.contains(&port.to_string()));
         assert!(text.contains(if jump {
@@ -1795,11 +1782,7 @@ fn background_trust_notice(ui: &Rc<Window>, dir: &Path, view: u64) {
         toast.dismiss();
         drop(toast);
         until("cleared notice", || {
-            ui.pane
-                .messages
-                .borrow()
-                .iter()
-                .all(|w| w.upgrade().is_none())
+            ui.messages.borrow().iter().all(|w| w.upgrade().is_none())
         });
     }
 }
@@ -2243,7 +2226,9 @@ fn told_in_place(ui: &Rc<Window>, dir: &Path) {
     assert_eq!(c.invalid.text(), message("write"));
     until("below the keys", || {
         let (below, field) = (lines(&page, &c.invalid), lines(&page, &c.keys.choose));
-        below.zip(field).is_some_and(|(b, f)| (0. ..=24.).contains(&(b.0 - f.1)))
+        below
+            .zip(field)
+            .is_some_and(|(b, f)| (0. ..=24.).contains(&(b.0 - f.1)))
     });
     c.keys.auth.set_selected(0);
     assert!(!c.invalid.is_visible());
@@ -2634,7 +2619,13 @@ fn hosts_parity() {
     ui.window.set_default_size(1280, 760);
     until("wide 3-col hosts", || c.hosts.columns.get() == 3);
     let inline = || {
-        c.hosts.filter.parent().unwrap().downcast::<gtk::Box>().unwrap().orientation()
+        c.hosts
+            .filter
+            .parent()
+            .unwrap()
+            .downcast::<gtk::Box>()
+            .unwrap()
+            .orientation()
             == gtk::Orientation::Horizontal
     };
     until("search beside actions", inline);
@@ -3117,7 +3108,7 @@ fn upload_clipboard() {
     ui.cover(true);
     ui.cover(false);
     assert_eq!(ui.pane.focus.get(), f);
-    assert_eq!(ui.pane.uploads.state(f.view), "asking");
+    assert_eq!(ui.upload_state(f.view), "asking");
     capture(&ui, &dir, "upload.png");
     assert_eq!(shape, (screen.width(), screen.height()));
     assert!(screen.has_focus() && !screen.output().contains(path.to_str().unwrap()));
@@ -3165,15 +3156,13 @@ fn upload_clipboard() {
     });
     assert!(!ui.pane.has_picture());
     finish();
-    until("upload behind hosts", || {
-        ui.pane.uploads.state(f.view) == "sent"
-    });
+    until("upload behind hosts", || ui.upload_state(f.view) == "sent");
     c.hosts.back.emit_clicked();
     until("uninserted upload", || {
         screen.context().is_some() && bar.is_visible()
     });
     assert_ne!(ui.pane.focus.get().binding, f.binding);
-    assert_eq!(ui.pane.uploads.state(f.view), "sent");
+    assert_eq!(ui.upload_state(f.view), "sent");
     assert!(!screen.output().contains("/tmp/moke-terminal-"));
     capture(&ui, &dir, "upload-after-hosts.png");
     decide(false);
@@ -3206,7 +3195,7 @@ fn upload_clipboard() {
     // A failed upload can arrive before the disconnect snapshot.
     let failed = json!({"state":"failed","token":101,"code":"disconnected",
         "title":message("upload.disconnected"),"dismiss":tr("Close","关闭"),"button":tr("Retry","重试"),"action":"confirm"});
-    ui.pane.upload_event(ui.pane.focus.get().view, &failed);
+    ui.upload_event(ui.pane.focus.get().view, &failed);
     let buttons = || bar.last_child().unwrap().observe_children().n_items();
     assert_eq!(buttons(), 2);
     clear_line();

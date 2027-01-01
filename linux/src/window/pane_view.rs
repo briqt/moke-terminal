@@ -22,8 +22,6 @@ pub(crate) struct PaneView {
     pub(super) links: links::Links,
     pub(super) mouse: pointer::PointerState,
     pub(super) find: find::Find,
-    pub(super) toast: adw::ToastOverlay,
-    pub(super) messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
     pub(super) focus: Cell<Focus>,
     pub(super) size: Cell<Option<Size>>,
     pub(super) released: Cell<bool>,
@@ -60,8 +58,6 @@ impl PaneView {
             links: Default::default(),
             mouse: Default::default(),
             find: find::Find::new(),
-            toast: adw::ToastOverlay::new(),
-            messages: RefCell::default(),
             focus: Cell::default(),
             size: Cell::default(),
             released: Cell::new(true),
@@ -136,31 +132,40 @@ impl PaneView {
             self.cancel_pointer();
         }
     }
-    pub(super) fn detach(self: &Rc<Self>) {
+    /// The hosts page covers the terminal, but a live login can resume.
+    pub(super) fn pause(self: &Rc<Self>) {
+        self.release();
+        self.body.set_visible(false);
+    }
+
+    fn release(self: &Rc<Self>) {
         self.dismiss_fingerprint();
         self.end_paste();
         self.close_find(false);
         self.reset_pointer();
         self.screen.accept(None);
+        if !self.released.replace(true) {
+            self.withdraw(self.focus.get());
+        }
+    }
+
+    pub(super) fn detach(self: &Rc<Self>) {
+        self.release();
+        self.screen.clear();
         self.login.password.set_text("");
         self.login.question.set(None);
+        self.uploads.displayed.set(None);
+        self.uploads.body.set_visible(false);
+    }
+
+    pub(super) fn stop(self: &Rc<Self>) {
+        self.closing.set(true);
+        self.detach();
         self.login.ask.set_visible(false);
-        self.screen.set_visible(false);
         self.hint.hide();
         self.remote.panel.set_visible(false);
-        self.body.set_visible(false);
-        self.watch();
     }
-    pub(super) fn stop(&self) {
-        self.closing.set(true);
-        self.dismiss_fingerprint();
-        self.end_paste();
-        self.close_find(false);
-        self.login.question.set(None);
-        self.login.password.set_text("");
-        self.reset_pointer();
-        self.screen.clear();
-    }
+
     pub(super) fn finish(&self) {
         self.clear_requests.borrow_mut().clear();
         self.screen.clear();
@@ -221,25 +226,6 @@ impl PaneView {
     pub(crate) fn find_query(&self) -> Option<u64> {
         self.find.query.get()
     }
-    pub(super) fn error(&self, message: &str) {
-        let mut messages = self.messages.borrow_mut();
-        messages.retain(|weak| weak.upgrade().is_some());
-        if messages
-            .iter()
-            .filter_map(|w| w.upgrade())
-            .any(|t| t.title().as_deref() == Some(message))
-        {
-            return;
-        }
-        let toast = adw::Toast::builder()
-            .title(message)
-            .use_markup(false)
-            .timeout(5)
-            .build();
-        messages.push(toast.downgrade());
-        drop(messages);
-        self.toast.add_toast(toast);
-    }
     pub fn text(&self, f: Focus, text: &str, paste: bool) {
         if !text.is_empty() && self.screen.focus() == Some(f) {
             self.submitted(self.host.text(f, text, paste));
@@ -289,8 +275,14 @@ impl PaneView {
         f.question = pane.session["question"].as_u64().unwrap_or_default();
         self.focus.set(f);
         if ui.controls.form.is_visible() {
-            drop(panes);
-            self.watch();
+            let current = pane
+                .prompt
+                .as_ref()
+                .and_then(|q| Some((f.view, q["attempt"].as_u64()?, q["ask"].as_u64()?)));
+            if self.login.question.get() != current {
+                self.login.question.set(None);
+                self.login.password.set_text("");
+            }
             return;
         }
         self.body.set_visible(true);
@@ -376,10 +368,6 @@ impl PaneView {
     pub(super) fn receive(self: &Rc<Self>, view: u64, kind: &str, data: &Value) -> bool {
         if kind == "find" {
             self.find_result(view, data);
-            return true;
-        }
-        if kind == "upload" {
-            self.upload_event(view, data);
             return true;
         }
         if kind == "programCopy" {
