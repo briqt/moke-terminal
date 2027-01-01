@@ -11,7 +11,7 @@ pub(super) struct Clipboard {
 
 impl Window {
     pub(super) fn watch_clipboard(self: &Rc<Self>) {
-        self.screen.clipboard().connect_changed(glib::clone!(
+        self.pane.screen.clipboard().connect_changed(glib::clone!(
             #[weak(rename_to=ui)]
             self,
             move |_| ui.clipboard_changed()
@@ -37,10 +37,20 @@ impl Window {
             self.sight.covered(),
         );
     }
+}
+impl PaneView {
+    pub(crate) fn clipboard_changed(&self) {
+        if let Some(ui) = self.owner.upgrade() {
+            ui.clipboard_changed();
+        }
+    }
     pub(super) fn program_copy(&self, view: u64, data: &Value) {
+        let Some(ui) = self.owner.upgrade() else {
+            return;
+        };
         let Some(f) = self.screen.focus() else { return };
         if self.window.is_active()
-            && !self.sight.covered()
+            && !ui.sight.covered()
             && self.screen.is_mapped()
             && !self.screen.reading_clipboard()
             && !self.mouse.copying()
@@ -48,8 +58,8 @@ impl Window {
             && f.view == view
             && data["binding"] == f.binding
             && data["attempt"] == f.attempt
-            && data["window"] == self.clipboard.window.get()
-            && data["sequence"] == self.clipboard.sequence.get()
+            && data["window"] == ui.clipboard.window.get()
+            && data["sequence"] == ui.clipboard.sequence.get()
             && let Some(text) = data["text"]
                 .as_str()
                 .filter(|s| !s.is_empty() && !s.contains('\0'))

@@ -210,7 +210,7 @@ fn a_menu_opens_where_the_click_ends() {
     assert!(menus(&ui).is_empty());
 
     // The terminal and the cards of hosts and local shells.
-    mouse.go(&ui, middle(&ui.screen));
+    mouse.go(&ui, middle(&ui.pane.screen));
     mouse.button(RIGHT, true);
     mouse.go(&ui, middle(&row(1)));
     mouse.button(RIGHT, false);
@@ -227,9 +227,9 @@ fn a_menu_opens_where_the_click_ends() {
     open(
         &mut mouse,
         "the menu of the terminal",
-        ui.screen.upcast_ref(),
+        ui.pane.screen.upcast_ref(),
     );
-    ui.show_form();
+    ui.show_hosts();
     let sections = &ui.controls.hosts.sections;
     let named = |root: &gtk::Widget, name: &str| {
         let mut label = None;
@@ -349,13 +349,18 @@ fn nothing_covers_an_open_menu() {
     };
     let row = ui.panes.borrow()[0].row.clone();
     clear(&mut mouse, RIGHT, row.upcast_ref(), "of a session");
-    clear(&mut mouse, RIGHT, ui.screen.upcast_ref(), "of the terminal");
+    clear(
+        &mut mouse,
+        RIGHT,
+        ui.pane.screen.upcast_ref(),
+        "of the terminal",
+    );
     let main = told(tr("Main menu", "主菜单"));
     clear(&mut mouse, LEFT, &main, "of the window");
     let more = told(tr("Choose a shell or host", "选择 Shell 或主机"));
     clear(&mut mouse, LEFT, &more, "of shells and hosts");
 
-    ui.show_form();
+    ui.show_hosts();
     until("both lists", || {
         ui.listing.get().is_none() && ui.controls.hosts.shells_listing.get().is_none()
     });
@@ -410,7 +415,7 @@ fn a_mouse_that_is_pulled_out_opens_no_menu() {
     let view = ui.panes.borrow()[1].view;
     mouse.button(LEFT, true);
     mouse.button(LEFT, false);
-    until("the click", || ui.focus.get().view == view);
+    until("the click", || ui.pane.focus.get().view == view);
     arrive(&ui, &mut mouse, &row(2));
     assert!(menus(&ui).is_empty());
     capture(&ui, &dir, "pulled-out.png");

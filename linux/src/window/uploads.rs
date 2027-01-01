@@ -38,7 +38,7 @@ impl UploadBar {
     }
 }
 
-impl Window {
+impl PaneView {
     pub(super) fn upload_event(self: &Rc<Self>, view: u64, data: &Value) {
         if data["state"] == "closed" {
             self.uploads.states.borrow_mut().remove(&view);
@@ -55,8 +55,11 @@ impl Window {
         let bar = &self.uploads;
         let f = self.focus.get();
         let ready = f.question == 0 && self.screen.focus() == Some(f);
+        let Some(ui) = self.owner.upgrade() else {
+            return;
+        };
         let disconnected = !ready
-            && self
+            && ui
                 .panes
                 .borrow()
                 .iter()

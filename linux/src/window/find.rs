@@ -36,7 +36,7 @@ impl Find {
         }
     }
 }
-impl Window {
+impl PaneView {
     pub(super) fn install_find(self: &Rc<Self>, overlay: &gtk::Overlay) {
         let find = &self.find;
         overlay.add_overlay(&find.bar);
@@ -98,7 +98,10 @@ impl Window {
             self.stop_query();
             return;
         }
-        let sample = self
+        let Some(ui) = self.owner.upgrade() else {
+            return;
+        };
+        let sample = ui
             .panes
             .borrow()
             .iter()

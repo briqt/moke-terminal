@@ -34,7 +34,7 @@ impl Window {
         self.placement.saved.replace(self.bounds_patch());
         self.placement.ready.set(true);
         self.window.present();
-        self.screen.grab_focus();
+        self.pane.screen.grab_focus();
     }
 
     fn sidebar_width(&self, width: f64) {
@@ -111,14 +111,14 @@ impl Window {
 
     pub(super) fn update_split(&self) {
         let width = self.split.width();
-        let narrow =
-            width < self.split.min_sidebar_width() as i32 + 80 * self.screen.grid().width + 2 * PAD;
+        let narrow = width
+            < self.split.min_sidebar_width() as i32 + 80 * self.pane.screen.grid().width + 2 * PAD;
         if width > 0 && narrow != self.split.is_collapsed() {
             let visible = self.placement.wide.get();
             self.split.set_collapsed(narrow);
             self.split.set_show_sidebar(!narrow && visible);
-        } else if self.screen.is_mapped() {
-            self.screen.resize();
+        } else if self.pane.screen.is_mapped() {
+            self.pane.screen.resize();
         }
     }
 

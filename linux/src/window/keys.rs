@@ -262,7 +262,7 @@ impl Window {
                 if let Some(key) = ui.controls.keys.selected()
                     && let Some(text) = key["publicKey"].as_str().filter(|s| !s.is_empty())
                 {
-                    ui.screen.clipboard().set_text(text);
+                    ui.pane.screen.clipboard().set_text(text);
                 }
             }
         ));
@@ -591,72 +591,6 @@ impl Window {
             pem.take();
             pass.set_text("");
         }));
-        dialog.present(Some(&self.window));
-    }
-
-    pub(super) fn verify_change(self: &Rc<Self>) {
-        let focus = self.focus.get();
-        let Some((state, remote)) = self
-            .panes
-            .borrow()
-            .iter()
-            .find(|p| p.view == focus.view)
-            .map(|p| (p.session.clone(), p.group.is_some()))
-        else {
-            return;
-        };
-        let (Some(saved), Some(presented)) = (
-            state["oldFingerprint"].as_str(),
-            state["newFingerprint"].as_str(),
-        ) else {
-            if remote && hint::unavailable(&state) {
-                self.show_form();
-            } else {
-                self.restart(false);
-            }
-            return;
-        };
-        let title = if state["jump"] == true {
-            tr("Jump host key changed", "跳板机密钥已变更")
-        } else {
-            tr("Host key changed", "主机密钥已变更")
-        };
-        let dialog = destructive(
-            title,
-            tr(
-                "Verify the new fingerprint before clearing the saved one.",
-                "清除已保存的指纹前，请核实新指纹。",
-            ),
-            "clear",
-            tr("Clear saved fingerprint", "清除已保存的主机指纹"),
-        );
-        let info = gtk::Label::builder()
-            .selectable(true)
-            .wrap(true)
-            .wrap_mode(gtk::pango::WrapMode::Char)
-            .max_width_chars(42)
-            .label(format!(
-                "{}\n{}\n\n{}\n{}",
-                tr("Saved", "已保存"),
-                saved,
-                tr("New", "新指纹"),
-                presented
-            ))
-            .build();
-        if state["stage"] == "disconnected" {
-            dialog.add_response("retry", tr("Reconnect", "重新连接"));
-        }
-        dialog.set_extra_child(Some(&unhyphenated(info)));
-        dialog.connect_response(None,glib::clone!(#[weak(rename_to=ui)] self,move |_,response|{
-            if response=="retry" && ui.focus.get()==focus {
-                ui.restart(false);
-            }
-            if response=="clear" && ui.focus.get()==focus {
-                ui.request(json!({"op":"clearFingerprint","view":focus.view,"attempt":focus.attempt,
-                    "jump":state["jump"],"saved":state["oldFingerprint"]}));
-            }
-        }));
-        self.fingerprint_dialog.set(Some(&dialog));
         dialog.present(Some(&self.window));
     }
 

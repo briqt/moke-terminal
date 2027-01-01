@@ -151,7 +151,7 @@ impl Window {
                     self,
                     move |_| ui.show_settings()
                 ));
-                self.toast.add_toast(toast);
+                self.pane.toast.add_toast(toast);
             }
             _ => return false,
         }

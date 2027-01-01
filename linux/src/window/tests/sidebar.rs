@@ -23,10 +23,10 @@ pub(super) fn shell(ui: &Rc<Window>, first: bool, command: &str) -> u64 {
         ui.open_pane(None);
     }
     until("shell", || {
-        ui.screen.context().is_some() && !ui.screen.output().trim().is_empty()
+        ui.pane.screen.context().is_some() && !ui.pane.screen.output().trim().is_empty()
     });
     enter(ui, "printf 'at %s\\n' work");
-    until("prompt", || ui.screen.output().contains("at work"));
+    until("prompt", || ui.pane.screen.output().contains("at work"));
     if !command.is_empty() {
         enter(ui, command);
         // What the terminal shows of the command itself is no news.
@@ -35,7 +35,7 @@ pub(super) fn shell(ui: &Rc<Window>, first: bool, command: &str) -> u64 {
         glib::timeout_add_local_once(over, move || flag.set(true));
         until("echo", || echoed.get());
     }
-    ui.focus.get().view
+    ui.pane.focus.get().view
 }
 
 #[test]
@@ -93,12 +93,12 @@ fn session_marks() {
     assert_eq!(button.tooltip_text().as_deref(), Some(tip));
     capture(&ui, &dir, "marks-hidden.png");
     ui.next_waiting();
-    assert_eq!(ui.focus.get().view, views[0]);
+    assert_eq!(ui.pane.focus.get().view, views[0]);
     until("seen", || shows(0, "none", ""));
     assert_ne!(button.tooltip_text().as_deref(), Some(tip));
     // Nothing else needs the user, so it stays where it is.
     ui.next_waiting();
-    assert_eq!(ui.focus.get().view, views[0]);
+    assert_eq!(ui.pane.focus.get().view, views[0]);
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }
@@ -111,61 +111,61 @@ fn session_out_of_sight() {
     let ui = window(&dir);
     let view = shell(&ui, true, "seq 200; printf 'the %s\\n' end");
     let mark = || ui.panes.borrow()[0].session["mark"].clone();
-    until("output", || ui.screen.output().contains("the end"));
+    until("output", || ui.pane.screen.output().contains("the end"));
 
     ui.window.present();
     until("in front", || ui.window.is_active());
     enter(&ui, "sleep 1; printf '\\007'; echo ra''ng");
-    ui.show_form();
+    ui.show_hosts();
     until("news behind the form", || mark() == "attention");
     ui.cancel_form();
-    ui.refresh();
-    ui.focus_input();
+    ui.pane.refresh();
+    ui.restore_page_focus();
     until("seen", || mark() == "none");
-    until("drawn again", || ui.screen.output().contains("rang"));
-    until("takes input", || ui.screen.context().is_some());
+    until("drawn again", || ui.pane.screen.output().contains("rang"));
+    until("takes input", || ui.pane.screen.context().is_some());
 
     // The place in the history is the same afterwards.
-    until("presented", || ui.screen.presented().is_some());
-    let page = ui.screen.history_page().unwrap();
-    ui.page(2 * page);
-    until("scrolled", || !ui.screen.output().contains("rang"));
-    let before = ui.screen.output();
+    until("presented", || ui.pane.screen.presented().is_some());
+    let page = ui.pane.screen.history_page().unwrap();
+    ui.pane.page(2 * page);
+    until("scrolled", || !ui.pane.screen.output().contains("rang"));
+    let before = ui.pane.screen.output();
     let workspace = |name: &str| {
         let mut command = std::process::Command::new("swaymsg");
         let done = command.args(["-q", "workspace", name]).status();
         assert!(done.unwrap().success());
     };
     workspace("elsewhere");
-    until("away", || !ui.has_picture());
+    until("away", || !ui.pane.has_picture());
     workspace("1");
-    until("back", || ui.has_picture());
-    until("same place", || ui.screen.output() == before);
-    until("presented again", || ui.screen.presented().is_some());
-    ui.page(-4 * page);
-    until("at the end", || ui.screen.output().contains("rang"));
+    until("back", || ui.pane.has_picture());
+    until("same place", || ui.pane.screen.output() == before);
+    until("presented again", || ui.pane.screen.presented().is_some());
+    ui.pane.page(-4 * page);
+    until("at the end", || ui.pane.screen.output().contains("rang"));
 
     enter(
         &ui,
         "for i in $(seq 40); do echo $i; sleep 0.1; done; printf '\\007'; echo do''ne",
     );
     workspace("elsewhere");
-    until("away again", || !ui.has_picture());
-    let last = ui.screen.output();
+    until("away again", || !ui.pane.has_picture());
+    let last = ui.pane.screen.output();
     until("bell", || mark() == "attention");
-    assert_eq!(ui.screen.output(), last, "nothing is drawn");
+    assert_eq!(ui.pane.screen.output(), last, "nothing is drawn");
     workspace("1");
     until("seen again", || mark() == "none");
-    until("all of it", || ui.screen.output().contains("done"));
-    assert_eq!(ui.focus.get().view, view);
+    until("all of it", || ui.pane.screen.output().contains("done"));
+    assert_eq!(ui.pane.focus.get().view, view);
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }
 
 fn toast_above_hint(ui: &Window, dir: &Path, name: &str) {
-    let bar = &ui.controls.hint.bar;
+    let bar = &ui.pane.hint.bar;
     let message = || {
-        find_widget::<gtk::Widget>(ui.toast.upcast_ref(), &|w| {
+        find_widget::<gtk::Widget>(ui.pane.toast.upcast_ref(), &|w| {
             w.css_name() == "toast" && w.is_mapped()
         })
     };
@@ -186,9 +186,9 @@ fn toast_above_hint(ui: &Window, dir: &Path, name: &str) {
 /// What an attempt found out is told before the answer that it failed, and stays. One that never
 /// began has only its reason to tell.
 fn failures(ui: &Rc<Window>, dir: &Path) {
-    let home = ui.focus.get().view;
-    let hint = &ui.controls.hint;
-    let details = &ui.controls.details;
+    let home = ui.pane.focus.get().view;
+    let hint = &ui.pane.hint;
+    let details = &ui.pane.details;
     let action = || hint.action.label().unwrap();
     let save = |name: &str, jump: &Value| {
         let address = std::net::Ipv4Addr::LOCALHOST.to_string();
@@ -205,7 +205,7 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     let hop = save("hop", &json!(""));
     let card = save("here", &hop["id"]);
     ui.open_pane(Some(card.clone()));
-    let view = ui.focus.get().view;
+    let view = ui.pane.focus.get().view;
     let told = |code: &str| {
         let panes = ui.panes.borrow();
         let p = panes.iter().find(|p| p.view == view).unwrap();
@@ -280,8 +280,8 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     retired.as_object_mut().unwrap().remove("newFingerprint");
     let snapshot = |value: &Value| ui.receive(json!({"event":"session","view":view,"value":value}));
     let clear = || {
-        ui.verify_change();
-        let dialog = ui.fingerprint_dialog.upgrade().unwrap();
+        ui.pane.verify_change();
+        let dialog = ui.pane.fingerprint_dialog.upgrade().unwrap();
         dialog.set_default_response(Some("clear"));
         let button = reachable(ui, &dialog);
         let before = ui.sequence.get();
@@ -325,13 +325,13 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
         }
     }
     snapshot(&live);
-    ui.verify_change();
-    assert!(ui.fingerprint_dialog.upgrade().is_some());
+    ui.pane.verify_change();
+    assert!(ui.pane.fingerprint_dialog.upgrade().is_some());
     snapshot(&target);
     until("obsolete comparison closed", || {
         ui.window.visible_dialog().is_none()
     });
-    assert!(ui.fingerprint_dialog.upgrade().is_none());
+    assert!(ui.pane.fingerprint_dialog.upgrade().is_none());
     assert!(hint.action.is_visible());
     capture(ui, dir, "live-key-replaced.png");
     // Hold the old reply while the new comparison is acted on.
@@ -343,7 +343,8 @@ fn failures(ui: &Rc<Window>, dir: &Path) {
     ui.receive(json!({"id":second,"status":"error","code":"busy"}));
     ui.retired.borrow_mut().insert(second);
     assert!(
-        ui.messages
+        ui.pane
+            .messages
             .borrow()
             .iter()
             .filter_map(|m| m.upgrade())
@@ -374,7 +375,7 @@ fn session_sections() {
         let card =
             json!({"source":"saved","id":id,"revision":"r","address":address,"user":"u","port":1});
         ui.open_pane(Some(card));
-        let view = ui.focus.get().view;
+        let view = ui.pane.focus.get().view;
         until("no such host", || {
             let panes = ui.panes.borrow();
             let pane = panes.iter().find(|p| p.view == view).unwrap();
@@ -385,10 +386,10 @@ fn session_sections() {
     failures(&ui, &dir);
     let (one, two) = (host("one"), host("two"));
     // The host is not there, so the way on is to the hosts.
-    let hint = &ui.controls.hint;
+    let hint = &ui.pane.hint;
     until("no way to connect", || hint.action.is_visible());
     assert_eq!(hint.text.text(), message("session.missing"));
-    assert!(!ui.controls.details.is_visible());
+    assert!(!ui.pane.details.is_visible());
     assert_eq!(hint.action.label().unwrap(), tr("Hosts", "主机"));
     toast_above_hint(&ui, &dir, "missing-host.png");
     hint.action.emit_clicked();
@@ -426,7 +427,7 @@ fn session_sections() {
     capture(&ui, &dir, "sections-folded.png");
     // Going there shows it.
     ui.next_waiting();
-    assert_eq!(ui.focus.get().view, second);
+    assert_eq!(ui.pane.focus.get().view, second);
     assert_eq!(lines(), [0, first, third, second, 0, one, 0, two]);
     assert_eq!(ui.list.selected_row().unwrap().index(), 3);
     capture(&ui, &dir, "sections.png");
@@ -435,13 +436,13 @@ fn session_sections() {
     until("still on this computer", || {
         lines() == [0, first, third, 0, one, 0, two]
     });
-    assert_eq!(ui.focus.get().view, third);
+    assert_eq!(ui.pane.focus.get().view, third);
     // The next host in sight, not the one that is folded away.
     press(3);
     ui.select(two);
     ui.close(two);
     until("section gone", || lines() == [0, first, third, 0]);
-    assert_eq!(ui.focus.get().view, third);
+    assert_eq!(ui.pane.focus.get().view, third);
     ui.close(one);
     until("only this computer", || lines() == [0, first, third]);
     // One that was deleted before the window was opened again has lost its name as well.
@@ -472,7 +473,7 @@ fn current_session_in_view() {
     for _ in 0..16 {
         ui.open_pane(None);
     }
-    let last = ui.focus.get().view;
+    let last = ui.pane.focus.get().view;
     let place = ui.list.adjustment().unwrap();
     let selected = || ui.list.selected_row().unwrap();
     // What of the row on show is out of sight.
@@ -482,7 +483,7 @@ fn current_session_in_view() {
         let (top, bottom) = (bounds.y(), bounds.y() + bounds.height());
         (-top).max(bottom - place.page_size() as f32)
     };
-    let shows = |view: u64| ui.focus.get().view == view && hidden() <= 0.5;
+    let shows = |view: u64| ui.pane.focus.get().view == view && hidden() <= 0.5;
     until("the new one in view", || {
         place.upper() > place.page_size() && shows(last)
     });
@@ -500,7 +501,7 @@ fn current_session_in_view() {
     frames(2);
     // News of a session is no reason to take the list away from the user.
     ui.arrange();
-    ui.refresh();
+    ui.pane.refresh();
     frames(3);
     assert_eq!(place.value(), 0.);
     // Nor is a row that changes its height in the very frame in which the user scrolls.

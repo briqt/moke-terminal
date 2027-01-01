@@ -208,9 +208,9 @@ impl Hint {
     }
 }
 
-impl Window {
+impl PaneView {
     pub(crate) fn place_hint(&self) {
-        let hint = &self.controls.hint;
+        let hint = &self.hint;
         let bar = &hint.bar;
         if !bar.is_visible() {
             hint.below.set(None);
@@ -243,7 +243,9 @@ impl Window {
             }
         }
     }
+}
 
+impl Window {
     /// The shared layer decides whether a failure is worth telling. `attached` tells whether what
     /// it belongs to can still be seen.
     pub(super) fn report(&self, place: &str, code: &str, attached: bool) {
@@ -264,7 +266,7 @@ impl Window {
     pub(super) fn report_session(&self, view: u64, code: &str) {
         use moke_desktop::notice::{Route, route};
         let (place, code) = code.split_once('.').unwrap_or(("terminal", code));
-        let looking = self.focus.get().view == view;
+        let looking = self.pane.focus.get().view == view;
         // Nobody waits for a paste into a terminal they have left.
         let there = looking || !matches!(place, "paste" | "drop");
         if looking || route(place, code, there) == Route::Float {

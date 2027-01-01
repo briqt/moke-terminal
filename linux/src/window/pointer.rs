@@ -30,7 +30,7 @@ impl PointerState {
     }
 }
 
-impl Window {
+impl PaneView {
     pub(super) fn install_pointer(self: &Rc<Self>) {
         let click = gtk::GestureClick::new();
         click.set_button(0);
@@ -44,7 +44,7 @@ impl Window {
                 };
                 let button = click.current_button() as u8;
                 if button == 3 {
-                    if !ui.settings.enabled("rightClickPaste")
+                    if !ui.enabled("rightClickPaste")
                         || click
                             .current_event_state()
                             .contains(gdk::ModifierType::SHIFT_MASK)
@@ -53,7 +53,7 @@ impl Window {
                         ui.mouse.menu.set(Some(f));
                     } else if ui.screen.selection().is_some()
                         && !ui.screen.asked()
-                        && !ui.settings.enabled("copyOnSelect")
+                        && !ui.enabled("copyOnSelect")
                     {
                         ui.copy(false);
                     } else {
@@ -229,7 +229,7 @@ impl Window {
             .cursor_rect()
             .filter(|r| w > 0 && h > 0 && r.y() < h && r.y() + r.height() > 0 && r.x() < w)
             .map_or((w / 2, h / 2), |r| (r.x(), (r.y() + r.height()).min(h - 1)));
-        self.menu(focus, f64::from(x), f64::from(y), &Value::Null);
+        self.show_menu(focus, f64::from(x), f64::from(y), &Value::Null);
     }
     pub(super) fn point(
         &self,
@@ -391,7 +391,7 @@ impl Window {
             self.mouse
                 .primary
                 .replace(Some((provider.clone(), selection)));
-            if self.settings.enabled("copyOnSelect")
+            if self.enabled("copyOnSelect")
                 && self
                     .screen
                     .clipboard()
@@ -413,7 +413,7 @@ impl Window {
             self.request(json!({"op":"selectAll","view":f.view,"binding":f.binding,"attempt":f.attempt,"question":f.question,"serial":serial}));
         }
     }
-    pub(super) fn menu(self: &Rc<Self>, focus: Focus, x: f64, y: f64, link: &Value) {
+    pub(super) fn show_menu(self: &Rc<Self>, focus: Focus, x: f64, y: f64, link: &Value) {
         self.terminal_menu(focus, (x, y), link)
             .show(&self.screen, x, y);
     }
@@ -461,8 +461,10 @@ impl Window {
             );
         }
         self.telnet_menu(&menu, focus);
-        if focus.question == 0 {
-            self.session_actions(&menu, focus.view, self.screen.upcast_ref(), Some(focus));
+        if focus.question == 0
+            && let Some(ui) = self.owner.upgrade()
+        {
+            ui.session_actions(&menu, focus.view, self.screen.upcast_ref(), Some(focus));
         }
         menu
     }

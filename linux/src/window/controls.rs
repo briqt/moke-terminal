@@ -40,12 +40,8 @@ pub(super) struct Controls {
     pub conflict_blocked: Cell<bool>,
     pub conflict_refreshing: Cell<bool>,
     pub save: gtk::Button,
-    pub hint: hint::Hint,
-    pub details: gtk::Button,
-    pub remember: gtk::CheckButton,
     pub change: adw::PasswordEntryRow,
     pub clear: adw::SwitchRow,
-    again: gtk::Label,
     pub editing: RefCell<Option<Value>>,
     pub cards: RefCell<Vec<Value>>,
     pub configured: RefCell<Vec<Value>>,
@@ -60,22 +56,15 @@ pub(super) struct Controls {
     revealing: RefCell<Option<gtk::TickCallbackId>>,
     /// The field that it is about, and what was wrong in it.
     pub refused: RefCell<Option<(gtk::Widget, String)>>,
-    pub ask: gtk::Box,
-    pub question: Cell<Option<(u64, u64, u64)>>,
-    pub detail: gtk::Label,
-    pub identity: gtk::Label,
-    pub password: gtk::PasswordEntry,
-    pub answer: gtk::Button,
-    pub cancel_login: gtk::Button,
 }
 
-fn button(label: &str) -> gtk::Button {
+pub(super) fn button(label: &str) -> gtk::Button {
     gtk::Button::builder()
         .label(label)
         .css_classes(["suggested-action"])
         .build()
 }
-fn center() -> gtk::Box {
+pub(super) fn center() -> gtk::Box {
     gtk::Box::builder()
         .orientation(Vertical)
         .spacing(16)
@@ -85,7 +74,7 @@ fn center() -> gtk::Box {
         .visible(false)
         .build()
 }
-fn line() -> gtk::Label {
+pub(super) fn line() -> gtk::Label {
     let label = gtk::Label::builder()
         .wrap(true)
         .wrap_mode(gtk::pango::WrapMode::Char)
@@ -265,22 +254,6 @@ impl Controls {
             .visible(false)
             .build();
         form.append(&hosts.pages);
-        let ask = center();
-        let identity = line();
-        identity.add_css_class("title-3");
-        let detail = line();
-        let password = gtk::PasswordEntry::builder()
-            .placeholder_text(tr("Password", "密码"))
-            .show_peek_icon(true)
-            .build();
-        ask.append(&identity);
-        ask.append(&detail);
-        let remember = gtk::CheckButton::with_label(tr("Save password", "保存密码"));
-        let again = line();
-        again.add_css_class("error");
-        ask.append(&again);
-        ask.append(&password);
-        ask.append(&remember);
         Self {
             hosts,
             news: marks::News::new(),
@@ -299,15 +272,8 @@ impl Controls {
             conflict_box,
             conflict_blocked: Cell::default(),
             conflict_refreshing: Cell::default(),
-            remember,
-            again,
             change,
             clear,
-            details: gtk::Button::builder()
-                .label(tr("Details", "详情"))
-                .visible(false)
-                .valign(gtk::Align::Center)
-                .build(),
             keys,
             network,
             remote,
@@ -316,7 +282,6 @@ impl Controls {
             cards: RefCell::default(),
             configured: RefCell::default(),
             save: gtk::Button::with_label(tr("Save", "保存")),
-            hint: hint::Hint::new(),
             notice,
             invalid,
             below,
@@ -328,13 +293,6 @@ impl Controls {
             user,
             port,
             connect: button(tr("Save and connect", "保存并连接")),
-            ask,
-            identity,
-            detail,
-            password,
-            answer: button(""),
-            cancel_login: gtk::Button::with_label(tr("Cancel", "取消")),
-            question: Cell::default(),
         }
     }
 }
@@ -435,7 +393,7 @@ impl Window {
             ssh.connect_clicked(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
-                move |_| ui.show_form()
+                move |_| ui.show_hosts()
             ));
             buttons.append(&add);
             buttons.append(&ssh);
@@ -447,7 +405,7 @@ impl Window {
                     self,
                     move |_| {
                         ui.split.set_show_sidebar(false);
-                        ui.focus_input();
+                        ui.restore_page_focus();
                     }
                 ));
                 head.pack_start(&hide);
@@ -471,34 +429,17 @@ impl Window {
         side.set_content(Some(&scroll));
         self.split.set_sidebar(Some(&side));
         let c = &self.controls;
-        for (box_, buttons, action, login) in [
-            (&c.hosts.editor_body, &c.buttons, &c.connect, false),
-            (&c.ask, &gtk::Box::new(Horizontal, 8), &c.answer, true),
-        ] {
-            buttons.set_halign(gtk::Align::End);
-            let cancel = if login {
-                c.cancel_login.clone()
-            } else {
-                gtk::Button::with_label(tr("Cancel", "取消"))
-            };
-            cancel.connect_clicked(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move |_| {
-                    if login {
-                        ui.cancel_login();
-                    } else {
-                        ui.cancel_editor();
-                    }
-                }
-            ));
-            buttons.append(&cancel);
-            if !login {
-                buttons.append(&c.save);
-            }
-            buttons.append(action);
-            box_.append(buttons);
-        }
+        c.buttons.set_halign(gtk::Align::End);
+        let cancel = gtk::Button::with_label(tr("Cancel", "取消"));
+        cancel.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.cancel_editor()
+        ));
+        c.buttons.append(&cancel);
+        c.buttons.append(&c.save);
+        c.buttons.append(&c.connect);
+        c.hosts.editor_body.append(&c.buttons);
         c.save.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -527,21 +468,6 @@ impl Window {
             ));
         }
         self.watch_fields();
-        c.details.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_| ui.show_detail()
-        ));
-        c.hint.action.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_| ui.verify_change()
-        ));
-        c.hint.alternative.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_| ui.restart(true)
-        ));
         c.connect.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -563,44 +489,15 @@ impl Window {
                 move |_| ui.submit_host(true)
             ));
         }
-        c.answer.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_| ui.answer()
-        ));
-        c.password.connect_activate(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_| ui.answer()
-        ));
         let content = gtk::Box::new(Vertical, 0);
         content.append(&c.form);
-        for panel in [&c.ask, &c.remote.panel] {
-            let scroll = gtk::ScrolledWindow::builder()
-                .child(panel)
-                .hscrollbar_policy(gtk::PolicyType::Never)
-                .vexpand(true)
-                .build();
-            panel
-                .bind_property("visible", &scroll, "visible")
-                .sync_create()
-                .build();
-            content.append(&scroll);
-        }
-        let overlay = gtk::Overlay::new();
-        overlay.set_child(Some(&self.screen));
-        self.install_find(&overlay);
-        self.screen
-            .bind_property("visible", &overlay, "visible")
-            .sync_create()
-            .build();
-        content.append(&overlay);
-        c.hint.bar.append(&c.details);
-        overlay.add_overlay(&c.hint.bar);
-        overlay.add_overlay(&self.uploads.body);
+        self.pane.install();
+        content.append(&self.pane.body);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);
-        main.set_content(Some(&c.hint.with_toasts(&content, &self.toast)));
+        main.set_content(Some(
+            &self.pane.hint.with_toasts(&content, &self.pane.toast),
+        ));
         self.split.set_content(Some(&main));
         self.window.set_content(Some(&self.split));
         context::keep_menus_clear(&self.window);
@@ -622,7 +519,7 @@ impl Window {
             move |_, key, code, state| {
                 use gdk::{Key, ModifierType as M};
                 if ui.window.visible_dialog().is_some()
-                    || ui.screen.has_focus() && ui.screen.composing()
+                    || ui.pane.screen.has_focus() && ui.pane.screen.composing()
                     || state.intersects(M::SUPER_MASK | M::META_MASK)
                     || gtk::prelude::GtkWindowExt::focus(&ui.window)
                         .is_some_and(|f| f.ancestor(gtk::Popover::static_type()).is_some())
@@ -635,11 +532,11 @@ impl Window {
                     return Propagation::Stop;
                 }
                 let key = if command || mods == M::CONTROL_MASK {
-                    crate::input::shortcut_key(&ui.screen.display(), key, code)
+                    crate::input::shortcut_key(&ui.pane.screen.display(), key, code)
                 } else {
                     key
                 };
-                if key == Key::F6 && mods == M::CONTROL_MASK && ui.screen.has_focus() {
+                if key == Key::F6 && mods == M::CONTROL_MASK && ui.pane.screen.has_focus() {
                     if ui.split.shows_sidebar() {
                         ui.list.grab_focus();
                     } else {
@@ -647,17 +544,17 @@ impl Window {
                     }
                 } else if key == Key::F6
                     && mods.is_empty()
-                    && !ui.screen.has_focus()
-                    && ui.screen.focus().is_some()
+                    && !ui.pane.screen.has_focus()
+                    && ui.pane.screen.focus().is_some()
                 {
-                    ui.screen.grab_focus();
+                    ui.pane.screen.grab_focus();
                 } else if command && key.to_lower() == Key::h {
-                    ui.show_form();
+                    ui.show_hosts();
                 } else if command && key.to_lower() == Key::b {
                     let show = !ui.split.shows_sidebar();
                     ui.split.set_show_sidebar(show);
                     if !show {
-                        ui.focus_input();
+                        ui.restore_page_focus();
                     }
                 } else if mods == M::CONTROL_MASK && key == Key::comma {
                     ui.show_settings();
@@ -666,31 +563,32 @@ impl Window {
                 {
                     return Propagation::Stop;
                 } else if command && key.to_lower() == Key::f {
-                    ui.open_find();
-                } else if key == Key::Escape && ui.find.bar.is_visible() {
-                    ui.close_find(true);
+                    ui.pane.open_find();
+                } else if key == Key::Escape && ui.pane.find.bar.is_visible() {
+                    ui.pane.close_find(true);
                 } else if matches!(key, Key::Return | Key::KP_Enter)
-                    && ui.find.bar.is_visible()
-                    && gtk::prelude::GtkWindowExt::focus(&ui.window)
-                        .is_some_and(|w| w == ui.find.entry || w.is_ancestor(&ui.find.entry))
+                    && ui.pane.find.bar.is_visible()
+                    && gtk::prelude::GtkWindowExt::focus(&ui.window).is_some_and(|w| {
+                        w == ui.pane.find.entry || w.is_ancestor(&ui.pane.find.entry)
+                    })
                 {
-                    ui.find_step(mods.contains(M::SHIFT_MASK));
+                    ui.pane.find_step(mods.contains(M::SHIFT_MASK));
                 } else if command && key.to_lower() == Key::j {
                     ui.next_waiting();
                 } else if command && key.to_lower() == Key::t {
                     ui.open_pane(None);
                 } else if command && key.to_lower() == Key::w {
                     if !ui.controls.form.is_visible() {
-                        ui.check_close(ui.focus.get().view);
+                        ui.request_close(ui.pane.focus.get().view);
                     }
                 } else if (mods == M::CONTROL_MASK || command)
                     && matches!(key, Key::Tab | Key::ISO_Left_Tab)
                 {
                     ui.cycle(mods.contains(M::SHIFT_MASK));
-                } else if key == Key::Escape && ui.controls.ask.is_visible() {
-                    ui.cancel_login();
-                } else if key == Key::Escape && ui.controls.remote.panel.is_visible() {
-                    ui.close(ui.focus.get().view);
+                } else if key == Key::Escape && ui.pane.login.ask.is_visible() {
+                    ui.pane.cancel_login();
+                } else if key == Key::Escape && ui.pane.remote.panel.is_visible() {
+                    ui.close(ui.pane.focus.get().view);
                 } else if key == Key::Escape && ui.controls.form.is_visible() {
                     if ui.controls.hosts.editing_page() {
                         ui.cancel_editor();
@@ -708,27 +606,18 @@ impl Window {
         self.window.add_controller(keys);
     }
 
-    pub(super) fn show_form(self: &Rc<Self>) {
+    pub(super) fn show_hosts(self: &Rc<Self>) {
         if self.controls.form.is_visible() {
             return;
         }
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
         }
-        self.close_find(false);
-        self.reset_pointer();
-        self.screen.accept(None);
-        self.controls.password.set_text("");
-        self.controls.question.set(None);
-        self.controls.ask.set_visible(false);
-        self.screen.set_visible(false);
-        self.controls.hint.hide();
-        self.controls.remote.panel.set_visible(false);
+        self.pane.detach();
         let c = &self.controls;
         c.invalid.set_visible(false);
         c.hosts.pages.set_visible_child_name("list");
         c.form.set_visible(true);
-        self.watch();
         self.title.set_title(tr("Hosts", "主机"));
         self.title.set_subtitle("");
         self.select_current();
@@ -1056,27 +945,6 @@ impl Window {
         }
     }
 
-    fn show_detail(&self) {
-        let panes = self.panes.borrow();
-        let Some(p) = panes
-            .iter()
-            .find(|p| p.view == self.focus.get().view && p.session["stage"] == "disconnected")
-        else {
-            return;
-        };
-        let Some(detail) = p.session["failureDetail"].as_str() else {
-            return;
-        };
-        let label = line();
-        label.set_text(detail);
-        drop(panes);
-        let dialog = adw::AlertDialog::new(Some(tr("Details", "详情")), None);
-        dialog.set_extra_child(Some(&label));
-        dialog.add_response("close", tr("Close", "关闭"));
-        dialog.set_close_response("close");
-        dialog.present(Some(&self.window));
-    }
-
     pub(super) fn edit_host(&self, card: Option<Value>) {
         let c = &self.controls;
         let item = card.as_ref().unwrap_or(&Value::Null);
@@ -1287,7 +1155,7 @@ impl Window {
         }
     }
 
-    pub(super) fn focus_input(&self) {
+    pub(super) fn restore_page_focus(&self) {
         let c = &self.controls;
         if c.form.is_visible() {
             if c.hosts.editing_page() {
@@ -1295,134 +1163,10 @@ impl Window {
             } else {
                 c.hosts.filter.grab_focus();
             }
-        } else if c.remote.panel.is_visible() {
-            c.remote.browser.grab_focus();
-        } else if c.ask.is_visible() {
-            if c.password.is_visible() {
-                c.password.grab_focus();
-            } else {
-                c.cancel_login.grab_focus();
-            }
         } else {
-            self.screen.grab_focus();
+            self.pane.focus_terminal();
         }
     }
-    pub(super) fn show_prompt(&self, data: Option<&Value>) {
-        let c = &self.controls;
-        let key = data.and_then(|q| {
-            Some((
-                self.focus.get().view,
-                q["attempt"].as_u64()?,
-                q["ask"].as_u64()?,
-            ))
-        });
-        self.screen
-            .set_visible(key.is_none() && !c.remote.panel.is_visible());
-        c.ask.set_visible(key.is_some());
-        if c.question.replace(key) == key {
-            return;
-        }
-        c.password.set_text("");
-        c.remember.set_active(false);
-        c.remember.set_visible(false);
-        c.again.set_visible(false);
-        if let Some(q) = data {
-            let host = q["address"].as_str().unwrap_or_default();
-            let user = q["user"].as_str().unwrap_or_default();
-            let hop = if q["jump"] == true {
-                format!("{} ", tr("Jump host", "跳板机"))
-            } else {
-                String::new()
-            };
-            let network = q["networkName"]
-                .as_str()
-                .map(|n| format!(" · {n}"))
-                .unwrap_or_default();
-            c.identity
-                .set_text(&format!("{hop}{user}@{host} · {}{network}", q["port"]));
-            let trust = q["kind"] == "trust";
-            if q["kind"] == "password" {
-                let saved = self
-                    .panes
-                    .borrow()
-                    .iter()
-                    .find(|p| p.view == self.focus.get().view)
-                    .is_some_and(|p| p.session["source"] == "saved" || q["command"].is_u64());
-                c.remember.set_visible(
-                    saved
-                        && self
-                            .profile
-                            .as_ref()
-                            .is_some_and(|profile| profile.status().is_none()),
-                );
-                if q["again"] == true {
-                    c.again.set_text(message("passwordRejected"));
-                    c.again.set_visible(true);
-                }
-            }
-            c.password
-                .set_placeholder_text(Some(if q["kind"] == "passphrase" {
-                    tr("Key passphrase", "私钥口令")
-                } else {
-                    tr("Password", "密码")
-                }));
-            c.password.set_visible(!trust);
-            c.detail.set_visible(trust);
-            if trust {
-                c.detail.set_text(&format!(
-                    "{}\n{}\n{}",
-                    tr("Verify the server fingerprint", "核实服务器指纹"),
-                    q["algorithm"].as_str().unwrap_or_default(),
-                    q["fingerprint"].as_str().unwrap_or_default()
-                ));
-            }
-            if trust {
-                c.answer.remove_css_class("suggested-action");
-            } else {
-                c.answer.add_css_class("suggested-action");
-            }
-            c.answer.set_sensitive(true);
-            c.answer.set_label(if trust {
-                tr("Trust and connect", "信任并连接")
-            } else {
-                tr("Sign in", "登录")
-            });
-        }
-        self.focus_input();
-    }
-
-    fn answer(&self) {
-        use moke_desktop::remote::InputText;
-        let c = &self.controls;
-        let Some((view, attempt, ask)) = c.question.get() else {
-            return;
-        };
-        if self.focus.get().view != view || !c.answer.is_sensitive() {
-            return;
-        }
-        let mut command = json!({"op":"answer","view":view,"attempt":attempt,"ask":ask});
-        let accepted = if c.password.is_visible() {
-            // Keep the password out of the command tree and wipe the serialized copy.
-            let secret = InputText::new(c.password.text().into());
-            c.password.set_text("");
-            if c.remember.is_visible() && c.remember.is_active() {
-                command["save"] = true.into();
-            }
-            c.remember.set_active(false);
-            self.secret_command(command, &[("value", &secret)])
-        } else {
-            command["accept"] = true.into();
-            let request = self.request(command);
-            if request.is_some()
-                && let Some(pane) = self.panes.borrow_mut().iter_mut().find(|p| p.view == view)
-            {
-                pane.trust = pane.prompt.as_ref().and_then(Trust::from_prompt);
-            }
-            request
-        };
-        c.answer.set_sensitive(accepted.is_none());
-    }
-
     pub(super) fn confirm_close(self: &Rc<Self>, view: u64, note: &str) {
         self.confirming.set(true);
         let dialog = destructive(
@@ -1445,90 +1189,11 @@ impl Window {
                     if response == "close" {
                         ui.close(view);
                     } else if !ui.controls.form.is_visible() {
-                        ui.focus_input();
+                        ui.restore_page_focus();
                     }
                 }
             ),
         );
         dialog.present(Some(&self.window));
-    }
-
-    /// Takes the question about a paste away. That is its answer, too.
-    pub(super) fn end_paste(&self) {
-        let asked = self.pasting.borrow().clone();
-        if let Some((_, dialog)) = asked {
-            dismiss_dialog(&dialog);
-        }
-    }
-    pub(super) fn ask_paste(self: &Rc<Self>, view: u64, data: &Value) {
-        let focus = self.focus.get();
-        let token = data["token"].clone();
-        let over = data["closed"] == true;
-        if !over || self.pasting.borrow().as_ref().is_some_and(|p| p.0 == token) {
-            self.end_paste();
-        }
-        if over {
-            return;
-        }
-        let lines = data["first"]
-            .as_array()
-            .and_then(|items| items.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
-        let Some(lines) = lines.filter(|lines| {
-            !lines.is_empty() && focus.view == view && self.screen.focus() == Some(focus)
-        }) else {
-            self.request(json!({"op":"pasteDecision","view":view,"token":token,"accept":false}));
-            return;
-        };
-        let count = data["lines"].as_u64().unwrap_or(lines.len() as u64);
-        let title = match count {
-            1 => tr("Paste 1 line of text?", "粘贴 1 行文本？").to_owned(),
-            n => tr("Paste {} lines of text?", "粘贴 {} 行文本？").replace("{}", &n.to_string()),
-        };
-        let prompt = adw::AlertDialog::new(
-            Some(&title),
-            Some(tr(
-                "The current program will run the pasted text line by line.",
-                "当前程序会逐行执行粘贴的内容。",
-            )),
-        );
-        let preview = line();
-        preview.set_text(&lines.join("\n"));
-        // A text that can be selected would take the keyboard.
-        preview.set_selectable(false);
-        preview.set_xalign(0.);
-        preview.set_lines(4);
-        preview.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        prompt.set_extra_child(Some(&preview));
-        prompt.add_response("cancel", tr("Cancel", "取消"));
-        prompt.add_response("paste", tr("Paste", "粘贴"));
-        prompt.set_close_response("cancel");
-        prompt.set_default_response(Some("paste"));
-        self.pasting.replace(Some((token.clone(), prompt.clone())));
-        prompt.connect_response(
-            None,
-            glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move |_, response| {
-                    ui.pasting.borrow_mut().take_if(|p| p.0 == token);
-                    ui.request(json!({
-                        "op": "pasteDecision",
-                        "view": view,
-                        "token": token,
-                        "accept": response == "paste" && ui.screen.focus() == Some(focus)
-                    }));
-                }
-            ),
-        );
-        prompt.connect_closed(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_| {
-                if ui.screen.focus() == Some(focus) && !ui.closing.get() {
-                    ui.screen.grab_focus();
-                }
-            }
-        ));
-        prompt.present(Some(&self.window));
     }
 }

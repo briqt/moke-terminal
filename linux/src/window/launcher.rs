@@ -93,7 +93,7 @@ impl Window {
                     menu,
                     move |_, _| {
                         menu.popdown();
-                        ui.show_form();
+                        ui.show_hosts();
                     }
                 ));
                 actions.add_action(&show);
@@ -104,7 +104,7 @@ impl Window {
                 ];
                 ui.launcher.replace(Some(Launcher {
                     popup: menu.clone(),
-                    origin: ui.focus.get(),
+                    origin: ui.pane.focus.get(),
                     actions,
                     sections: [shells.clone(), hosts.clone()],
                     requests,
@@ -151,7 +151,7 @@ impl Window {
         };
         p.requests[group] = None;
         let origin = p.origin;
-        if origin != self.focus.get() || reply["status"] != "ok" {
+        if origin != self.pane.focus.get() || reply["status"] != "ok" {
             return true;
         }
         let data = &reply["data"];
@@ -181,7 +181,7 @@ impl Window {
                 popup,
                 move |_, _| {
                     popup.popdown();
-                    if ui.focus.get() != origin || ui.closing.get() {
+                    if ui.pane.focus.get() != origin || ui.closing.get() {
                         return;
                     }
                     match &target {

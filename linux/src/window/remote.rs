@@ -102,11 +102,24 @@ pub(super) struct Others {
     pub browser: Rc<Browser>,
 }
 
-pub(super) struct Remote {
-    pub enable: adw::SwitchRow,
+pub(super) struct Picker {
     /// Where a new session asks which one to use.
     pub panel: gtk::Box,
     pub browser: Browser,
+}
+impl Picker {
+    pub fn new() -> Self {
+        let browser = Browser::new();
+        browser.title.add_css_class("title-2");
+        let panel = browser.body.clone();
+        panel.set_halign(gtk::Align::Center);
+        panel.set_valign(gtk::Align::Center);
+        panel.set_visible(false);
+        Self { panel, browser }
+    }
+}
+pub(super) struct Remote {
+    pub enable: adw::SwitchRow,
     pub others: RefCell<Option<Others>>,
     pending: RefCell<std::collections::HashMap<u64, Pending>>,
     close: Cell<Option<(u64, u64, u64, bool)>>,
@@ -118,15 +131,7 @@ impl Remote {
         self.pending.borrow().is_empty()
     }
     pub fn new() -> Self {
-        let browser = Browser::new();
-        browser.title.add_css_class("title-2");
-        let panel = browser.body.clone();
-        panel.set_halign(gtk::Align::Center);
-        panel.set_valign(gtk::Align::Center);
-        panel.set_visible(false);
         Self {
-            panel,
-            browser,
             others: RefCell::default(),
             enable: adw::SwitchRow::builder()
                 .title(tr("Terminal multiplexer", "终端复用"))
@@ -161,7 +166,7 @@ impl Window {
                 return;
             }
             self.cancel_form();
-            self.refresh();
+            self.pane.refresh();
         }
         self.close_remotes();
         let browser = Rc::new(Browser::new());
@@ -190,7 +195,7 @@ impl Window {
                 let mut others = ui.controls.remote.others.borrow_mut();
                 if others.take_if(|o| o.popup == *popup).is_some() {
                     drop(others);
-                    ui.focus_input();
+                    ui.restore_page_focus();
                 }
             }
         ));
@@ -208,7 +213,7 @@ impl Window {
                 target: view,
                 draft: None,
                 from: view,
-                shown: self.focus.get().view,
+                shown: self.pane.focus.get().view,
                 fresh: false,
                 refresh: true,
                 quiet: true,
@@ -262,20 +267,6 @@ impl Window {
         };
         browser.title.set_label(&title);
         self.fill_remotes(&browser, view, session);
-    }
-
-    pub(super) fn remote_panel(self: &Rc<Self>, session: &Value, prompt: bool) -> bool {
-        let r = &self.controls.remote;
-        let visible = !prompt && session["stage"] == "selecting";
-        r.panel.set_visible(visible);
-        if !visible {
-            r.browser.shown.take();
-            return false;
-        }
-        let title = tr("Choose a remote session", "选择远端会话");
-        r.browser.title.set_label(title);
-        self.fill_remotes(&r.browser, self.focus.get().view, session.clone());
-        true
     }
 
     fn fill_remotes(self: &Rc<Self>, browser: &Browser, view: u64, session: Value) {
@@ -557,7 +548,7 @@ impl Window {
         if !refresh {
             self.close_remotes();
         }
-        let from = self.focus.get().view;
+        let from = self.pane.focus.get().view;
         let list = &choice.session["remoteList"];
         let mut cmd = json!({"op":op,"view":choice.view,"attempt":choice.session["attempt"],"generation":list["generation"]});
         if let Some(name) = name {
@@ -623,7 +614,7 @@ impl Window {
                         (choice.view, item, name.to_owned())
                     }),
                     from,
-                    shown: self.focus.get().view,
+                    shown: self.pane.focus.get().view,
                     fresh,
                     refresh,
                     quiet: false,
@@ -644,23 +635,6 @@ impl Window {
                 .is_some_and(|p| p.target == view)
         })
     }
-    pub(super) fn cancel_login(&self) {
-        let view = self.focus.get().view;
-        let management = self
-            .panes
-            .borrow()
-            .iter()
-            .find(|p| p.view == view)
-            .and_then(|p| p.prompt.as_ref())
-            .and_then(|q| q["command"].as_u64());
-        self.controls.password.set_text("");
-        if let Some(cmd) = management {
-            self.host.cancel(cmd);
-        } else {
-            self.close(view);
-        }
-    }
-
     pub(super) fn remote_result(self: &Rc<Self>, id: u64, event: &Value) -> bool {
         let remote = &self.controls.remote;
         if let Some((n, view, attempt, force)) = remote.close.get()
@@ -725,7 +699,7 @@ impl Window {
             return false;
         };
         let ok = event["status"] == "ok";
-        let active = self.focus.get().view == shown && !self.controls.form.is_visible();
+        let active = self.pane.focus.get().view == shown && !self.controls.form.is_visible();
         let mut provisional = false;
         if let Some(pane) = self
             .panes
@@ -758,7 +732,7 @@ impl Window {
         } else if !ok && !quiet {
             self.report("manage", error_code(event), active);
         }
-        self.refresh();
+        self.pane.refresh();
         true
     }
 
@@ -793,7 +767,7 @@ impl Window {
             view: source,
             session,
         });
-        self.refresh();
+        self.pane.refresh();
         self.remote_name(choice, item, Some((name, text)));
         true
     }
@@ -826,5 +800,46 @@ impl Window {
             remote.close.set(Some((id,view,state["attempt"].as_u64().unwrap_or_default(),force)));
         }
         true
+    }
+}
+
+impl PaneView {
+    pub(super) fn remote_panel(
+        self: &Rc<Self>,
+        ui: &Rc<Window>,
+        session: &Value,
+        prompt: bool,
+    ) -> bool {
+        let r = &self.remote;
+        let visible = !prompt && session["stage"] == "selecting";
+        r.panel.set_visible(visible);
+        if !visible {
+            r.browser.shown.take();
+            return false;
+        }
+        let title = tr("Choose a remote session", "选择远端会话");
+        r.browser.title.set_label(title);
+        ui.fill_remotes(&r.browser, self.focus.get().view, session.clone());
+        true
+    }
+
+    pub(super) fn cancel_login(&self) {
+        let Some(ui) = self.owner.upgrade() else {
+            return;
+        };
+        let view = self.focus.get().view;
+        let management = ui
+            .panes
+            .borrow()
+            .iter()
+            .find(|p| p.view == view)
+            .and_then(|p| p.prompt.as_ref())
+            .and_then(|q| q["command"].as_u64());
+        self.login.password.set_text("");
+        if let Some(cmd) = management {
+            self.host.cancel(cmd);
+        } else {
+            ui.close(view);
+        }
     }
 }

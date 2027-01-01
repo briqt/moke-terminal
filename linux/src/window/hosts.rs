@@ -466,12 +466,12 @@ impl Window {
     }
 
     pub(super) fn back_to_terminal(self: &Rc<Self>) {
-        if self.focus.get().view == 0 {
+        if self.pane.focus.get().view == 0 {
             self.open_pane(None);
         } else {
             self.cancel_form();
-            self.refresh();
-            self.focus_input();
+            self.pane.refresh();
+            self.restore_page_focus();
         }
     }
 

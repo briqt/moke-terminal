@@ -16,7 +16,7 @@ enum Action {
     Copy(String),
 }
 
-impl Window {
+impl PaneView {
     pub(super) fn link_at(&self, x: f64, y: f64) -> (i32, i32) {
         let grid = self.screen.grid();
         let col = ((x - f64::from(PAD)) / f64::from(grid.width)).floor() as i32;
@@ -58,7 +58,7 @@ impl Window {
 
     pub(super) fn request_menu(self: &Rc<Self>, focus: Focus, x: f64, y: f64) {
         if !self.link_request(focus, x, y, Action::Menu(x, y)) {
-            self.menu(focus, x, y, &Value::Null);
+            self.show_menu(focus, x, y, &Value::Null);
         }
     }
 
@@ -72,7 +72,7 @@ impl Window {
         }
         let link = &event["data"]["link"];
         match action {
-            Action::Menu(x, y) => self.menu(focus, x, y, link),
+            Action::Menu(x, y) => self.show_menu(focus, x, y, link),
             Action::Open(url) if link["url"] == url && link["opens"] == true => self.open_url(&url),
             Action::Copy(url) if event["data"]["text"] == url => {
                 self.screen.clipboard().set_text(&url)

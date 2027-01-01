@@ -192,7 +192,7 @@ impl Window {
         let Ok(panes) = self.panes.try_borrow() else {
             return;
         };
-        let current = self.focus.get().view;
+        let current = self.pane.focus.get().view;
         let row = panes
             .iter()
             .find(|p| p.view == current && !self.controls.form.is_visible())
@@ -232,7 +232,7 @@ impl Window {
         self.sidebar.sections.replace(sections);
         self.arrange();
         self.show_remotes();
-        self.refresh();
+        self.pane.refresh();
     }
 
     /// The name of the host of a session, as it is above its sessions.

@@ -15,9 +15,13 @@ mod import;
 mod keys;
 mod launcher;
 mod links;
+mod login;
 mod marks;
 mod network;
 mod operations;
+mod pane_view;
+mod paste;
+pub(crate) use pane_view::PaneView;
 mod placement;
 mod pointer;
 mod remote;
@@ -143,7 +147,8 @@ impl Trust {
 }
 
 pub struct Window {
-    pub(super) host: Host<Bell>,
+    pub(super) host: Rc<Host<Bell>>,
+    pane: Rc<PaneView>,
     pub(super) window: adw::ApplicationWindow,
     split: adw::OverlaySplitView,
     placement: placement::Placement,
@@ -151,24 +156,15 @@ pub struct Window {
     list: gtk::ListBox,
     sidebar: sidebar::Sidebar,
     sight: sight::Sight,
-    screen: Terminal,
-    uploads: uploads::UploadBar,
     clipboard: clipboard::Clipboard,
-    links: links::Links,
-    mouse: pointer::PointerState,
-    find: find::Find,
     settings: settings::Settings,
     shortcuts: shortcuts::Shortcuts,
-    toast: adw::ToastOverlay,
-    messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
     import: RefCell<Option<Rc<import::Panel>>>,
     picking_import: Cell<bool>,
     transport: RefCell<Option<transport::Watch>>,
     controls: controls::Controls,
     panes: RefCell<Vec<Pane>>,
     closed: RefCell<operations::ClosedTabs>,
-    size: Cell<Option<Size>>,
-    focus: Cell<Focus>,
     sequence: Cell<u64>,
     starting: Cell<bool>,
     restore_request: Cell<Option<u64>>,
@@ -180,14 +176,9 @@ pub struct Window {
     networks: network::Networks,
     profile: Option<Profile>,
     checking: Cell<Option<(u64, u64, bool)>>,
-    // A reply to one clear must not block a decision about another hop.
-    clear_requests: RefCell<std::collections::HashSet<u64>>,
-    fingerprint_dialog: glib::WeakRef<adw::AlertDialog>,
     closing: Cell<bool>,
     ending_session: Cell<bool>,
     confirming: Cell<bool>,
-    /// The question about a paste that is on the screen.
-    pasting: RefCell<Option<(Value, adw::AlertDialog)>>,
 }
 
 fn chinese() -> bool {
@@ -303,30 +294,23 @@ impl Window {
             .max_sidebar_width(248.)
             .sidebar_width_unit(adw::LengthUnit::Px)
             .build();
-        let owner = Rc::new(Self {
+        let host = Rc::new(host);
+        let owner = Rc::new_cyclic(|owner| Self {
+            pane: PaneView::new(owner.clone(), host.clone(), window.clone(), screen),
             host,
             window,
             split,
             placement: Default::default(),
-            screen,
-            uploads: uploads::UploadBar::new(),
             clipboard: Default::default(),
-            links: Default::default(),
-            mouse: Default::default(),
-            find: find::Find::new(),
             settings: settings::Settings::new(),
             shortcuts: Default::default(),
             title: adw::WindowTitle::new("Moke Terminal", ""),
             list: gtk::ListBox::new(),
             sidebar: Default::default(),
             sight: Default::default(),
-            toast: adw::ToastOverlay::new(),
-            messages: RefCell::default(),
             controls: controls::Controls::new(),
             panes: RefCell::default(),
             closed: RefCell::default(),
-            size: Cell::default(),
-            focus: Cell::default(),
             sequence: Cell::default(),
             starting: Cell::default(),
             restore_request: Cell::default(),
@@ -338,17 +322,13 @@ impl Window {
             networks: Default::default(),
             profile,
             checking: Cell::default(),
-            clear_requests: RefCell::default(),
-            fingerprint_dialog: glib::WeakRef::new(),
             closing: Cell::default(),
             ending_session: Cell::default(),
             confirming: Cell::default(),
             import: RefCell::default(),
             picking_import: Cell::default(),
             transport: RefCell::default(),
-            pasting: RefCell::default(),
         });
-        owner.install_control();
         owner.watch_transport();
         app.connect_query_end(glib::clone!(
             #[weak]
@@ -407,21 +387,16 @@ impl Window {
         owner.install_colors();
         owner.install_imports();
         owner.setup();
-        owner.screen.install(&owner);
-        owner.install_pointer();
         owner.install_sight();
-        owner.install_drop();
         owner.watch_clipboard();
         owner.window.connect_is_active_notify(glib::clone!(
             #[weak]
             owner,
             move |window| {
                 owner.clipboard_visibility();
-                owner.screen.sync_im();
+                owner.pane.set_focus(window.is_active());
                 if window.is_active() {
                     owner.reload_sources();
-                } else {
-                    owner.cancel_pointer();
                 }
             }
         ));
@@ -431,11 +406,11 @@ impl Window {
             #[upgrade_or]
             Propagation::Proceed,
             move |_| {
-                owner.check_close(0);
+                owner.request_close(0);
                 Propagation::Stop
             }
         ));
-        owner.screen.connect_map(glib::clone!(
+        owner.pane.screen.connect_map(glib::clone!(
             #[weak]
             owner,
             move |_| {
@@ -471,32 +446,13 @@ impl Window {
         Ok(owner)
     }
 
-    pub(crate) fn find_query(&self) -> Option<u64> {
-        self.find.query.get()
-    }
     fn next(&self) -> u64 {
         let n = self.sequence.get() + 1;
         self.sequence.set(n);
         n
     }
     fn error(&self, message: &str) {
-        let mut messages = self.messages.borrow_mut();
-        messages.retain(|weak| weak.upgrade().is_some());
-        if messages
-            .iter()
-            .filter_map(|w| w.upgrade())
-            .any(|t| t.title().as_deref() == Some(message))
-        {
-            return;
-        }
-        let toast = adw::Toast::builder()
-            .title(message)
-            .use_markup(false)
-            .timeout(5)
-            .build();
-        messages.push(toast.downgrade());
-        drop(messages);
-        self.toast.add_toast(toast);
+        self.pane.error(message);
     }
     fn submitted(&self, status: i32) -> bool {
         if status == protocol::OK {
@@ -513,11 +469,7 @@ impl Window {
             Some("clearFingerprint") => Some("login"),
             _ => None,
         };
-        let id = self.issue(command.to_string().as_bytes(), place)?;
-        if command["op"] == "clearFingerprint" {
-            self.clear_requests.borrow_mut().insert(id);
-        }
-        Some(id)
+        self.issue(command.to_string().as_bytes(), place)
     }
     fn issue(&self, command: &[u8], place: Option<&str>) -> Option<u64> {
         let id = self.next();
@@ -529,42 +481,6 @@ impl Window {
             self.report(place, "busy", false);
         }
         self.submitted(status).then_some(id)
-    }
-
-    pub fn text(&self, f: Focus, text: &str, paste: bool) {
-        if !text.is_empty() && self.screen.focus() == Some(f) {
-            self.submitted(self.host.text(f, text, paste));
-        }
-    }
-    pub fn key(&self, f: Focus, key: VtInput) {
-        if self.screen.focus() == Some(f) {
-            self.submitted(self.host.key(f, key));
-        }
-    }
-    pub fn resize(self: &Rc<Self>, size: Size) {
-        self.place_hint();
-        if self.size.get() == Some(size) || self.closing.get() {
-            return;
-        }
-        let f = self.focus.get();
-        if f.view != 0 && self.sight.bound() {
-            let status = self.host.surface(f, size);
-            if status == protocol::BUSY {
-                glib::timeout_add_local_once(
-                    std::time::Duration::from_millis(16),
-                    glib::clone!(
-                        #[weak(rename_to=ui)]
-                        self,
-                        move || ui.screen.resize()
-                    ),
-                );
-                return;
-            }
-            if !self.submitted(status) {
-                return;
-            }
-        }
-        self.size.set(Some(size));
     }
 
     fn open_pane(self: &Rc<Self>, card: Option<Value>) {
@@ -605,10 +521,10 @@ impl Window {
                 return;
             }
         }
-        self.screen.resize();
+        self.pane.screen.resize();
         let view = self.next();
         self.add_row(view, card.as_ref());
-        let from = self.focus.get();
+        let from = self.pane.focus.get();
         let mut command = json!({"op":"open","view":view});
         if let Some(path) = directory {
             command["directory"] = path.into();
@@ -670,13 +586,13 @@ impl Window {
         close.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.check_close(view)
+            move |_| ui.request_close(view)
         ));
         let editor = self.title_editor(view, &row, &close);
         let mark = marks::Mark::new();
         row.add_suffix(&mark.place);
         row.add_suffix(&close);
-        let current = self.focus.get().view;
+        let current = self.pane.focus.get().view;
         let mut panes = self.panes.borrow_mut();
         let after = panes.iter().position(|p| p.view == current);
         let place = after.map_or(panes.len(), |i| i + 1);
@@ -719,7 +635,7 @@ impl Window {
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
         }
-        self.refresh();
+        self.pane.refresh();
         if self
             .panes
             .borrow()
@@ -727,9 +643,9 @@ impl Window {
             .any(|p| p.view == view && p.deferred)
         {
             self.resume_tab(view);
-            self.refresh();
+            self.pane.refresh();
         }
-        self.focus_input();
+        self.restore_page_focus();
         true
     }
 
@@ -747,7 +663,7 @@ impl Window {
         else {
             return false;
         };
-        if view != self.focus.get().view {
+        if view != self.pane.focus.get().view {
             if let Some(offer) = self
                 .panes
                 .borrow_mut()
@@ -757,7 +673,7 @@ impl Window {
             {
                 offer.dismissed = false;
             }
-            self.bind(view);
+            self.pane.bind(view);
         }
         self.unfold(group.as_deref());
         self.select_current();
@@ -766,7 +682,10 @@ impl Window {
     pub fn cycle(self: &Rc<Self>, back: bool) {
         let target = {
             let panes = self.panes.borrow();
-            let Some(i) = panes.iter().position(|p| p.view == self.focus.get().view) else {
+            let Some(i) = panes
+                .iter()
+                .position(|p| p.view == self.pane.focus.get().view)
+            else {
                 return;
             };
             let n = panes.len();
@@ -795,9 +714,9 @@ impl Window {
             self.checking.set(None);
             self.window.set_sensitive(true);
         }
-        if self.focus.get().view == view {
-            self.end_paste();
-            self.screen.clear();
+        if self.pane.focus.get().view == view {
+            self.pane.end_paste();
+            self.pane.screen.clear();
             if let Some(next) = next {
                 if self.controls.form.is_visible() {
                     self.turn_to(next);
@@ -805,100 +724,22 @@ impl Window {
                     self.select(next);
                 }
             } else if self.controls.form.is_visible() {
-                self.focus.set(Focus::default());
-                self.controls.password.set_text("");
-                self.controls.question.set(None);
+                self.pane.focus.set(Focus::default());
+                self.pane.login.password.set_text("");
+                self.pane.login.question.set(None);
             } else {
                 self.shutdown();
             }
         }
         Some((i, pane))
     }
-    fn refresh(self: &Rc<Self>) {
-        let mut f = self.focus.get();
-        let panes = self.panes.borrow();
-        let Some(pane) = panes.iter().find(|p| p.view == f.view) else {
-            return;
-        };
-        f.attempt = pane.session["attempt"].as_u64().unwrap_or_default();
-        f.question = pane.session["question"].as_u64().unwrap_or_default();
-        self.focus.set(f);
-        if self.controls.form.is_visible() {
-            drop(panes);
-            self.watch();
-            return;
-        }
+    fn update_header(&self, pane: &Pane) {
         if !gtk::prelude::WidgetExt::is_visible(&pane.editor) {
             self.title.set_title(&pane.row.title());
         }
         let host = pane.group.as_deref().and_then(|host| self.host_name(host));
         self.title
             .set_subtitle(host.as_deref().unwrap_or(&pane.address));
-        // A server can also ask in the terminal itself.
-        let ready = match pane.session["stage"].as_str() {
-            Some("ready") => true,
-            Some("asking") => f.question != 0,
-            _ => false,
-        };
-        // A session can also turn out to be unusable after it opened.
-        let reason = pane.session["reason"].as_str().filter(|s| !s.is_empty());
-        let failure = pane
-            .failure
-            .or_else(|| reason.map(|code| self.session_error(code, pane.config)))
-            .map(|text| {
-                if pane.session["jump"] == true {
-                    concerning(&pane.session["host"]["jump"], text)
-                } else {
-                    text.to_owned()
-                }
-            });
-        let remote = pane.group.is_some();
-        self.controls.details.set_visible(
-            pane.session["stage"] == "disconnected"
-                && pane.session["failureDetail"]
-                    .as_str()
-                    .is_some_and(|s| !s.is_empty()),
-        );
-        let prompt = pane.prompt.clone();
-        let control = pane.control.clone();
-        let state = pane.session.clone();
-        drop(panes);
-        self.select_current();
-        let pending = control.as_ref().is_some_and(|o| o.command.is_some());
-        let changed = state["oldFingerprint"].is_string();
-        let picker = self.remote_panel(&state, prompt.is_some() || pending || changed);
-        let typing = ready && !pending && !picker && prompt.is_none() && !self.closing.get();
-        self.screen.accept(typing.then_some(f));
-        self.show_upload();
-        if self.find.bar.is_visible() && (!typing || f.question != 0) {
-            // What is typed next must not end up there.
-            self.close_find(true);
-        }
-        self.show_prompt(prompt.as_ref());
-        let offer = control
-            .as_ref()
-            .filter(|o| !o.dismissed && state["phase"] == "ready");
-        if prompt.is_none() && changed {
-            self.controls
-                .hint
-                .update(&state, failure.as_deref(), remote);
-            self.place_hint();
-        } else if prompt.is_none()
-            && let Some(offer) = offer
-        {
-            self.show_control(offer);
-        } else if prompt.is_some() || picker {
-            self.controls.hint.hide();
-        } else {
-            self.controls
-                .hint
-                .update(&state, failure.as_deref(), remote);
-            self.place_hint();
-        }
-        if self.watch() {
-            // Under its new binding.
-            self.refresh();
-        }
     }
 
     fn drain(self: &Rc<Self>) -> ControlFlow {
@@ -917,6 +758,7 @@ impl Window {
                         continue;
                     };
                     if item["event"] == "stopped" {
+                        self.pane.finish();
                         self.window.destroy();
                         return ControlFlow::Break;
                     }
@@ -927,17 +769,14 @@ impl Window {
                 _ => {
                     // Nothing more will come from there.
                     self.shutdown();
+                    self.pane.finish();
                     self.window.destroy();
                     return ControlFlow::Break;
                 }
             }
         }
-        let f = self.focus.get();
         for image in images {
-            if (image.view, image.binding, image.attempt) == (f.view, f.binding, f.attempt) {
-                self.screen.set_image(image);
-                self.place_hint();
-            }
+            self.pane.display(image);
         }
         self.ask_frames(1);
         ControlFlow::Continue
@@ -969,65 +808,12 @@ impl Window {
             return;
         }
         if kind == "exit" {
-            self.upload_event(view, &json!({"state":"closed"}));
+            self.pane.upload_event(view, &json!({"state":"closed"}));
             self.remove(view);
             self.update_host_cards();
             return;
         }
-        if kind == "find" {
-            self.find_result(view, data);
-            return;
-        }
-        if kind == "upload" {
-            self.upload_event(view, data);
-            return;
-        }
-        if kind == "programCopy" {
-            self.program_copy(view, data);
-            return;
-        }
-        if kind == "openLink" {
-            if let Some(f) = self.screen.focus()
-                && view == f.view
-                && f.question == 0
-                && data["binding"] == f.binding
-                && data["attempt"] == f.attempt
-                && let Some(url) = data["url"].as_str()
-            {
-                self.open_url(url);
-            }
-            return;
-        }
-        if kind == "selectionReady" {
-            let f = self.focus.get();
-            if view == f.view
-                && data["attempt"] == f.attempt
-                && data["binding"] == f.binding
-                && data["question"] == f.question
-                && self.screen.presented().is_some_and(|n| data["serial"] == n)
-                && self
-                    .screen
-                    .selection()
-                    .is_some_and(|(id, rev)| data["selection"] == id && data["revision"] == rev)
-            {
-                self.copy(true);
-            }
-            return;
-        }
-        if kind == "primaryPaste" {
-            let focus = self.focus.get();
-            if view == focus.view
-                && data["binding"] == focus.binding
-                && data["attempt"] == focus.attempt
-                && data["question"] == focus.question
-                && let Some(serial) = data["serial"].as_u64()
-            {
-                self.screen.paste(Some(serial));
-            }
-            return;
-        }
-        if kind == "pasteConfirm" {
-            self.ask_paste(view, data);
+        if self.pane.receive(view, kind, data) {
             return;
         }
         let mut panes = self.panes.borrow_mut();
@@ -1036,23 +822,12 @@ impl Window {
         };
         match kind {
             "session" => {
-                if self.focus.get().view == view
-                    && let Some(dialog) = self.fingerprint_dialog.upgrade()
-                    && ["attempt", "jump", "oldFingerprint", "newFingerprint"]
-                        .iter()
-                        .any(|key| p.session[*key] != data[*key])
-                {
-                    self.fingerprint_dialog.set(None);
-                    controls::dismiss_dialog(&dialog);
-                }
+                self.pane.session_changed(view, &p.session, data);
                 if p.session["attempt"] != data["attempt"] {
                     p.control = None;
                     p.failure = None;
                     p.trust = None;
                     p.prompt = None;
-                    if self.focus.get().view == view {
-                        self.screen.accept(None);
-                    }
                 }
                 if data["reason"] != p.session["reason"] {
                     p.failure = None;
@@ -1146,8 +921,8 @@ impl Window {
             self.arrange();
             self.show_remotes();
         }
-        if self.focus.get().view == view {
-            self.refresh();
+        if self.pane.focus.get().view == view {
+            self.pane.refresh();
         }
     }
 
@@ -1157,27 +932,18 @@ impl Window {
         self.host.cancel(id);
     }
     fn completed(self: &Rc<Self>, id: u64, event: Value) {
-        let clear = self.clear_requests.borrow_mut().remove(&id);
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if clear {
-            if event["status"] != "ok" {
-                self.report("login", error_code(&event), true);
-            }
-            return;
-        }
-        if self.restored(id, &event)
+        if self.pane.completed(id, &event)
+            || self.restored(id, &event)
             || self.close_result(id, &event)
             || self.import_result(id, &event)
-            || self.control_result(id, &event)
             || self.network_result(id, &event)
             || self.launcher_result(id, &event)
             || self.hosts_shells_result(id, &event)
             || self.setting_result(id, &event)
             || self.remote_result(id, &event)
-            || self.link_reply(id, &event)
-            || self.copied(id, &event)
         {
             return;
         }
@@ -1190,7 +956,7 @@ impl Window {
                 .find(|p| p.opening == id && p.view != actual && p.session.is_null())
                 .map(|p| p.view);
             if let Some(view) = provisional {
-                if self.focus.get().view == view && !self.controls.form.is_visible() {
+                if self.pane.focus.get().view == view && !self.controls.form.is_visible() {
                     self.select(actual);
                 }
                 self.remove(view);
@@ -1251,14 +1017,14 @@ impl Window {
                 p.failure = Some(self.session_error(code, p.config));
                 p.display();
                 drop(panes);
-                self.refresh();
+                self.pane.refresh();
             } else if !ok {
                 self.report("terminal", code, true);
             }
         }
     }
     fn restart(self: &Rc<Self>, alternative: bool) {
-        let focus = self.focus.get();
+        let focus = self.pane.focus.get();
         let mut command = json!({"op":"restart","view":focus.view});
         if alternative {
             let panes = self.panes.borrow();
@@ -1287,20 +1053,20 @@ impl Window {
                 p.session["stage"] = "connecting".into();
                 p.session["reason"] = "".into();
             }
-            self.refresh();
+            self.pane.refresh();
             // The button that was pressed is gone, and the server can ask at once.
-            self.focus_input();
+            self.restore_page_focus();
         }
     }
     fn should_confirm(&self) -> bool {
         self.panes.borrow().len() <= 1 || self.settings.enabled("confirmClose")
     }
-    fn check_close(self: &Rc<Self>, view: u64) {
+    fn request_close(self: &Rc<Self>, view: u64) {
         if view == 0 && self.ending_session.get() {
             self.shutdown();
             return;
         }
-        if view == 0 && self.guard_editor(false, |ui| ui.check_close(0)) {
+        if view == 0 && self.guard_editor(false, |ui| ui.request_close(0)) {
             return;
         }
         self.inspect_close(view, false);
@@ -1392,8 +1158,8 @@ impl Window {
         if view == 0 {
             self.shutdown();
         } else {
-            if self.focus.get().view == view {
-                self.controls.password.set_text("");
+            if self.pane.focus.get().view == view {
+                self.pane.login.password.set_text("");
             }
             self.request(json!({"op":"close","view":view}));
         }
@@ -1419,11 +1185,9 @@ impl Window {
         self.transport.take();
         self.stop_network_panel();
         self.checking.take();
-        self.controls.password.set_text("");
+        self.pane.stop();
         self.controls.change.set_text("");
         gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);
-        self.reset_pointer();
-        self.screen.clear();
         self.window.set_sensitive(false);
         self.save_bounds();
         self.host.shutdown();

@@ -59,9 +59,9 @@ fn connected() -> (Rc<Window>, PathBuf, u64, Value) {
     app.register(gio::Cancellable::NONE).unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
     until("local shell", || {
-        ui.screen.focus().is_some() && !ui.screen.output().is_empty()
+        ui.pane.screen.focus().is_some() && !ui.pane.screen.output().is_empty()
     });
-    let local = ui.focus.get().view;
+    let local = ui.pane.focus.get().view;
     let network = command(
         &ui,
         json!({"op":"networkSave","kind":"PROXY","name":"Office",
@@ -74,27 +74,26 @@ fn connected() -> (Rc<Window>, PathBuf, u64, Value) {
         "networkId":network["id"],"port":22,"auth":"password","tmux":false}),
     );
     ui.open_pane(Some(host));
-    let c = &ui.controls;
     until("host key", || {
-        c.question.get().is_some() && c.detail.is_visible()
+        ui.pane.login.question.get().is_some() && ui.pane.login.detail.is_visible()
     });
-    assert!(c.detail.text().contains(pin.trim()));
-    c.answer.emit_clicked();
+    assert!(ui.pane.login.detail.text().contains(pin.trim()));
+    ui.pane.login.answer.emit_clicked();
     until("login", || {
-        c.password.is_visible() && c.answer.is_sensitive()
+        ui.pane.login.password.is_visible() && ui.pane.login.answer.is_sensitive()
     });
-    c.password.set_text(&password);
-    c.answer.emit_clicked();
+    ui.pane.login.password.set_text(&password);
+    ui.pane.login.answer.emit_clicked();
     until("remote shell", || {
-        ui.focus.get().view != local
-            && ui.screen.context().is_some()
-            && !ui.screen.output().is_empty()
+        ui.pane.focus.get().view != local
+            && ui.pane.screen.context().is_some()
+            && !ui.pane.screen.output().is_empty()
     });
     (ui, dir, local, network)
 }
 
 fn confirm_delete(ui: &Rc<Window>, network: &Value) -> Rc<Panel> {
-    ui.show_form();
+    ui.show_hosts();
     ui.show_networks(None);
     let panel = ui.networks.panel.borrow().clone().unwrap();
     until("network list", || panel.update.borrow().is_some());
@@ -154,7 +153,7 @@ fn deleting_a_network_during_upload_cleans_the_batch_before_disconnect() {
     let remote = PathBuf::from(env::var_os("MOKE_TEST_UPLOAD_DIR").unwrap());
     let input = PathBuf::from(env::var_os("MOKE_TEST_INPUT").unwrap());
     let (ui, dir, local, network) = connected();
-    let focus = ui.focus.get();
+    let focus = ui.pane.focus.get();
     let first = dir.join("first.txt");
     let second = dir.join("second.bin");
     fs::write(&first, b"sample").unwrap();
@@ -178,9 +177,10 @@ fn deleting_a_network_during_upload_cleans_the_batch_before_disconnect() {
         "attempt":focus.attempt,"paths":[first,second]}),
     );
     until("upload confirmation", || {
-        ui.uploads.state(focus.view) == "asking"
+        ui.pane.uploads.state(focus.view) == "asking"
     });
-    ui.uploads
+    ui.pane
+        .uploads
         .body
         .last_child()
         .unwrap()
@@ -196,7 +196,7 @@ fn deleting_a_network_during_upload_cleans_the_batch_before_disconnect() {
             .is_ok_and(|m| m.len() > 0 && m.len() < 128 << 20)
     };
     until("second file in progress", || {
-        ui.uploads.state(focus.view) == "sending" && partial()
+        ui.pane.uploads.state(focus.view) == "sending" && partial()
     });
     assert_eq!(fs::read(remote.join("first.txt")).unwrap(), b"sample");
     let panel = confirm_delete(&ui, &network);
@@ -205,7 +205,7 @@ fn deleting_a_network_during_upload_cleans_the_batch_before_disconnect() {
         !panel.writing.get() && !ui.panes.borrow().iter().any(|p| p.view == focus.view)
     });
     assert!(ui.panes.borrow().iter().any(|p| p.view == local));
-    assert!(ui.uploads.state(focus.view).is_null());
+    assert!(ui.pane.uploads.state(focus.view).is_null());
     assert!(
         fs::read(input).unwrap().is_empty(),
         "a path reached the terminal"

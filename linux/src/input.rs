@@ -84,7 +84,7 @@ pub fn install(view: &Terminal) {
                 key
             };
             if let Some(input) = encode(key, mods) {
-                win.key(focus, input);
+                win.handle_key(focus, input);
                 return Stop;
             }
             Proceed

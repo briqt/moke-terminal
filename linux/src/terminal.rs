@@ -1,7 +1,7 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::{input, paint::Grid, window::Window};
+use crate::{input, paint::Grid, window::PaneView};
 use gtk::{gio, glib, prelude::*, subclass::prelude::*};
 use moke_desktop::unix::host::{Focus, Image};
 use std::{
@@ -16,7 +16,7 @@ mod imp {
     pub struct Terminal {
         pub(super) grid: RefCell<Option<Rc<Grid>>>,
         pub(super) fonts: OnceCell<gio::Settings>,
-        pub(super) owner: OnceCell<Weak<Window>>,
+        pub(super) owner: OnceCell<Weak<PaneView>>,
         pub(super) image: RefCell<Option<Image>>,
         pub(super) accepted: Cell<Option<Focus>>,
         pub(super) im: RefCell<Option<gtk::IMMulticontext>>,
@@ -90,7 +90,7 @@ impl Terminal {
         view.imp().grid.replace(Some(Rc::new(Grid::new(&view, 21))));
         view
     }
-    pub fn install(&self, owner: &Rc<Window>) {
+    pub(crate) fn install(&self, owner: &Rc<PaneView>) {
         self.imp().owner.set(Rc::downgrade(owner)).unwrap();
         self.connect_scale_factor_notify(|view| view.rebuild_grid(view.grid().font_size));
         if let Some(settings) = crate::paint::desktop_fonts() {
@@ -123,7 +123,7 @@ impl Terminal {
         self.cursor();
         self.queue_draw();
     }
-    pub fn owner(&self) -> Option<Rc<Window>> {
+    pub(crate) fn owner(&self) -> Option<Rc<PaneView>> {
         self.imp().owner.get()?.upgrade()
     }
     pub fn resize(&self) {

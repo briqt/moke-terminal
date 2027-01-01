@@ -20,15 +20,9 @@ pub(super) struct Sight {
     /// drawn. The next waits until the desktop has shown it.
     asked: Cell<Option<(Instant, u8)>>,
     waiting: Cell<bool>,
-    /// The terminal has given up its input binding to another page.
-    released: Cell<bool>,
 }
 
 impl Sight {
-    pub fn bound(&self) -> bool {
-        !self.released.get()
-    }
-
     pub fn covered(&self) -> bool {
         self.told.get() || self.still.get()
     }
@@ -98,7 +92,7 @@ impl Window {
 
     fn look_again(self: &Rc<Self>) {
         self.clipboard_visibility();
-        self.refresh();
+        self.pane.refresh();
         self.keep_time();
     }
 
@@ -138,6 +132,12 @@ impl Window {
             ),
         );
     }
+}
+
+impl PaneView {
+    pub fn bound(&self) -> bool {
+        !self.released.get()
+    }
 
     pub(super) fn withdraw(self: &Rc<Self>, focus: Focus) {
         let status = self.host.withdraw(focus);
@@ -154,15 +154,20 @@ impl Window {
     }
 
     pub(super) fn bind(self: &Rc<Self>, view: u64) {
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        self.dismiss_fingerprint();
+        self.end_paste();
         self.close_find(false);
         self.reset_pointer();
         self.screen.clear();
-        if !self.sight.released.replace(true) {
+        if !self.released.replace(true) {
             self.withdraw(self.focus.get());
         }
         self.focus.set(Focus {
             view,
-            binding: self.next(),
+            binding: owner.next(),
             ..Focus::default()
         });
     }
@@ -181,11 +186,13 @@ impl Window {
     /// Whether the terminal of the session is out of sight, whatever took its place. Before a
     /// session has one, what it asks for on the way is looked at instead.
     fn unseen(&self) -> bool {
-        let c = &self.controls;
-        let step = c.ask.is_visible() || c.remote.panel.is_visible();
+        let step = self.login.ask.is_visible() || self.remote.panel.is_visible();
+        let Some(ui) = self.owner.upgrade() else {
+            return true;
+        };
         let running = |p: &Pane| p.session["stage"] == "ready";
         let view = self.focus.get().view;
-        let running = self
+        let running = ui
             .panes
             .borrow()
             .iter()
@@ -198,16 +205,19 @@ impl Window {
     pub(super) fn watch(self: &Rc<Self>) -> bool {
         let hidden = self.unseen();
         let mut focus = self.focus.get();
-        if self.closing.get() || focus.view == 0 || self.sight.released.get() == hidden {
+        if self.closing.get() || focus.view == 0 || self.released.get() == hidden {
             return false;
         }
         if hidden {
             self.close_find(false);
             self.withdraw(focus);
-            self.sight.released.set(true);
+            self.released.set(true);
             return false;
         }
-        focus.binding = self.next();
+        let Some(owner) = self.owner.upgrade() else {
+            return false;
+        };
+        focus.binding = owner.next();
         let mut status = self.host.surface(focus, self.last_size());
         if status == protocol::OK {
             status = self.host.current(focus);
@@ -225,7 +235,7 @@ impl Window {
                 ),
             );
         } else if self.submitted(status) {
-            self.sight.released.set(false);
+            self.released.set(false);
             self.focus.set(focus);
             return true;
         }
@@ -234,6 +244,6 @@ impl Window {
 
     #[cfg(test)]
     pub(super) fn has_picture(&self) -> bool {
-        self.sight.bound() && !self.sight.covered()
+        self.bound() && self.owner.upgrade().is_some_and(|w| !w.sight.covered())
     }
 }

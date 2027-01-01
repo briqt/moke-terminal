@@ -112,9 +112,9 @@ impl Window {
                 binding: self.next(),
                 ..Focus::default()
             };
-            self.submitted(self.host.surface(focus, self.last_size()));
+            self.submitted(self.host.surface(focus, self.pane.last_size()));
             self.resume_tab(view);
-            self.withdraw(focus);
+            self.pane.withdraw(focus);
         }
         if let Some(id) = selected {
             self.select(id);

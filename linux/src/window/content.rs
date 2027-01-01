@@ -83,7 +83,7 @@ pub(crate) fn read(
     }
 }
 
-impl Window {
+impl PaneView {
     pub(super) fn install_drop(self: &Rc<Self>) {
         let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
         target.set_types(&[gdk::FileList::static_type(), gdk::Texture::static_type()]);
@@ -110,7 +110,7 @@ impl Window {
     }
 
     pub(crate) fn start_read(&self, f: Focus) -> Option<u64> {
-        let id = self.next();
+        let id = self.owner.upgrade()?.next();
         self.submitted(self.host.begin_read(f, id)).then_some(id)
     }
 

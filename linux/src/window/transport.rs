@@ -73,9 +73,9 @@ pub(super) struct Offer {
     issue: Option<&'static str>,
 }
 
-impl Window {
+impl PaneView {
     pub(super) fn install_control(self: &Rc<Self>) {
-        let hint = &self.controls.hint;
+        let hint = &self.hint;
         hint.login.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -89,7 +89,7 @@ impl Window {
     }
 
     pub(super) fn show_control(&self, offer: &Offer) {
-        let hint = &self.controls.hint;
+        let hint = &self.hint;
         hint.prefer_bottom.set(false);
         hint.alternative.set_visible(false);
         hint.action.set_visible(false);
@@ -126,7 +126,10 @@ impl Window {
 
     fn control_action(self: &Rc<Self>, dismiss: bool) {
         let focus = self.focus.get();
-        let mut panes = self.panes.borrow_mut();
+        let Some(ui) = self.owner.upgrade() else {
+            return;
+        };
+        let mut panes = ui.panes.borrow_mut();
         let Some(p) = panes.iter_mut().find(|p| {
             p.view == focus.view
                 && p.session["attempt"] == focus.attempt
@@ -148,12 +151,15 @@ impl Window {
         drop(panes);
         self.refresh();
         if dismiss && self.screen.focus() == Some(focus) {
-            self.focus_input();
+            self.focus_terminal();
         }
     }
 
     pub(super) fn control_result(self: &Rc<Self>, id: u64, result: &Value) -> bool {
-        let mut panes = self.panes.borrow_mut();
+        let Some(ui) = self.owner.upgrade() else {
+            return false;
+        };
+        let mut panes = ui.panes.borrow_mut();
         let Some(p) = panes
             .iter_mut()
             .find(|p| p.control.as_ref().is_some_and(|o| o.command == Some(id)))
@@ -176,10 +182,10 @@ impl Window {
         drop(panes);
         if current {
             // Only from a button that goes. The user can be anywhere else by now.
-            let held = self.controls.hint.bar.focus_child().is_some();
+            let held = self.hint.bar.focus_child().is_some();
             self.refresh();
             if finished && held {
-                self.focus_input();
+                self.focus_terminal();
             }
         }
         true

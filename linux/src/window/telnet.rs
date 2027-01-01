@@ -3,12 +3,13 @@
 
 use super::*;
 
-impl Window {
+impl PaneView {
     fn telnet_pair(&self, focus: Focus) -> Option<(String, String)> {
         if focus.question != 0 || self.screen.focus() != Some(focus) {
             return None;
         }
-        let panes = self.panes.borrow();
+        let ui = self.owner.upgrade()?;
+        let panes = ui.panes.borrow();
         let p = panes.iter().find(|p| {
             p.view == focus.view
                 && p.session["attempt"] == focus.attempt

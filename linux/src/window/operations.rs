@@ -78,7 +78,7 @@ impl Window {
                     self.arrange();
                     if !self.controls.form.is_visible() {
                         self.select(view);
-                    } else if self.focus.get().view == 0 {
+                    } else if self.pane.focus.get().view == 0 {
                         self.turn_to(view);
                     }
                 }
@@ -105,7 +105,7 @@ impl Window {
                     ui.request(json!({"op":"undo","view":id}));
                 }
             ));
-            self.toast.add_toast(message.clone());
+            self.pane.toast.add_toast(message.clone());
             closed.message = Some(message);
         }
         true
@@ -144,7 +144,7 @@ impl Window {
                     #[strong]
                     attempt,
                     move || {
-                        if focus.is_some_and(|origin| ui.screen.focus() != Some(origin)) {
+                        if focus.is_some_and(|origin| ui.pane.screen.focus() != Some(origin)) {
                             return;
                         }
                         let session = ui
@@ -171,7 +171,7 @@ impl Window {
                     let attempt = state["attempt"].clone();
                     glib::idle_add_local_once(move || {
                         if let Some(ui) = owner.upgrade()
-                            && focus.is_none_or(|origin| ui.focus.get() == origin)
+                            && focus.is_none_or(|origin| ui.pane.focus.get() == origin)
                             && ui
                                 .panes
                                 .borrow()
@@ -227,7 +227,7 @@ impl Window {
             &menu.section(),
             "close",
             tr("Close session", "关闭会话"),
-            Box::new(|ui, v, _| ui.check_close(v)),
+            Box::new(|ui, v, _| ui.request_close(v)),
         );
     }
 }
