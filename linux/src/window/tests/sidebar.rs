@@ -576,6 +576,37 @@ fn current_session_in_view() {
     other.child_focus(gtk::DirectionType::TabForward);
     assert!(other.has_focus() && !other.is_selected());
     assert_eq!(selected(), row);
+
+    // Undo reuses the row that was selected when it left the list.
+    ui.select(first);
+    ui.unconfirmed_close(first, json!({"op":"close","view":first}));
+    until("closed", || ui.last_closed() == Some(first));
+    ui.request(json!({"op":"undo","view":first})).unwrap();
+    until("reopened", || {
+        ui.pane().focus.get().view == first && ui.pane().screen.has_focus()
+    });
+    for pane in ui.panes.borrow().iter() {
+        assert_eq!(
+            pane.row.state_flags().contains(gtk::StateFlags::SELECTED),
+            pane.view == first
+        );
+    }
+    // Inspecting another shell disables the window. The next keystroke
+    // must reach the session that was left open without clicking again.
+    ui.request_close(last);
+    until("other session closed", || ui.last_closed() == Some(last));
+    assert_eq!(ui.pane().focus.get().view, first);
+    assert!(ui.pane().screen.has_focus());
+    assert!(
+        std::process::Command::new("wtype")
+            .arg("kept-focus")
+            .status()
+            .unwrap()
+            .success()
+    );
+    until("type after closing another session", || {
+        ui.pane().screen.output().contains("kept-focus")
+    });
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }

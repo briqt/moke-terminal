@@ -854,15 +854,14 @@ impl Window {
             let i = panes.iter().position(|p| p.view == view)?;
             (i, panes.remove(i))
         };
-        self.list.remove(&pane.row);
+        self.remove_session_row(pane.row.upcast_ref());
         self.arrange();
         self.show_news();
         if let Some((id, target, _)) = self.checking.get()
             && target == view
         {
             self.retire(id);
-            self.checking.set(None);
-            self.window.set_sensitive(true);
+            self.end_check();
         }
         if self.pane().focus.get().view == view {
             self.pane().end_paste();
@@ -1321,6 +1320,16 @@ impl Window {
         moke_desktop::session::closing::note(&question, chinese())
     }
 
+    fn end_check(&self) {
+        self.checking.set(None);
+        self.window.set_sensitive(true);
+        // Disabling the window can clear focus even if the active
+        // session did not change and has no reason to take focus again.
+        if gtk::prelude::GtkWindowExt::focus(&self.window).is_none() {
+            self.restore_page_focus();
+        }
+    }
+
     fn finish_check(self: &Rc<Self>, id: u64, view: u64, local: &Value) {
         let Some((expected, target, force)) = self.checking.get() else {
             return;
@@ -1328,8 +1337,7 @@ impl Window {
         if (expected, target) != (id, view) || self.closing.get() {
             return;
         }
-        self.checking.set(None);
-        self.window.set_sensitive(true);
+        self.end_check();
         if view != 0 && !self.panes.borrow().iter().any(|p| p.view == view) {
             return;
         }

@@ -375,6 +375,12 @@ impl Window {
         }
     }
 
+    pub(super) fn remove_session_row(&self, row: &gtk::ListBoxRow) {
+        // A detached row keeps its selected state when reused for undo or a move.
+        self.list.unselect_row(row);
+        self.list.remove(row);
+    }
+
     /// Puts the lines in order. A session that the host has not placed yet stands last with its
     /// host. Only what is out of its place is moved, so that nothing loses the keyboard.
     pub(super) fn arrange(self: &Rc<Self>) {
@@ -550,7 +556,7 @@ impl Window {
                 continue;
             }
             if line.parent().is_some() {
-                self.list.remove(line);
+                self.remove_session_row(line);
             }
             self.list.insert(line, i);
         }
