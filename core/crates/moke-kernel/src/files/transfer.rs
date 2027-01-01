@@ -1537,10 +1537,11 @@ impl Attempt<'_> {
                 .open(path, 1 | 2, None)
                 .await
                 .map_err(|_| confirm())?;
-            if file.stat().await.as_ref().ok() != Some(attrs)
+            let same = |now: SftpAttrs| attrs.same_upload_target(&now);
+            if !file.stat().await.is_ok_and(same)
                 || !proof.matches(&file, 0, len).await.unwrap_or(false)
-                || remote.lstat(path).await.as_ref().ok() != Some(attrs)
-                || file.stat().await.as_ref().ok() != Some(attrs)
+                || !remote.lstat(path).await.is_ok_and(same)
+                || !file.stat().await.is_ok_and(same)
             {
                 return Err(confirm());
             }

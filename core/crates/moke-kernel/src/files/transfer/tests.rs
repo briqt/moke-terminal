@@ -1725,6 +1725,15 @@ async fn first_replay_uses_one_read_write_handle_for_a_matching_prefix() {
         let f = Fixture::new();
         f.lose_first_reply().await;
         f.fs.file("/item", b"aa");
+        // Only permissions change between inspecting the name and reopening it.
+        f.meanwhile.set(Some(|fs| {
+            let mut item = fs.node("/item").unwrap();
+            let Node::File { mode, .. } = &mut item else {
+                unreachable!()
+            };
+            *mode = 0o600;
+            fs.put("/item", item);
+        }));
         f.files.retry(1, "id", Some(99), None);
         f.files.retry(1, "id", None, None);
         let opened = f.fs.handles().0;

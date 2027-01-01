@@ -82,6 +82,8 @@ impl SftpFile {
     }
 }
 
+// A server may report different permission bits for the same path and
+// open handle. Use mode only to reject non-regular files.
 fn compatible_source(a: &SftpAttrs, b: &SftpAttrs, resume: bool) -> bool {
     fn agree<T: PartialEq>(a: Option<T>, b: Option<T>) -> bool {
         a.zip(b).is_none_or(|(x, y)| x == y)
@@ -92,8 +94,20 @@ fn compatible_source(a: &SftpAttrs, b: &SftpAttrs, resume: bool) -> bool {
             && (!resume || (s.size.is_some() && s.mtime.is_some()))
     }) && agree(a.size, b.size)
         && agree(a.mtime, b.mtime)
-        && agree(a.mode, b.mode)
         && agree(a.uid.zip(a.gid), b.uid.zip(b.gid))
+}
+
+impl SftpAttrs {
+    /// A write requires complete regular-file evidence and matching ownership,
+    /// even when a download could proceed with missing attributes.
+    pub fn same_upload_target(&self, other: &Self) -> bool {
+        save::regular(self).is_ok()
+            && save::regular(other).is_ok()
+            && self.size == other.size
+            && self.mtime == other.mtime
+            && self.uid == other.uid
+            && self.gid == other.gid
+    }
 }
 
 impl SftpClient {
@@ -122,7 +136,9 @@ impl SftpClient {
                 Err(error) => Err(error),
             };
         };
-        if save::regular(expected).is_err() || !save::same(expected, &self.lstat(path).await?) {
+        if save::regular(expected).is_err()
+            || !expected.same_upload_target(&self.lstat(path).await?)
+        {
             return Ok(None);
         }
         let size = expected.size.unwrap();
@@ -140,7 +156,7 @@ impl SftpClient {
         };
         let file = self.open(path, flags.bits(), None).await?;
         let checked = async {
-            if !save::same(expected, &file.stat().await?)
+            if !expected.same_upload_target(&file.stat().await?)
                 || !file.matches_tail(offset, sample).await?
             {
                 return Ok(false);
@@ -155,8 +171,8 @@ impl SftpClient {
                     return Ok(false);
                 }
             }
-            if !save::same(expected, &self.lstat(path).await?)
-                || !save::same(expected, &file.stat().await?)
+            if !expected.same_upload_target(&self.lstat(path).await?)
+                || !expected.same_upload_target(&file.stat().await?)
             {
                 return Ok(false);
             }
@@ -214,7 +230,7 @@ impl SftpClient {
 mod tests {
     use super::*;
     #[test]
-    fn downloads_compare_shared_metadata_but_require_resume_identity() {
+    fn transfers_compare_file_type_and_content_metadata_without_permissions() {
         let path = SftpAttrs {
             size: Some(7),
             mtime: Some(0),
@@ -222,6 +238,14 @@ mod tests {
             gid: Some(1),
             mode: Some(0o100600),
         };
+        let by_handle = SftpAttrs {
+            mode: Some(0o100666),
+            ..path.clone()
+        };
+        assert!(compatible_source(&path, &by_handle, false));
+        assert!(compatible_source(&path, &by_handle, true));
+        assert!(path.same_upload_target(&by_handle));
+        assert!(!save::same(&path, &by_handle));
         let handle = SftpAttrs {
             uid: None,
             gid: None,
@@ -230,6 +254,11 @@ mod tests {
         };
         assert!(compatible_source(&handle, &handle, false));
         assert!(compatible_source(&path, &handle, true));
+        assert!(!path.same_upload_target(&handle));
+        assert!(!path.same_upload_target(&SftpAttrs {
+            mode: None,
+            ..path.clone()
+        }));
         for partial in [
             SftpAttrs {
                 size: None,
@@ -257,7 +286,11 @@ mod tests {
                 ..path.clone()
             },
             SftpAttrs {
-                mode: Some(0o100644),
+                gid: Some(2),
+                ..path.clone()
+            },
+            SftpAttrs {
+                mode: Some(0o120600),
                 ..path.clone()
             },
             SftpAttrs {
@@ -267,6 +300,7 @@ mod tests {
         ] {
             assert!(!compatible_source(&path, &changed, false));
             assert!(!compatible_source(&path, &changed, true));
+            assert!(!path.same_upload_target(&changed));
         }
     }
 
