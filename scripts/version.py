@@ -30,8 +30,16 @@ def build(tag):
 def newer(tag, previous):
     code = release_code(tag)
     # The last APK with a manually assigned version code used 101.
-    if code <= 101 or not previous or code <= max(map(release_code, previous)):
-        sys.exit("The tag must be newer than every published version and its version code must exceed 101")
+    if code <= 101 or not previous:
+        sys.exit("Expected published releases and a version code above 101")
+    for published in previous:
+        earlier = release_code(published)
+        if tag == published:
+            sys.exit(f"{tag} is already published")
+        if "-rc." not in published and code <= earlier:
+            sys.exit(f"{tag} must be newer than the stable release {published}")
+        if tag.partition("-")[0] == published.partition("-")[0] and code < earlier:
+            sys.exit(f"Release candidates for the same version must advance beyond {published}")
     return code
 
 

@@ -219,6 +219,24 @@ class ReleaseAssetsTest(unittest.TestCase):
         self.assertEqual(release["body"], "## What's new\n\n更新\n")
         self.assertEqual(self.api.changes[-1], ("PATCH", f"/repos/o/r/releases/{number}"))
 
+    def test_a_stable_release_becomes_latest_after_a_higher_preview(self):
+        stable = "v0.3.1"
+        self.api.add(7, tag="v0.3.2-rc.1", draft=False)
+        self.api.tags[stable] = ("commit", COMMIT)
+        notes = self.root / "notes/release-notes.json"
+        notes.write_text(notes.read_text().replace(TAG[1:], stable[1:]))
+        for name in PACKAGES:
+            path = self.package(name)
+            path.rename(path.with_name(name.replace(TAG, stable)))
+        self.assertEqual(self.collect(stable).returncode, 0)
+        upload = self.run_script("upload", "dist", "page.md", stable, COMMIT)
+        self.assertEqual(upload.returncode, 0, upload.stderr)
+        number = int(upload.stdout)
+        result = self.run_script("publish", number, "dist", "page.md", stable, COMMIT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        release = self.api.releases[number]
+        self.assertEqual((release["draft"], release["prerelease"], release["make_latest"]), (False, False, "true"))
+
     def test_nothing_is_written_unless_the_state_is_known(self):
         self.assertEqual(self.collect().returncode, 0)
 

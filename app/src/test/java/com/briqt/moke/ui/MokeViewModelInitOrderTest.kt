@@ -63,6 +63,15 @@ class MokeViewModelInitOrderTest {
             assertNull(stable.value)
             assertEquals(listOf(true, false), listOf("0.2.6-rc.3", "0.2.5").map { observePreviews(settings, it).first() })
 
+            // A stable version can be published after a preview of the next patch.
+            val page = "${com.briqt.moke.update.UpdateChecker.REPO_URL}/releases/tag/v0.3.1"
+            settings.recordUpdateCheck(1_700_000_000_001L, "v0.3.1", page)
+            assertEquals("v0.3.1", settings.latestSeenTag.first())
+            fun offer(version: String) = observeUpdateInfo(settings, vmScope, version, Dispatchers.Unconfined).value
+            assertEquals(UpdateInfo("v0.3.1", page), offer("0.3.1-rc.8"))
+            assertNull(offer("0.3.2-rc.1"))
+            assertNull(offer("0.0.0-dev"))
+
             // A choice counts, whatever is installed. It takes back what was found before.
             for (chosen in listOf(true, false)) {
                 settings.setIncludePrerelease(chosen)

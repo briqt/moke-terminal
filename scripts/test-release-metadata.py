@@ -286,6 +286,18 @@ class ReleaseNotesTest(unittest.TestCase):
             with self.subTest(tag=tag), self.assertRaises(SystemExit):
                 newer(tag, published)
 
+    def test_a_later_preview_does_not_block_a_stable_release_or_its_next_preview(self):
+        published = ["v0.3.1-rc.8", "v0.3.2-rc.1", "v0.3.0"]
+        self.assertEqual(newer("v0.3.1", published), 30199)
+        self.assertEqual(newer("v0.3.1-rc.9", published), 30109)
+        for tag in ("v0.3.1-rc.8", "v0.3.1-rc.7", "v0.3.0-rc.9"):
+            with self.subTest(tag=tag), self.assertRaises(SystemExit):
+                newer(tag, published)
+        published.append("v0.3.1")
+        for tag in ("v0.3.1-rc.9", "v0.3.1", "v0.3.0", "v0.2.99"):
+            with self.subTest(tag=tag), self.assertRaises(SystemExit):
+                newer(tag, published)
+
     def test_build_files_cannot_pin_a_release(self):
         check_build_files(ROOT)
         with tempfile.TemporaryDirectory() as directory:

@@ -37,7 +37,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/ci-plan.py release
 
-      - name: Require a version newer than every published release
+      - &version
+        name: Check the tag against stable releases and candidates for the same version
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -388,6 +389,9 @@ jobs:
           }
 
       - *checkout
+
+      # A retry of only the publish job can follow another release.
+      - *version
 
       - name: Download release notes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

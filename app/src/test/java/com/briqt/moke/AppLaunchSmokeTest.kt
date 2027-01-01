@@ -84,6 +84,8 @@ class AppLaunchSmokeTest {
     @Test
     fun `seeded existing-user DataStore with latest_seen_tag boots cleanly without NPE`(): Unit = runBlocking {
         val app = ApplicationProvider.getApplicationContext<MokeApplication>()
+        // Model an installed release. Development builds suppress all update offers.
+        Shadows.shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).versionName = "1.0.0"
         val settings = SettingsStore(app)
         settings.recordUpdateCheck(
             at = System.currentTimeMillis(),
@@ -96,22 +98,24 @@ class AppLaunchSmokeTest {
         assertEquals("v9.9.9", settings.latestSeenTag.first())
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        Shadows.shadowOf(app.mainLooper).idle()
-        val activity = controller.get()
-        val vm = ViewModelProvider(activity)[MokeViewModel::class.java]
-
-        // 等待异步 Dispatchers.Default 计算完成 updateInfo（并验证宿主 libmoke_core.so 正常比较 SemVer）
-        var resolved = vm.updateInfo.value
-        repeat(40) {
-            if (resolved != null) return@repeat
-            delay(25)
+        try {
             Shadows.shadowOf(app.mainLooper).idle()
-            resolved = vm.updateInfo.value
-        }
-        assertNotNull("Expected seeded latest_seen_tag to resolve updateInfo", resolved)
-        assertEquals("v9.9.9", resolved!!.tag)
+            val activity = controller.get()
+            val vm = ViewModelProvider(activity)[MokeViewModel::class.java]
 
-        controller.pause().stop().destroy()
+            // 等待异步 Dispatchers.Default 计算完成 updateInfo（并验证宿主 libmoke_core.so 正常比较 SemVer）
+            var resolved = vm.updateInfo.value
+            repeat(40) {
+                if (resolved != null) return@repeat
+                delay(25)
+                Shadows.shadowOf(app.mainLooper).idle()
+                resolved = vm.updateInfo.value
+            }
+            assertNotNull("Expected seeded latest_seen_tag to resolve updateInfo", resolved)
+            assertEquals("v9.9.9", resolved!!.tag)
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test
