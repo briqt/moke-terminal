@@ -328,6 +328,14 @@ jobs:
         run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" setup
       - name: Build, check and install the packages
         run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" package "$GITHUB_REF_NAME"
+      - name: Upload macOS installation diagnostics
+        if: failure() && matrix.platform == 'macos'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: &diagnostics
+          name: install-diagnostics-${{ github.job }}
+          path: build/pictures
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Upload the packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -350,6 +358,10 @@ jobs:
           path: build/macos
       - name: Install, launch, reinstall and remove
         run: bash macos/test-install.sh "$GITHUB_REF_NAME" "$PWD/build/macos" "$PWD/build/pictures"
+      - name: Upload macOS installation diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with: *diagnostics
 
   publish:
     needs: [prepare, core, go, android, windows, unix, macos-oldest]
