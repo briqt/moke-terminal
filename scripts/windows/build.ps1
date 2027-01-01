@@ -1,11 +1,20 @@
 #requires -Version 7.4
 # Copyright (C) 2026 郑州墨客智能科技有限公司
 # SPDX-License-Identifier: GPL-3.0-or-later
-param([string]$Tag, [switch]$Test, [ValidateSet('x64','arm64')][string]$Arch = 'x64')
+param(
+    [string]$Tag,
+    [switch]$Test,
+    [switch]$TestOnly,
+    [switch]$UseCachedEngine,
+    [ValidateSet('x64','arm64')][string]$Arch = 'x64'
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $ProgressPreference = 'SilentlyContinue'
+if ($Tag -and ($TestOnly -or $UseCachedEngine)) { throw 'Tagged builds require a clean package build' }
+if ($UseCachedEngine -and $env:GITHUB_EVENT_NAME -ne 'pull_request') { throw 'Unexpected engine cache' }
+$runTests = $Test -or $TestOnly
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $root
 $version = ([xml](Get-Content -Raw windows/app/MokeTerminal.csproj)).Project.PropertyGroup.Version
@@ -133,99 +142,117 @@ if ($Arch -eq 'arm64') {
     & $clang --version
 }
 
-Write-Host '::group::Build the network helper and its notices'
-Push-Location netbridge
-try {
-    $env:GOTOOLCHAIN = 'local'
-    $env:GOWORK = 'off'
-    go mod download
-    go mod verify
-    git diff --exit-code HEAD -- go.mod go.sum
-} finally { Pop-Location }
-$python = python -I -c "import sys; from pathlib import Path; print(Path(sys.executable).as_posix())"
-& "$env:ProgramFiles\Git\bin\bash.exe" scripts/build-netbridge-host.sh windows $goArch $python
-$licenses = New-Item -ItemType Directory "$payload\licenses"
-Copy-Item "$root\build\netbridge\windows-$goArch\moke-netbridge.exe" $payload
-Copy-Item "$root\build\netbridge\windows-$goArch\moke-netbridge.exe.licenses.txt" "$licenses\network.txt"
-Write-Host '::endgroup::'
-
+if (!$TestOnly) {
+    Write-Host '::group::Build the network helper and its notices'
+    Push-Location netbridge
+    try {
+        $env:GOTOOLCHAIN = 'local'
+        $env:GOWORK = 'off'
+        go mod download
+        go mod verify
+        git diff --exit-code HEAD -- go.mod go.sum
+    } finally { Pop-Location }
+    $python = python -I -c "import sys; from pathlib import Path; print(Path(sys.executable).as_posix())"
+    & "$env:ProgramFiles\Git\bin\bash.exe" scripts/build-netbridge-host.sh windows $goArch $python
+    $licenses = New-Item -ItemType Directory "$payload\licenses"
+    Copy-Item "$root\build\netbridge\windows-$goArch\moke-netbridge.exe" $payload
+    Copy-Item "$root\build\netbridge\windows-$goArch\moke-netbridge.exe.licenses.txt" "$licenses\network.txt"
+    Write-Host '::endgroup::'
+}
 Write-Host '::group::Build the terminal engine'
 python -X utf8 scripts/vt/native.py fetch
-python -X utf8 scripts/vt/native.py build-host $env:MOKE_VT_NATIVE
+if ($UseCachedEngine) {
+    $env:MOKE_VT_NATIVE = Join-Path $env:RUNNER_TEMP 'windows-vt'
+    $lock = Get-Content scripts/vt/inputs.lock.json -Raw | ConvertFrom-Json -AsHashtable
+    if ((Get-FileHash "$env:MOKE_VT_NATIVE\NOTICES.txt").Hash -ne $lock.notices_sha256) {
+        throw 'Unexpected terminal engine notices'
+    }
+    # The native build checks the headers and every object in the COFF archive.
+} else {
+    python -X utf8 scripts/vt/native.py build-host $env:MOKE_VT_NATIVE
+}
 python -I scripts/windows/stage-conpty.py $payload --arch $Arch
 Write-Host '::endgroup::'
 
-Write-Host '::group::Build the native host and collect notices'
+Write-Host '::group::Set up the Rust toolchain'
 $channel = python -I -c "import tomllib; print(tomllib.load(open('core/rust-toolchain.toml', 'rb'))['toolchain']['channel'])"
 $env:RUSTUP_TOOLCHAIN = "$channel-$target"
 rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rust-docs --no-self-update
 python -I scripts/check-rust-toolchain.py $target
+Write-Host '::endgroup::'
 # Load the host's Hybrid CRT flags from windows/native/.cargo/config.toml.
 Push-Location windows/native
 try {
-    cargo build --release --lib --target $target --locked
-    Copy-Item "$env:CARGO_TARGET_DIR\$target\release\moke_win.dll" $payload
-    cargo metadata --locked --format-version 1 > "$out\metadata.json"
-    cargo tree --locked --target $target -e normal,no-proc-macro --prefix none --format '{p}' > "$out\tree.txt"
-    $libdir = rustc --print target-libdir --target $target
-    python -B -X utf8 ../../scripts/rust-notices.py "$out\metadata.json" "$out\tree.txt" $libdir "$licenses\rust.txt"
-    Copy-Item "$env:MOKE_VT_NATIVE\NOTICES.txt" "$licenses\terminal.txt"
-    Copy-Item ../../LICENSE $payload
-    # The symbol fonts are the Android app's, and so are their notices.
-    $notices = [IO.File]::ReadAllText("$root\app\src\main\assets\notices\app.txt")
-    $fonts = [regex]::Match($notices, '(?ms)^== JetBrains Mono, Noto Sans Symbols 2 ==.*^== Symbols Nerd Font Mono ==.*?(?=^== |\z)').Value
-    if (!$fonts) { throw 'Missing font notices' }
-    # The text font of the Android app is not in this package.
-    $fonts = $fonts -replace '(?m)^JetBrains Mono: .*\r?\n\r?\n' -replace 'JetBrains Mono, (?=Noto)' -replace '\(see JetBrains Mono\)', '(see Noto Sans Symbols 2)'
-    if ($fonts -match 'JetBrains') { throw 'Font notices name a font that is not shipped' }
-    $apache = [IO.File]::ReadAllText("$root\LICENSE-APACHE-2.0.txt")
-    [IO.File]::WriteAllText("$licenses\fonts.txt", $fonts.Replace('(see AndroidX)', '(see below)') + "== Apache License 2.0 ==`n`n$apache")
-    if ($Test) {
+    if (!$TestOnly) {
+        Write-Host '::group::Build the native host and collect notices'
+        cargo build --release --lib --target $target --locked
+        Copy-Item "$env:CARGO_TARGET_DIR\$target\release\moke_win.dll" $payload
+        cargo metadata --locked --format-version 1 > "$out\metadata.json"
+        cargo tree --locked --target $target -e normal,no-proc-macro --prefix none --format '{p}' > "$out\tree.txt"
+        $libdir = rustc --print target-libdir --target $target
+        python -B -X utf8 ../../scripts/rust-notices.py "$out\metadata.json" "$out\tree.txt" $libdir "$licenses\rust.txt"
+        Copy-Item "$env:MOKE_VT_NATIVE\NOTICES.txt" "$licenses\terminal.txt"
+        Copy-Item ../../LICENSE $payload
+        # The symbol fonts are the Android app's, and so are their notices.
+        $notices = [IO.File]::ReadAllText("$root\app\src\main\assets\notices\app.txt")
+        $fonts = [regex]::Match($notices, '(?ms)^== JetBrains Mono, Noto Sans Symbols 2 ==.*^== Symbols Nerd Font Mono ==.*?(?=^== |\z)').Value
+        if (!$fonts) { throw 'Missing font notices' }
+        # The text font of the Android app is not in this package.
+        $fonts = $fonts -replace '(?m)^JetBrains Mono: .*\r?\n\r?\n' -replace 'JetBrains Mono, (?=Noto)' -replace '\(see JetBrains Mono\)', '(see Noto Sans Symbols 2)'
+        if ($fonts -match 'JetBrains') { throw 'Font notices name a font that is not shipped' }
+        $apache = [IO.File]::ReadAllText("$root\LICENSE-APACHE-2.0.txt")
+        [IO.File]::WriteAllText("$licenses\fonts.txt", $fonts.Replace('(see AndroidX)', '(see below)') + "== Apache License 2.0 ==`n`n$apache")
         Write-Host '::endgroup::'
+    }
+    if ($runTests) {
         Write-Host '::group::Run Windows Rust tests'
         cargo build --lib --target $target --locked
         Test-RustLibraries
+        Write-Host '::endgroup::'
     }
 } finally { Pop-Location }
-Write-Host '::endgroup::'
 
-Write-Host "::group::Publish the $Arch application"
+Write-Host "::group::Set up the $Arch .NET SDK"
 Get-VerifiedFile "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-$rid.zip" `
     "$out\sdk.zip" $sdkHash SHA512
 $env:DOTNET_ROOT = (New-Item -ItemType Directory "$out\dotnet").FullName
 tar.exe -xf "$out\sdk.zip" -C $env:DOTNET_ROOT
 $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
 if ((dotnet --version) -ne '10.0.405') { throw 'Unexpected .NET SDK' }
-dotnet publish windows/app/MokeTerminal.csproj -c Release -r $rid "-p:Platform=$platform" `
-    -p:RestoreLockedMode=true -p:NativeDebugSymbols=false -o $payload
-python -I scripts/windows/stage-conpty.py $payload --arch $Arch --check
-if ((Get-Item "$payload\MokeTerminal.exe").VersionInfo.ProductVersion -cne $version) { throw 'Wrong app version' }
-foreach ($file in 'moke-netbridge.exe','licenses\network.txt','MainWindow.xbf','MokeTerminal.pri','Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll',
-    'fonts\noto_sans_symbols2.ttf','fonts\symbols_nerd_font.ttf','licenses\fonts.txt') {
-    if (!(Test-Path "$payload\$file" -PathType Leaf)) { throw "Missing $file" }
-}
-# The runtime packs and the UI packages contain several identical license files.
-$seen = @{}
-$packages = (Get-Content -Raw windows/app/packages.lock.json | ConvertFrom-Json -AsHashtable).dependencies
-foreach ($entry in $packages['net10.0-windows10.0.19041'].GetEnumerator()) {
-    if ($entry.Key -notmatch '^Microsoft\.(WindowsAppSDK\.|Web\.WebView2$)') { continue }
-    $dir = "$env:NUGET_PACKAGES\$($entry.Key)\$($entry.Value.resolved)"
-    $files = Get-ChildItem $dir -File | Where-Object Name -Match 'license|notice|thirdparty|redist'
-    if (!$files) { throw "No notices in $dir" }
-    foreach ($file in $files) {
-        $digest = (Get-FileHash $file.FullName).Hash
-        if (!$seen[$digest]) {
-            Copy-Item $file.FullName "$licenses\$($entry.Key)-$($file.Name)"
-            $seen[$digest] = $true
+Write-Host '::endgroup::'
+if (!$TestOnly) {
+    Write-Host "::group::Publish the $Arch application"
+    dotnet publish windows/app/MokeTerminal.csproj -c Release -r $rid "-p:Platform=$platform" `
+        -p:RestoreLockedMode=true -p:NativeDebugSymbols=false -o $payload
+    python -I scripts/windows/stage-conpty.py $payload --arch $Arch --check
+    if ((Get-Item "$payload\MokeTerminal.exe").VersionInfo.ProductVersion -cne $version) { throw 'Wrong app version' }
+    foreach ($file in 'moke-netbridge.exe','licenses\network.txt','MainWindow.xbf','MokeTerminal.pri','Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll',
+        'fonts\noto_sans_symbols2.ttf','fonts\symbols_nerd_font.ttf','licenses\fonts.txt') {
+        if (!(Test-Path "$payload\$file" -PathType Leaf)) { throw "Missing $file" }
+    }
+    # The runtime packs and the UI packages contain several identical license files.
+    $seen = @{}
+    $packages = (Get-Content -Raw windows/app/packages.lock.json | ConvertFrom-Json -AsHashtable).dependencies
+    foreach ($entry in $packages['net10.0-windows10.0.19041'].GetEnumerator()) {
+        if ($entry.Key -notmatch '^Microsoft\.(WindowsAppSDK\.|Web\.WebView2$)') { continue }
+        $dir = "$env:NUGET_PACKAGES\$($entry.Key)\$($entry.Value.resolved)"
+        $files = Get-ChildItem $dir -File | Where-Object Name -Match 'license|notice|thirdparty|redist'
+        if (!$files) { throw "No notices in $dir" }
+        foreach ($file in $files) {
+            $digest = (Get-FileHash $file.FullName).Hash
+            if (!$seen[$digest]) {
+                Copy-Item $file.FullName "$licenses\$($entry.Key)-$($file.Name)"
+                $seen[$digest] = $true
+            }
         }
     }
-}
-$runtime = "$env:NUGET_PACKAGES\microsoft.netcore.app.runtime.$rid\$($packages['net10.0-windows10.0.19041']['Microsoft.DotNet.ILCompiler'].resolved)"
-foreach ($file in 'LICENSE.TXT','THIRD-PARTY-NOTICES.TXT') {
-    Copy-Item "$runtime\$file" "$licenses\dotnet-$file"
-}
-if ($Test) {
+    $runtime = "$env:NUGET_PACKAGES\microsoft.netcore.app.runtime.$rid\$($packages['net10.0-windows10.0.19041']['Microsoft.DotNet.ILCompiler'].resolved)"
+    foreach ($file in 'LICENSE.TXT','THIRD-PARTY-NOTICES.TXT') {
+        Copy-Item "$runtime\$file" "$licenses\dotnet-$file"
+    }
     Write-Host '::endgroup::'
+}
+if ($runTests) {
     Write-Host '::group::Run C# host tests'
     dotnet build windows/app/tests/HostTests.csproj "-p:Platform=$platform" -o "$out\tests" --artifacts-path "$out\artifacts"
     Copy-Item "$env:CARGO_TARGET_DIR\$target\debug\moke_win.dll" "$out\tests"
@@ -233,8 +260,12 @@ if ($Test) {
     # SafeDirectories searches the executable's directory for moke_win.dll.
     Set-Item "Env:DOTNET_ROOT_$platform" $env:DOTNET_ROOT
     Invoke-TestSuite "$out\tests\HostTests.exe"
+    Write-Host '::endgroup::'
 }
-Write-Host '::endgroup::'
+if ($TestOnly) {
+    if ($failures.Count) { throw "Failed test suites: $($failures -join ', ')" }
+    return
+}
 
 Write-Host '::group::Check runtime imports and compile the unsigned installer'
 # Ship the complete inventory, including itself. It remains with the active payload

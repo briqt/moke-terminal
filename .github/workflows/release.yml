@@ -30,7 +30,7 @@ jobs:
         id: commit
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Require successful main CI for the tagged commit
+      - name: Require successful main CI including both Windows test and installer jobs for the tagged commit
         id: ci
         env:
           GH_TOKEN: ${{ github.token }}

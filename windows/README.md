@@ -39,6 +39,14 @@ tests use temporary profiles. The host tests check the saved SSH, mosh and
 Telnet settings and port changes. They do not require a remote server. The C# tests use the debug host and include
 an intentional worker panic to check error handling. Omit `-Test` to
 build only. Both modes check the binary architecture and version.
+Use `-TestOnly` to build and run just the tests. CI uses this mode in
+parallel with the installer build on each architecture.
+
+Pull requests can reuse the terminal engine archive, headers and notices
+from a successful build on `main` for the same architecture and
+`scripts/vt` tree. If no matching artifact is available, the job builds
+the engine from source. Release builds always build it from source.
+
 The application and console run natively. Only setup and uninstall use
 x86 emulation on Arm64. The x64 installer directs Arm users to the Arm64 package.
 Normal and delay-load imports are checked against the package and the

@@ -617,16 +617,21 @@ jobs:
   windows:
     needs: plan
     if: ${{ !contains(fromJSON(needs.plan.outputs.skip), 'windows-x64') }}
-    name: windows-${{ matrix.arch }}
+    permissions:
+      contents: read
+      actions: read
+    name: ${{ matrix.check }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { arch: x64, runner: windows-2025 }
-          - { arch: arm64, runner: windows-11-arm }
-    runs-on: ${{ fromJSON(needs.plan.outputs.sources)[format('windows-{0}', matrix.arch)] && 'ubuntu-latest' || matrix.runner }}
+          - { arch: x64, runner: windows-2025, check: windows-x64, tests: false }
+          - { arch: arm64, runner: windows-11-arm, check: windows-arm64, tests: false }
+          - { arch: x64, runner: windows-2025, check: windows-tests-x64, tests: true }
+          - { arch: arm64, runner: windows-11-arm, check: windows-tests-arm64, tests: true }
+    runs-on: ${{ fromJSON(needs.plan.outputs.sources)[matrix.check] && 'ubuntu-latest' || matrix.runner }}
     env:
-      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)[format('windows-{0}', matrix.arch)] }}
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)[matrix.check] }}
       ARCH: ${{ matrix.arch }}
     timeout-minutes: 60
     steps:
@@ -636,25 +641,55 @@ jobs:
         if: *build
       - *checkout
       - name: Set up the network helper toolchain
-        if: *build
+        if: &package env.CI_SOURCE == '' && !matrix.tests
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: netbridge/go.mod
-          cache-dependency-path: netbridge/go.sum
-      - name: Build and test the Windows application and installer
+          cache: false
+      - name: Identify the terminal engine for this architecture and input tree
         if: *build
-        run: ./scripts/windows/build.ps1 -Arch $env:ARCH -Test
+        id: engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -I scripts/ci-plan.py windows-engine
+      - name: Download the terminal engine built on main
+        if: env.CI_SOURCE == '' && steps.engine.outputs.artifact != ''
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.engine.outputs.artifact }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.engine.outputs.run }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/windows-vt
+      - name: Run Rust and C# tests
+        if: env.CI_SOURCE == '' && matrix.tests
+        env: &engine_status
+          CACHED_ENGINE: ${{ steps.download.outcome }}
+        run: ./scripts/windows/build.ps1 -Arch $env:ARCH -TestOnly -UseCachedEngine:($env:CACHED_ENGINE -eq 'success')
+      - name: Build the application and installer
+        if: *package
+        env: *engine_status
+        run: ./scripts/windows/build.ps1 -Arch $env:ARCH -UseCachedEngine:($env:CACHED_ENGINE -eq 'success')
       - name: Install, launch, reinstall and uninstall
-        if: *build
+        if: *package
         run: ./scripts/windows/test-installer.ps1 -Arch $env:ARCH
       - name: Upload unsigned installer
-        if: *build
+        if: *package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-${{ matrix.arch }}
           path: build/windows/*-windows-${{ matrix.arch }}-setup.exe
           if-no-files-found: error
           retention-days: 3
+      - name: Save the terminal engine for pull requests
+        if: env.CI_SOURCE == '' && !matrix.tests && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.engine.outputs.name }}
+          path: build/windows/vt
+          if-no-files-found: error
 
   # Every installer is also built and installed here, so that a release does not do it for the first time.
   macos:

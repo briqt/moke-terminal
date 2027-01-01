@@ -69,6 +69,7 @@ class PlanTest(unittest.TestCase):
         ci.git("init", "-q", "-b", "main")
         cls.files = {
             ci.WORKFLOW: "name: CI\n",
+            "scripts/vt/native.py": "# Engine builder\n",
             KOTLIN: "class Test\n", WINDOW: "class Window {}\n", SHARED: "fn test() {}\n",
             ci.GRADLE: '        versionCode = 1\n        versionName = "1.0.0"\n',
             ci.PROJECT: '    <Version>1.0.0</Version>\n',
@@ -249,6 +250,34 @@ class PlanTest(unittest.TestCase):
         later = dict(self.saved.pr, run_number=8, conclusion="failure")
         self.saved.responses[query] = page("workflow_runs", [later, self.saved.pr])
         self.assertEqual(self.push(), {})
+
+    def test_windows_engine_requires_an_exact_successful_main_artifact(self):
+        self.revision({WINDOW: "changed"}, ci.WINDOWS | ci.COMMON)
+        name = ci.engine_outputs(self.saved, "x64", "push").removeprefix("name=")
+        query = f"actions/artifacts?name={name}&per_page=100"
+        engine = dict(self.saved.parent_artifacts[0], name=name, digest=f"sha256:{DIST}")
+        engine["workflow_run"]["head_branch"] = "main"
+        self.saved.responses[query] = page("artifacts", [engine])
+        self.assertEqual(ci.engine_outputs(self.saved, "x64", "pull_request"), "run=6\nartifact=8")
+        self.assertEqual(ci.engine_outputs(self.saved, "x64", "push"), f"name={name}")
+        with redirect_stderr(io.StringIO()):
+            for change in [
+                lambda a, r: a.update(name=name + "-other"),
+                lambda a, r: a.update(expired=True),
+                lambda a, r: a.update(digest=None),
+                lambda a, r: a["workflow_run"].update(head_branch="feature"),
+                lambda a, r: a["workflow_run"].update(head_repository_id=123),
+                lambda a, r: a["workflow_run"].update(id=8),
+                lambda a, r: r.update(event="pull_request"),
+                lambda a, r: r.update(path=".github/workflows/other.yml"),
+                lambda a, r: r.update(conclusion="failure"),
+            ]:
+                saved = deepcopy(self.saved)
+                change(saved.responses[query]["artifacts"][0], saved.main_run)
+                self.assertEqual(ci.engine_outputs(saved, "x64", "pull_request"), f"name={name}")
+            self.assertNotIn("artifact=", ci.engine_outputs(self.saved, "arm64", "pull_request"))
+            self.commit({"scripts/vt/native.py": "# New builder\n"})
+            self.assertNotIn("artifact=", ci.engine_outputs(self.saved, "x64", "pull_request"))
 
     def test_fallback_keeps_release_validation(self):
         self.revision(self.notes, set())

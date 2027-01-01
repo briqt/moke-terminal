@@ -13,7 +13,7 @@ GRADLE = "app/build.gradle.kts"
 PROJECT = "windows/app/MokeTerminal.csproj"
 NOTES = {"CHANGELOG.md", "CHANGELOG.zh-CN.md"}
 ANDROID = {"go", "viewer", "core", "android"}
-WINDOWS = {"windows-x64", "windows-arm64"}
+WINDOWS = {"windows-x64", "windows-arm64", "windows-tests-x64", "windows-tests-arm64"}
 MAC = {"macos-arm64"}
 LINUX = {"linux-x64", "linux-arm64"}
 DESKTOP = WINDOWS | MAC | LINUX
@@ -214,6 +214,37 @@ class Evidence:
     def link(self, run):
         return f"https://github.com/{self.repo}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
 
+    def windows_engine(self, name):
+        # A PR can populate its own Actions cache. Only accept an immutable
+        # artifact from a successful main build, never a branch cache hit.
+        page = self.api(f"actions/artifacts?name={name}&per_page=100")
+        for item in page["artifacts"]:
+            owner = item["workflow_run"]
+            if (item["name"] != name or item["expired"] is not False or item["size_in_bytes"] <= 0
+                    or not re.fullmatch(r"sha256:[0-9a-f]{64}", item["digest"])
+                    or owner["head_branch"] != "main" or owner["repository_id"] != self.repo_id
+                    or owner["head_repository_id"] != self.repo_id or not re.fullmatch(SHA, owner["head_sha"])):
+                continue
+            run, _ = self.run("push", owner["head_sha"], MAIN)
+            require(run["id"] == owner["id"] and run["run_attempt"] == 1 and int(item["id"]) > 0,
+                    "Unverified engine artifact")
+            return int(run["id"]), int(item["id"])
+        return None
+
+
+def engine_outputs(evidence, arch, event):
+    require(arch in {"x64", "arm64"}, "Unexpected Windows architecture")
+    name = f"windows-vt-v1-{arch}-{oid('HEAD:scripts/vt')}"
+    if event == "pull_request":
+        try:
+            source = evidence.windows_engine(name)
+            if source:
+                run, artifact = source
+                return f"run={run}\nartifact={artifact}"
+        except Exception as error:
+            print(f"Building the engine from source ({type(error).__name__})", file=sys.stderr)
+    return f"name={name}"
+
 
 def plan(event, base, head, evidence):
     """This boundary is also used to replay real revisions with saved API responses."""
@@ -262,7 +293,9 @@ def main():
     env = os.environ
     evidence = Evidence(env["GITHUB_REPOSITORY"], env["GITHUB_REPOSITORY_ID"])
     head = oid("HEAD")
-    if sys.argv[1:] == ["release"]:
+    if sys.argv[1:] == ["windows-engine"]:
+        output = engine_outputs(evidence, env["ARCH"], env["GITHUB_EVENT_NAME"])
+    elif sys.argv[1:] == ["release"]:
         run, digest = evidence.main(head)
         print(f"Main CI passed at {evidence.link(run)}")
         output = f"digest={digest}"

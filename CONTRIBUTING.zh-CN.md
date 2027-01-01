@@ -155,7 +155,7 @@ python3 -I scripts/test-release-assets.py
 
 CI 根据拉取请求的改动选择平台。仅改动某个桌面应用时，CI 运行该平台的构建和共用检查。仅改动 Android 应用时，CI 省略桌面构建。仅改动文档、更新日志和版本号时，CI 只校验更新说明和版本。文档与其他文件一起改动时，CI 按其他改动选择平台。文档包括各级目录下的 `README*.md`、`CONTRIBUTING*.md`、`SECURITY.md` 和 `docs/` 里的文件。许可文件、版权声明、更新日志和构建输入仍按各自规则检查。改动工作流、依赖锁文件或未识别的路径时，CI 运行全部检查。
 
-在完整检查中，CI 并行构建 Rust 内核和 Go 内置网络，同时执行 Rust 测试、Clippy 与模块依赖方向检查。内置网络任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、内核库和声明文件。CI 还会以调试签名构建 Release APK 并执行同样的校验，旧版应用另跑一次 Android Lint。Windows 任务分 x64 与 arm64，构建应用与安装程序，执行 Rust 与 C# 测试，再安装、启动、覆盖安装并卸载。macOS 与 Linux 任务运行 `scripts/build-unix.sh`：测试桌面共用层与应用，在无屏幕环境下检查窗口，再构建、安装并启动安装包。Linux 安装包分 x64 与 arm64，在 Ubuntu、Debian 与 Fedora 上安装。推送到 `main` 时，还会在支持的最低版本 macOS 15 上安装 macOS 安装包。
+在完整检查中，CI 并行构建 Rust 内核和 Go 内置网络，同时执行 Rust 测试、Clippy 与模块依赖方向检查。内置网络任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、内核库和声明文件。CI 还会以调试签名构建 Release APK 并执行同样的校验，旧版应用另跑一次 Android Lint。Windows 在 x64 与 arm64 上分别并行执行 Rust 和 C# 测试与安装包构建。构建完成后，各自安装、启动、覆盖安装并卸载应用。macOS 与 Linux 任务运行 `scripts/build-unix.sh`：测试桌面共用层与应用，在无屏幕环境下检查窗口，再构建、安装并启动安装包。Linux 安装包分 x64 与 arm64，在 Ubuntu、Debian 与 Fedora 上安装。推送到 `main` 时，还会在支持的最低版本 macOS 15 上安装 macOS 安装包。
 
 `main` 快进时，CI 比较推送前后的两份代码。若头提交、基线、文件树和工作流相同，可沿用已通过的拉取请求检查。未受影响的检查可沿用推送前 `main` 的结果。每项沿用的检查均附原运行链接。依据不足时运行全部检查。只有 `main` 的构建写入共享缓存。独立重建在 `main` 上进行，覆盖 Android 内核库、Kotlin 绑定和声明文件。
 
