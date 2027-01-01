@@ -25,6 +25,8 @@ struct Routes {
     logins: HashMap<u64, Arc<Login>>,
     pending: HashMap<OperationId, Arc<Login>>,
     mail: HashMap<u64, VecDeque<Notice>>,
+    file_host: Option<Arc<FileHost>>,
+    interrupts: HashMap<OperationId, tokio::sync::oneshot::Sender<()>>,
 }
 
 impl Routes {
@@ -61,6 +63,7 @@ pub struct Control {
 
 type Reply = std::pin::Pin<Box<dyn Future<Output = HostAnswer> + Send>>;
 type Answer = dyn Fn(u64, NetCall, u64) -> Reply + Send + Sync;
+type FileHost = dyn Fn(u64, HostRequest, u64) -> Reply + Send + Sync;
 
 impl Control {
     pub fn kernel() -> Kernel {
@@ -128,6 +131,22 @@ impl Control {
             }
         };
         let _ = tokio::time::timeout(Duration::from_secs(2), drain).await;
+    }
+
+    /// Install the file provider on the one control reader, before starting
+    /// a queue. Responses still cross the normal ownership ledger.
+    ///
+    /// Once its request has ended, the future of an answer is dropped without
+    /// further notice, and a finished answer goes unused. A provider removes
+    /// by itself what it made for either, such as the file of a `FileCreate`.
+    /// Only a deletion runs to its end, see [HostRequest::outlasts_close].
+    pub fn file_host<F>(&self, answer: impl Fn(u64, HostRequest, u64) -> F + Send + Sync + 'static)
+    where
+        F: Future<Output = HostAnswer> + Send + 'static,
+    {
+        self.routes.lock().unwrap().file_host = Some(Arc::new(move |source, request, deadline| {
+            Box::pin(answer(source, request, deadline))
+        }));
     }
 
     pub fn register(&self, login: Arc<Login>) {
@@ -231,7 +250,14 @@ fn answer_store(disk: Arc<Disk>, routes: Arc<Mutex<Routes>>, call: StoreCall) ->
         return StoreReply::Io;
     };
     if store.is_none() {
-        if matches!(call, StoreCall::Seal { .. }) {
+        if matches!(
+            call,
+            StoreCall::Seal { .. }
+                | StoreCall::Transfers {
+                    op: moke_kernel::store::TransferBlock::Seal,
+                    ..
+                }
+        ) {
             return StoreReply::Sealed;
         }
         *store = (disk.open)();
@@ -269,6 +295,7 @@ async fn respond(
     id: RequestId,
     source: u64,
     login: Option<Arc<Login>>,
+    interrupt: Option<tokio::sync::oneshot::Receiver<()>>,
     disk: Arc<Disk>,
     routes: Arc<Mutex<Routes>>,
 ) {
@@ -290,6 +317,27 @@ async fn respond(
                 .await
                 .unwrap_or(StoreReply::Io);
             HostAnswer::Storage { reply }
+        }
+        Ok(Some((
+            request @ (HostRequest::FileOpen { .. }
+            | HostRequest::FileCreate { .. }
+            | HostRequest::FileStat { .. }
+            | HostRequest::FileFinish { .. }
+            | HostRequest::Transfer { .. }),
+            deadline,
+        ))) => {
+            let host = routes.lock().unwrap().file_host.clone();
+            match (host, interrupt) {
+                (Some(answer), _) if request.outlasts_close() => {
+                    answer(source, request, deadline).await
+                }
+                (Some(answer), Some(interrupted)) => tokio::select! {
+                    biased;
+                    _=interrupted=>HostAnswer::Failed,
+                    result=answer(source,request,deadline)=>result,
+                },
+                _ => HostAnswer::Failed,
+            }
         }
         Ok(Some((request, deadline))) => match &login {
             Some(login) => login.reply(id, request, deadline).await,
@@ -335,30 +383,44 @@ async fn drain(
         for item in batch.items {
             match item {
                 Notice::Request { id, source } if id.owner.serial >= 1 << 63 => {
-                    let login = {
+                    let (login, interrupt) = {
                         let mut table = routes.lock().unwrap();
                         let login = table.logins.get(&source).cloned();
+                        let interrupt = if table.file_host.is_some() {
+                            let (tx, rx) = tokio::sync::oneshot::channel();
+                            table.interrupts.insert(id.owner, tx);
+                            Some(rx)
+                        } else {
+                            None
+                        };
                         if let Some(l) = &login {
                             table.pending.insert(id.owner, l.clone());
                         }
-                        login
+                        (login, interrupt)
                     };
                     tokio::spawn(respond(
                         port.clone(),
                         id,
                         source,
                         login,
+                        interrupt,
                         disk.clone(),
                         routes.clone(),
                     ));
                 }
                 Notice::Interrupt { id } if id.owner.serial >= 1 << 63 => {
-                    if let Some(login) = routes.lock().unwrap().pending.get(&id.owner) {
+                    let mut table = routes.lock().unwrap();
+                    table.interrupts.remove(&id.owner);
+                    if let Some(login) = table.pending.get(&id.owner) {
                         login.interrupt(id);
                     }
                 }
                 Notice::Terminal { op, .. } if op.serial >= 1 << 63 => {
-                    routes.lock().unwrap().pending.remove(&op);
+                    {
+                        let mut table = routes.lock().unwrap();
+                        table.pending.remove(&op);
+                        table.interrupts.remove(&op);
+                    }
                     let _ = port.dispose(op).await;
                 }
                 Notice::Terminal { op, .. } => {

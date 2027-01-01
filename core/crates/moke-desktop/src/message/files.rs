@@ -40,7 +40,7 @@ pub(super) const TEXTS: &[Entry] = &[
         "Download again to a new file? The existing file will be kept.",
     ),
     Entry(
-        &["files.unsavedExit"],
+        &["files.unsavedExit", "files.recordsLocked"],
         "下载进度未保存，退出后无法继续。",
         "Download progress wasn't saved. You won't be able to resume after quitting.",
     ),
@@ -358,6 +358,11 @@ pub(super) const TEXTS: &[Entry] = &[
         &["files.recordsUnsaved"],
         "传输进度未保存，正在重试。",
         "Transfer progress wasn't saved. Retrying.",
+    ),
+    Entry(
+        &["files.recordsElsewhere"],
+        "其他 Moke Terminal 正在保存传输记录，此处的下载退出后无法继续。",
+        "Another Moke Terminal is saving the transfer history. Downloads here can't be resumed after quitting.",
     ),
     Entry(
         &["files.recordsDiscarded"],

@@ -67,15 +67,7 @@ impl Access {
         let executable = crate::network::executable()?;
         let (temp, lock) = match &nodes {
             Nodes::Saved(storage) => {
-                storage.validate()?;
-                let lock = at(
-                    &storage.directory,
-                    c"network.lock",
-                    libc::O_RDWR | libc::O_CREAT,
-                )?;
-                check(&lock, false)?;
-                lock.try_lock()?;
-                let lock = FileLock(lock);
+                let lock = storage.try_lock("network.lock")?;
                 let path = storage.path.join("network-tmp");
                 match fs::DirBuilder::new().mode(0o700).create(&path) {
                     Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),

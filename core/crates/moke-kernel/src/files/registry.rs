@@ -183,6 +183,23 @@ impl Book {
         }
         count
     }
+
+    pub fn remove_rows(&mut self, run: u64, matching: impl Fn(&super::queue::Entry) -> bool) {
+        let mut removed = Vec::new();
+        self.queue.entries.retain(|e| {
+            let remove = matching(e);
+            if remove {
+                removed.push(e.row.id.clone())
+            }
+            !remove
+        });
+        if !removed.is_empty() {
+            self.queue.seq += 1;
+        }
+        for id in removed {
+            self.targets.forget(run, &id)
+        }
+    }
 }
 
 /// Roots, admission fences and the queue share a single linearization point.
@@ -357,6 +374,18 @@ impl Registry {
         let claim = crate::session::AttachClaim::new();
         entry.insertion = Some(claim.clone());
         Some(claim)
+    }
+
+    /// The embedding application closes all remaining pages before
+    /// retiring the file service. Draining pages still own their quota.
+    pub fn pages(&self) -> Vec<OperationId> {
+        self.book
+            .lock()
+            .unwrap()
+            .roots
+            .iter()
+            .filter_map(|(&id, root)| (root.kind == Kind::Page).then_some(id))
+            .collect()
     }
 
     pub fn lookup(&self, root: OperationId) -> Option<Phase> {

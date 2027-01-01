@@ -371,7 +371,7 @@ impl Page {
         connector: C,
         local: L,
         lane: Lane,
-        pools: &'static Pools,
+        pools: &Pools,
         notice: Arc<Mutex<Option<String>>>,
         handle: &tokio::runtime::Handle,
     ) -> Result<Self, FileError> {
@@ -384,7 +384,7 @@ impl Page {
             connector,
             local,
             lane,
-            pools,
+            pools: pools.clone(),
             link: Mutex::new(None),
             dial_host: AtomicBool::new(false),
             kept: kept.clone(),
@@ -566,7 +566,7 @@ struct Actor<C: Connector, L> {
     local: L,
     /// Reserves each private copy's root resource and descriptor slot.
     lane: Lane,
-    pools: &'static Pools,
+    pools: Pools,
     link: Mutex<Option<Connection<C::Remote>>>,
     /// Whether the host failed the last dial with a reason of its own.
     dial_host: AtomicBool,
@@ -1749,17 +1749,57 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_open_page_releases_its_scoped_kernel_without_a_static_pool() {
+        use crate::control::OperationId;
+        use crate::files::{local::HostFiles, registry::Kind};
+        let kernel = crate::Kernel::new();
+        let root = OperationId {
+            instance: kernel.port.instance(),
+            serial: 1,
+        };
+        let owner = kernel.files.admit(root, Kind::Page, None).unwrap();
+        let local = HostFiles {
+            port: kernel.port.clone(),
+            root,
+            lane: kernel.lane.clone(),
+        };
+        let page = Page::open(
+            owner,
+            Fs::new().connector(),
+            local,
+            kernel.lane.clone(),
+            &kernel.pools,
+            Arc::default(),
+            kernel.handle(),
+        )
+        .unwrap();
+        kernel.handle().block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                page.home().await.unwrap();
+                assert_eq!(kernel.files.pages(), [root]);
+                kernel.files_cancel(root);
+                assert!(kernel.files_drain(root).await);
+                assert!(kernel.files.is_empty());
+            })
+            .await
+            .unwrap();
+        });
+        kernel.shutdown_timeout(std::time::Duration::from_secs(3));
+        assert!(!page.open_page());
+    }
+
     struct Harness {
         fs: Arc<Fs>,
         owner: Owner,
         page: Arc<Page>,
         local: Arc<TempLocal>,
-        pools: &'static Pools,
+        pools: Pools,
     }
     fn harness() -> Harness {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let fs = Fs::new();
-        let pools: &'static Pools = Box::leak(Box::new(Pools::new(Handle::current(), 1, 2, 1)));
+        let pools = Pools::new(Handle::current(), 1, 2, 1);
         let dir = std::env::temp_dir().join(format!(
             "moke-files-{}-{}",
             std::process::id(),
@@ -1777,7 +1817,7 @@ mod tests {
             fs.connector(),
             local.clone(),
             local.lane.clone(),
-            pools,
+            &pools,
             Arc::default(),
             &Handle::current(),
         )

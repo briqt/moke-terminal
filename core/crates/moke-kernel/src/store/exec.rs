@@ -557,7 +557,7 @@ impl<B: Blobs> Executor<B> {
         op: TransferBlock,
     ) -> Result<StoreReply, StoreStatus> {
         let name = Block::Transfers;
-        let writing = matches!(op, TransferBlock::Write { .. });
+        let writing = matches!(op, TransferBlock::Write { .. } | TransferBlock::Clear);
         if writing && self.cache.pending.contains(&name) {
             return Err(StoreStatus::Unknown);
         }

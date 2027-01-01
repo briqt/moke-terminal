@@ -36,9 +36,17 @@ pub enum Block {
 #[derive(Clone)]
 pub enum TransferBlock {
     Read,
-    Backup { version: u64 },
-    Write { seq: u64, bytes: StoreBytes },
+    Backup {
+        version: u64,
+    },
+    Write {
+        seq: u64,
+        bytes: StoreBytes,
+    },
     Seal,
+    /// Remove the records and the copy of a [Self::Backup]. Records that could
+    /// not be opened are kept as that copy instead.
+    Clear,
 }
 
 #[derive(Clone)]
@@ -96,10 +104,15 @@ impl StoreCall {
                 Present { .. } | Missing { .. } | TransferReset => {
                     matches!(op, TransferBlock::Read)
                 }
-                Durable { .. } | Conflict => matches!(
+                Durable { .. } => matches!(
                     op,
-                    TransferBlock::Write { .. } | TransferBlock::Backup { .. }
+                    TransferBlock::Write { .. }
+                        | TransferBlock::Backup { .. }
+                        | TransferBlock::Clear
                 ),
+                // To a read or a clear: another process keeps its records here.
+                Conflict => !matches!(op, TransferBlock::Seal),
+                SealFailed => matches!(op, TransferBlock::Write { .. }),
                 Sealed => matches!(op, TransferBlock::Seal),
                 _ => false,
             };

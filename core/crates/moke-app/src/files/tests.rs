@@ -1392,6 +1392,41 @@ mod transfers {
     }
 
     #[test]
+    fn a_notice_promises_another_attempt_only_if_there_will_be_one() {
+        use moke_kernel::files::queue::{Hold, Storage};
+        let (reg, mut jobs) = queue();
+        let pending = Storage::Pending { seq: 1, io: true };
+        for (storage, hold, expected) in [
+            (Storage::ReadFailed, None, "files.recordsUnreadable"),
+            (
+                Storage::ReadFailed,
+                Some(Hold::Closed),
+                "files.recordsUnreadable",
+            ),
+            (
+                Storage::ReadFailed,
+                Some(Hold::Elsewhere),
+                "files.recordsElsewhere",
+            ),
+            (pending, None, "files.recordsUnsaved"),
+            // The same checkpoint, which now waits for the user.
+            (pending, Some(Hold::Closed), "files.recordsLocked"),
+        ] {
+            let mut status = reg.transfer_status(1).unwrap();
+            status.snapshot.storage = storage;
+            status.hold = hold;
+            let shown = jobs.update(&reg, &status, Duration::ZERO);
+            assert!(
+                matches!(shown[..], [TransferEvent::Storage { notice: Some(code), .. }] if code == expected),
+                "{storage:?} {hold:?}"
+            );
+            assert!(jobs.update(&reg, &status, Duration::ZERO).is_empty());
+            let waits = expected != "files.recordsUnsaved";
+            assert_eq!(recovery(expected), waits.then_some(Recovery::Retry));
+        }
+    }
+
+    #[test]
     fn queued_conflicts_are_not_generic_restart_approvals() {
         use moke_domain::TransferResult;
         use moke_kernel::files::queue::Failure;

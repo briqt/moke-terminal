@@ -304,6 +304,30 @@ pub enum Storage {
         io: bool,
     },
 }
+/// Why the stored records are left alone until somebody asks for them again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// They cannot be opened, or there is no key to seal them with. Another
+    /// attempt can put the same question to the user.
+    Closed,
+    /// Another process keeps its records there. The rows here live in memory.
+    Elsewhere,
+}
+/// An attempt at the stored records that failed. Without a hold the next one
+/// follows by itself.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Miss {
+    pub io: bool,
+    pub hold: Option<Hold>,
+}
+impl Miss {
+    pub fn until_asked(hold: Hold) -> Self {
+        Self {
+            hold: Some(hold),
+            ..Self::default()
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Completion {
     pub sequence: u64,
@@ -322,6 +346,11 @@ pub struct Queue {
     pub reset: bool,
     pub seq: u64,
     pub retry_storage: u64,
+    /// The value of `retry_storage` when the last finished attempt began.
+    pub(super) attempted: u64,
+    pub(super) hold: Option<Hold>,
+    /// The stored records are to go, before anything else is read or written.
+    pub(super) clearing: bool,
     pub completions: VecDeque<Completion>,
     pub completed: u64,
     pub(super) serial: u64,
@@ -654,6 +683,34 @@ impl Queue {
                 .collect(),
         ))
     }
+    /// Ends an attempt that began at this `retry_storage`, under the lock that
+    /// publishes its result.
+    pub(super) fn end_attempt(&mut self, retry: u64, missed: Option<Miss>) {
+        self.attempted = retry;
+        self.hold = missed.and_then(|m| m.hold);
+    }
+    pub(super) fn cleared(&mut self, run: u64, missed: Option<Miss>) {
+        if !self.live(run) {
+            return;
+        }
+        // What another process keeps is not what the user saw here, and must
+        // not go once that process has ended.
+        if missed.is_none_or(|m| m.hold == Some(Hold::Elsewhere)) {
+            self.clearing = false;
+        }
+        self.storage = match (missed, self.storage) {
+            (None, _) => {
+                self.discarded = None;
+                self.reset = false;
+                Storage::Ready(0)
+            }
+            (Some(_), Storage::Loading | Storage::ReadFailed) => Storage::ReadFailed,
+            (Some(m), _) => Storage::Pending {
+                seq: self.seq,
+                io: m.io,
+            },
+        };
+    }
     pub fn saved(&mut self, run: u64, seq: u64, result: Result<(), bool>) {
         if self.live(run) && seq <= self.seq && !matches!(self.storage,Storage::Ready(n) if n>=seq)
         {
@@ -697,6 +754,11 @@ pub struct TransferStatus {
     pub draining: HashSet<String>,
     /// Whether the latest recoverable progress is in the store.
     pub checkpointed: bool,
+    /// Whether the last attempt asked for has ended without getting there.
+    /// An older checkpoint that failed says nothing about the latest one.
+    pub failed: bool,
+    /// Set while nothing is attempted before [Command::RetryStorage].
+    pub hold: Option<Hold>,
 }
 
 impl super::Registry {
@@ -740,7 +802,28 @@ impl super::Registry {
             snapshot,
             draining,
             checkpointed: q.storage == Storage::Ready(q.seq),
+            failed: q.attempted == q.retry_storage
+                && match q.storage {
+                    Storage::ReadFailed => true,
+                    Storage::Pending { seq, .. } => seq == q.seq,
+                    Storage::Loading | Storage::Ready(_) => false,
+                },
+            hold: q.hold,
         })
+    }
+    /// Drop every row but those still at work, with all that is stored. Where
+    /// the stored records cannot be opened, the host keeps them aside first.
+    /// Files on this device stay, see [super::transfer::Transfers::discard].
+    pub fn clear_records(&self, run: u64) {
+        let mut b = self.book.lock().unwrap();
+        if !b.queue.live(run) {
+            return;
+        }
+        b.remove_rows(run, |e| !e.row.active() && !e.discarding);
+        b.queue.clearing = true;
+        b.queue.seq += 1;
+        b.queue.retry_storage += 1;
+        self.notify();
     }
     pub fn command(&self, run: u64, command: Command) {
         let mut b = self.book.lock().unwrap();
@@ -759,23 +842,10 @@ impl super::Registry {
                 if let Command::Remove { id } = &command {
                     b.stop_matching(true, |e| &e.row.id == id);
                 }
-                let mut removed = Vec::new();
-                b.queue.entries.retain(|e| {
-                    let remove = match &command {
-                        Command::Remove { id } => &e.row.id == id && !e.discarding,
-                        _ => matches!(e.row.state, State::Cancelled | State::Done),
-                    };
-                    if remove {
-                        removed.push(e.row.id.clone())
-                    }
-                    !remove
+                b.remove_rows(run, |e| match &command {
+                    Command::Remove { id } => &e.row.id == id && !e.discarding,
+                    _ => matches!(e.row.state, State::Cancelled | State::Done),
                 });
-                if !removed.is_empty() {
-                    b.queue.seq += 1;
-                }
-                for id in removed {
-                    b.targets.forget(run, &id)
-                }
             }
         }
         self.notify();

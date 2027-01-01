@@ -16,7 +16,10 @@ use moke_kernel::{
 };
 use std::sync::Arc;
 
+mod files;
+
 pub struct Desktop {
+    transfers: Option<Arc<moke_kernel::files::transfer::Transfers>>,
     control: Control,
     pub kernel: Kernel,
     pub networks: Arc<Networks>,
@@ -48,6 +51,7 @@ impl Desktop {
             move || stop.terminate(),
         );
         Self {
+            transfers: None,
             control,
             kernel,
             networks,
@@ -59,6 +63,13 @@ impl Desktop {
         self.control.finish_guards().await
     }
     pub fn shutdown(self, deadline: tokio::time::Instant) {
+        // The control reader and store must outlive the final receipts.
+        // For a host that did not finish them before closing the catalog.
+        if self.transfers.is_some() {
+            self.kernel.handle().block_on(async {
+                let _ = tokio::time::timeout_at(deadline, self.finish_files()).await;
+            });
+        }
         drop(self.control);
         self.kernel
             .shutdown_timeout(deadline.saturating_duration_since(tokio::time::Instant::now()));

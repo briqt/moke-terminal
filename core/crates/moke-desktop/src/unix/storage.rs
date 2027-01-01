@@ -264,6 +264,30 @@ impl Storage {
         Ok(lock)
     }
 
+    /// Stays locked until it is dropped, for data that one process at a time
+    /// may use. `WouldBlock` while another one does.
+    fn try_lock(&self, name: &str) -> io::Result<FileLock> {
+        self.validate()?;
+        let name = CString::new(name)?;
+        let lock = at(&self.directory, &name, libc::O_RDWR | libc::O_CREAT)?;
+        check(&lock, false)?;
+        lock.try_lock()?;
+        Ok(FileLock(lock))
+    }
+
+    /// Under the store lock.
+    fn remove(&self, name: &str) -> io::Result<()> {
+        let name = CString::new(name)?;
+        // SAFETY: the name is a fixed leaf of the held directory.
+        if unsafe { libc::unlinkat(self.directory.as_raw_fd(), name.as_ptr(), 0) } < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::NotFound {
+                return Err(error);
+            }
+        }
+        self.directory.sync_all()
+    }
+
     fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         self.validate()?;
         let name = CString::new(name)?;
@@ -390,6 +414,20 @@ impl Blocks for Memory {
             version: expected + 1,
         }
     }
+    fn own(&self) -> Result<Box<dyn Send>, StoreReply> {
+        Ok(Box::new(()))
+    }
+    /// Everything here was written by this process, and goes with it.
+    fn set_aside(&self, _: &str, version: u64) -> StoreReply {
+        StoreReply::Durable { version }
+    }
+    fn clear(&self, name: &str, _: bool) -> StoreReply {
+        let Ok(mut blocks) = self.0.lock() else {
+            return StoreReply::Io;
+        };
+        blocks.remove(name);
+        StoreReply::Durable { version: 0 }
+    }
 }
 
 #[cfg(test)]
@@ -410,6 +448,113 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn transfer(run: u64, commit: u64, op: moke_kernel::store::TransferBlock) -> StoreCall {
+        StoreCall::Transfers {
+            round: 1,
+            run,
+            commit,
+            op,
+        }
+    }
+
+    #[test]
+    fn transfer_writes_require_the_read_version_and_a_live_run() {
+        use moke_kernel::store::TransferBlock::*;
+        let mut store = temporary();
+        let mut send = |run, commit, op| store(transfer(run, commit, op), &|_| false);
+        let write = |seq: u64| Write {
+            seq,
+            bytes: format!("[{seq}]").into_bytes().into(),
+        };
+        assert!(matches!(send(1, 1, write(1)), Refused));
+        assert!(matches!(send(1, 0, Read), Missing { version: 0 }));
+        assert!(matches!(send(1, 2, write(1)), Durable { version: 1 }));
+        assert!(matches!(send(1, 2, write(1)), Durable { version: 1 }));
+        assert!(matches!(send(1, 3, write(2)), Durable { version: 2 }));
+        assert!(matches!(send(1, 4, write(1)), Refused));
+        assert!(matches!(send(2, 0, Read), Refused));
+        assert!(matches!(send(1, 0, Seal), Sealed));
+        assert!(matches!(send(2, 0, Read), Present { version: 2, .. }));
+        assert!(matches!(send(1, 5, write(3)), Refused));
+        assert!(matches!(send(2, 6, write(1)), Durable { version: 3 }));
+        assert!(matches!(
+            store(
+                StoreCall::Resolve {
+                    round: 1,
+                    commit: 7,
+                    name: Block::Transfers
+                },
+                &|_| false
+            ),
+            NotApplied
+        ));
+        assert!(matches!(
+            store(transfer(2, 7, write(2)), &|_| false),
+            Refused
+        ));
+    }
+
+    #[test]
+    fn damaged_transfer_records_do_not_unlock_or_overwrite_other_blocks() {
+        use moke_kernel::store::TransferBlock;
+        let root = std::env::temp_dir().join(crate::new_id().unwrap());
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let _profile = Profile(root.clone());
+        let dir = root.join("profile");
+        let open = || {
+            Storage::open_directory(&dir, Zeroizing::new([4; 32]))
+                .unwrap()
+                .into_store()
+        };
+        let mut first = open();
+        let read = || transfer(1, 0, TransferBlock::Read);
+        let write = |commit| {
+            transfer(
+                1,
+                commit,
+                TransferBlock::Write {
+                    seq: commit,
+                    bytes: b"private download".to_vec().into(),
+                },
+            )
+        };
+        assert!(matches!(first(read(), &|_| false), Missing { .. }));
+        assert!(matches!(first(write(1), &|_| false), Durable { .. }));
+        drop(first);
+        let path = dir.join("transfers.bin");
+        let original = fs::read(&path).unwrap();
+        assert!(!original.windows(16).any(|w| w == b"private download"));
+        let mut wrong = Storage::open_directory(&dir, Zeroizing::new([5; 32]))
+            .unwrap()
+            .into_store();
+        assert!(matches!(wrong(read(), &|_| false), Refused));
+        assert!(matches!(wrong(write(3), &|_| false), Refused));
+        assert_eq!(original, fs::read(&path).unwrap());
+        drop(wrong);
+        let mut damaged = original;
+        damaged[0] ^= 1;
+        fs::write(&path, &damaged).unwrap();
+        let mut reopened = open();
+        assert!(matches!(reopened(read(), &|_| false), Refused));
+        assert!(matches!(reopened(write(4), &|_| false), Refused));
+        for name in [Block::Keys, Block::Hosts] {
+            let call = StoreCall::Write {
+                name,
+                round: 1,
+                commit: 5,
+                expected: 0,
+                waiter: None,
+                bytes: Some(b"[]".to_vec().into()),
+            };
+            assert!(matches!(reopened(call, &|_| false), Durable { .. }));
+            let mut legacy = open();
+            assert!(
+                matches!(legacy(StoreCall::Read{name,round:1},&|_|false),Present{bytes,..} if bytes.as_ref()==b"[]")
+            );
+        }
+        assert_eq!(fs::read(path).unwrap(), damaged);
     }
 
     #[test]

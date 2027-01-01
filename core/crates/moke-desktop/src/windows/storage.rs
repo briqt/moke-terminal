@@ -197,6 +197,18 @@ impl Storage {
     fn lock(&self) -> io::Result<File> {
         private::lock(&self.root.join("store.lock"))
     }
+    /// Stays locked until it is dropped, for data that one process at a time
+    /// may use. `WouldBlock` while another one does.
+    fn try_lock(&self, name: &str) -> io::Result<File> {
+        private::try_lock(&self.root.join(name))
+    }
+    /// Call under store.lock.
+    fn remove(&self, name: &str) -> io::Result<()> {
+        match fs::remove_file(self.root.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
     fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
         let mut file = match private::read(&self.root.join(name)) {
             Ok(file) => file,

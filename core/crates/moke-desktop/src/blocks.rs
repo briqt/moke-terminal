@@ -7,6 +7,7 @@ pub(super) use crate::storage::FILES;
 use crate::storage::version;
 pub(super) use crate::storage::{Blocks, Round};
 use moke_kernel::store::{StoreCall, StoreReply};
+use std::io;
 
 impl Storage {
     pub(super) fn dispatch(&self, call: StoreCall, claim: impl FnOnce(u64) -> bool) -> StoreReply {
@@ -80,4 +81,63 @@ impl Blocks for Storage {
             Err(_) => Io,
         }
     }
+
+    fn own(&self) -> Result<Box<dyn Send>, StoreReply> {
+        match self.try_lock("transfers.lock") {
+            Ok(lock) => Ok(Box::new(lock)),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err(StoreReply::Conflict),
+            Err(_) => Err(StoreReply::Io),
+        }
+    }
+
+    fn set_aside(&self, name: &str, expected: u64) -> StoreReply {
+        let Ok(_lock) = self.lock() else {
+            return StoreReply::Io;
+        };
+        match self.read(name) {
+            Ok(Some(cipher)) if version(&cipher) == expected => match self.keep(name, &cipher) {
+                Ok(()) => StoreReply::Durable { version: expected },
+                Err(_) => StoreReply::Io,
+            },
+            Ok(_) => StoreReply::Conflict,
+            Err(_) => StoreReply::Io,
+        }
+    }
+
+    fn clear(&self, name: &str, opened: bool) -> StoreReply {
+        let Ok(_lock) = self.lock() else {
+            return StoreReply::Io;
+        };
+        let cleared = if opened {
+            self.remove(name).and_then(|()| self.remove(&copy(name)))
+        } else {
+            self.read(name).and_then(|cipher| match cipher {
+                Some(cipher) => self.keep(name, &cipher).and_then(|()| self.remove(name)),
+                None => Ok(()),
+            })
+        };
+        match cleared {
+            Ok(()) => StoreReply::Durable { version: 0 },
+            Err(_) => StoreReply::Io,
+        }
+    }
 }
+
+fn copy(name: &str) -> String {
+    format!("{name}.old")
+}
+
+impl Storage {
+    /// Under the store lock. The first copy is the most likely to be whole.
+    fn keep(&self, name: &str, cipher: &[u8]) -> io::Result<()> {
+        let copy = copy(name);
+        if self.read(&copy)?.is_none() {
+            self.write(&copy, cipher, || true)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "blocks_tests.rs"]
+mod tests;

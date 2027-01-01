@@ -251,7 +251,7 @@ impl HostRequest {
     }
     /// Whether the host may still act on this request after it closed, so
     /// that its asker must hear the host's own answer, however late.
-    pub(crate) fn outlasts_close(&self) -> bool {
+    pub fn outlasts_close(&self) -> bool {
         matches!(
             self,
             Self::Transfer {

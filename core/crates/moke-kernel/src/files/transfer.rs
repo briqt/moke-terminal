@@ -9,7 +9,9 @@ use super::{
     checkpoint,
     fault::{network_lost, refused},
     local::{CreateKind, HostFiles, OpenMode, Opened},
-    queue::{Discard, Discarded, Failure, Job, Removal, Row, Sent, Storage, Ticket, Version},
+    queue::{
+        Discard, Discarded, Failure, Hold, Job, Miss, Removal, Row, Sent, Storage, Ticket, Version,
+    },
     registry::Stamp,
     remote::{Connector, Dialer, Pace, Remote, RemoteFile, SshHandshake, Stop, connect_expecting},
     targets::{Evidence, Key, Operation, Outcome, Purpose, Refused},
@@ -132,8 +134,16 @@ fn authorized(row: &Row, target: &EffectiveTarget) -> bool {
         )
 }
 
+/// A queue must not own the runtime on which it finishes. Embedders may
+/// create and shut down more than one kernel during the process lifetime.
 pub struct Transfers {
-    kernel: &'static Kernel,
+    port: crate::port::Port,
+    files: Arc<Registry>,
+    pools: crate::executor::Pools,
+    lane: super::local::Lane,
+    ssh: moke_ssh::runtime::SshExecutor,
+    network: crate::network::Network,
+    handle: tokio::runtime::Handle,
     root: OperationId,
     pub run: u64,
     finished: watch::Sender<bool>,
@@ -142,15 +152,17 @@ pub struct Transfers {
     downloads: String,
 }
 impl Transfers {
-    pub fn start(
-        kernel: &'static Kernel,
-        root: OperationId,
-        downloads: String,
-    ) -> Option<Arc<Self>> {
+    pub fn start(kernel: &Kernel, root: OperationId, downloads: String) -> Option<Arc<Self>> {
         let blocks = kernel.store.transfer_blocks()?;
         let run = kernel.files.start_queue(&downloads)?;
         let this = Arc::new(Self {
-            kernel,
+            port: kernel.port.clone(),
+            files: kernel.files.clone(),
+            pools: kernel.pools.clone(),
+            lane: kernel.lane.clone(),
+            ssh: kernel.ssh.clone(),
+            network: kernel.network.clone(),
+            handle: kernel.handle().clone(),
             root,
             run,
             finished: watch::Sender::new(false),
@@ -170,19 +182,18 @@ impl Transfers {
     /// before the first wait, so a command that follows finds the row held.
     /// The work finishes on the runtime even if the caller goes away.
     pub async fn discard(&self, id: String) -> Discarded {
-        let (kernel, root) = (self.kernel, self.root);
-        let discard = match kernel.files.begin_discard(self.run, &id) {
+        let (files, port, root) = (self.files.clone(), self.port.clone(), self.root);
+        let discard = match files.begin_discard(self.run, &id) {
             Ok(discard) => discard,
             Err(outcome) => return outcome,
         };
-        kernel
-            .handle()
-            .spawn(delete(&kernel.files, &kernel.port, root, discard))
+        self.handle
+            .spawn(async move { delete(&files, &port, root, discard).await })
             .await
             .unwrap_or(Discarded::Failed)
     }
     pub async fn stop(&self) {
-        self.kernel.files.stop_queue(self.run);
+        self.files.stop_queue(self.run);
         self.bulk.revoke();
         let _ = self.finished.subscribe().wait_for(|v| *v).await;
     }
@@ -193,24 +204,23 @@ impl Transfers {
         incoming: usize,
         work: impl FnOnce(&Registry, u64) -> T + Send + 'static,
     ) -> Option<T> {
-        let kernel = self.kernel;
+        let (files, pools) = (self.files.clone(), self.pools.clone());
         let run = self.run;
         let owner = self.bulk.clone();
-        kernel
-            .handle()
+        self.handle
             .spawn(async move {
-                let count = kernel.files.book.lock().unwrap().queue.entries.len();
+                let count = files.book.lock().unwrap().queue.entries.len();
                 if count.saturating_add(incoming) <= 1024 {
-                    return Some(work(&kernel.files, run));
+                    return Some(work(&files, run));
                 }
                 loop {
                     if owner.phase() != Phase::Open {
                         return None;
                     }
-                    if let Ok(permit) = kernel.pools.acquire(Work::Cpu, &owner).await {
+                    if let Ok(permit) = pools.acquire(Work::Cpu, &owner).await {
                         return tokio::task::spawn_blocking(move || {
                             let _permit = permit;
-                            work(&kernel.files, run)
+                            work(&files, run)
                         })
                         .await
                         .ok();
@@ -225,12 +235,12 @@ impl Transfers {
             .ok()
             .flatten()
     }
-    async fn restore_rows(&self) -> Result<checkpoint::Loaded, ()> {
+    async fn restore_rows(&self) -> Result<checkpoint::Loaded, Miss> {
         let reply = self
             .blocks
             .request(self.run, TransferBlock::Read)
             .await
-            .map_err(|_| ())?;
+            .map_err(|_| Miss::default())?;
         match reply {
             StoreReply::Missing { .. } => Ok(checkpoint::Loaded::default()),
             StoreReply::Present { bytes, version } => {
@@ -240,7 +250,7 @@ impl Transfers {
                         checkpoint::decode(bytes.as_ref(), &downloads)
                     })
                     .await
-                    .ok_or(())?;
+                    .ok_or(Miss::default())?;
                 // The original must have a durable backup before the queue can
                 // produce a snapshot without what was not taken over.
                 let loaded = match loaded {
@@ -255,7 +265,7 @@ impl Transfers {
                 if !matches!(self.blocks.request(self.run, backup).await,
                     Ok(StoreReply::Durable { version: saved }) if version == saved)
                 {
-                    return Err(());
+                    return Err(Miss::default());
                 }
                 Ok(loaded)
             }
@@ -263,11 +273,24 @@ impl Transfers {
                 reset: true,
                 ..Default::default()
             }),
-            _ => Err(()),
+            StoreReply::Refused => Err(Miss::until_asked(Hold::Closed)),
+            StoreReply::Conflict => Err(Miss::until_asked(Hold::Elsewhere)),
+            _ => Err(Miss::default()),
         }
     }
 
-    async fn save_rows(&self, seq: u64, mut rows: Vec<Row>) -> Result<(), bool> {
+    async fn clear_rows(&self) -> Result<(), Miss> {
+        match self.blocks.request(self.run, TransferBlock::Clear).await {
+            Ok(StoreReply::Durable { .. }) => Ok(()),
+            Ok(StoreReply::Conflict) => Err(Miss::until_asked(Hold::Elsewhere)),
+            reply => Err(Miss {
+                io: matches!(reply, Ok(StoreReply::Io)),
+                hold: None,
+            }),
+        }
+    }
+
+    async fn save_rows(&self, seq: u64, mut rows: Vec<Row>) -> Result<(), Miss> {
         // Keep error descriptions in the system language. The host only
         // translates the pending messages, never the checkpoint rows.
         let problems: Vec<_> = rows
@@ -280,12 +303,12 @@ impl Transfers {
             let count = problems.len();
             let call = TransferCall::Localize { problems };
             let Ok((Answer::Localized { messages }, _)) =
-                self.kernel.port.ask(self.root, call.request()).await
+                self.port.ask(self.root, call.request()).await
             else {
-                return Err(false);
+                return Err(Miss::default());
             };
             if messages.len() != count {
-                return Err(false);
+                return Err(Miss::default());
             }
             let issues = rows
                 .iter_mut()
@@ -299,9 +322,9 @@ impl Transfers {
                 checkpoint::encode(&rows).into_bytes().into()
             })
             .await
-            .ok_or(false)?;
-        if !self.kernel.files.running(self.run) {
-            return Err(false);
+            .ok_or(Miss::default())?;
+        if !self.files.running(self.run) {
+            return Err(Miss::default());
         }
         match self
             .blocks
@@ -309,22 +332,26 @@ impl Transfers {
             .await
         {
             Ok(StoreReply::Durable { .. }) => Ok(()),
-            Ok(StoreReply::Io) => Err(true),
-            _ => Err(false),
+            Ok(StoreReply::SealFailed) => Err(Miss::until_asked(Hold::Closed)),
+            reply => Err(Miss {
+                io: matches!(reply, Ok(StoreReply::Io)),
+                hold: None,
+            }),
         }
     }
 
     async fn checkpoints(&self) {
-        let registry = &self.kernel.files;
+        let registry = &self.files;
         let mut signal = registry.changes();
         let mut delay = Duration::from_millis(500);
         loop {
             signal.borrow_and_update();
-            let Some((loading, checkpoint, retry)) = self
+            let Some((clearing, loading, checkpoint, retry)) = self
                 .rows(0, |registry, _| {
                     let book = registry.book.lock().unwrap();
                     let q = &book.queue;
                     (
+                        q.clearing,
                         matches!(q.storage, Storage::Loading | Storage::ReadFailed),
                         q.checkpoint(),
                         q.retry_storage,
@@ -337,57 +364,67 @@ impl Transfers {
             if !registry.running(self.run) {
                 return;
             }
-            let failed = if loading {
+            let missed = if clearing {
+                let missed = self.clear_rows().await.err();
+                let mut book = registry.book.lock().unwrap();
+                book.queue.cleared(self.run, missed);
+                book.queue.end_attempt(retry, missed);
+                missed
+            } else if loading {
                 let loaded = self.restore_rows().await;
                 let count = loaded.as_ref().map_or(0, |l| l.rows.len());
-                let Some(failed) = self
+                let Some(missed) = self
                     .rows(count, move |registry, run| {
                         let mut book = registry.book.lock().unwrap();
                         let q = &mut book.queue;
-                        if !q.live(run) {
-                            return false;
+                        // Cleared while they were read, they must not come back.
+                        if !q.live(run) || q.clearing {
+                            return None;
                         }
-                        if let Ok(loaded) = loaded {
-                            q.restore(run, loaded.rows, loaded.discarded, loaded.reset);
-                            false
-                        } else {
-                            q.storage = Storage::ReadFailed;
-                            true
+                        let missed = loaded.as_ref().err().copied();
+                        match loaded {
+                            Ok(loaded) => {
+                                q.restore(run, loaded.rows, loaded.discarded, loaded.reset)
+                            }
+                            Err(_) => q.storage = Storage::ReadFailed,
                         }
+                        q.end_attempt(retry, missed);
+                        missed
                     })
                     .await
                 else {
                     return;
                 };
-                failed
+                missed
             } else if let Some((seq, rows)) = checkpoint {
                 let saved = self.save_rows(seq, rows).await;
-                registry
-                    .book
-                    .lock()
-                    .unwrap()
-                    .queue
-                    .saved(self.run, seq, saved);
-                saved.is_err()
+                let missed = saved.err();
+                let mut book = registry.book.lock().unwrap();
+                book.queue.saved(self.run, seq, saved.map_err(|m| m.io));
+                book.queue.end_attempt(retry, missed);
+                missed
             } else {
                 let _ = signal.changed().await;
                 continue;
             };
             registry.notify();
-            if !failed {
+            if missed.is_none() {
                 delay = Duration::from_millis(500);
                 continue;
             }
             let until = Instant::now() + delay;
             loop {
                 signal.borrow_and_update();
-                {
+                let held = {
                     let b = registry.book.lock().unwrap();
                     if !b.queue.live(self.run) || b.queue.retry_storage != retry {
                         break;
                     }
-                }
-                if tokio::time::timeout_at(until, signal.changed())
+                    b.queue.hold.is_some()
+                };
+                if held {
+                    let _ = signal.changed().await;
+                } else if tokio::time::timeout_at(until, signal.changed())
                     .await
                     .is_err()
                 {
@@ -397,8 +434,8 @@ impl Transfers {
             delay = (delay * 2).min(Duration::from_secs(30));
         }
     }
-    async fn pump(&self) {
-        let files = &self.kernel.files;
+    async fn pump(self: &Arc<Self>) {
+        let files = &self.files;
         let mut signal = files.changes();
         let mut tasks = tokio::task::JoinSet::new();
         loop {
@@ -409,9 +446,7 @@ impl Transfers {
             if tasks.len() < super::registry::ATTEMPTS
                 && let Some(job) = files.claim_task(self.run)
             {
-                let kernel = self.kernel;
-                let root = self.root;
-                tasks.spawn(async move { acquire(kernel, root, job).await });
+                tasks.spawn(acquire(self.clone(), job));
             }
             tokio::select! {
                 _=signal.changed()=>(),
@@ -511,8 +546,9 @@ fn leave(files: &Registry, t: &Ticket, written: &Mutex<Written>) {
     b.queue.admitted.retain(|held| held != t);
 }
 
-async fn acquire(kernel: &'static Kernel, source: OperationId, job: Job) {
-    let registry = &kernel.files;
+async fn acquire(queue: Arc<Transfers>, job: Job) {
+    let source = queue.root;
+    let registry = &queue.files;
     let t = &job.ticket;
     let row = &job.row;
     let request = TransferCall::Attempt {
@@ -538,7 +574,7 @@ async fn acquire(kernel: &'static Kernel, source: OperationId, job: Job) {
     let answer = tokio::select! {
         biased;
         _=retired=>return,
-        answer=kernel.port.ask(source,request.request())=>answer
+        answer=queue.port.ask(source,request.request())=>answer
     };
     let (resource, target, epoch, binding, session, child) = match answer {
         Ok((
@@ -568,16 +604,16 @@ async fn acquire(kernel: &'static Kernel, source: OperationId, job: Job) {
     };
     let worker = owner.enter();
     let local = HostFiles {
-        port: kernel.port.clone(),
+        port: queue.port.clone(),
         root,
-        lane: kernel.lane.clone(),
+        lane: queue.lane.clone(),
     };
     let attempt = Attempt {
         job: &job,
         files: registry,
         owner: &owner,
         local: &local,
-        pools: &kernel.pools,
+        pools: &queue.pools,
         started: Instant::now(),
         written: Arc::default(),
     };
@@ -588,13 +624,13 @@ async fn acquire(kernel: &'static Kernel, source: OperationId, job: Job) {
     } else {
         let target = Arc::new(target);
         let connector = Dialer {
-            port: kernel.port.clone(),
+            port: queue.port.clone(),
             root,
             target: target.clone(),
             epoch,
             handshake: SshHandshake {
                 target,
-                executor: kernel.ssh.clone(),
+                executor: queue.ssh.clone(),
             },
             notice: Arc::default(),
         };
@@ -607,7 +643,7 @@ async fn acquire(kernel: &'static Kernel, source: OperationId, job: Job) {
         Err(Error::Reason(f)) => Err(f),
         Err(Error::File(error) | Error::Lost(error)) => {
             registry.book.lock().unwrap().errors.insert(root, error);
-            let reply = kernel
+            let reply = queue
                 .port
                 .ask(root, TransferCall::Explain { root, notice }.request())
                 .await;
@@ -619,10 +655,10 @@ async fn acquire(kernel: &'static Kernel, source: OperationId, job: Job) {
         }
     };
     settle(registry, t, result, observed);
-    kernel.files_cancel(root);
+    queue.network.cancel_files(&queue.files, root);
     drop(worker);
-    drain_attempt(&owner, |call| drain_host(&kernel.port, root, call)).await;
-    while !kernel.files_drain(root).await && registry.lookup(root).is_some() {
+    drain_attempt(&owner, |call| drain_host(&queue.port, root, call)).await;
+    while !queue.network.drain_files(&queue.files, root).await && registry.lookup(root).is_some() {
         tokio::time::sleep(crate::platform::RETRY).await;
     }
     leave(registry, t, &written);

@@ -12,7 +12,7 @@ use moke_kernel::{
     control::OperationId,
     files::{
         Registry, page,
-        queue::{Command, Discarded, Failure, Row, Storage, TransferStatus},
+        queue::{Command, Discarded, Failure, Hold, Row, Storage, TransferStatus},
         registry::Refusal,
         transfer::{TransferCall, stamp},
     },
@@ -358,7 +358,7 @@ pub struct Jobs {
     closing: HashSet<PaneId>,
     exiting: bool,
     shown: HashMap<String, Shown>,
-    storage: Option<Storage>,
+    storage: Option<(Storage, Option<Hold>)>,
     discarded: (bool, Option<u64>),
     order: Vec<String>,
     deadline: Option<Duration>,
@@ -749,21 +749,23 @@ impl Jobs {
     ) -> Vec<TransferEvent> {
         let mut result = vec![];
         self.deadline = None;
-        let storage = status.snapshot.storage;
-        if self.storage != Some(storage)
+        let (storage, hold) = (status.snapshot.storage, status.hold);
+        if self.storage != Some((storage, hold))
             && !matches!(
                 (self.storage, storage),
-                (Some(Storage::Ready(_)), Storage::Ready(_))
+                (Some((Storage::Ready(_), _)), Storage::Ready(_))
             )
         {
-            let notice = match storage {
-                Storage::ReadFailed => Some("files.recordsUnreadable"),
-                Storage::Pending { .. } => Some("files.recordsUnsaved"),
-                _ => None,
+            let notice = match (storage, hold) {
+                (Storage::Loading | Storage::Ready(_), _) => None,
+                (_, Some(Hold::Elsewhere)) => Some("files.recordsElsewhere"),
+                (Storage::ReadFailed, _) => Some("files.recordsUnreadable"),
+                (Storage::Pending { .. }, Some(Hold::Closed)) => Some("files.recordsLocked"),
+                (Storage::Pending { .. }, None) => Some("files.recordsUnsaved"),
             };
             result.push(TransferEvent::Storage { storage, notice });
         }
-        self.storage = Some(storage);
+        self.storage = Some((storage, hold));
         let discarded = (status.snapshot.reset, status.snapshot.discarded);
         if self.discarded != discarded && (discarded.0 || discarded.1.is_some_and(|n| n > 0)) {
             result.push(TransferEvent::Notice("files.recordsDiscarded"));

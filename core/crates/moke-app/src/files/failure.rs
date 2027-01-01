@@ -53,6 +53,8 @@ pub fn recovery(code: &str) -> Option<Recovery> {
         | "files.busy"
         | "files.stopping"
         | "files.recordsUnreadable"
+        | "files.recordsElsewhere"
+        | "files.recordsLocked"
         | "files.remoteIo"
         | "files.sftpStatus"
         | "hostUnreachable"

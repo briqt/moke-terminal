@@ -37,7 +37,7 @@ impl Storage {
     /// exclusively bound for the lifetime of the node store and its callbacks.
     pub fn network_options(self) -> io::Result<Options> {
         let executable = std::env::current_exe()?.with_file_name("moke-netbridge.exe");
-        let lock = private::try_lock(&self.root.join("network.lock"))?;
+        let lock = self.try_lock("network.lock")?;
         let temp = self.root.join("network-tmp");
         let directory = private::directory(&temp)?;
         cleanup(&temp)?;

@@ -32,6 +32,7 @@ pub enum TransferBlock {
     Backup { version: u64 },
     Write { seq: u64, bytes: StoreBytes },
     Seal,
+    Clear,
 }
 
 #[uniffi::remote(Enum)]
