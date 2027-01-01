@@ -3,6 +3,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 
 // A windowless helper can attach to the test shell without disconnecting the
@@ -19,6 +20,8 @@ internal static class ShellInput
         [FieldOffset(14)] public ushort Character;
         [FieldOffset(16)] public uint Modifiers;
     }
+
+    private const int GeneralFailure = 31;
 
     [DllImport("kernel32", SetLastError = true)]
     private static extern bool AttachConsole(uint pid);
@@ -45,7 +48,16 @@ internal static class ShellInput
             record.KeyDown = 0;
             records[n++] = record;
         }
-        if (!AttachConsole(uint.Parse(args[0]))) return Marshal.GetLastWin32Error();
+        // A shell that has only just started may not have connected to its console.
+        // Nothing has been typed at this point, so attaching can be tried again.
+        // Stay within the time the caller allows this helper.
+        uint shell = uint.Parse(args[0]);
+        for (int tries = 60; !AttachConsole(shell); tries--)
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (error != GeneralFailure || tries == 0) return error;
+            Thread.Sleep(50);
+        }
         using (var input = CreateFile("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
         {
             int written;
