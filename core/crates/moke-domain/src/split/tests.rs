@@ -865,3 +865,20 @@ fn compressed_dividers_never_jump_to_the_full_size_minimum() {
     assert_eq!(v.resize(0, 1), sized);
     assert_eq!(widths(&v.adjust(2, Left)), [250, 88, 112]);
 }
+
+#[test]
+fn removal_returns_the_entire_donor_slot_before_flattening() {
+    let tree = Layout::single(12)
+        .split(12, Side::Right, 25)
+        .split(12, Side::Bottom, 37)
+        .split(12, Side::Right, 46);
+    let (rest, recipients) = tree.close_with_recipients(25);
+    assert_eq!(recipients, [12, 46, 37]);
+    assert_eq!(rest.unwrap().panes(), recipients);
+    assert_eq!(tree.swap(12, 46).close_with_recipients(25).1, [46, 12, 37]);
+    let value = serde_json::json!(tree.zoom(Some(37)));
+    assert_eq!(Layout::from_value(&value).unwrap(), tree.zoom(Some(37)));
+    let mut duplicate = serde_json::json!(Layout::single(10).split(10, Side::Left, 15));
+    duplicate["root"]["split"]["parts"][0]["node"]["pane"] = 10.into();
+    assert!(Layout::from_value(&duplicate).is_err());
+}

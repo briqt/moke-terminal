@@ -90,6 +90,17 @@ impl Layout {
         ids
     }
 
+    pub fn contains(&self, id: PaneId) -> bool {
+        self.root.contains(id)
+    }
+
+    /// Resolve a selection against the surviving tree, including zoom.
+    pub fn visible(&self, preferred: Option<PaneId>) -> PaneId {
+        self.zoom
+            .or_else(|| preferred.filter(|&id| self.contains(id)))
+            .unwrap_or_else(|| self.panes()[0])
+    }
+
     pub fn zoomed(&self) -> Option<PaneId> {
         self.zoom
     }
@@ -159,13 +170,22 @@ impl Layout {
 
     /// None means that the last pane closed. An unknown ID changes nothing.
     pub fn close(&self, id: PaneId) -> Option<Self> {
-        if !self.root.contains(id) {
-            return Some(self.clone());
+        self.close_with_recipients(id).0
+    }
+
+    /// The receiving slot can contain a whole subtree. Report its occupants
+    /// before collapsing parallel groups loses the boundary of that slot.
+    pub fn close_with_recipients(&self, id: PaneId) -> (Option<Self>, Vec<PaneId>) {
+        let mut recipients = Vec::new();
+        if !self.contains(id) {
+            return (Some(self.clone()), recipients);
         }
-        self.root
+        let next = self
+            .root
             .clone()
-            .remove(id)
-            .map(|root| Self { root, zoom: None })
+            .remove(id, &mut recipients)
+            .map(|root| Self { root, zoom: None });
+        (next, recipients)
     }
 
     /// A single pane is already an independent tab.
@@ -312,13 +332,13 @@ impl Node {
         parts.splice(i..i, children);
     }
 
-    fn remove(self, id: PaneId) -> Option<Self> {
+    fn remove(self, id: PaneId, recipients: &mut Vec<PaneId>) -> Option<Self> {
         let Self::Split { axis, mut parts } = self else {
             return None;
         };
         let i = parts.iter().position(|p| p.node.contains(id))?;
         let mut part = parts.remove(i);
-        if let Some(node) = part.node.remove(id) {
+        if let Some(node) = part.node.remove(id, recipients) {
             part.node = node;
             parts.insert(i, part);
         } else {
@@ -326,6 +346,9 @@ impl Node {
                 .from
                 .and_then(|donor| parts.iter().position(|p| p.node.contains(donor)))
                 .unwrap_or(i.saturating_sub(1));
+            parts[recipient]
+                .node
+                .visit(&mut |pane| recipients.push(pane));
             parts[recipient].weight += part.weight;
         }
         if parts.len() == 1 {
@@ -395,6 +418,15 @@ impl Undo {
     /// Consume the snapshot even on a mismatch. Never resurrect a closed
     /// destination or discard one opened since the change.
     pub fn apply(self, current: &[Layout]) -> Option<Vec<Layout>> {
-        (members(current)? == self.panes).then_some(self.tabs)
+        self.try_apply(current).ok()
+    }
+
+    /// A failed check must leave an advertised undo available to its owner.
+    pub fn try_apply(self, current: &[Layout]) -> Result<Vec<Layout>, Self> {
+        if members(current).as_ref() == Some(&self.panes) {
+            Ok(self.tabs)
+        } else {
+            Err(self)
+        }
     }
 }

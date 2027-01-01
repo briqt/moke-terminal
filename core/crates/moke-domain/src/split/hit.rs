@@ -97,7 +97,7 @@ impl View<'_> {
     /// Menu and keyboard splits use the same fit check and result as a drop.
     pub fn place(&self, drag: Drag<'_>, target: PaneId, side: Side) -> DropResult {
         self.preview(
-            drag.normalized(),
+            drag,
             Action {
                 target,
                 zone: Zone::Edge(side),
@@ -105,7 +105,9 @@ impl View<'_> {
         )
     }
 
-    fn preview(&self, drag: Drag<'_>, action: Action) -> DropResult {
+    /// Recheck the operation chosen by a drag or menu against this view.
+    pub fn preview(&self, drag: Drag<'_>, action: Action) -> DropResult {
+        let drag = drag.normalized();
         let Action { target, zone } = action;
         if !self.layout.root.contains(target) {
             return DropResult::Unchanged;

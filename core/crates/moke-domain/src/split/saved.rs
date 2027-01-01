@@ -40,9 +40,9 @@ pub fn save(tabs: &[Layout]) -> Result<Option<Value>, Invalid> {
 /// definitively omitted. An unavailable service is still a pane.
 ///
 /// Missing or null grouping means one tab per surviving row. For valid
-/// destination rows, handle [Invalid::Malformed] by discarding only the
-/// grouping and retrying with `restore(None, rows)`. On [Invalid::Unsupported],
-/// preserve the record without rewriting it.
+/// destination rows, discard only the grouping on [Invalid::Malformed] or
+/// [Invalid::Unsupported] and retry without the extension. The outer
+/// window reader validates its own version and ordinary rows separately.
 pub fn restore(saved: Option<&Value>, rows: &[Option<PaneId>]) -> Result<Vec<Layout>, Invalid> {
     if rows.len() > MAX_ROWS {
         return Err(Invalid::Malformed);
@@ -65,7 +65,11 @@ pub fn restore(saved: Option<&Value>, rows: &[Option<PaneId>]) -> Result<Vec<Lay
     let mut cursor = 0;
     for tab in tabs {
         let start = cursor;
-        let root = read_node(&tab["root"], None, 0, &mut cursor)?;
+        let root = read_node(&tab["root"], None, 0, &mut |id| {
+            let expected = cursor;
+            cursor += 1;
+            expected < rows.len() && id == expected as u64
+        })?;
         let zoom = reference(&tab["zoom"])?;
         if cursor > rows.len() || zoom.is_some_and(|id| cursor == start + 1 || !root.contains(id)) {
             return Err(Invalid::Malformed);
@@ -95,22 +99,37 @@ fn reference(value: &Value) -> Result<Option<PaneId>, Invalid> {
     }
 }
 
+impl Layout {
+    /// Read a single live tree as emitted by Serialize. Its references are
+    /// pane IDs, unlike the ordered row indices in a saved window.
+    pub fn from_value(tree: &Value) -> Result<Self, Invalid> {
+        let mut seen = BTreeSet::new();
+        let root = read_node(&tree["root"], None, 0, &mut |id| {
+            seen.len() < MAX_ROWS && seen.insert(id)
+        })?;
+        let zoom = reference(&tree["zoom"])?;
+        if zoom.is_some_and(|id| seen.len() == 1 || !seen.contains(&id)) {
+            return Err(Invalid::Malformed);
+        }
+        Ok(Self { root, zoom })
+    }
+}
+
 // Bound recursion before descending, even when given a programmatically built
-// value. Each row must appear exactly once in order, including omitted rows.
+// value. The caller checks each leaf in tree order.
 fn read_node(
     value: &Value,
     parent: Option<Axis>,
     depth: usize,
-    cursor: &mut usize,
+    accept: &mut impl FnMut(PaneId) -> bool,
 ) -> Result<Node, Invalid> {
-    if value.as_object().is_none_or(|v| v.len() != 1) || *cursor >= MAX_ROWS {
+    if value.as_object().is_none_or(|v| v.len() != 1) {
         return Err(Invalid::Malformed);
     }
     if let Some(id) = value["pane"].as_u64() {
-        if id != *cursor as u64 {
+        if !accept(id) {
             return Err(Invalid::Malformed);
         }
-        *cursor += 1;
         return Ok(Node::Pane(id));
     }
     let split = &value["split"];
@@ -132,7 +151,7 @@ fn read_node(
             .ok_or(Invalid::Malformed)?;
         remaining -= weight;
         let from = reference(&part["from"])?;
-        let node = read_node(&part["node"], Some(axis), depth + 1, cursor)?;
+        let node = read_node(&part["node"], Some(axis), depth + 1, accept)?;
         parts.push(Part { weight, from, node });
     }
     if remaining != 0
