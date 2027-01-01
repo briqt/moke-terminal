@@ -146,15 +146,18 @@ python3 -I scripts/verify-core-layering.py
 (cd netbridge && go test -race -count=1 ./...)
 bash scripts/test-verify-rust-core.sh
 bash scripts/test-verify-netbridge.sh
+python3 -I scripts/test-ci-plan.py
 python3 -I scripts/test-release-metadata.py
 python3 -I scripts/test-release-assets.py
 ```
 
 以上是 Android 与共用内核的检查，桌面应用的检查见 [windows/README.md](windows/README.md#checks)、[macos/README.md](macos/README.md#build) 与 [linux/README.md](linux/README.md#checks)。不带模块前缀的 Gradle 任务覆盖全部模块。Rust 测试链接 `scripts/build-rust-core.sh` 构建的宿主库，请先运行该脚本。Clippy 需在 `core/` 中执行 `rustup component add clippy` 安装。Go race 测试需要主机 C 编译器。
 
-CI 并行构建 Rust 内核和 Go 内置网络，同时执行 Rust 测试、Clippy 与模块依赖方向检查。内置网络任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、内核库和声明文件。CI 还会以调试签名构建 Release APK 并执行同样的校验，旧版应用另跑一次 Android Lint。Windows 任务分 x64 与 arm64，构建应用与安装程序，执行 Rust 与 C# 测试，再安装、启动、覆盖安装并卸载。macOS 与 Linux 任务运行 `scripts/build-unix.sh`：测试桌面共用层与应用，在无屏幕环境下检查窗口，再构建、安装并启动安装包。Linux 安装包分 x64 与 arm64，在 Ubuntu、Debian 与 Fedora 上安装。推送到 `main` 时，还会在支持的最低版本 macOS 15 上安装 macOS 安装包。
+CI 根据拉取请求的改动选择平台。仅改动某个桌面应用时，CI 运行该平台的构建和共用检查。仅改动 Android 应用时，CI 省略桌面构建。仅改动更新日志和版本号时，CI 校验更新说明和版本。改动工作流、依赖锁文件或未识别的路径时，CI 运行全部检查。
 
-拉取请求只读取构建缓存，只有推送到 `main` 时才写入缓存。推送到 `main` 和发版时还会独立重建内核，逐字节比对 Android 内核库、Kotlin 绑定和声明文件。
+在完整检查中，CI 并行构建 Rust 内核和 Go 内置网络，同时执行 Rust 测试、Clippy 与模块依赖方向检查。内置网络任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、内核库和声明文件。CI 还会以调试签名构建 Release APK 并执行同样的校验，旧版应用另跑一次 Android Lint。Windows 任务分 x64 与 arm64，构建应用与安装程序，执行 Rust 与 C# 测试，再安装、启动、覆盖安装并卸载。macOS 与 Linux 任务运行 `scripts/build-unix.sh`：测试桌面共用层与应用，在无屏幕环境下检查窗口，再构建、安装并启动安装包。Linux 安装包分 x64 与 arm64，在 Ubuntu、Debian 与 Fedora 上安装。推送到 `main` 时，还会在支持的最低版本 macOS 15 上安装 macOS 安装包。
+
+单次快进一个提交到 `main` 时，CI 可沿用同一提交、基线、文件树和工作流下通过的拉取请求检查。未受改动影响的检查可沿用 `main` 父提交的结果。每项沿用的检查均附原运行链接。依据不足时运行全部检查。只有 `main` 的构建写入共享缓存。独立重建在 `main` 上进行，覆盖 Android 内核库、Kotlin 绑定和声明文件。
 
 Android 仪器测试工作流每周在模拟器上运行一次，也可手动启动。
 
@@ -164,7 +167,7 @@ Android 仪器测试工作流每周在模拟器上运行一次，也可手动启
 
 `python3 -I scripts/bench-parser.py` 测量内核单线程解析终端输出的速度，不含绘制。输入为四类各 1 MiB 的生成数据，分别是纯文本、彩色文本、中文与整屏重绘，输出三轮的中位数。
 
-发布工作流仅在该提交于 `main` 上的 CI 已通过、且 `versionCode` 大于上一个发布版本时继续。它重新执行 Rust 测试，检查包名、正式签名、原生库和字体，并下载校验迁移所需的 v0.3.0 安装包。各桌面平台的任务从同一个 tag 构建并检查安装包，无法读取任何密钥。macOS 应用使用临时签名，其他桌面安装包未签名。全部文件先上传到草稿，文件齐全且 tag 仍指向所构建的提交时才公开。已公开的版本不会再改动：
+发布工作流仅在该提交于 `main` 上的 CI 已通过、且 `versionCode` 大于上一个发布版本时继续。它要求 Rust 检查通过，比对安装包内核与独立构建的摘要，检查包名、正式签名、原生库和字体，并下载校验迁移所需的 v0.3.0 安装包。各桌面平台的任务从同一个 tag 构建并检查安装包，无法读取任何密钥。macOS 应用使用临时签名，其他桌面安装包未签名。全部文件先上传到草稿，文件齐全且 tag 仍指向所构建的提交时才公开。已公开的版本不会再改动：
 
 | 平台 | 文件，均以 `moke-terminal-<tag>` 开头 |
 |---|---|

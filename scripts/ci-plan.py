@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Select CI checks from Git objects and read-only workflow run metadata."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+WORKFLOW = ".github/workflows/ci.yml"
+GRADLE = "app/build.gradle.kts"
+PROJECT = "windows/app/MokeTerminal.csproj"
+NOTES = {"CHANGELOG.md", "CHANGELOG.zh-CN.md"}
+ANDROID = {"go", "viewer", "core", "android"}
+WINDOWS = {"windows-x64", "windows-arm64"}
+MAC = {"macos-arm64"}
+LINUX = {"linux-x64", "linux-arm64"}
+DESKTOP = WINDOWS | MAC | LINUX
+COMMON = {"core-check"}
+PR = ANDROID | DESKTOP | COMMON
+MAIN = PR | {"reproducible", "macos-15"}
+SHA = r"[0-9a-f]{40}"
+VERSION = rb"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?"
+FIELDS = {
+    GRADLE: [rb'^        versionCode = ([1-9][0-9]*)$',
+             rb'^        versionName = "(' + VERSION + rb')"$'],
+    PROJECT: [rb'^    <Version>(' + VERSION + rb')</Version>$'],
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], timeout=30)
+
+
+def oid(ref):
+    return git("rev-parse", "--verify", ref).decode().strip()
+
+
+def fields(path, data):
+    values = []
+    for regex in FIELDS[path]:
+        value, = re.findall(regex, data, re.M)
+        values.append(value.decode())
+        match = re.search(regex, data, re.M)
+        data = data[:match.start(1)] + b"@" + data[match.end(1):]
+    return data, values
+
+
+def version_only(base, head, paths):
+    if not paths <= NOTES | FIELDS.keys():
+        return False
+    for path in paths & FIELDS.keys():
+        old, new = (git("show", f"{ref}:{path}") for ref in (base, head))
+        if fields(path, old)[0] != fields(path, new)[0]:
+            return False
+    return True
+
+
+def verify_notes(base):
+    """A failed release check must fail CI, even if run lookup is unavailable."""
+    gradle = Path(GRADLE).read_bytes()
+    _, (code, version) = fields(GRADLE, gradle)
+    previous = git("show", f"{base}:{GRADLE}")
+    if fields(GRADLE, previous)[1] != [code, version]:
+        with tempfile.NamedTemporaryFile() as earlier:
+            earlier.write(previous)
+            earlier.flush()
+            metadata("--newer-than", earlier.name)
+    metadata(f"v{version}")
+    metadata("--json", f"v{version}")
+
+
+def metadata(*args):
+    subprocess.run([sys.executable, "-I", "scripts/release-metadata.py", *args],
+                   stdout=subprocess.DEVNULL, check=True, timeout=30)
+
+
+def selected(base, head):
+    """Return None for unclassified changes. Include both ends of moves."""
+    raw = git("diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, head, "--")
+    records = raw.decode().split("\0")
+    require(records.pop() == "" and records and len(records) % 2 == 0, "Missing diff")
+    paths = set()
+    for info, path in zip(records[::2], records[1::2]):
+        old, new, _, _, status = info[1:].split()
+        if (old not in {"000000", "100644", "100755"} or new not in {"000000", "100644", "100755"}
+                or (status == "M" and old != new) or status not in {"A", "M", "D"}):
+            return None
+        if path in NOTES | FIELDS.keys() and status != "M":
+            return None
+        paths.add(path)
+    if version_only(base, head, paths):
+        return set()
+
+    jobs = COMMON.copy()
+    for path in paths:
+        name = path.rsplit("/", 1)[-1].lower()
+        if (re.search(r"(^|[.-])lock([.-]|$)", name) or name.endswith((".sum", ".lockfile"))
+                or name in {"package.resolved", "cargo.toml", "build.rs", "gradle.lockfile"}
+                or path.startswith(("app/src/main/res/font/", "app/src/main/assets/notices/",
+                                    "app/src/test/resources/", ".github/")) or path in FIELDS):
+            return None
+        if path.startswith(("app/", "terminal-view/", "core/crates/moke-ffi/", "core/crates/moke-bindgen/")):
+            jobs |= ANDROID
+        elif path.startswith("windows/"):
+            jobs |= WINDOWS
+        elif path.startswith("linux/"):
+            jobs |= LINUX
+        elif path.startswith("macos/"):
+            jobs |= MAC
+        elif path.startswith(("core/crates/moke-app/", "core/crates/moke-desktop/", "core/crates/moke-pty/")):
+            jobs |= DESKTOP
+        elif re.match(r"core/crates/moke-(domain|glyph|kernel|mosh|ssh|sync|telnet|text|vt)/", path):
+            jobs |= PR
+        else:
+            return None
+    return jobs
+
+
+def success(item):
+    return item["status"] == "completed" and item["conclusion"] == "success"
+
+
+def collection(response, key):
+    items = response[key]
+    require(0 < len(items) == response["total_count"], f"Incomplete {key}")
+    return items
+
+
+class Evidence:
+    def __init__(self, repo, repo_id):
+        self.repo = repo
+        self.repo_id = int(repo_id)
+
+    def api(self, path):
+        return json.loads(subprocess.check_output(
+            ["gh", "api", f"repos/{self.repo}/{path}"], timeout=20))
+
+    def run(self, event, sha, expected):
+        query = f"event={event}&head_sha={sha}&per_page=100"
+        if event == "push":
+            query += "&branch=main"
+        runs = self.api(f"actions/workflows/ci.yml/runs?{query}")
+        # Never search backwards for a successful run or mix attempts.
+        run = max(collection(runs, "workflow_runs"), key=lambda r: int(r["run_number"]))
+        require(run["event"] == event and run["path"] == WORKFLOW and run["head_sha"] == sha
+                and (event != "push" or run["head_branch"] == "main") and success(run)
+                and all(run[key]["full_name"] == self.repo and run[key]["id"] == self.repo_id
+                        for key in ("repository", "head_repository")), "Unverified CI run")
+        number, attempt = int(run["id"]), int(run["run_attempt"])
+        require(number > 0 and attempt > 0, "Invalid attempt")
+        jobs = self.api(f"actions/runs/{number}/attempts/{attempt}/jobs?per_page=100")
+        passed = {}
+        for job in collection(jobs, "jobs"):
+            require(job["run_id"] == number and job["run_attempt"] == attempt
+                    and job["head_sha"] == sha and job["status"] == "completed", "Wrong job identity")
+            if event == "pull_request" and job["conclusion"] == "skipped" and job["name"] not in expected:
+                continue
+            require(success(job) and job["name"] not in passed, "Failed or duplicate job")
+            passed[job["name"]] = job
+        require(passed.keys() == expected | {"plan"}, "Unexpected or missing CI jobs")
+        return run, passed
+
+    def pull_request(self, base, head, expected):
+        run, jobs = self.run("pull_request", head, expected)
+        # The PR association can disappear on branch deletion. Resolve the
+        # checkout recorded at execution time, never today's pull request ref.
+        done = [step["name"] for step in jobs["plan"]["steps"] if success(step)]
+        check = "Check CI selection and release tools" if expected else "Check release notes and versions"
+        require("Plan checks" in done and check in done, "Missing planning or validation step")
+        merge, = [name.removeprefix("Verified merge ") for name in done if name.startswith("Verified merge ")]
+        require(re.fullmatch(SHA, merge), "Missing PR merge SHA")
+        commit = self.api(f"git/commits/{merge}")
+        require(commit["sha"] == merge and [p["sha"] for p in commit["parents"]] == [base, head]
+                and commit["tree"]["sha"] == oid(f"{head}^{{tree}}"), "Different PR baseline or tree")
+        return run
+
+    def artifacts(self, run):
+        items = self.api(f"actions/runs/{run['id']}/artifacts?per_page=100")
+        for item in collection(items, "artifacts"):
+            owner = item["workflow_run"]
+            require(owner["id"] == run["id"] and owner["head_sha"] == run["head_sha"]
+                    and owner["repository_id"] == owner["head_repository_id"] == self.repo_id,
+                    "Wrong artifact origin")
+            if item["expired"] is False and item["size_in_bytes"] > 0:
+                yield item
+
+    def digest(self, run):
+        prefix = f"distribution-{run['run_attempt']}-"
+        value, = [item["name"][len(prefix):] for item in self.artifacts(run) if item["name"].startswith(prefix)]
+        require(re.fullmatch("[0-9a-f]{64}", value), "Invalid distribution digest")
+        return value
+
+    def main(self, sha):
+        run, _ = self.run("push", sha, MAIN)
+        return run, self.digest(run)
+
+    def link(self, run):
+        return f"https://github.com/{self.repo}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
+
+
+def plan(event, base, head, evidence):
+    """This boundary is also used to replay real revisions with saved API responses."""
+    try:
+        require(re.fullmatch(SHA, base) and re.fullmatch(SHA, head), "Invalid revision")
+        require(event in {"push", "pull_request"}, "Unexpected event")
+        jobs = selected(base, head)
+        if jobs is None:
+            return {}
+        result = {"notes": not jobs}
+        if event == "pull_request":
+            return {**result, "skip": sorted(PR - jobs), "merge": head}
+        require(git("show", "-s", "--format=%P", head).decode().split() == [base], "Not a single fast-forward")
+        require(oid(f"{base}:{WORKFLOW}") == oid(f"{head}:{WORKFLOW}"), "Workflow changed")
+        pr = evidence.pull_request(base, head, jobs)
+        work = set()
+        if jobs & ANDROID:
+            work.add("reproducible")
+            result["expected"] = evidence.digest(pr)
+        if jobs & MAC:
+            work.add("macos-15")
+            # Artifact names are scoped to a run, not an attempt.
+            require(pr["run_attempt"] == 1, "Ambiguous package attempt")
+            package, = [a for a in evidence.artifacts(pr) if a["name"] == "macos-arm64"]
+            result["package"] = int(package["id"])
+            require(result["package"] > 0, "Missing macOS package")
+            result["pr"] = pr["id"]
+        sources = {job: evidence.link(pr) for job in jobs}
+        unchanged = MAIN - jobs - work
+        if unchanged:
+            parent, digest = evidence.main(base)
+            sources.update({job: evidence.link(parent) for job in unchanged})
+            if "reproducible" in unchanged:
+                result["expected"] = digest
+        return {**result, "sources": sources}
+    except Exception as error:
+        # No partial decisions or untrusted API response data in workflow commands.
+        print(f"Full CI required ({type(error).__name__})", file=sys.stderr)
+        return {}
+
+
+def main():
+    env = os.environ
+    evidence = Evidence(env["GITHUB_REPOSITORY"], env["GITHUB_REPOSITORY_ID"])
+    head = oid("HEAD")
+    if sys.argv[1:] == ["release"]:
+        run, digest = evidence.main(head)
+        print(f"Main CI passed at {evidence.link(run)}")
+        output = f"digest={digest}"
+    elif sys.argv[1:] == ["notes"]:
+        verify_notes(oid("HEAD^1"))
+        return
+    else:
+        try:
+            event = env["GITHUB_EVENT_NAME"]
+            payload = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text())
+            require(head == env["GITHUB_SHA"] == env["GITHUB_WORKFLOW_SHA"], "Unexpected checkout")
+            if event == "pull_request":
+                pr = payload["pull_request"]
+                base = pr["base"]["sha"]
+                require(pr["base"]["ref"] == "main" and git("show", "-s", "--format=%P", head).decode().split()
+                        == [base, pr["head"]["sha"]], "Unexpected merge parents")
+            else:
+                require(env["GITHUB_REF"] == "refs/heads/main" and payload["after"] == head
+                        and not payload["forced"], "Unexpected push")
+                base = payload["before"]
+            decision = plan(event, base, head, evidence)
+        except Exception as error:
+            print(f"Full CI required ({type(error).__name__})", file=sys.stderr)
+            decision = {}
+        output = "\n".join(f"{name}={value if isinstance(value, str) else json.dumps(value, sort_keys=True)}"
+                           for name, value in decision.items())
+        print(output)
+    with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+        print(output, file=stream)
+
+
+if __name__ == "__main__":
+    main()

@@ -146,15 +146,18 @@ python3 -I scripts/verify-core-layering.py
 (cd netbridge && go test -race -count=1 ./...)
 bash scripts/test-verify-rust-core.sh
 bash scripts/test-verify-netbridge.sh
+python3 -I scripts/test-ci-plan.py
 python3 -I scripts/test-release-metadata.py
 python3 -I scripts/test-release-assets.py
 ```
 
 These are the checks for Android and the shared core; those for the desktop apps are in [windows/README.md](windows/README.md#checks), [macos/README.md](macos/README.md#build) and [linux/README.md](linux/README.md#checks). The unqualified Gradle tasks cover all modules. Rust tests link the host library built by `scripts/build-rust-core.sh`, so run that first. Clippy needs `rustup component add clippy`, run in `core/`. Go race tests require a host C compiler.
 
-CI builds the Rust core and Go network bridge in parallel with Rust tests, Clippy and the crate layering check. The bridge job runs Go race tests. Once both builds finish, CI assembles the debug APK and runs JVM tests and Android Lint, then checks the APK's fonts, 16 KB alignment, packaged core and notices. CI also builds the release APK, with a debug signature, and checks it in the same way, and runs Android Lint on the legacy build. The Windows jobs, for x64 and arm64, build the app and installer, run the Rust and C# tests, then install, start, reinstall and uninstall the app. The macOS and Linux jobs run `scripts/build-unix.sh`: it tests the desktop layer and the app, checks the window without a screen, then builds, installs and starts the packages. Those for Linux, for x64 and arm64, are installed on Ubuntu, Debian and Fedora. Pushes to `main` also install the macOS package on macOS 15, the oldest supported version.
+CI selects platforms from the changes in each pull request. Changes confined to a desktop app run its builds and the shared checks. Android-only changes omit desktop builds. Changes limited to release notes and literal version numbers run the release metadata checks. Changes to workflows, dependency locks or unrecognized paths run the full set of checks.
 
-Pull requests can read build caches. Only pushes to `main` populate them. Pushes to `main` and release builds also compare the Android core library, Kotlin bindings and notices against an independent rebuild.
+In a full run, CI builds the Rust core and Go network bridge in parallel with Rust tests, Clippy and the crate layering check. The bridge job runs Go race tests. Once both builds finish, CI assembles the debug APK and runs JVM tests and Android Lint, then checks the APK's fonts, 16 KB alignment, packaged core and notices. CI also builds the release APK, with a debug signature, and checks it in the same way, and runs Android Lint on the legacy build. The Windows jobs, for x64 and arm64, build the app and installer, run the Rust and C# tests, then install, start, reinstall and uninstall the app. The macOS and Linux jobs run `scripts/build-unix.sh`: it tests the desktop layer and the app, checks the window without a screen, then builds, installs and starts the packages. Those for Linux, for x64 and arm64, are installed on Ubuntu, Debian and Fedora. Pushes to `main` also install the macOS package on macOS 15, the oldest supported version.
+
+For a single-commit fast-forward to `main`, CI can reuse successful checks from a pull request with the same commit, base, tree and workflow. Unaffected checks can carry over from the parent commit on `main`. Each reused check links to its source run. If the evidence is incomplete, CI runs all checks. Only builds on `main` populate shared caches. The independent rebuild on `main` covers the Android core library, Kotlin bindings and notices.
 
 The Android Instrumented Tests workflow runs weekly on an emulator and can be started manually.
 
@@ -164,7 +167,7 @@ Run `python3 scripts/audit-vt.py` online to check upstream advisories for the na
 
 `python3 -I scripts/bench-parser.py` measures how fast the core parses terminal output on a single thread, without drawing it. It generates 1 MiB each of plain text, colored text, Chinese text and full-screen redraws, and prints the median of three rounds.
 
-The release workflow publishes a tag only if the CI run for that commit on `main` has succeeded and `versionCode` is above that of the last release. It reruns the Rust tests and checks the package name, release signing certificate, native libraries and fonts. It also downloads and verifies the v0.3.0 APK needed for migration. The desktop jobs build and check their installers from the same tag, without access to any secret. The macOS app has an ad hoc signature, and the other desktop installers are unsigned. All files are first uploaded to a draft. It is published only if it has every one of them and the tag still names the commit that was built. A version that is already published is never changed:
+The release workflow publishes a tag only if the CI run for that commit on `main` has succeeded and `versionCode` is above that of the last release. It requires successful Rust checks, compares the packaged core digest with the independent build and checks the package name, release signing certificate, native libraries and fonts. It also downloads and verifies the v0.3.0 APK needed for migration. The desktop jobs build and check their installers from the same tag, without access to any secret. The macOS app has an ad hoc signature, and the other desktop installers are unsigned. All files are first uploaded to a draft. It is published only if it has every one of them and the tag still names the commit that was built. A version that is already published is never changed:
 
 | Platform | Files, each beginning with `moke-terminal-<tag>` |
 |---|---|

@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Exercise selection and the release gate without a token or network access."""
+from contextlib import chdir, redirect_stderr
+from copy import deepcopy
+import importlib.util
+import io
+from pathlib import Path
+import tempfile
+import unittest
+
+SPEC = importlib.util.spec_from_file_location("ci_plan", Path(__file__).with_name("ci-plan.py"))
+ci = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(ci)
+
+REPO = {"full_name": "test/repository", "id": 42}
+MERGE = "1" * 40
+DIST = "2" * 64
+PARENT_DIGEST = "3" * 64
+SUCCESS = {"status": "completed", "conclusion": "success"}
+KOTLIN = "app/src/main/Test.kt"
+WINDOW = "windows/app/Window.cs"
+SHARED = "core/crates/moke-kernel/src/lib.rs"
+
+
+def page(key, items):
+    return {"total_count": len(items), key: items}
+
+
+class Saved(ci.Evidence):
+    """Use the same workflow, job, commit and artifact responses as CI."""
+    def __init__(self, base, head, selected):
+        super().__init__(REPO["full_name"], REPO["id"])
+        self.responses = {f"git/commits/{MERGE}": {
+            "sha": MERGE, "parents": [{"sha": base}, {"sha": head}], "tree": {"sha": ci.oid(f"{head}^{{tree}}")}}}
+        self.merge = self.responses[f"git/commits/{MERGE}"]
+        self.pr, self.jobs, self.pr_artifacts = self.add(7, "pull_request", head, selected)
+        self.main_run, self.parent_jobs, self.parent_artifacts = self.add(6, "push", base, ci.MAIN)
+
+    def add(self, number, event, sha, selected):
+        is_pr = event == "pull_request"
+        run = dict(SUCCESS, event=event, id=number, run_attempt=1, run_number=number, head_sha=sha,
+                   repository=REPO.copy(), head_repository=REPO.copy(), path=ci.WORKFLOW,
+                   head_branch="feature" if is_pr else "main")
+        path = f"actions/workflows/ci.yml/runs?event={event}&head_sha={sha}&per_page=100"
+        self.responses[path if is_pr else path + "&branch=main"] = page("workflow_runs", [run])
+        validation = "Check CI selection and release tools" if selected else "Check release notes and versions"
+        steps = [dict(SUCCESS, name=name) for name in ["Plan checks", f"Verified merge {MERGE}", validation]]
+        jobs = [dict(SUCCESS, name="plan", steps=steps, run_id=number, run_attempt=1, head_sha=sha)]
+        for name in sorted(ci.MAIN):
+            jobs.append(dict(SUCCESS, run_id=number, run_attempt=1, head_sha=sha, name=name,
+                             conclusion="success" if name in selected else "skipped"))
+        self.responses[f"actions/runs/{number}/attempts/1/jobs?per_page=100"] = page("jobs", jobs)
+        owner = dict(id=number, head_sha=sha, repository_id=42, head_repository_id=42)
+        artifacts = [dict(workflow_run=owner, expired=False, size_in_bytes=12, id=i, name=name) for i, name in
+                     enumerate([f"distribution-1-{DIST if is_pr else PARENT_DIGEST}", "macos-arm64"], 8)]
+        self.responses[f"actions/runs/{number}/artifacts?per_page=100"] = page("artifacts", artifacts)
+        return run, jobs, artifacts
+
+    def api(self, path):
+        return self.responses[path]
+
+
+class PlanTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.enterClassContext(chdir(directory.name))
+        ci.git("init", "-q", "-b", "main")
+        cls.files = {
+            ci.WORKFLOW: "name: CI\n",
+            KOTLIN: "class Test\n", WINDOW: "class Window {}\n", SHARED: "fn test() {}\n",
+            ci.GRADLE: '        versionCode = 1\n        versionName = "1.0.0"\n',
+            ci.PROJECT: '    <Version>1.0.0</Version>\n',
+            "CHANGELOG.md": "# Release notes\n", "CHANGELOG.zh-CN.md": "# 更新日志\n",
+        }
+        cls.base = cls.commit(cls.files)
+        cls.notes = {path: value.replace("1.0.0", "1.0.1-rc.1").replace("Code = 1", "Code = 2")
+                     for path, value in cls.files.items() if path in ci.FIELDS}
+        cls.notes.update({"CHANGELOG.md": "# New\n", "CHANGELOG.zh-CN.md": "# 更新\n"})
+
+    @staticmethod
+    def commit(changes):
+        for name, data in changes.items():
+            path = Path(name)
+            if data is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(data, encoding="utf-8")
+        ci.git("add", "-A")
+        ci.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
+               "commit", "-qm", "Test")
+        return ci.oid("HEAD")
+
+    def revision(self, changes, expected):
+        ci.git("reset", "--hard", self.base)
+        self.head = self.commit(changes)
+        self.assertEqual(ci.selected(self.base, self.head), expected)
+        self.saved = Saved(self.base, self.head, expected or set())
+
+    def push(self, saved=None):
+        with redirect_stderr(io.StringIO()):
+            return ci.plan("push", self.base, self.head, saved or self.saved)
+
+    def test_platforms_and_shared_crates(self):
+        for path, group in [
+                (KOTLIN, ci.ANDROID), ("terminal-view/src/View.kt", ci.ANDROID),
+                (WINDOW, ci.WINDOWS), ("macos/Sources/App.swift", ci.MAC), ("linux/src/app.rs", ci.LINUX),
+                (SHARED, ci.PR),
+                *[(f"core/crates/moke-{name}/src/lib.rs", ci.DESKTOP) for name in ("desktop", "pty", "app")],
+                *[(f"core/crates/moke-{name}/src/lib.rs", ci.ANDROID) for name in ("ffi", "bindgen")]]:
+            with self.subTest(path=path):
+                selected = group | ci.COMMON
+                self.revision({path: "changed"}, selected)
+                self.assertEqual(set(ci.plan("pull_request", self.base, self.head, None)["skip"]), ci.PR - selected)
+                result = self.push()
+                work = ({"macos-15"} if group & ci.MAC else set()) | ({"reproducible"} if group & ci.ANDROID else set())
+                self.assertEqual(result["sources"].keys(), ci.MAIN - work)
+                for name, source in result["sources"].items():
+                    self.assertEqual(source, self.saved.link(self.saved.pr if name in selected else self.saved.main_run))
+                self.assertEqual(result["expected"], DIST if group & ci.ANDROID else PARENT_DIGEST)
+                if group & ci.MAC:
+                    self.assertEqual((result["package"], result["pr"]), (9, 7))
+
+    def test_version_edits(self):
+        for changes in [self.notes, {"CHANGELOG.md": "# New\n"}, {ci.GRADLE: self.notes[ci.GRADLE]}]:
+            with self.subTest(files=changes.keys()):
+                self.revision(changes, set())
+                self.assertEqual(set(ci.plan("pull_request", self.base, self.head, None)["skip"]), ci.PR)
+                result = self.push()
+                self.assertTrue(result["notes"])
+                self.assertEqual(result["sources"], dict.fromkeys(ci.MAIN, self.saved.link(self.saved.main_run)))
+                self.assertEqual(result["expected"], PARENT_DIGEST)
+
+    def test_other_edits_never_qualify_as_version_changes(self):
+        for path, value in [(ci.GRADLE, self.notes[ci.GRADLE] + "plugin()\n"),
+                            (ci.GRADLE, self.notes[ci.GRADLE].replace("2", "2 + 1")),
+                            (ci.GRADLE, self.notes[ci.GRADLE] * 2),
+                            (ci.PROJECT, self.notes[ci.PROJECT].replace("</Version>", "</Version><Other/>")),
+                            ("CHANGELOG.md", None)]:
+            with self.subTest(value=value):
+                ci.git("reset", "--hard", self.base)
+                head = self.commit({**self.notes, path: value})
+                self.assertEqual(ci.plan("pull_request", self.base, head, None), {})
+
+    def test_shared_inputs_and_unknown_paths_run_everything(self):
+        for path in ["app/src/main/res/font/font.ttf", "app/src/main/assets/notices/app.txt",
+                     "app/src/test/resources/storage/sample.json", "core/Cargo.lock", "linux/Cargo.lock",
+                     "windows/app/packages.lock.json", "windows/native/Cargo.lock", "app/gradle.lockfile",
+                     "core/crates/unknown/src/lib.rs", ci.WORKFLOW, "scripts/build.sh", "CHANGELOG.bak"]:
+            with self.subTest(path=path):
+                self.revision({KOTLIN: "changed", path: "changed"}, None)
+                self.assertEqual(ci.plan("pull_request", self.base, self.head, None), {})
+                self.assertEqual(self.push(), {})
+
+    def test_rename_includes_both_ends(self):
+        self.revision({WINDOW: None, "linux/file.cs": self.files[WINDOW]}, ci.WINDOWS | ci.LINUX | ci.COMMON)
+
+    def test_push_must_start_at_parent(self):
+        self.revision({WINDOW: "changed"}, ci.WINDOWS | ci.COMMON)
+        self.head = self.commit({WINDOW: "changed twice"})
+        self.assertEqual(self.push(), {})
+
+    def test_failed_or_incomplete_pr_never_grants_partial_credit(self):
+        self.revision({SHARED: "changed"}, ci.PR)
+        for change in [
+            lambda s: s.pr.update(event="push"), lambda s: s.pr.update(path="ci.yml"),
+            lambda s: s.pr.update(head_sha=self.base), lambda s: s.pr.update(conclusion="failure"),
+            lambda s: s.pr["head_repository"].update(id=777), lambda s: s.pr["repository"].update(full_name="fork/repo"),
+            lambda s: s.merge["parents"][0].update(sha=MERGE), lambda s: s.merge["parents"][1].update(sha=MERGE),
+            lambda s: s.merge["tree"].update(sha=MERGE), lambda s: s.jobs[0]["steps"].pop(),
+            lambda s: s.jobs[0]["steps"][1].update(conclusion="skipped"),
+            lambda s: s.jobs[1].update(run_id=8), lambda s: s.jobs[1].update(run_attempt=2),
+            lambda s: s.jobs[1].update(head_sha=self.base), lambda s: s.jobs[1].update(conclusion="failure"),
+            lambda s: s.jobs[1].update(conclusion="skipped"), lambda s: s.jobs[1].update(name="other"),
+            lambda s: s.jobs[1].update(name="core"), lambda s: s.jobs.pop(),
+            lambda s: s.pr_artifacts[0].update(name="distribution-1-bad"), lambda s: s.pr_artifacts[1].update(expired=True),
+            lambda s: s.pr_artifacts[0]["workflow_run"].update(head_repository_id=2), lambda s: s.responses.clear(),
+        ]:
+            with self.subTest(line=change.__code__.co_firstlineno):
+                saved = deepcopy(self.saved)
+                change(saved)
+                self.assertEqual(self.push(saved), {})
+
+    def test_parent_and_release_require_successful_main_and_digest(self):
+        self.revision(self.notes, set())
+        for change in [lambda s: s.main_run.update(head_branch="feature"),
+                       lambda s: s.main_run.update(event="pull_request"), lambda s: s.main_run.update(status="queued"),
+                       lambda s: s.parent_artifacts[0].update(expired=True), lambda s: s.parent_jobs.pop(),
+                       *[lambda s, name=name: next(j for j in s.parent_jobs if j["name"] == name)
+                         .update(conclusion="skipped") for name in ci.MAIN]]:
+            saved = deepcopy(self.saved)
+            change(saved)
+            self.assertEqual(self.push(saved), {})
+            with self.assertRaises(ValueError):
+                saved.main(self.base)
+
+    def test_later_failed_run_shadows_success(self):
+        self.revision({KOTLIN: "changed"}, ci.ANDROID | ci.COMMON)
+        query = next(k for k in self.saved.responses if "event=pull_request" in k)
+        later = dict(self.saved.pr, run_number=8, conclusion="failure")
+        self.saved.responses[query] = page("workflow_runs", [later, self.saved.pr])
+        self.assertEqual(self.push(), {})
+
+    def test_fallback_keeps_release_validation(self):
+        self.revision(self.notes, set())
+        self.saved.pr.update(conclusion="failure")
+        self.assertEqual(self.push(), {"notes": True})
+
+
+if __name__ == "__main__":
+    unittest.main()

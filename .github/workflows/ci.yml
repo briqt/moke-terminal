@@ -17,15 +17,61 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
-  go:
+  plan:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.select.outputs.skip || '[]' }}
+      sources: ${{ steps.select.outputs.sources || '{}' }}
+      expected: ${{ steps.select.outputs.expected }}
+      pr: ${{ steps.select.outputs.pr }}
+      package: ${{ steps.select.outputs.package }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Plan checks
+        id: select
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci-plan.py
+      - name: Verified merge ${{ github.sha }}
+        if: github.event_name == 'pull_request' && steps.select.outputs.merge == github.sha
+        run: echo "Checked the pull request merge tree and workflow revision."
+      - name: Check release notes and versions
+        if: steps.select.outputs.notes == 'true'
+        run: python3 -I scripts/ci-plan.py notes
+      - name: Check CI selection and release tools
+        if: steps.select.outputs.notes != 'true'
+        run: |
+          python3 -I scripts/test-ci-plan.py
+          python3 -I scripts/test-release-metadata.py
+          python3 -I scripts/test-release-assets.py
+
+  go:
+    needs: plan
+    if: ${{ !contains(fromJSON(needs.plan.outputs.skip), 'go') }}
+    runs-on: ubuntu-latest
+    env:
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)['go'] }}
+    steps:
+      - &reuse
+        name: Link to the successful check
+        if: env.CI_SOURCE != ''
+        run: echo "Verified in [CI]($CI_SOURCE)." >> "$GITHUB_STEP_SUMMARY"
+
       - &checkout
+        if: &build env.CI_SOURCE == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - &java
+        if: *build
         name: Set up JDK 25
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
@@ -33,20 +79,24 @@ jobs:
           java-version: '25'
 
       - &sdk
+        if: *build
         name: Set up Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
 
       - &ndk
+        if: *build
         name: Install NDK r30
         run: sdkmanager --install "ndk;30.0.16248370"
 
       - name: Set up Go
+        if: *build
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: netbridge/go.mod
           cache: false
 
       - name: Restore Go modules and build cache
+        if: *build
         id: go_cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -56,6 +106,7 @@ jobs:
           key: ci-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('netbridge/go.mod', 'netbridge/go.sum', 'scripts/build-netbridge.sh') }}
 
       - name: Download and verify pinned Go modules
+        if: *build
         working-directory: netbridge
         run: |
           go mod download
@@ -63,15 +114,18 @@ jobs:
           git diff --exit-code HEAD -- go.mod go.sum
 
       - name: Go tests
+        if: *build
         working-directory: netbridge
         run: |
           go test -race -count=1 ./...
           git diff --exit-code HEAD -- go.mod go.sum
 
       - name: Network bridge build checks
+        if: *build
         run: bash scripts/test-verify-netbridge.sh
 
       - name: Compile desktop network helpers
+        if: *build
         run: |
           for os in darwin linux windows; do
             for arch in amd64 arm64; do
@@ -80,12 +134,14 @@ jobs:
           done
 
       - name: Build netbridge AAR
+        if: *build
         run: |
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" bash scripts/build-netbridge.sh
           git diff --exit-code HEAD -- netbridge/go.mod netbridge/go.sum
           tar -cf netbridge.tar app/libs/netbridge.aar app/libs/netbridge-artifacts
 
       - name: Upload network bridge and fingerprint
+        if: *build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: netbridge
@@ -94,42 +150,52 @@ jobs:
           retention-days: 3
 
       - name: Save Go modules and build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go_cache.outputs.cache-hit != 'true'
+        if: env.CI_SOURCE == '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: *go_paths
           key: ${{ steps.go_cache.outputs.cache-primary-key }}
 
   viewer:
+    needs: plan
+    if: ${{ !contains(fromJSON(needs.plan.outputs.skip), 'viewer') }}
     runs-on: ubuntu-latest
+    env:
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)['viewer'] }}
     steps:
+      - *reuse
       - *checkout
       - name: Set up Node
+        if: *build
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '22'
       # The bundle is checked in. Building it again from the locked packages shows that it is what the sources say.
       - name: Compare the file viewer bundle with its sources
+        if: *build
         run: |
           bash scripts/build-webviewer.sh --rebuild
           git diff --exit-code HEAD -- app/src/main/assets/viewer
 
   core:
+    needs: plan
+    if: ${{ !contains(fromJSON(needs.plan.outputs.skip), 'core') }}
     runs-on: ubuntu-latest
+    env:
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)['core'] }}
     steps:
+      - *reuse
       - *checkout
-      - name: Release page and file checks
-        run: |
-          python3 -I scripts/test-release-metadata.py
-          python3 -I scripts/test-release-assets.py
       - *sdk
       - *ndk
       - &rust
+        if: *build
         name: Install pinned Rust toolchain
         working-directory: core
         run: rustup toolchain install --no-self-update
 
       - &inputs
+        if: *build
         name: Restore Rust and terminal inputs
         id: inputs
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -142,10 +208,12 @@ jobs:
           restore-keys: ci-inputs-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/vt/inputs.lock.json') }}-
 
       - &verify_inputs
+        if: *build
         name: Verify cached crate archives
         run: python3 -I scripts/verify-cargo-cache.py
 
       - &isolation
+        if: *build
         name: Require network isolation for native builds
         run: |
           if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
@@ -154,6 +222,7 @@ jobs:
           unshare --user --map-root-user --net true
 
       - &fetch
+        if: *build
         name: Fetch and verify pinned inputs
         run: |
           python3 scripts/vt/native.py fetch
@@ -161,6 +230,7 @@ jobs:
 
       # Both consumers use the core job's exact native key. Never restore vt-work.
       - &native
+        if: *build
         name: Restore terminal archives and headers
         id: native
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -170,6 +240,7 @@ jobs:
 
       # Fall back across manifest and lock changes within one toolchain; Cargo rebuilds what changed.
       - &target
+        if: *build
         name: Restore compiled Cargo dependencies
         id: target
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -181,6 +252,7 @@ jobs:
             ci-rust-v1-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-android30-${{ hashFiles('core/rust-toolchain.toml', 'scripts/build-rust-core.sh', 'core/**/build.rs') }}-
 
       - name: Build host and Android libraries, headers and bindings
+        if: *build
         env:
           CARGO_NET_OFFLINE: 'true'
           VT_KEY: ${{ steps.native.outputs.cache-primary-key }}
@@ -189,6 +261,7 @@ jobs:
           tar -cf rust-core.tar app/libs/rust-core app/libs/rust-core-artifacts app/src/main/assets/build/NOTICES.txt
 
       - name: Upload core and fingerprints
+        if: *build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rust-core
@@ -196,15 +269,32 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      # Only the digest crosses into the independent main build.
+      - name: Record the PR distribution digest
+        if: github.event_name == 'pull_request'
+        id: distribution
+        run: |
+          bash scripts/verify-core-distribution.sh digest app/libs/rust-core > distribution.txt
+          echo "digest=$(cat distribution.txt)" >> "$GITHUB_OUTPUT"
+
+      - &distribution
+        name: Save the distribution digest
+        if: steps.distribution.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: distribution-${{ github.run_attempt }}-${{ steps.distribution.outputs.digest }}
+          path: distribution.txt
+          if-no-files-found: error
+
       - name: Save verified inputs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.inputs.outputs.cache-hit != 'true'
+        if: env.CI_SOURCE == '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.inputs.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: *input_paths
           key: ${{ steps.inputs.outputs.cache-primary-key }}
 
       - name: Save terminal archives and headers
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.native.outputs.cache-hit != 'true'
+        if: env.CI_SOURCE == '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: build/ci-vt
@@ -213,7 +303,7 @@ jobs:
       # The builder stamps current sources after compilation. Cache only dependencies.
       - &clean
         name: Remove workspace outputs before caching
-        if: &save_target github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target.outputs.cache-hit != 'true'
+        if: &save_target env.CI_SOURCE == '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.target.outputs.cache-hit != 'true'
         working-directory: core
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/build/rust-target
@@ -233,11 +323,17 @@ jobs:
           key: ${{ steps.target.outputs.cache-primary-key }}
 
   core-check:
+    needs: plan
+    if: ${{ !contains(fromJSON(needs.plan.outputs.skip), 'core-check') }}
     runs-on: ubuntu-latest
+    env:
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)['core-check'] }}
     steps:
+      - *reuse
       - *checkout
       - *rust
       - name: Install Clippy
+        if: *build
         working-directory: core
         run: rustup component add clippy
       - *inputs
@@ -247,11 +343,13 @@ jobs:
       - *native
       - *target
       - name: Prepare host terminal library and headers
+        if: *build
         env:
           VT_KEY: ${{ steps.native.outputs.cache-primary-key }}
         run: python3 scripts/vt/native.py build-host build/vt-host --ci-cache "$VT_KEY"
 
       - name: Rust tests and Clippy
+        if: *build
         working-directory: core
         env:
           MOKE_VT_NATIVE: ${{ github.workspace }}/build/vt-host
@@ -261,15 +359,20 @@ jobs:
           cargo test --workspace --locked
           cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Core layering
+        if: *build
         run: python3 -I scripts/verify-core-layering.py
       - *clean
       - *save
 
   reproducible:
+    needs: [plan, core]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: core
     runs-on: ubuntu-latest
+    env:
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)['reproducible'] }}
+      EXPECTED: ${{ needs.plan.outputs.expected }}
     steps:
+      - *reuse
       - *checkout
       - *sdk
       - *ndk
@@ -279,33 +382,62 @@ jobs:
       - *isolation
       - *fetch
       - &download_core
+        if: &local_core env.CI_SOURCE == '' && env.EXPECTED == ''
         name: Download core
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rust-core
       - &unpack_core
+        if: *local_core
         name: Restore core links and verify fingerprints
         run: |
           tar -xf rust-core.tar
           bash scripts/verify-rust-core.sh check
 
       - name: Compare independently rebuilt core library, Kotlin bindings and notices
+        if: *local_core
         run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" bash scripts/verify-core-distribution.sh rebuild
 
+      - name: Rebuild the distribution checked on the pull request
+        if: env.CI_SOURCE == '' && env.EXPECTED != ''
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" CARGO_NET_OFFLINE=true bash scripts/build-rust-core.sh --distribution-only
+
+      - name: Verify and record the distribution digest
+        id: distribution
+        run: |
+          if [[ -n "$CI_SOURCE" ]]; then
+            digest=$EXPECTED
+          elif [[ -n "$EXPECTED" ]]; then
+            digest=$(bash scripts/verify-core-distribution.sh digest build/distribution)
+            [[ "$digest" == "$EXPECTED" ]] || { echo "Distribution differs from the PR build" >&2; exit 1; }
+          else
+            digest=$(bash scripts/verify-core-distribution.sh digest app/libs/rust-core)
+          fi
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          echo "$digest" > distribution.txt
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - *distribution
+
   android:
-    needs: [core, go]
+    needs: [plan, core, go]
+    if: ${{ !contains(fromJSON(needs.plan.outputs.skip), 'android') }}
     runs-on: ubuntu-latest
+    env:
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)['android'] }}
     steps:
+      - *reuse
       - *checkout
       - *java
       - *sdk
       - name: Set up Gradle
+        if: *build
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
         with:
           cache-provider: external
 
       # Preserve full Gradle module metadata and artifacts without cleanup pruning.
       - name: Restore Gradle dependencies and transforms
+        if: *build
         id: gradle_deps
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -323,6 +455,7 @@ jobs:
 
       # Main builds only reuse exact build-cache matches so saved entries stay minimal.
       - name: Restore Gradle build cache
+        if: *build
         id: gradle_build
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -333,15 +466,18 @@ jobs:
       - *download_core
       - *unpack_core
       - name: Download network bridge
+        if: *build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: netbridge
       - name: Restore network bridge link and verify fingerprint
+        if: *build
         run: |
           tar -xf netbridge.tar
           bash scripts/verify-netbridge.sh check
 
       - name: Assemble debug APK, run unit tests, lint and resolve instrumented test dependencies
+        if: *build
         shell: bash
         run: |
           build=(./gradlew assembleDebug testDebugUnitTest lintDebug :app:resolveAndroidTestDependencies --stacktrace --console=plain --dependency-verification strict)
@@ -406,9 +542,11 @@ jobs:
           "${build[@]}" --info
 
       - name: Verify bundled fonts
+        if: *build
         run: bash scripts/verify-bundled-fonts.sh apk app/build/outputs/apk/debug/app-debug.apk
 
       - name: Verify 16 KB ELF alignment
+        if: *build
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           for lib in libmoke_core.so libgojni.so libjnidispatch.so; do
@@ -418,12 +556,14 @@ jobs:
           bash scripts/verify-elf-alignment.sh apk "$APK"
 
       - name: Verify packaged core and notices
+        if: *build
         run: |
           bash scripts/test-verify-rust-core.sh
           mkdir -p build
           bash scripts/verify-core-distribution.sh apk app/build/outputs/apk/debug/app-debug.apk > build/debug-checksums.txt
 
       - name: Upload debug APK
+        if: *build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: moke-terminal-debug-apk
@@ -432,6 +572,7 @@ jobs:
 
       # Code and resources are only shrunk in this build. Without a keystore it has a throwaway debug signature.
       - name: Build and check the release APK
+        if: *build
         run: |
           ./gradlew assembleRelease --stacktrace --console=plain --dependency-verification strict
           APK=app/build/outputs/apk/release/app-release.apk
@@ -444,10 +585,11 @@ jobs:
 
       # The migration test build shares app/build with the uploaded APK.
       - name: Lint the legacy edition
+        if: *build
         run: ./gradlew -Pmoke.edition=legacy lintDebug --stacktrace --console=plain --dependency-verification strict
 
       - name: Prepare Gradle caches for saving
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && (steps.gradle_deps.outputs.cache-hit != 'true' || steps.gradle_build.outputs.cache-hit != 'true')
+        if: env.CI_SOURCE == '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (steps.gradle_deps.outputs.cache-hit != 'true' || steps.gradle_build.outputs.cache-hit != 'true')
         run: |
           ./gradlew --stop
           rm -f ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
@@ -455,20 +597,22 @@ jobs:
           rm -f ~/.gradle/caches/jars-*/*.lock ~/.gradle/caches/jars-*/gc.properties
 
       - name: Save Gradle dependencies and transforms
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle_deps.outputs.cache-hit != 'true'
+        if: env.CI_SOURCE == '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle_deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: *gradle_deps_paths
           key: ${{ steps.gradle_deps.outputs.cache-primary-key }}
 
       - name: Save Gradle build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle_build.outputs.cache-hit != 'true'
+        if: env.CI_SOURCE == '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle_build.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: *gradle_build_paths
           key: ${{ steps.gradle_build.outputs.cache-primary-key }}
 
   windows:
+    needs: plan
+    if: ${{ !contains(fromJSON(needs.plan.outputs.skip), 'windows-x64') }}
     name: windows-${{ matrix.arch }}
     strategy:
       fail-fast: false
@@ -476,24 +620,31 @@ jobs:
         include:
           - { arch: x64, runner: windows-2025 }
           - { arch: arm64, runner: windows-11-arm }
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.sources)[format('windows-{0}', matrix.arch)] && 'ubuntu-latest' || matrix.runner }}
     env:
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)[format('windows-{0}', matrix.arch)] }}
       ARCH: ${{ matrix.arch }}
     timeout-minutes: 60
     steps:
+      - *reuse
       # Keep the LF bytes covered by the terminal input hashes.
       - run: git config --global core.autocrlf false
+        if: *build
       - *checkout
       - name: Set up the network helper toolchain
+        if: *build
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: netbridge/go.mod
           cache-dependency-path: netbridge/go.sum
       - name: Build and test the Windows application and installer
+        if: *build
         run: ./scripts/windows/build.ps1 -Arch $env:ARCH -Test
       - name: Install, launch, reinstall and uninstall
+        if: *build
         run: ./scripts/windows/test-installer.ps1 -Arch $env:ARCH
       - name: Upload unsigned installer
+        if: *build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: windows-${{ matrix.arch }}
@@ -502,50 +653,57 @@ jobs:
           retention-days: 3
 
   # Every installer is also built and installed here, so that a release does not do it for the first time.
-  unix:
+  macos:
+    needs: plan
+    if: ${{ !contains(fromJSON(needs.plan.outputs.skip), 'macos-arm64') }}
     name: ${{ matrix.platform }}-${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { platform: macos, arch: arm64, runner: macos-26 }
-          - { platform: linux, arch: x64, runner: ubuntu-24.04 }
-          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.sources)[format('{0}-{1}', matrix.platform, matrix.arch)] && 'ubuntu-latest' || matrix.runner }}
     env:
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)[format('{0}-{1}', matrix.platform, matrix.arch)] }}
       PLATFORM: ${{ matrix.platform }}
       ARCH: ${{ matrix.arch }}
       CARGO_PROFILE_DEV_DEBUG: '0'
     timeout-minutes: 60
-    steps:
+    steps: &unix_steps
+      - *reuse
       - *checkout
       - name: Restore the terminal engine
+        if: *build
         id: native
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: build/ci-vt
           key: ci-host-vt-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/vt/**') }}
       - name: Set up Go for the network helper
+        if: *build
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: netbridge/go.mod
           cache: false
       - name: Set up the toolchain and the terminal engine
+        if: *build
         env:
           VT_KEY: ${{ steps.native.outputs.cache-primary-key }}
         run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" setup
       - name: Save the terminal engine
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.native.outputs.cache-hit != 'true'
+        if: env.CI_SOURCE == '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.native.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: build/ci-vt
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Run the tests and check the window without a screen
+        if: *build
         run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" check
       - name: Build, check and install the packages
+        if: *build
         run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" package
       - name: Upload pictures of the window
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.CI_SOURCE == '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.platform }}-${{ matrix.arch }}-pictures
@@ -553,6 +711,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
       - name: Upload unsigned packages
+        if: *build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.platform }}-${{ matrix.arch }}
@@ -560,26 +719,62 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  linux:
+    needs: plan
+    if: ${{ !contains(fromJSON(needs.plan.outputs.skip), 'linux-x64') }}
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux, arch: x64, runner: ubuntu-24.04 }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ fromJSON(needs.plan.outputs.sources)[format('{0}-{1}', matrix.platform, matrix.arch)] && 'ubuntu-latest' || matrix.runner }}
+    env:
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)[format('{0}-{1}', matrix.platform, matrix.arch)] }}
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    timeout-minutes: 60
+    steps: *unix_steps
+
   # The package from macos-arm64 on the oldest supported system. Runners are scarce, so pull requests do without.
   macos-oldest:
+    needs: [plan, macos]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: unix
     name: macos-15
-    runs-on: macos-15
+    runs-on: ${{ fromJSON(needs.plan.outputs.sources)['macos-15'] && 'ubuntu-latest' || 'macos-15' }}
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 15
+    env:
+      CI_SOURCE: ${{ fromJSON(needs.plan.outputs.sources)['macos-15'] }}
     steps:
+      - *reuse
       - *checkout
+      - name: Download the verified PR package
+        if: env.CI_SOURCE == '' && needs.plan.outputs.package != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.plan.outputs.package }}
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.pr }}
+          merge-multiple: true
+          path: build/macos
       - name: Download the package
+        if: env.CI_SOURCE == '' && needs.plan.outputs.package == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-arm64
           path: build/macos
       - name: Install, launch, reinstall and remove
+        if: *build
         run: |
           tag=v$(sed -nE 's/^ *versionName = "(.*)"$/\1/p' app/build.gradle.kts)
           bash macos/test-install.sh "$tag" "$PWD/build/macos" "$PWD/build/pictures"
       - name: Upload pictures of the window
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.CI_SOURCE == '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-15-pictures
