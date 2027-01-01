@@ -81,6 +81,14 @@ def metadata(*args):
                    stdout=subprocess.DEVNULL, check=True, timeout=30)
 
 
+def documentation(path):
+    *folders, name = path.split("/")
+    if name.startswith(("LICENSE", "CHANGELOG")) or name == "COPYRIGHT.md":
+        return False
+    return ("docs" in folders or name == "SECURITY.md"
+            or re.fullmatch(r"(README|CONTRIBUTING).*\.md", name) is not None)
+
+
 def selected(base, head):
     """Return None for unclassified changes. Include both ends of moves."""
     raw = git("diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, head, "--")
@@ -94,17 +102,19 @@ def selected(base, head):
             return None
         if path in NOTES | FIELDS.keys() and status != "M":
             return None
-        paths.add(path)
-    if version_only(base, head, paths):
+        name = path.rsplit("/", 1)[-1].lower()
+        if (re.search(r"(^|[.-])lock(b|file)?([.-]|$)", name) or name.endswith(".sum")
+                or name in {"package.resolved", "cargo.toml", "build.rs"}):
+            return None
+        if not documentation(path):
+            paths.add(path)
+    if not paths or version_only(base, head, paths):
         return set()
 
     jobs = COMMON.copy()
     for path in paths:
-        name = path.rsplit("/", 1)[-1].lower()
-        if (re.search(r"(^|[.-])lock(b|file)?([.-]|$)", name) or name.endswith(".sum")
-                or name in {"package.resolved", "cargo.toml", "build.rs"}
-                or path.startswith(("app/src/main/res/font/", "app/src/main/assets/notices/",
-                                    "app/src/test/resources/", ".github/")) or path in FIELDS):
+        if path.startswith(("app/src/main/res/font/", "app/src/main/assets/notices/",
+                            "app/src/test/resources/", ".github/")) or path in FIELDS:
             return None
         if path.startswith(("app/", "terminal-view/", "core/crates/moke-ffi/", "core/crates/moke-bindgen/")):
             jobs |= ANDROID

@@ -133,6 +133,27 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(result["sources"], dict.fromkeys(ci.MAIN, self.saved.link(self.saved.main_run)))
                 self.assertEqual(result["expected"], PARENT_DIGEST)
 
+    def test_documentation_is_ignored_in_the_build_diff(self):
+        docs = {name: "text" for name in (
+            "README.md", "CONTRIBUTING.zh-CN.md", "SECURITY.md", "docs/images/app.png",
+            "core/crates/moke-domain/tests/fixtures/README.md", "windows/README.en.md",
+            "linux/CONTRIBUTING.md", "terminal-view/SECURITY.md", "macos/docs/setup.md")}
+        self.revision(docs, set())
+        self.assertEqual(set(ci.plan("pull_request", self.base, self.head, None)["skip"]), ci.PR)
+        self.assertEqual(self.push()["sources"], dict.fromkeys(ci.MAIN, self.saved.link(self.saved.main_run)))
+        self.revision({**docs, **self.notes}, set())
+        self.revision({**docs, WINDOW: "changed"}, ci.WINDOWS | ci.COMMON)
+        for path in ["LICENSE", "LICENSE.txt", "COPYRIGHT.md", "CHANGELOG.extra.md",
+                     "docs/COPYRIGHT.md", "docs/Cargo.lock", "docs-old/help.md", "SECURITY.zh.md"]:
+            with self.subTest(path=path):
+                self.revision({**docs, path: "other"}, None)
+
+    def test_move_into_or_out_of_docs_keeps_the_code_side(self):
+        self.revision({WINDOW: None, "docs/Window.cs": self.files[WINDOW]}, ci.WINDOWS | ci.COMMON)
+        before = self.head
+        after = self.commit({"docs/Window.cs": None, "app/src/Window.cs": self.files[WINDOW]})
+        self.assertEqual(ci.selected(before, after), ci.ANDROID | ci.COMMON)
+
     def test_other_edits_never_qualify_as_version_changes(self):
         for path, value in [(ci.GRADLE, self.notes[ci.GRADLE] + "plugin()\n"),
                             (ci.GRADLE, self.notes[ci.GRADLE].replace("2", "2 + 1")),
