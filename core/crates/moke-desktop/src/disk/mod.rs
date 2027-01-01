@@ -10,6 +10,7 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
+mod volume;
 mod worker;
 use worker::Work;
 pub use worker::{Disk, Request};
@@ -126,8 +127,9 @@ pub struct Detail {
 #[derive(Debug, Clone)]
 pub enum Operation {
     Roots,
+    /// Arm a one-shot monitor before enumerating the first name.
+    /// Keep receiving after Listed when watching is true.
     List(PathBuf),
-    Watch(Directory),
     /// Recheck the item immediately before a native action such as trash.
     Check(Item),
     Create {
@@ -141,7 +143,9 @@ pub enum Operation {
     },
     /// Permanent removal only, after confirmation by the caller.
     Remove(Item),
-    /// None means create exclusively. A replacement must be the named item.
+    /// Write a private sibling first and remove it on cancellation or failure.
+    /// Never truncate the original. Only publish a complete copy, with a
+    /// final identity check before atomic replacement. None forbids replacement.
     Copy {
         source: PathBuf,
         directory: Directory,
@@ -156,10 +160,15 @@ pub enum Update {
     Opened(Directory),
     Names(Vec<Name>),
     Details(Vec<Detail>),
-    Watching,
+    Listed {
+        watching: bool,
+    },
     Changed,
     Removed(u64),
-    /// A timeout can leave a system call in flight. The count covers only
+    /// Cumulative bytes written to staging. This does not confirm publication.
+    Copied(u64),
+    /// A timed-out mutation has an UNKNOWN outcome. A system call may
+    /// complete later. Relist before deciding whether to retry. The count covers only
     /// removals the system has already acknowledged.
     Finished {
         result: Result<()>,

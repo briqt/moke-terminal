@@ -1,36 +1,32 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::*;
+use super::{volume::Volume, *};
 use std::{
+    cell::Cell,
+    collections::{HashMap, VecDeque},
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Condvar, LazyLock, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
-use tokio::sync::{Notify, Semaphore, mpsc};
+use tokio::sync::{Notify, mpsc};
 
 const LIMIT: Duration = Duration::from_secs(2);
-
-// Even resolving a path to a volume can hang. Share the bound across
-// aliases and keep the permit with the actual syscall, not its waiter.
-static SLOTS: Semaphore = Semaphore::const_new(2);
+const COMMIT: Duration = Duration::from_secs(30);
+const REPORT: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct State {
     revision: u64,
     listing: Weak<Control>,
-    watch: Weak<Control>,
 }
 impl State {
     fn invalidate(&mut self) {
         self.revision += 1;
-        for request in [&self.listing, &self.watch]
-            .into_iter()
-            .filter_map(Weak::upgrade)
-        {
-            request.cancel();
+        if let Some(old) = self.listing.upgrade() {
+            old.cancel();
         }
     }
 }
@@ -44,64 +40,47 @@ impl Disk {
     }
 
     pub fn start(&self, op: Operation) -> Request {
-        self.dispatch(op, LIMIT, &SLOTS, platform::run)
+        self.dispatch(op, LIMIT, platform::run)
     }
 
     fn dispatch(
         &self,
         op: Operation,
         limit: Duration,
-        slots: &'static Semaphore,
         run: impl FnOnce(Operation, &Work) -> Result<()> + Send + 'static,
     ) -> Request {
         let control = Arc::new(Control::default());
         let revision = {
             let mut state = self.0.lock().unwrap();
-            match &op {
-                Operation::Roots | Operation::List(_) => {
-                    state.invalidate();
-                    state.listing = Arc::downgrade(&control);
-                }
-                Operation::Watch(_) => {
-                    if let Some(old) = state.watch.upgrade() {
-                        old.cancel()
-                    }
-                    state.watch = Arc::downgrade(&control);
-                }
-                _ => (),
+            if matches!(op, Operation::List(_) | Operation::Roots) {
+                state.invalidate();
+                state.listing = Arc::downgrade(&control);
             }
             state.revision
         };
-        let deadline = Instant::now() + limit;
         let (tx, rx) = mpsc::channel(8);
+        control.resume(limit);
         let request = Request {
             control: control.clone(),
             rx,
             revision,
-            deadline: Some(deadline),
             done: false,
         };
-        let Ok(slot) = slots.try_acquire() else {
-            let _ = tx.try_send(Update::Finished {
-                result: Err(Error::Busy),
-                removed: 0,
-            });
-            return request;
-        };
-        let work = Work {
-            control,
-            tx,
-            slot: std::cell::RefCell::new(Some(slot)),
-            deadline,
-        };
-        // Do not use the runtime's blocking pool. A stalled network volume
-        // must not delay runtime shutdown or unrelated terminal work.
+        // Neither the host loop nor runtime shutdown waits for a system call.
         let _ = std::thread::Builder::new()
             .name("disk".into())
             .spawn(move || {
-                let result = work.check().and_then(|_| run(op, &work));
+                let volume = op.volume();
+                let work = Work {
+                    control,
+                    limit,
+                    tx,
+                    turn: Cell::default(),
+                    reported: Cell::new(None),
+                };
+                let result = work.enter(volume).and_then(|_| run(op, &work));
                 let removed = work.control.removed.load(Ordering::Acquire);
-                work.slot.take();
+                let result = work.pause().and(result);
                 let _ = work.send(Update::Finished { result, removed });
             });
         request
@@ -110,6 +89,7 @@ impl Disk {
 
 #[derive(Default)]
 struct Control {
+    deadline: Mutex<Option<Instant>>,
     cancelled: AtomicBool,
     wake: Notify,
     removed: AtomicU64,
@@ -119,18 +99,34 @@ impl Control {
         self.cancelled.store(true, Ordering::Release);
         self.wake.notify_one();
     }
-    fn cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+    fn expired(&self) -> bool {
+        self.deadline
+            .lock()
+            .unwrap()
+            .is_some_and(|end| Instant::now() >= end)
+    }
+    fn check(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Acquire) {
+            Err(Error::Cancelled)
+        } else if self.expired() {
+            Err(Error::Timeout)
+        } else {
+            Ok(())
+        }
+    }
+    fn resume(&self, limit: Duration) {
+        let mut deadline = self.deadline.lock().unwrap();
+        if deadline.replace(Instant::now() + limit).is_none() {
+            self.wake.notify_one();
+        }
     }
 }
 
-/// A stream belongs to one revision. Always check cancellation again after
-/// receiving, including when a complete listing was already buffered.
+/// One revision for all blocks and its subsequent change notification.
 pub struct Request {
     control: Arc<Control>,
     revision: u64,
     rx: mpsc::Receiver<Update>,
-    deadline: Option<Instant>,
     done: bool,
 }
 impl Request {
@@ -145,94 +141,240 @@ impl Request {
         if self.done {
             return None;
         }
-        let result = if self.control.cancelled() {
-            Err(Error::Cancelled)
-        } else {
-            tokio::select! {
-                biased;
-                _=self.control.wake.notified()=>Err(Error::Cancelled),
-                _=async {if let Some(end)=self.deadline{tokio::time::sleep_until(end.into()).await}},if self.deadline.is_some()=>Err(Error::Timeout),
-                item=self.rx.recv()=>item.ok_or(Error::Io),
+        let result = loop {
+            if let Err(error) = self.control.check() {
+                break Err(error);
             }
-        };
-        let result = if self.control.cancelled() {
-            Err(Error::Cancelled)
-        } else {
-            result
+            let end = *self.control.deadline.lock().unwrap();
+            tokio::select! {
+                _=self.control.wake.notified()=>continue,
+                _=async {if let Some(t)=end{tokio::time::sleep_until(t.into()).await}},if end.is_some()=>continue,
+                item=self.rx.recv()=>break self.control.check().and(item.ok_or(Error::Io)),
+            }
         };
         let update = result.unwrap_or_else(|e| Update::Finished {
             result: Err(e),
             removed: self.control.removed.load(Ordering::Acquire),
         });
-        match update {
-            Update::Watching => self.deadline = None,
-            Update::Finished { .. } => {
-                self.done = true;
-                self.rx.close();
-                self.cancel();
-            }
-            _ => (),
+        if matches!(update, Update::Finished { .. }) {
+            self.done = true;
+            self.rx.close();
+            self.cancel();
         }
         Some(update)
     }
 }
-
 impl Drop for Request {
     fn drop(&mut self) {
         self.cancel()
     }
 }
 
+// Two simultaneous blocking steps per volume. Normal jobs share the turns
+// at progress boundaries. Only two *stalled* steps cause Busy. Admitting
+// unlimited simultaneous syscalls could strand all of them at once.
+#[derive(Default)]
+struct Lane {
+    queue: Mutex<VecDeque<Arc<Control>>>,
+    changed: Condvar,
+}
+type Lanes = Mutex<HashMap<Volume, Weak<Lane>>>;
+static LANES: LazyLock<Lanes> = LazyLock::new(Default::default);
+
+impl Lane {
+    fn for_volume(volume: Volume) -> Arc<Self> {
+        let mut lanes = LANES.lock().unwrap();
+        if let Some(lane) = lanes.get(&volume).and_then(Weak::upgrade) {
+            return lane;
+        }
+        lanes.retain(|_, lane| lane.strong_count() != 0);
+        let lane = Arc::new(Self::default());
+        lanes.insert(volume, Arc::downgrade(&lane));
+        lane
+    }
+
+    fn acquire(self: &Arc<Self>, work: &Work) -> Result<()> {
+        let mut q = self.queue.lock().unwrap();
+        q.push_back(work.control.clone());
+        loop {
+            let error = if work.control.cancelled.load(Ordering::Acquire) {
+                Error::Cancelled
+            } else if q.iter().take(2).any(|a| Arc::ptr_eq(a, &work.control)) {
+                work.control.resume(work.limit);
+                work.turn.set(Some(self.clone()));
+                return Ok(());
+            } else if q.iter().take(2).all(|a| a.expired()) {
+                Error::Busy
+            } else {
+                q = self
+                    .changed
+                    .wait_timeout(q, Duration::from_millis(25))
+                    .unwrap()
+                    .0;
+                continue;
+            };
+            q.retain(|a| !Arc::ptr_eq(a, &work.control));
+            self.changed.notify_all();
+            return Err(error);
+        }
+    }
+
+    fn leave(&self, control: &Arc<Control>) {
+        self.queue
+            .lock()
+            .unwrap()
+            .retain(|c| !Arc::ptr_eq(c, control));
+        self.changed.notify_all();
+    }
+}
+
 pub(super) struct Work {
     control: Arc<Control>,
     tx: mpsc::Sender<Update>,
-    slot: std::cell::RefCell<Option<tokio::sync::SemaphorePermit<'static>>>,
-    deadline: Instant,
+    limit: Duration,
+    turn: Cell<Option<Arc<Lane>>>,
+    reported: Cell<Option<Instant>>,
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        if let Some(lane) = self.turn.take() {
+            lane.leave(&self.control);
+        }
+    }
 }
 
 impl Work {
     pub(super) fn check(&self) -> Result<()> {
-        if self.control.cancelled() {
-            return Err(Error::Cancelled);
+        self.control.check()
+    }
+
+    fn pause(&self) -> Result<()> {
+        let result = self.check();
+        if let Some(lane) = self.turn.take() {
+            lane.leave(&self.control);
         }
-        if self.slot.borrow().is_some() && Instant::now() >= self.deadline {
-            return Err(Error::Timeout);
+        *self.control.deadline.lock().unwrap() = None;
+        result
+    }
+    fn enter(&self, volume: Volume) -> Result<()> {
+        self.pause()?;
+        Lane::for_volume(volume).acquire(self)
+    }
+
+    /// Charge source reads to their volume, never to the copy destination.
+    pub(super) fn source(&self, path: &Path) -> Result<()> {
+        self.enter(volume::lookup(path))
+    }
+
+    pub(super) fn on_volume(&self, id: u64) -> Result<()> {
+        self.enter(Volume::Known(id))
+    }
+
+    /// Call after completing a step, never just for polling a stuck operation.
+    pub(super) fn progress(&self) -> Result<()> {
+        self.check()?;
+        if let Some(lane) = self.turn.take() {
+            let waiting = lane.queue.lock().unwrap().len() > 2;
+            if waiting {
+                lane.leave(&self.control);
+                *self.control.deadline.lock().unwrap() = None;
+                return lane.acquire(self);
+            }
+            self.turn.set(Some(lane));
+            self.control.resume(self.limit);
         }
         Ok(())
     }
 
+    /// A single uninterruptible flush or commit can take longer than a block.
+    pub(super) fn commit<T>(&self, step: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.progress()?;
+        self.control.resume(COMMIT);
+        let result = step();
+        self.check()?;
+        self.control.resume(self.limit);
+        result
+    }
+
     fn send(&self, mut update: Update) -> Result<()> {
         loop {
-            if self.control.cancelled() {
-                return Err(Error::Cancelled);
-            }
+            self.check()?;
             match self.tx.try_send(update) {
                 Ok(()) => return Ok(()),
                 Err(mpsc::error::TrySendError::Closed(_)) => return Err(Error::Cancelled),
                 Err(mpsc::error::TrySendError::Full(value)) => {
-                    if Instant::now() >= self.deadline {
-                        return Err(Error::Timeout);
-                    }
                     update = value;
-                    std::thread::park_timeout(Duration::from_millis(1));
+                    std::thread::park_timeout(Duration::from_millis(2));
                 }
             }
         }
     }
 
     pub(super) fn emit(&self, update: Update) -> Result<()> {
-        self.check()?;
-        if matches!(update, Update::Watching) {
-            // Only the wait on an installed notification remains.
-            self.slot.take();
+        self.progress()?;
+        let update = match self.tx.try_send(update) {
+            Ok(()) => return Ok(()),
+            Err(mpsc::error::TrySendError::Closed(_)) => return Err(Error::Cancelled),
+            Err(mpsc::error::TrySendError::Full(value)) => value,
+        };
+        // Backpressure belongs to the consumer, not to the volume.
+        let lane = self.turn.take();
+        if let Some(lane) = &lane {
+            lane.leave(&self.control);
         }
-        self.send(update)
+        *self.control.deadline.lock().unwrap() = None;
+        self.send(update)?;
+        if let Some(lane) = lane {
+            lane.acquire(self)?;
+        }
+        Ok(())
     }
 
     pub(super) fn removed(&self) -> Result<()> {
         let count = self.control.removed.fetch_add(1, Ordering::AcqRel) + 1;
-        self.check()?;
-        let _ = self.tx.try_send(Update::Removed(count));
+        self.report(Update::Removed(count))
+    }
+    pub(super) fn copied(&self, bytes: u64) -> Result<()> {
+        self.report(Update::Copied(bytes))
+    }
+    fn report(&self, update: Update) -> Result<()> {
+        self.progress()?;
+        if self.reported.get().is_none_or(|t| t.elapsed() >= REPORT) {
+            let _ = self.tx.try_send(update);
+            self.reported.set(Some(Instant::now()));
+        }
+        Ok(())
+    }
+
+    /// Arm before the first directory read. The monitor retains any event
+    /// during enumeration, even when the consumer is slow.
+    pub(super) fn list<M>(
+        &self,
+        dir: Directory,
+        arm: impl FnOnce() -> Result<M>,
+        read: impl FnOnce() -> Result<()>,
+        wait: impl FnOnce(M) -> Result<()>,
+    ) -> Result<()> {
+        self.on_volume(dir.id.volume)?;
+        let monitor = match arm() {
+            Ok(m) => Some(m),
+            Err(Error::Unsupported) => None,
+            Err(e) => return Err(e),
+        };
+        self.emit(Update::Opened(dir))?;
+        read()?;
+        self.pause()?;
+        self.emit(Update::Listed {
+            watching: monitor.is_some(),
+        })?;
+        if let Some(m) = monitor {
+            wait(m)?;
+            self.emit(Update::Changed)?;
+        }
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
