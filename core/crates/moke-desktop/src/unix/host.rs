@@ -458,6 +458,11 @@ struct Window<'a, W> {
     marks: moke_domain::SessionRowMarks,
     workspace: crate::layout::Workspace,
     sections: crate::session::list::Sections,
+    grouped: Option<sections::Grouped>,
+    #[cfg(test)]
+    refreshes: usize,
+    #[cfg(test)]
+    arrangements: usize,
     delivered: Option<u64>,
     home: String,
     /// Whether the window is dark, and whether the system asks for high contrast. Unknown until
@@ -503,6 +508,11 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             marks: Default::default(),
             workspace: Default::default(),
             sections: Default::default(),
+            grouped: None,
+            #[cfg(test)]
+            refreshes: 0,
+            #[cfg(test)]
+            arrangements: 0,
             delivered: None,
             home: String::new(),
             options,
@@ -538,6 +548,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         let mut remote = desktop.sessions.changes();
         let mut comparisons = desktop.catalog.comparison_changes();
         let mut directory = desktop.catalog.directory();
+        let mut pending = None;
         while !self.shared.events.closing.load(Ordering::Acquire) {
             let waits = self.panes.values().filter_map(|p| p.wait.as_ref());
             let wake = waits
@@ -570,7 +581,12 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                         None => std::future::pending().await,
                     }
                 } => Work::Check,
-                work = self.next_work(&mut rx) => match work {
+                work = async {
+                    match pending.take() {
+                        Some(next) => Some(next),
+                        None => self.next_work(&mut rx).await,
+                    }
+                } => match work {
                     Some(work) => work,
                     None => break,
                 },
@@ -583,7 +599,32 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     continue;
                 }
             };
-            let changed = match &work {
+            // A watch may win the select while a queued item is pending.
+            if let Some(next) = self.dispatch(work, &mut rx).await {
+                pending = Some(next);
+            }
+        }
+        // A save accepted just before shutdown may not have reached its writer yet.
+        while let Some(work) = pending.take().or_else(|| rx.try_recv().ok()) {
+            if let Work::Command(c) = work {
+                match c.op {
+                    Op::SaveHost => self.directory(c, None),
+                    op if op.is_preference_write() => self.settings(c),
+                    _ => (),
+                }
+            }
+        }
+    }
+
+    /// Share a refresh only between adjacent display updates already in the
+    /// queue. Each monitor still receives its own acknowledgement. The first
+    /// other item stays at the head, including during shutdown.
+    async fn dispatch(&mut self, mut work: Work, rx: &mut mpsc::Receiver<Work>) -> Option<Work> {
+        let revision = self.workspace.revision();
+        let mut save = false;
+        let mut ready = rx.len();
+        let pending = loop {
+            save |= match &work {
                 Work::Text(..)
                 | Work::Key(..)
                 | Work::Presented(..)
@@ -603,23 +644,44 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 }),
                 _ => true,
             };
-            let revision = self.workspace.revision();
+            let output = self.output_view(&work);
             self.handle(work).await;
-            self.refresh().await;
-            if changed || self.workspace.revision() != revision {
-                self.remember_window();
+            let Some(view) = output else { break None };
+            // Status::observe can change the row even without an engine event.
+            if ready == 0 || save || self.panes.get(&view).is_none_or(|p| p.status.changed) {
+                break None;
             }
-        }
-        // A save accepted just before shutdown may not have reached its writer yet.
-        while let Ok(work) = rx.try_recv() {
-            if let Work::Command(c) = work {
-                match c.op {
-                    Op::SaveHost => self.directory(c, None),
-                    op if op.is_preference_write() => self.settings(c),
-                    _ => (),
-                }
+            let Ok(next) = rx.try_recv() else { break None };
+            if self.output_view(&next).is_none() {
+                break Some(next);
             }
+            work = next;
+            ready -= 1;
+        };
+        self.refresh().await;
+        if save || self.workspace.revision() != revision {
+            self.remember_window();
         }
+        pending
+    }
+
+    fn output_view(&self, work: &Work) -> Option<u64> {
+        let Work::Update(view, attempt, Some(s), _) = work else {
+            return None;
+        };
+        let p = self.panes.get(view)?;
+        (p.attempt == *attempt
+            && p.opening.is_none()
+            && p.stage == Stage::Ready
+            && s.stage == Stage::Ready
+            && p.question == 0
+            && s.question == 0
+            && s.received_output
+            && s.exit.is_none()
+            && !s.update.eof
+            && !s.gap
+            && s.update.events.is_empty())
+        .then_some(*view)
     }
 
     async fn handle(&mut self, work: Work) {
@@ -942,6 +1004,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     }
 
     async fn refresh(&mut self) {
+        #[cfg(test)]
+        {
+            self.refreshes += 1;
+        }
         while self.ending.try_join_next().is_some() {}
         self.expire_tabs().await;
         self.give_up().await;

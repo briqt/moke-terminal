@@ -2839,3 +2839,227 @@ fn a_copy_of_a_row_without_a_session_uses_its_own_shell() {
     assert!(p.gone.is_empty());
     p.quit();
 }
+
+async fn output(
+    window: &Window<'_, choices::tests::Bell>,
+    view: u64,
+) -> (Work, oneshot::Receiver<()>) {
+    let pane = &window.panes[&view];
+    let mut snapshot = pane.session.turn(|d| d.snapshot(0)).await.unwrap();
+    // Keep a real shell snapshot, controlling the one-shot events separately.
+    snapshot.update.events.clear();
+    snapshot.gap = false;
+    snapshot.received_output = true;
+    snapshot.title.clear();
+    let (ack, wait) = oneshot::channel();
+    (
+        Work::Update(view, pane.attempt, Some(Box::new(snapshot)), ack),
+        wait,
+    )
+}
+
+#[test]
+fn shutdown_saves_the_host_taken_ahead_of_the_queue() {
+    use choices::tests::{Bell as TestBell, alone, open};
+    use std::task::{Context, Wake, Waker};
+
+    // Close on the acknowledgement, before dispatch returns its lookahead.
+    struct Shutdown(Arc<Shared<TestBell>>);
+    impl Wake for Shutdown {
+        fn wake(self: Arc<Self>) {
+            self.0.shut();
+        }
+    }
+
+    alone(async |w| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            open(w, 1).await;
+            w.handle(output(w, 1).await.0).await;
+            w.refresh().await;
+            let (tx, rx) = mpsc::channel(2);
+            let ui = Host { tx, shared: w.shared.clone(), worker: None };
+            let (last, mut ack) = output(w, 1).await;
+            let wake = Waker::from(Arc::new(Shutdown(w.shared.clone())));
+            assert!(std::pin::Pin::new(&mut ack).poll(&mut Context::from_waker(&wake)).is_pending());
+            ui.tx.try_send(last).unwrap();
+            let save = br#"{"op":"saveHost","name":"kept","address":"example.invalid","user":"u","port":22}"#;
+            assert_eq!(ui.command(10, save), OK);
+            w.run(rx).await;
+            assert_eq!(ack.try_recv(), Ok(()));
+            let (done, written) = oneshot::channel();
+            w.directory.push(async move { let _ = done.send(()); });
+            written.await.unwrap();
+            let saved = w.desktop.catalog.list().await.unwrap();
+            assert_eq!(saved["hosts"][0]["name"], "kept");
+        }).await.unwrap();
+    });
+}
+
+#[test]
+fn adjacent_output_shares_a_refresh_and_stops_at_ordered_work() {
+    use choices::tests::{alone, open};
+    use moke_vt::engine::{EngineEffect, EngineEvent};
+
+    alone(async |w| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            for id in 1..=2 {
+                open(w, id).await;
+                let (warm, _) = output(w, id).await;
+                w.handle(warm).await;
+            }
+            w.refresh().await;
+            let (tx, mut rx) = mpsc::channel(8);
+            let focus = Focus {
+                view: 1,
+                binding: 3,
+                attempt: w.panes[&1].attempt,
+                question: 0,
+            };
+            let (one, mut a) = output(w, 1).await;
+            let (two, mut b) = output(w, 2).await;
+            let (later, mut c) = output(w, 1).await;
+            tx.try_send(two).unwrap();
+            tx.try_send(Work::Current(focus)).unwrap();
+            tx.try_send(later).unwrap();
+            let count = w.refreshes;
+            let next = w.dispatch(one, &mut rx).await;
+            assert_eq!(w.refreshes, count + 1);
+            assert_eq!(a.try_recv(), Ok(()));
+            assert_eq!(b.try_recv(), Ok(()));
+            assert_eq!(c.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+            assert!(matches!(next, Some(Work::Current(f)) if f == focus));
+            let tail = rx.try_recv().unwrap();
+            assert!(w.dispatch(tail, &mut rx).await.is_none());
+            assert_eq!(c.try_recv(), Ok(()));
+
+            let (bell, _) = output(w, 2).await;
+            let Work::Update(id, attempt, Some(mut snap), ack) = bell else {
+                unreachable!()
+            };
+            snap.update.events.push(EngineEvent {
+                sequence: 1,
+                effect: EngineEffect::Bell,
+            });
+            let (old, _) = output(w, 2).await;
+            let Work::Update(_, _, stale, old_ack) = old else {
+                unreachable!()
+            };
+            let barriers = [
+                Work::Update(id, attempt, Some(snap), ack),
+                Work::Update(id, attempt, None, oneshot::channel().0),
+                Work::Text(focus, InputText::new("x".into()), None, 0),
+                Work::Composing(focus, true),
+                Work::Presented(focus.binding, 1),
+                Work::Read(
+                    focus,
+                    Flag::default(),
+                    oneshot::channel().1,
+                    tokio::time::Instant::now(),
+                ),
+                Work::Withdraw(focus),
+                Work::Update(id, attempt + 1, stale, old_ack),
+            ];
+            for boundary in barriers {
+                let kind = std::mem::discriminant(&boundary);
+                let (one, _) = output(w, 1).await;
+                tx.try_send(boundary).unwrap();
+                let next = w.dispatch(one, &mut rx).await.unwrap();
+                assert_eq!(std::mem::discriminant(&next), kind);
+            }
+            assert_eq!(w.arrangements, 1);
+            w.change(
+                crate::layout::Change::Close {
+                    view: 2,
+                    keep: true,
+                },
+                &Value::Null,
+            )
+            .unwrap();
+            w.hidden.insert(2, crate::operations::deadline());
+            w.refresh().await;
+            assert_eq!(w.arrangements, 2);
+            assert_eq!(w.sections.last()[0]["views"], json!([1]));
+            w.undo_close(2).unwrap();
+            w.refresh().await;
+            assert_eq!(w.arrangements, 3);
+            assert_eq!(w.sections.last()[0]["views"], json!([1, 2]));
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn a_busy_first_binding_can_retry_after_another_pane_has_bound() {
+    use choices::tests::{alone, open};
+    alone(async |w| {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            for view in 1..=2 {
+                open(w, view).await;
+            }
+            let (tx, mut rx) = mpsc::channel(1);
+            let ui = Host {
+                tx,
+                shared: w.shared.clone(),
+                worker: None,
+            };
+            let left = Focus {
+                view: 1,
+                binding: 1,
+                attempt: w.panes[&1].attempt,
+                question: 0,
+            };
+            let right = Focus {
+                view: 2,
+                binding: 2,
+                attempt: w.panes[&2].attempt,
+                question: 0,
+            };
+            ui.tx.try_send(Work::Check).unwrap();
+            let opening = Focus { attempt: 0, ..left };
+            assert_eq!(ui.surface(opening, INITIAL_SIZE), BUSY);
+            assert_eq!(ui.current(left), BUSY);
+            w.handle(rx.try_recv().unwrap()).await;
+            assert_eq!(ui.surface(right, INITIAL_SIZE), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            assert_eq!(ui.surface(left, INITIAL_SIZE), OK);
+            w.handle(rx.try_recv().expect("first binding must reach the worker"))
+                .await;
+            assert_eq!(ui.current(left), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            assert!(w.input_target(left).is_ok());
+            w.refresh().await;
+            let first = ui.take_frame().unwrap();
+            let second = ui.take_frame().unwrap();
+            assert_eq!((first.binding, second.binding), (1, 2));
+
+            // Rejected requests must not revive after withdrawal or replacement.
+            let old = Focus { binding: 3, ..left };
+            let skipped = Focus {
+                binding: 4,
+                ..right
+            };
+            let new = Focus {
+                binding: 5,
+                ..right
+            };
+            ui.tx.try_send(Work::Check).unwrap();
+            assert_eq!(ui.surface(old, INITIAL_SIZE), BUSY);
+            assert_eq!(ui.surface(skipped, INITIAL_SIZE), BUSY);
+            assert_eq!(ui.withdraw(old), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            assert_eq!(ui.surface(new, INITIAL_SIZE), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            let retired = Focus { binding: 6, ..left };
+            assert_eq!(ui.withdraw(retired), OK);
+            for stale in [old, skipped, right, retired] {
+                assert_eq!(ui.surface(stale, INITIAL_SIZE), OK);
+                assert_eq!(ui.current(stale), OK);
+                assert!(rx.is_empty());
+            }
+            assert!(w.surface(2).unwrap().focus.matches(new));
+        })
+        .await
+        .unwrap();
+    });
+}

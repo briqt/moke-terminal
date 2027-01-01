@@ -7,6 +7,16 @@ use crate::{remote::Directory, session::list::Member};
 use moke_domain::Destination;
 use std::collections::BTreeSet;
 
+/// Tab boundaries and the active remote session affect grouping even
+/// when the flat list of members has not changed.
+#[derive(PartialEq, Eq)]
+pub(super) struct Grouped {
+    revision: u64,
+    active: u64,
+    members: Vec<Member>,
+    hidden: Vec<Member>,
+}
+
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     fn member(&self, view: u64, directory: &Directory) -> Option<Member> {
         let sections = &self.sections;
@@ -67,35 +77,51 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     pub(super) fn arrange_live(&mut self) {
-        let directory = self.desktop.catalog.directory().borrow().clone();
+        let directory = self.desktop.catalog.directory();
+        let names = directory.borrow();
         let members: Vec<_> = crate::layout::ordered_views(&self.workspace, self.live_views())
             .into_iter()
-            .filter_map(|id| self.member(id, &directory))
+            .filter_map(|id| self.member(id, &names))
             .collect();
         let hidden: Vec<_> = self
             .hidden
             .keys()
-            .filter_map(|&id| self.member(id, &directory))
+            .filter_map(|&id| self.member(id, &names))
             .collect();
+        drop(names);
+        let next = Grouped {
+            revision: self.workspace.revision(),
+            active: self.current.view,
+            members,
+            hidden,
+        };
+        if self.grouped.as_ref() == Some(&next) {
+            self.send_tabs();
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.arrangements += 1;
+        }
         let Ok((lists, sections)) = crate::layout::arrange(
             &mut self.workspace,
             &mut self.layout.selected,
             &mut self.sections,
-            &members,
-            self.current.view,
+            &next.members,
+            next.active,
             true,
         ) else {
             debug_assert!(false, "a live tab must have one member for every pane");
             return;
         };
         self.send_tabs();
-        let visible = members.into_iter().zip(lists);
-        for (member, list) in visible.chain(hidden.into_iter().map(|m| (m, Value::Null))) {
+        let visible = next.members.iter().zip(lists);
+        for (member, list) in visible.chain(next.hidden.iter().map(|m| (m, Value::Null))) {
             let Some(pane) = self.panes.get_mut(&member.view) else {
                 continue;
             };
             pane.list = list;
-            let Some(projection) = member.projection else {
+            let Some(projection) = &member.projection else {
                 continue;
             };
             let destination = match projection.destination {
@@ -107,9 +133,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 || pane.remote_name != projection.name
                 || pane.row.pane != projection.pane;
             pane.destination = destination;
-            pane.remote_name = projection.name;
-            pane.row.pane = projection.pane;
+            pane.remote_name.clone_from(&projection.name);
+            pane.row.pane.clone_from(&projection.pane);
         }
+        self.grouped = Some(next);
         if let Some(sections) = sections {
             self.shared.events.notify(0, "sections", sections);
         }

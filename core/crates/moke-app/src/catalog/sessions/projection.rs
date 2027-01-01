@@ -52,6 +52,7 @@ fn allows_shell(v: &TmuxView) -> bool {
         )
 }
 
+#[derive(PartialEq, Eq)]
 pub struct Projection {
     pub connection: RemoteConnection,
     pub destination: Destination,

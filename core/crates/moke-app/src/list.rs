@@ -13,7 +13,7 @@ use moke_domain::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub struct Member {
     pub view: u64,
     /// The host by its identity, empty for this computer.

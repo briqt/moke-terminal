@@ -355,7 +355,9 @@ impl Pane {
         let stage = snap.map_or(Stage::Failed, |s| s.stage);
         self.status.changed |= self.stage != stage;
         self.stage = stage;
-        self.question = snap.map_or(0, |s| s.question);
+        let question = snap.map_or(0, |s| s.question);
+        let question_changed = self.question != question;
+        self.question = question;
         self.dirty |= snap.is_some();
         if self.stage == Stage::Ready && self.link().is_some_and(|l| l.enabled) {
             return;
@@ -374,7 +376,17 @@ impl Pane {
                 self.reason = Some("launch.start");
             }
         }
-        self.publish(events);
+        // An established local shell has no connection fields to publish.
+        // Its output can still change the row in Status::observe and labels.
+        if self.remote.is_some()
+            || self.opening.is_some()
+            || self.stage != Stage::Ready
+            || question_changed
+            || self.status.changed
+            || self.last.is_null()
+        {
+            self.publish(events);
+        }
         if (self.stage == Stage::Ready || self.stage.terminal())
             && let Some((id, _)) = self.opening.take()
         {

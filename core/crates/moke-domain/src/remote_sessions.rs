@@ -9,7 +9,7 @@ use crate::{
     tmux_machine::TmuxPhase,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteRow {
     pub id: String,
     pub name: String,
@@ -17,7 +17,7 @@ pub struct RemoteRow {
     pub clients: i32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteConnection {
     pub scope: TmuxScope,
     pub host: String,

@@ -29,8 +29,16 @@ impl Surface {
 /// One delivery slot per binding admitted by the UI.
 #[derive(Default)]
 pub(super) struct Frames {
-    high: u64,
+    latest: HashMap<u64, Binding>,
     slots: Vec<Slot>,
+}
+
+// A busy request may retry the same number. Admission or withdrawal
+// closes that number to new requests, independently for each view.
+#[derive(Default)]
+struct Binding {
+    number: u64,
+    retry: bool,
 }
 
 #[derive(Default)]
@@ -98,14 +106,17 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             return INVALID;
         }
         let mut frames = self.shared.frames.lock().unwrap();
-        let fresh = frames.slot(focus).is_none();
-        // A late resize may cross a close on the worker.
-        if fresh && focus.binding <= frames.high {
+        if frames.slot(focus).is_some() {
+            return self.post(Work::Surface(focus, size));
+        }
+        let latest = frames.latest.entry(focus.view).or_default();
+        if focus.binding < latest.number || (focus.binding == latest.number && !latest.retry) {
             return OK;
         }
         let status = self.post(Work::Surface(focus, size));
-        if status == OK && fresh {
-            frames.high = focus.binding;
+        latest.number = focus.binding;
+        latest.retry = status == BUSY;
+        if status == OK {
             frames.slots.retain(|s| s.focus.view != focus.view);
             frames.slots.push(Slot {
                 focus,
@@ -121,6 +132,11 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
     pub fn withdraw(&self, focus: Focus) -> i32 {
         let mut frames = self.shared.frames.lock().unwrap();
         if frames.slot(focus).is_none() {
+            let latest = frames.latest.entry(focus.view).or_default();
+            if focus.binding >= latest.number {
+                latest.number = focus.binding;
+                latest.retry = false;
+            }
             return OK;
         }
         let status = self.post(Work::Withdraw(focus));
@@ -133,8 +149,18 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
 
     /// Only the current binding receives keyboard input and pastes.
     pub fn current(&self, focus: Focus) -> i32 {
-        if self.shared.frames.lock().unwrap().slot(focus).is_none() {
-            return OK;
+        {
+            let mut frames = self.shared.frames.lock().unwrap();
+            if frames
+                .latest
+                .get(&focus.view)
+                .is_some_and(|last| last.retry && last.number == focus.binding)
+            {
+                return BUSY;
+            }
+            if frames.slot(focus).is_none() {
+                return OK;
+            }
         }
         let status = self.post(Work::Current(focus));
         if status == OK {
@@ -266,6 +292,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     pub(super) async fn hide(&mut self, view: u64) {
+        if let Some(latest) = self.shared.frames.lock().unwrap().latest.get_mut(&view) {
+            latest.retry = false;
+        }
         if let Some(s) = self.surface(view) {
             self.withdraw(s.focus).await;
         }
