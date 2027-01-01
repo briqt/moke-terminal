@@ -16,6 +16,10 @@ pub(super) fn apply(
         Some(existing) => stat(existing, None)?.mode,
         None => source.mode,
     };
+    #[cfg(target_os = "macos")]
+    if let Some(original) = target {
+        replace_acl(original, output)?;
+    }
     extended(input, output, target);
     // Some removable filesystems synthesize all permissions.
     if let Err(error) = output.set_permissions(std::fs::Permissions::from_mode(mode & 0o777))
@@ -43,24 +47,61 @@ pub(super) fn apply(
 }
 
 #[cfg(target_os = "macos")]
-fn extended(input: &File, output: &File, target: Option<&File>) {
-    // COPYFILE_STAT would also set flags that can prevent cleanup. Include
-    // quarantine with the source xattrs, but copy ACLs only from the target.
-    let copy = |from: &File, flags| {
-        // SAFETY: each open descriptor lives through the call. A null state
-        // lets the system allocate and free its own copy state.
-        unsafe {
-            libc::fcopyfile(
-                from.as_raw_fd(),
-                output.as_raw_fd(),
-                std::ptr::null_mut(),
-                flags,
-            );
+fn replace_acl(original: &File, output: &File) -> Result<()> {
+    use std::ffi::c_void;
+    const EXTENDED: i32 = 0x100; // ACL_TYPE_EXTENDED in sys/acl.h
+    unsafe extern "C" {
+        fn acl_get_fd_np(fd: i32, kind: i32) -> *mut c_void;
+        fn acl_init(count: i32) -> *mut c_void;
+        fn acl_set_fd_np(fd: i32, acl: *mut c_void, kind: i32) -> i32;
+        fn acl_free(acl: *mut c_void) -> i32;
+    }
+    // Setting an empty ACL also removes entries inherited from the parent.
+    // SAFETY: both descriptors remain open. Free each non-null ACL once.
+    unsafe {
+        let mut acl = acl_get_fd_np(original.as_raw_fd(), EXTENDED);
+        if acl.is_null() {
+            let error = io::Error::last_os_error();
+            if super::mutate::unsupported(&error) {
+                return Ok(());
+            }
+            if error.raw_os_error() != Some(libc::ENOENT) {
+                return Err(error.into());
+            }
+            // Volumes without ACL support can report no ACL on read but
+            // reject even an empty ACL on write.
+            let inherited = acl_get_fd_np(output.as_raw_fd(), EXTENDED);
+            if inherited.is_null() {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::ENOENT) || super::mutate::unsupported(&error)
+                {
+                    return Ok(());
+                }
+                return Err(error.into());
+            }
+            acl_free(inherited);
+            acl = acl_init(0);
+            if acl.is_null() {
+                return Err(io::Error::last_os_error().into());
+            }
         }
-    };
-    copy(input, libc::COPYFILE_XATTR);
-    if let Some(original) = target {
-        copy(original, libc::COPYFILE_ACL);
+        let result = super::mutate::status(acl_set_fd_np(output.as_raw_fd(), acl, EXTENDED));
+        acl_free(acl);
+        result
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn extended(input: &File, output: &File, _target: Option<&File>) {
+    // SAFETY: copy only xattrs between live descriptors. The system
+    // manages the null copy state. Never inherit the source's flags or ACL.
+    unsafe {
+        libc::fcopyfile(
+            input.as_raw_fd(),
+            output.as_raw_fd(),
+            std::ptr::null_mut(),
+            libc::COPYFILE_XATTR,
+        );
     }
     // fcopyfile can replace the quarantine record with a new one lacking
     // the source application and timestamp. Preserve the original record.

@@ -14,7 +14,7 @@ const BOUND: Duration = Duration::from_secs(15);
 
 /// Only a new, private child of the system temporary directory is eligible
 /// for any of these tests. Verify it again before cleanup.
-pub(in crate::disk::platform) struct Scratch(PathBuf, (u64, u64));
+struct Scratch(PathBuf, (u64, u64));
 fn temporary(path: &Path) -> bool {
     let Ok(root) = std::env::temp_dir().canonicalize() else {
         return false;
@@ -31,7 +31,7 @@ fn temporary(path: &Path) -> bool {
             .is_some_and(|name| name.as_bytes().starts_with(b"moke-disk-"))
 }
 impl Scratch {
-    pub(in crate::disk::platform) fn new() -> Self {
+    fn new() -> Self {
         let mut bytes = [0u8; 8];
         getrandom::getrandom(&mut bytes).unwrap();
         let dir = std::env::temp_dir()
@@ -45,7 +45,7 @@ impl Scratch {
         root.path();
         root
     }
-    pub(in crate::disk::platform) fn path(&self) -> &Path {
+    fn path(&self) -> &Path {
         assert!(temporary(&self.0));
         let m = self.0.symlink_metadata().unwrap();
         assert!(m.is_dir() && (m.dev(), m.ino()) == self.1);
@@ -217,14 +217,14 @@ async fn deletion_stops_at_a_mount_or_a_swapped_ancestor() {
     let (dir, items, _) = listing(root).await;
     let item = items.into_iter().find(|i| i.name() == "tree").unwrap();
     let op = Operation::Remove(item.clone());
-    let id = item.id;
+    let entry = item.checked(&dir.checked().unwrap()).unwrap();
     let volume = dir.id.volume;
     let mount = Disk::default().dispatch(op.clone(), BOUND, move |_, w| {
         remove_at(
             w,
             &dir.checked()?,
             c"tree",
-            id,
+            stat(&dir.checked()?, Some(c"tree"))?,
             volume.wrapping_add(1),
             &|| Ok(()),
             0,
@@ -245,7 +245,7 @@ async fn deletion_stops_at_a_mount_or_a_swapped_ancestor() {
             w,
             &item.directory.checked()?,
             c"tree",
-            id,
+            entry,
             volume,
             &before,
             0,
@@ -837,7 +837,7 @@ async fn removal_reopens_after_a_nonempty_pass() {
     fs::write(root.join("tree/a"), "a").unwrap();
     let (dir, mut items, _) = listing(root).await;
     let item = items.pop().unwrap();
-    let id = item.id;
+    let entry = item.checked(&dir.checked().unwrap()).unwrap();
     let op = Operation::Remove(item);
     let req = Disk::default().dispatch(op, BOUND, move |_, w| {
         let checks = Cell::new(0);
@@ -848,7 +848,15 @@ async fn removal_reopens_after_a_nonempty_pass() {
             }
             Ok(())
         };
-        remove_at(w, &dir.checked()?, c"tree", id, dir.id.volume, &before, 0)
+        remove_at(
+            w,
+            &dir.checked()?,
+            c"tree",
+            entry,
+            dir.id.volume,
+            &before,
+            0,
+        )
     });
     assert_eq!(finish(req).await, (Ok(()), 3));
 }
@@ -978,4 +986,150 @@ fn a_link_substituted_during_open_means_changed() {
         Error::from(io::Error::from_raw_os_error(libc::ELOOP)),
         Error::Changed
     );
+}
+
+#[tokio::test]
+async fn confirmed_tree_includes_hard_links_across_subdirectories() {
+    for nested in [false, true] {
+        let tmp = Scratch::new();
+        let root = tmp.path();
+        let tree = root.join("tree");
+        fs::create_dir(&tree).unwrap();
+        fs::write(tree.join("one"), "content").unwrap();
+        let second = if nested {
+            fs::create_dir(tree.join("sub")).unwrap();
+            tree.join("sub/two")
+        } else {
+            tree.join("two")
+        };
+        fs::hard_link(tree.join("one"), second).unwrap();
+        let (_, mut items, _) = listing(root).await;
+        let result = run(Operation::Remove(items.pop().unwrap())).await;
+        assert_eq!(result, (Ok(()), if nested { 4 } else { 3 }));
+        assert!(!tree.exists());
+    }
+}
+
+#[tokio::test]
+async fn a_missing_child_and_a_late_arrival_do_not_abort_removal() {
+    let tmp = Scratch::new();
+    let tree = tmp.path().join("tree");
+    fs::create_dir(&tree).unwrap();
+    for i in 0..4 {
+        fs::write(tree.join(i.to_string()), "data").unwrap();
+    }
+    let (dir, mut items, _) = listing(tmp.path()).await;
+    let item = items.pop().unwrap();
+    let entry = item.checked(&dir.checked().unwrap()).unwrap();
+    let op = Operation::Remove(item);
+    let req = Disk::default().dispatch(op, BOUND, move |_, w| {
+        let changed = Cell::new(false);
+        let before = || {
+            if !changed.replace(true) {
+                fs::remove_file(tree.join("2"))?;
+                fs::write(tree.join("3"), "newer contents")?;
+                fs::write(tree.join("another"), "new")?;
+            }
+            Ok(())
+        };
+        remove_at(
+            w,
+            &dir.checked()?,
+            c"tree",
+            entry,
+            dir.id.volume,
+            &before,
+            0,
+        )
+    });
+    assert_eq!(finish(req).await, (Ok(()), 5));
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn replacing_an_acl_free_file_clears_an_inherited_acl() {
+    use std::process::Command;
+    let tmp = Scratch::new();
+    let root = tmp.path().join("inherit");
+    fs::create_dir(&root).unwrap();
+    assert!(
+        Command::new("/bin/chmod")
+            .args(["+a", "everyone allow read,file_inherit"])
+            .arg(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let source = tmp.path().join("source");
+    let target = root.join("target");
+    fs::write(&source, b"new").unwrap();
+    fs::write(&target, b"old").unwrap();
+    let entries = || {
+        let output = Command::new("/bin/ls")
+            .arg("-le")
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .count()
+    };
+    assert!(entries() > 0);
+    assert!(
+        Command::new("/bin/chmod")
+            .arg("-N")
+            .arg(&target)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(entries(), 0);
+    let (directory, mut items, _) = listing(&root).await;
+    let op = Operation::Copy {
+        source,
+        directory,
+        name: "target".into(),
+        replace: items.pop(),
+    };
+    assert_eq!(run(op).await.0, Ok(()));
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    assert_eq!(entries(), 0);
+}
+
+#[tokio::test]
+async fn a_replaced_subdirectory_stops_the_walk_before_unlinking() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("tree/sub")).unwrap();
+    fs::create_dir(root.join("elsewhere")).unwrap();
+    for dir in ["tree/sub", "elsewhere"] {
+        fs::write(root.join(dir).join("file"), b"keep").unwrap();
+    }
+    let (dir, items, _) = listing(root).await;
+    let item = items.into_iter().find(|i| i.name() == "tree").unwrap();
+    let path = root.to_owned();
+    let req = Disk::default().dispatch(Operation::Remove(item), BOUND, move |_, w| {
+        let before = || {
+            fs::rename(path.join("tree/sub"), path.join("moved"))?;
+            symlink(path.join("elsewhere"), path.join("tree/sub"))?;
+            Ok(())
+        };
+        let parent = dir.checked()?;
+        remove_at(
+            w,
+            &parent,
+            c"tree",
+            stat(&parent, Some(c"tree"))?,
+            dir.id.volume,
+            &before,
+            0,
+        )
+    });
+    assert_eq!(finish(req).await, (Err(Error::Changed), 0));
+    for dir in ["moved", "elsewhere"] {
+        assert_eq!(fs::read(root.join(dir).join("file")).unwrap(), b"keep");
+    }
 }

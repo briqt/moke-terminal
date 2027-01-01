@@ -54,13 +54,13 @@ pub(super) fn rename(work: &Work, item: Item, name: &OsStr) -> Result<()> {
 
 pub(super) fn remove(work: &Work, item: Item) -> Result<()> {
     let parent = item.directory.checked()?;
-    item.checked(&parent)?;
+    let entry = item.checked(&parent)?;
     let check = || item.directory.checked().map(drop);
     remove_at(
         work,
         &parent,
         &leaf(&item.name)?,
-        item.id,
+        entry,
         item.directory.id.volume,
         &check,
         0,
@@ -71,28 +71,26 @@ fn remove_at(
     work: &Work,
     parent: &File,
     name: &CStr,
-    id: Identity,
+    entry: Stat,
     volume: u64,
     check: &dyn Fn() -> Result<()>,
     depth: u8,
 ) -> Result<()> {
     work.check()?;
-    let entry = verify(parent, name, id)?;
     if entry.mount || volume != entry.id.volume {
         return Err(Error::Mount);
     }
     let directory = entry.kind() == EntryKind::Directory;
     let here = || {
         check()?;
-        verify(parent, name, id)?;
-        Ok(())
+        stat(parent, Some(name))?.verify(entry.id)
     };
     if directory {
         if depth >= 64 {
             return Err(Error::Unsupported);
         }
         let child = at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY)?;
-        stat(&child, None)?.verify(id)?;
+        stat(&child, None)?.verify(entry.id)?;
         loop {
             // Deletion invalidates directory offsets on some volumes. Open
             // "." again: duplicating a descriptor shares its old offset.
@@ -104,25 +102,29 @@ fn remove_at(
                     continue;
                 }
                 work.progress()?;
-                batch.push((next.to_owned(), stat(&child, Some(next))?));
+                batch.push(next.to_owned());
             }
             drop(entries);
             if batch.is_empty() {
                 break;
             }
-            // A nonempty pass must delete each entry or stop at the first
-            // failure. A replaced child never authorizes a new traversal.
-            for (next, seen) in batch {
-                let current = verify(&child, &next, seen.id)?;
-                if current.kind() != seen.kind() || current.version() != seen.version() {
-                    return Err(Error::Changed);
+            // Consent covers the contents of this directory, including
+            // changes since enumeration. Inspect each name only as we reach it.
+            for next in batch {
+                work.check()?;
+                let result = stat(&child, Some(&next))
+                    .and_then(|now| remove_at(work, &child, &next, now, volume, &here, depth + 1));
+                match result {
+                    Ok(()) | Err(Error::Missing) => (),
+                    Err(error) => return Err(error),
                 }
-                remove_at(work, &child, &next, seen.id, volume, &here, depth + 1)?;
             }
             here()?;
         }
+        here()?;
+    } else {
+        check()?;
     }
-    here()?;
     work.check()?;
     let unlink = || {
         let flags = if directory { libc::AT_REMOVEDIR } else { 0 };

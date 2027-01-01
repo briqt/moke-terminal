@@ -1,8 +1,8 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Prefer exclusive rename. Some network and removable volumes implement
-//! neither that operation nor hard links.
+//! Prefer exclusive rename. Some network and removable volumes only
+//! support ordinary rename.
 use super::*;
 
 fn supported(rc: libc::c_int) -> Result<()> {
@@ -124,70 +124,8 @@ impl Change<'_> {
         replace(self.parent, self.from, self.to)
     }
 
-    fn linked(&self, unlink: impl FnOnce() -> Result<()>) -> Result<()> {
-        let fd = self.parent.as_raw_fd();
-        // SAFETY: neither name contains a separator. linkat never replaces.
-        supported(unsafe { libc::linkat(fd, self.from.as_ptr(), fd, self.to.as_ptr(), 0) })?;
-        // Link creation changes ctime. Check the source again before
-        // removing it. On failure undo only our own extra link.
-        let result = (|| {
-            let current = verify(self.parent, self.from, self.source.id)?;
-            let linked = stat(self.parent, Some(self.to))?;
-            // A remote mount may assign different synthetic numbers even
-            // to two links to the same file. Check the exposed data as well.
-            for entry in [&current, &linked] {
-                if entry.kind() != EntryKind::Regular
-                    || entry.size != self.source.size
-                    || (entry.modified, entry.mtime_nsec)
-                        != (self.source.modified, self.source.mtime_nsec)
-                {
-                    return Err(Error::Changed);
-                }
-            }
-            if current.links > 1 && linked.id != current.id {
-                return Err(Error::Changed);
-            }
-            unlink()
-        })();
-        if result.is_err()
-            && verify(self.parent, self.from, self.source.id).is_ok()
-            && verify(self.parent, self.to, self.source.id).is_ok()
-        {
-            // SAFETY: the original still exists and both leaves match.
-            unsafe {
-                libc::unlinkat(fd, self.to.as_ptr(), 0);
-            }
-        }
-        result.map_err(|e| {
-            if e == Error::Unsupported {
-                Error::Io
-            } else {
-                e
-            }
-        })
-    }
-
     fn fallback(&self, work: &Work) -> Result<()> {
-        // A network failure can be reported after the rename took effect.
-        // Never retry unless the source is unchanged and the target absent.
-        self.check()?;
-        if self.same_entry(work)? {
-            return Err(Error::Changed);
-        }
-        if self.source.kind() == EntryKind::Regular {
-            let result = work.publish(|| {
-                self.linked(|| {
-                    // SAFETY: a single verified regular file, relative to its parent.
-                    mutate::status(unsafe {
-                        libc::unlinkat(self.parent.as_raw_fd(), self.from.as_ptr(), 0)
-                    })
-                })
-            });
-            if result != Err(Error::Unsupported) {
-                return result;
-            }
-            work.progress()?;
-        }
+        // A failed network request may already have renamed the source.
         self.check()?;
         match stat(self.parent, Some(self.to)) {
             Err(Error::Missing) => (),
@@ -224,34 +162,5 @@ pub(super) fn move_new(
             change.fallback(work)
         }
         result => result,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::mutate::tests::Scratch;
-    use super::*;
-
-    #[test]
-    fn a_failed_unlink_rolls_back_only_the_new_link() {
-        let tmp = Scratch::new();
-        let path = tmp.path();
-        std::fs::write(path.join("old"), "original").unwrap();
-        let parent = folder(path).unwrap();
-        let directory = Directory {
-            path: path.to_owned(),
-            id: stat(&parent, None).unwrap().id,
-        };
-        let source = stat(&parent, Some(c"old")).unwrap();
-        let change = Change {
-            directory: &directory,
-            parent: &parent,
-            from: c"old",
-            to: c"new",
-            source: &source,
-        };
-        assert_eq!(change.linked(|| Err(Error::Denied)), Err(Error::Denied));
-        assert_eq!(std::fs::read(path.join("old")).unwrap(), b"original");
-        assert!(!path.join("new").exists());
     }
 }
