@@ -48,3 +48,28 @@ pub fn lines(mut seed: u64) -> impl Iterator<Item = Line> {
         }
     })
 }
+
+/// Each run contains both answers, a backlog that loses a key or
+/// a paste, and clipboard replies that arrive out of order.
+#[derive(Clone, Debug)]
+pub struct Round {
+    pub accept: bool,
+    pub excess: usize,
+    pub paste_at_limit: bool,
+    pub after: String,
+    pub replies: [usize; 3],
+}
+
+pub fn rounds(mut seed: u64) -> impl Iterator<Item = Round> {
+    (0..4).map(move |i| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let bits = (seed >> 32) as usize;
+        Round {
+            accept: i & 1 != 0,
+            excess: 1 + bits % 44,
+            paste_at_limit: i & 2 != 0,
+            after: format!("p{}q", bits % 1000),
+            replies: [[2, 0, 1], [1, 2, 0], [2, 1, 0]][bits % 3],
+        }
+    })
+}

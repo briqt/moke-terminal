@@ -7,6 +7,7 @@ use std::{cell::RefCell, time::Duration};
 
 // Do not read or replace the interactive user's clipboard.
 thread_local! {
+    pub(super) static TYPED: RefCell<String> = const { RefCell::new(String::new()) };
     pub(super) static RETURNS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
     pub(super) static COPIED: RefCell<String> = const {RefCell::new(String::new())};
     pub(super) static FILES: RefCell<Option<crate::attachment::Attachment>> = const {RefCell::new(None)};
@@ -37,6 +38,15 @@ type Sent = (u8, i32, i32, bool, usize);
 thread_local! {static SENT: RefCell<Vec<Sent>> = const {RefCell::new(vec![])};}
 pub(crate) fn record(inputs: &[Input]) {
     for input in inputs {
+        match input {
+            Input::Bytes(bytes) => {
+                TYPED.with_borrow_mut(|s| s.push_str(&String::from_utf8_lossy(bytes)))
+            }
+            Input::Encode(VtInput::Character { scalar, .. }, _) => {
+                TYPED.with_borrow_mut(|s| s.push(char::from_u32(*scalar).unwrap()))
+            }
+            _ => (),
+        }
         if let Input::Keys(keys, _) = input {
             RETURNS.set(
                 RETURNS.get()
@@ -1039,4 +1049,25 @@ fn fractional_wheel_and_repeated_edge_drag_follow_the_rendered_rows() {
         .await
         .unwrap();
     })
+}
+
+pub(super) async fn begin_copy(view: &mut View) {
+    wait_for_line(view, "ready").await;
+    view.gesture(None).await.unwrap();
+    COPIED.take();
+    view.start_transfer(Action::Copy { automatic: false }, 0, Default::default())
+        .await
+        .unwrap();
+    assert!(view.transfer.is_some() && !view.pasting());
+}
+
+pub(super) async fn finish_copy(view: &mut View) {
+    assert!(
+        view.transfer.is_some(),
+        "copy lost while its destination was still available"
+    );
+    let result = transfer::next(&mut view.transfer).await;
+    assert_eq!(result, Ok(Delivery::Inline));
+    view.finish_input(End::Complete(result)).await;
+    assert_eq!(COPIED.take().trim(), "ready");
 }

@@ -416,3 +416,33 @@ fn remote_uploads_discard_queued_return() {
         .unwrap();
     });
 }
+
+
+#[test]
+fn a_remote_pane_change_keeps_the_copy_of_the_old_selection() {
+    use crate::worker::tests::{begin_copy, finish_copy, shown};
+    let card = json!({"address":"example.org","user":"dev","tmux":true});
+    with_host(card, async |kernel, host| {
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            let mut v =
+                shown(async |size| Shell::sample(kernel, 1, size, b"ready".to_vec()).await).await;
+            let link = kernel.sessions.first(host).await.unwrap();
+            let sample = link.pane_sample();
+            assert!(link.enabled);
+            v.link = Some(link);
+            v.shell
+                .as_mut()
+                .unwrap()
+                .bind_pane(sample + 1)
+                .await
+                .unwrap();
+            begin_copy(&mut v).await;
+            v.sync_pane().await;
+            assert_eq!(v.pane_sample(), sample);
+            finish_copy(&mut v).await;
+            v.close(kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}

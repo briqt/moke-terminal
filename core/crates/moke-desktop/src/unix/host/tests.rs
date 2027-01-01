@@ -2420,3 +2420,56 @@ fn a_switch_queued_behind_a_clipboard_read_cannot_submit_the_line() {
     p.until("first byte", |p| p.shown.1.contains("finished"));
     assert_eq!(std::fs::read(p.home.join("key")).unwrap(), b"!");
 }
+
+#[test]
+fn overlapping_clipboard_replies_keep_the_line_on_a_running_host() {
+    let mut p = Probe::new("ordered");
+    let f = p.shell(1);
+    p.enter(
+        f,
+        r#"stty raw -echo; printf '\033[?2004lrea%s\n' dy; exec cat > wire"#,
+    );
+    p.until("reader", |p| p.shown.1.contains("ready"));
+    let mut expected = String::new();
+    for (i, r) in model::rounds(303).enumerate() {
+        let base = 1 + i as u64 * 3;
+        for j in 0..3 {
+            assert_eq!(p.host.begin_read(f, base + j), OK);
+            if j == 1 {
+                p.enter(f, "x");
+            }
+        }
+        // The worker is live throughout. No caller schedules its turns.
+        for j in r.replies {
+            let text = match j {
+                0 => "a",
+                1 if r.accept => "b",
+                1 => "",
+                _ => "c",
+            };
+            p.host.finish_read(
+                base + j as u64,
+                Ok(ClipboardData::Text(text.to_owned().into())),
+            );
+        }
+        p.enter(f, &r.after);
+        expected.push_str(if r.accept { "abx\rc" } else { "ac" });
+        expected.push_str(&r.after);
+        expected.push('\r');
+    }
+    assert_eq!(p.host.text(f, "~", false), OK);
+    expected.push('~');
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let path = p.home.join("wire");
+    loop {
+        if let Ok(actual) = std::fs::read_to_string(&path)
+            && actual.ends_with('~')
+        {
+            assert_eq!(actual, expected);
+            break;
+        }
+        assert!(Instant::now() < deadline, "waiting for the last input");
+        std::thread::yield_now();
+    }
+    p.quit();
+}

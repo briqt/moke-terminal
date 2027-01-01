@@ -1182,4 +1182,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
 }
 
 #[cfg(test)]
+#[path = "../../../moke-app/tests/support/paste_order.rs"]
+mod model;
+#[cfg(test)]
 mod tests;

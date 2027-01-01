@@ -1500,6 +1500,131 @@ mod tests {
         });
     }
 
+    fn decision(hub: &Hub, token: u64, accept: bool) -> Message {
+        let cancel = hub.shared.events.accept(token).unwrap();
+        Message::Command(
+            1,
+            token,
+            Op::PasteDecision,
+            cancel,
+            json!({"token":token,"accept":accept}),
+        )
+    }
+
+    #[test]
+    fn typing_behind_either_paste_decision_keeps_its_place() {
+        use super::super::tests::{RETURNS, TYPED, prompt};
+        with_sample_hub(async |kernel, hub| {
+            let clock = hub.shared.input_epoch.clone();
+            let mut got = Vec::new();
+            let mut expected = Vec::new();
+            for r in model::rounds(7) {
+                TYPED.take();
+                RETURNS.set(0);
+                let v = &mut hub.views[0];
+                v.start_transfer(
+                    Action::Text("b\nc".to_owned().into()),
+                    0,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+                for i in r.replies {
+                    v.action(kernel, Message::Text(i.to_string().into(), clock.stamp()))
+                        .await
+                        .unwrap();
+                }
+                let token = prompt(v).await["token"].as_u64().unwrap();
+                // The decision and the next word are already in the channel.
+                let (tx, mut rx) = mpsc::unbounded_channel();
+                assert!(tx.send(decision(hub, token, r.accept)).is_ok());
+                assert!(
+                    tx.send(Message::Text(r.after.clone().into(), clock.stamp()))
+                        .is_ok()
+                );
+                let Message::Key(key, _) = stroke(13, 28, 0) else {
+                    unreachable!()
+                };
+                assert!(tx.send(Message::Key(key, clock.stamp())).is_ok());
+                while let Ok(msg) = rx.try_recv() {
+                    hub.message(kernel, msg).await;
+                }
+                let v = &mut hub.views[0];
+                assert_eq!(v.pasting(), r.accept);
+                if r.accept {
+                    let outcome = transfer::next(&mut v.transfer).await;
+                    assert!(outcome.is_ok());
+                    v.resume_input(kernel, End::Complete(outcome)).await;
+                }
+                got.push((TYPED.take(), RETURNS.get()));
+                expected.push((r.after, 1));
+            }
+            assert_eq!(got, expected);
+        });
+    }
+
+    #[test]
+    fn a_full_queue_keeps_the_prefix_but_not_the_return_at_completion() {
+        use super::super::tests::{RETURNS, TYPED};
+        with_sample_hub(async |kernel, hub| {
+            let clock = hub.shared.input_epoch.clone();
+            let enter = || {
+                let Message::Key(key, _) = stroke(13, 28, 0) else {
+                    unreachable!()
+                };
+                Message::Key(key, clock.stamp())
+            };
+            for r in model::rounds(149) {
+                TYPED.take();
+                RETURNS.set(0);
+                let v = &mut hub.views[0];
+                v.start_transfer(Action::Text("a".to_owned().into()), 0, Default::default())
+                    .await
+                    .unwrap();
+                for i in 0..256 + r.excess {
+                    let msg = if i == 256 && r.paste_at_limit {
+                        stroke(86, 47, 9)
+                    } else {
+                        Message::Text("x".to_owned().into(), clock.stamp())
+                    };
+                    hub.message(kernel, msg).await;
+                }
+                let old = enter();
+                let v = &mut hub.views[0];
+                let outcome = transfer::next(&mut v.transfer).await;
+                assert!(outcome.is_ok());
+                v.resume_input(kernel, End::Complete(outcome)).await;
+                hub.message(kernel, old).await;
+                assert_eq!(TYPED.take(), "x".repeat(256), "{r:?}");
+                assert_eq!(RETURNS.get(), 0, "{r:?}");
+                hub.message(kernel, Message::Text(r.after.clone().into(), clock.stamp()))
+                    .await;
+                hub.message(kernel, enter()).await;
+                assert_eq!(TYPED.take(), r.after);
+                assert_eq!(RETURNS.get(), 1);
+            }
+        });
+    }
+
+    #[test]
+    fn detaching_does_not_cancel_a_copy() {
+        use super::super::tests::{begin_copy, finish_copy};
+        with_sample_hub(async |kernel, hub| {
+            begin_copy(&mut hub.views[0]).await;
+            hub.message(
+                kernel,
+                Message::Surface {
+                    detached: Default::default(),
+                    generation: 2,
+                    window: 0,
+                    view: 1,
+                },
+            )
+            .await;
+            finish_copy(&mut hub.views[0]).await;
+        });
+    }
+
     // The Unix host checks the bytes on a PTY. The same schedules run
     // through the hub here, observing the actual console Return events.
     #[test]
@@ -1543,7 +1668,7 @@ mod tests {
                         Interrupt => queue.push_back(key(67, 46, 8)),
                         Prompt => {
                             let token = prompt(v).await["token"].as_u64().unwrap();
-                            v.decide_paste(token, false).await.unwrap();
+                            queue.push_back(decision(hub, token, false));
                         }
                         Rebind => {
                             v.detached.store(true, Ordering::Release);

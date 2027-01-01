@@ -303,9 +303,6 @@ fn clipboard_failure_cannot_release_an_enter_still_in_the_worker_queue() {
     });
 }
 
-#[path = "../../../../../moke-app/tests/support/paste_order.rs"]
-mod model;
-
 #[test]
 fn a_return_only_follows_a_complete_line() {
     for seed in [7, 149, 303] {
@@ -316,13 +313,7 @@ fn a_return_only_follows_a_complete_line() {
 fn exercise_order(seed: u64) {
     use model::Event::*;
     with_shell(async |w, ui, rx, mut f| {
-        let session = w.panes[&f.view].session.clone();
-        let reader = r#"stty raw -echo; printf '\033[?2004lrea%s\n' dy; exec cat > wire"#;
-        w.write(f, None, Some(reader.to_owned().into()))
-            .await
-            .unwrap();
-        w.write(f, Some(enter()), None).await.unwrap();
-        output(&session, "ready").await;
+        record(w, f).await;
         ui.activity(1, 1, false);
         w.handle(rx.try_recv().unwrap()).await;
         w.refresh().await;
@@ -403,26 +394,114 @@ fn exercise_order(seed: u64) {
             w.handle(rx.try_recv().unwrap()).await;
             expected.push('|');
         }
-        assert_eq!(ui.text(f, "~", false), OK);
-        w.handle(rx.try_recv().unwrap()).await;
-        expected.push('~');
-        let path = w.isolated_home.as_ref().unwrap().join("wire");
-        loop {
-            if let Ok(wire) = std::fs::read_to_string(&path)
-                && wire.ends_with('~')
-            {
-                for (index, (got, want)) in wire.split('|').zip(expected.split('|')).enumerate() {
-                    assert_eq!(
-                        got,
-                        want,
-                        "seed {seed}, line {index}: {:?}",
-                        history.get(index)
-                    );
-                }
-                assert_eq!(wire, expected, "seed {seed}");
-                break;
-            }
-            tokio::task::yield_now().await;
+        let actual = wire(w, f).await;
+        for (index, (got, want)) in actual.split('|').zip(expected.split('|')).enumerate() {
+            assert_eq!(
+                got,
+                want,
+                "seed {seed}, line {index}: {:?}",
+                history.get(index)
+            );
         }
+        assert_eq!(actual, expected, "seed {seed}");
+    });
+}
+
+async fn record(w: &mut Window<'_, Bell>, f: Focus) {
+    let session = w.panes[&f.view].session.clone();
+    let reader = r#"stty raw -echo; printf '\033[?2004lrea%s\n' dy; exec cat > wire"#;
+    w.write(f, None, Some(reader.to_owned().into()))
+        .await
+        .unwrap();
+    w.write(f, Some(enter()), None).await.unwrap();
+    output(&session, "ready").await;
+}
+
+async fn wire(w: &mut Window<'_, Bell>, f: Focus) -> String {
+    w.write(f, None, Some("~".to_owned().into())).await.unwrap();
+    let path = w.isolated_home.as_ref().unwrap().join("wire");
+    loop {
+        if let Ok(mut bytes) = std::fs::read_to_string(&path)
+            && bytes.ends_with('~')
+        {
+            bytes.pop();
+            return bytes;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+#[test]
+fn a_paste_decision_precedes_the_next_word_in_the_same_queue() {
+    with_shell(async |w, ui, rx, f| {
+        record(w, f).await;
+        let mut expected = String::new();
+        for (i, r) in model::rounds(7).enumerate() {
+            assert_eq!(ui.text(f, "b\nc", true), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            w.handle(rx.recv().await.unwrap()).await;
+            let token = w.panes[&1]
+                .transfer
+                .as_ref()
+                .unwrap()
+                .asked
+                .as_ref()
+                .unwrap()
+                .0;
+            let answer = json!({"op":"pasteDecision","view":1,"token":token,"accept":r.accept});
+            assert_eq!(
+                ui.command(1 + i as u64, &serde_json::to_vec(&answer).unwrap()),
+                OK
+            );
+            assert_eq!(ui.text(f, &r.after, false), OK);
+            assert_eq!(ui.key(f, enter()), OK);
+            while w.panes[&1].transfer.is_some() || !rx.is_empty() {
+                w.handle(rx.recv().await.unwrap()).await;
+            }
+            if r.accept {
+                expected.push_str("b\rc");
+            }
+            expected.push_str(&r.after);
+            expected.push('\r');
+        }
+        assert_eq!(wire(w, f).await, expected);
+    });
+}
+
+#[test]
+fn a_full_queue_keeps_its_prefix_and_discards_return_up_to_completion() {
+    with_shell(async |w, ui, rx, f| {
+        record(w, f).await;
+        let mut expected = String::new();
+        for (i, r) in model::rounds(149).enumerate() {
+            let id = 1 + i as u64;
+            assert_eq!(ui.begin_read(f, id), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            for index in 0..EARLY + r.excess {
+                assert_eq!(ui.text(f, "x", index == EARLY && r.paste_at_limit), OK);
+                w.handle(rx.try_recv().unwrap()).await;
+            }
+            ui.finish_read(id, Ok(ClipboardData::Text("a".to_owned().into())));
+            // Complete the clipboard read, then hold the final send result.
+            for _ in 0..2 {
+                w.handle(rx.recv().await.unwrap()).await;
+            }
+            let sent = rx.recv().await.unwrap();
+            assert!(matches!(sent, Work::Pasted(..)));
+            assert_eq!(ui.key(f, enter()), OK);
+            w.handle(sent).await;
+            assert_eq!(ui.text(f, &r.after, false), OK);
+            assert_eq!(ui.key(f, enter()), OK);
+            while !rx.is_empty() {
+                w.handle(rx.try_recv().unwrap()).await;
+            }
+            expected.push('a');
+            expected.push_str(&"x".repeat(EARLY));
+            expected.push_str(&r.after);
+            expected.push('\r');
+        }
+        let actual = wire(w, f).await;
+        assert_eq!(actual.len(), expected.len());
+        assert_eq!(actual, expected);
     });
 }
