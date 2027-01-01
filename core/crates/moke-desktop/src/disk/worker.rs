@@ -130,7 +130,8 @@ impl Control {
     }
     fn resume(&self, limit: Duration) {
         let mut deadline = self.deadline.lock().unwrap();
-        if deadline.replace(Instant::now() + limit).is_none() {
+        let next = Instant::now() + limit;
+        if deadline.replace(next).is_none_or(|old| next < old) {
             self.wake.notify_one();
         }
     }
@@ -217,11 +218,11 @@ impl Lane {
         lane
     }
 
-    fn acquire(self: &Arc<Self>, work: &Work) -> Result<()> {
+    fn acquire(self: &Arc<Self>, work: &Work, cleanup: bool) -> Result<()> {
         let mut q = self.queue.lock().unwrap();
         q.push_back(work.control.clone());
         loop {
-            let error = if work.control.cancelled.load(Ordering::Acquire) {
+            let error = if !cleanup && work.control.cancelled.load(Ordering::Acquire) {
                 Error::Cancelled
             } else if q.iter().take(2).any(|a| Arc::ptr_eq(a, &work.control)) {
                 work.control.resume(work.limit);
@@ -291,7 +292,22 @@ impl Work {
     }
     fn enter(&self, volume: Volume) -> Result<()> {
         self.pause()?;
-        Lane::for_volume(volume).acquire(self)
+        Lane::for_volume(volume).acquire(self, false)
+    }
+
+    /// Destruction may follow a cancelled or failed source read. Never
+    /// hold a source turn while unlinking a staging file on the destination.
+    pub(super) fn cleanup(&self, id: u64) -> Result<()> {
+        let dest = Lane::for_volume(Volume::Known(id));
+        if let Some(current) = self.turn.take() {
+            if Arc::ptr_eq(&current, &dest) {
+                self.turn.set(Some(current));
+                return Ok(());
+            }
+            current.leave(&self.control);
+        }
+        *self.control.deadline.lock().unwrap() = None;
+        dest.acquire(self, true)
     }
 
     /// Charge source reads to their volume, never to the copy destination.
@@ -311,7 +327,7 @@ impl Work {
             if waiting {
                 lane.leave(&self.control);
                 *self.control.deadline.lock().unwrap() = None;
-                return lane.acquire(self);
+                return lane.acquire(self, false);
             }
             self.turn.set(Some(lane));
             self.control.resume(self.limit);
@@ -332,7 +348,8 @@ impl Work {
     /// cannot establish the outcome. Let a successful return win, including
     /// over a deadline crossed while the receiver was not polling.
     pub(super) fn publish(&self, step: impl FnOnce() -> Result<()>) -> Result<()> {
-        self.progress()?;
+        // Never yield a turn between the final identity check and the syscall.
+        self.check()?;
         self.control.resume(COMMIT);
         self.control
             .publication
@@ -389,14 +406,14 @@ impl Work {
         *self.control.deadline.lock().unwrap() = None;
         self.send(update)?;
         if let Some(lane) = lane {
-            lane.acquire(self)?;
+            lane.acquire(self, false)?;
         }
         Ok(())
     }
 
     pub(super) fn removed(&self) -> Result<()> {
         let count = self.control.removed.fetch_add(1, Ordering::AcqRel) + 1;
-        if self.control.publication.load(Ordering::Acquire) == PUBLISHED {
+        if self.control.publication.load(Ordering::Acquire) != PREPARING {
             return Ok(());
         }
         self.report(Update::Removed(count))

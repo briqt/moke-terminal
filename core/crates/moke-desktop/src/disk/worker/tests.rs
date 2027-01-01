@@ -355,3 +355,52 @@ async fn dirty_bytes_are_bounded_even_on_slow_media() {
     });
     assert_eq!(finish(req).await, (Ok(()), 0));
 }
+
+#[tokio::test]
+async fn shortening_a_flush_deadline_wakes_the_receiver() {
+    let (entered, flushing) = tokio::sync::oneshot::channel();
+    let (release, held) = channel::channel();
+    let (finish, blocked) = channel::channel::<()>();
+    let mut req = Disk::default().dispatch(copy(701), Duration::from_millis(150), move |_, w| {
+        w.commit(|| {
+            entered.send(()).unwrap();
+            held.recv_timeout(BOUND).unwrap();
+            Ok(())
+        })?;
+        let _ = blocked.recv_timeout(BOUND);
+        w.check()
+    });
+    timeout(BOUND, flushing).await.unwrap().unwrap();
+    let mut wait = Box::pin(req.next());
+    // Arm the long timer before allowing the next disk call to stall.
+    assert!(
+        wait.as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+            .is_pending()
+    );
+    release.send(()).unwrap();
+    let result = timeout(Duration::from_secs(1), wait).await;
+    drop(finish);
+    assert!(matches!(
+        result,
+        Ok(Some(Update::Finished {
+            result: Err(Error::Timeout),
+            ..
+        }))
+    ));
+}
+
+#[tokio::test]
+async fn failed_source_work_releases_its_turn_before_cleanup() {
+    let request = Disk::default().dispatch(copy(712), LIMIT, |_, work| {
+        work.on_volume(713)?;
+        let src = Lane::for_volume(Volume::Known(713));
+        assert_eq!(src.queue.lock().unwrap().len(), 1);
+        work.cleanup(712)?;
+        assert!(src.queue.lock().unwrap().is_empty());
+        let dest = Lane::for_volume(Volume::Known(712));
+        assert_eq!(dest.queue.lock().unwrap().len(), 1);
+        Err(Error::Changed)
+    });
+    assert_eq!(finish(request).await, (Err(Error::Changed), 0));
+}

@@ -26,9 +26,8 @@ fn status(rc: libc::c_int) -> Result<()> {
 
 pub(super) fn create(work: &Work, folder: Directory, name: &OsStr, directory: bool) -> Result<()> {
     let name = new_leaf(name)?;
+    let file = folder.checked()?;
     work.publish(|| {
-        let file = folder.checked()?;
-        work.check()?;
         if directory {
             // SAFETY: the live descriptor and single leaf name span the call.
             status(unsafe { libc::mkdirat(file.as_raw_fd(), name.as_ptr(), 0o700) })
@@ -55,15 +54,12 @@ fn exclusive(parent: &File, from: &CStr, to: &CStr) -> Result<()> {
 pub(super) fn rename(work: &Work, item: Item, name: &OsStr) -> Result<()> {
     let from = leaf(&item.name)?;
     let to = new_leaf(name)?;
-    work.publish(|| {
-        let parent = item.directory.checked()?;
-        item.checked(&parent)?;
-        if from == to {
-            return Ok(());
-        }
-        work.check()?;
-        exclusive(&parent, &from, &to)
-    })
+    let parent = item.directory.checked()?;
+    item.checked(&parent)?;
+    if from == to {
+        return Ok(());
+    }
+    work.publish(|| exclusive(&parent, &from, &to))
 }
 
 pub(super) fn remove(work: &Work, item: Item) -> Result<()> {
@@ -117,23 +113,25 @@ fn remove_at(
             remove_at(work, &child, next, entry.id, volume, &here, depth + 1)?;
         }
     }
+    here()?;
+    work.check()?;
     let unlink = || {
-        here()?;
-        work.check()?;
         let flags = if directory { libc::AT_REMOVEDIR } else { 0 };
         // SAFETY: unlinkat never follows the final symlink. AT_REMOVEDIR
         // also requires a real directory which is now empty.
-        status(unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) })
+        status(unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) })?;
+        work.removed()
     };
     if depth == 0 {
-        work.publish(unlink)?;
+        work.publish(unlink)
     } else {
-        unlink()?;
+        unlink()
     }
-    work.removed()
 }
 
 struct Staging<'a> {
+    work: &'a Work,
+    volume: u64,
     parent: &'a File,
     name: CString,
     file: Option<File>,
@@ -143,6 +141,7 @@ struct Staging<'a> {
 impl Drop for Staging<'_> {
     fn drop(&mut self) {
         if !self.published
+            && self.work.cleanup(self.volume).is_ok()
             && let Some(id) = self.sealed.or_else(|| {
                 self.file
                     .as_ref()
@@ -246,6 +245,8 @@ fn copy_with(
     work.check()?;
     let file = at(&dest, &name, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
     let mut staging = Staging {
+        work,
+        volume: dir.id.volume,
         published: false,
         parent: &dest,
         name,
@@ -276,14 +277,13 @@ fn copy_with(
         return Err(Error::Changed);
     }
     work.on_volume(dir.id.volume)?;
+    dir.checked()?;
+    let ready = verify(&dest, &staging.name, staged.id)?;
+    if ready.size != bytes || ready.kind() != EntryKind::Regular {
+        return Err(Error::Changed);
+    }
+    verify_target()?;
     work.publish(|| {
-        dir.checked()?;
-        let ready = verify(&dest, &staging.name, staged.id)?;
-        if ready.size != bytes || ready.kind() != EntryKind::Regular {
-            return Err(Error::Changed);
-        }
-        verify_target()?;
-        work.check()?;
         if replace.is_some() {
             let fd = dest.as_raw_fd();
             // SAFETY: both leaves are relative to the verified destination.
