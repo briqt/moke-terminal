@@ -4,11 +4,14 @@
 //! A shell with no native UI. All grants, moves and data belong to a
 //! freshly created temporary home.
 use super::*;
+use crate::file_panel::{
+    self as panel,
+    host::{TestDisk, copies},
+};
 use crate::{
     protocol::{EMPTY, MORE, OK},
     unix::host::{Focus, Host},
 };
-use files::Content;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -17,6 +20,11 @@ use std::{
     sync::mpsc as sync,
     time::Instant,
 };
+use std::{
+    sync::{Mutex, atomic::Ordering},
+    time::Duration,
+};
+use tokio::sync::oneshot;
 
 struct Bell(sync::SyncSender<()>);
 impl Wake for Bell {
@@ -384,6 +392,7 @@ fn gated_panel_runs_in_an_isolated_shell() {
     shell.finish();
     shell_trash_reports_are_not_the_result();
     hidden_panes_leave_the_keyboard_and_disk_alone();
+    opening_a_panel_is_independent_of_surface_delivery();
     a_locked_record_store_leaves_time_for_shell_exit();
 }
 
@@ -948,5 +957,107 @@ fn confirmed_save_as_cleans_up_or_publishes_without_losing_the_original() {
                 &b"previous"[..]
             }
         );
+    }
+}
+
+fn opening_a_panel_is_independent_of_surface_delivery() {
+    use crate::{
+        unix::host::{Profile, profile},
+        window::{Open, Pane as Tab, Window as Saved},
+    };
+    for visible_first in [false, true] {
+        let home = Home::new();
+        let settings = home.0.join("settings");
+        let saved = Saved::ordered(
+            1,
+            [(
+                1,
+                Tab {
+                    open: Open::Shell(format!("unix:{}", profile::TEST_SHELL)),
+                    title: String::new(),
+                    dir: home.0.to_string_lossy().into_owned(),
+                },
+            )],
+        );
+        crate::unix::directory::Directory::open(&settings)
+            .unwrap()
+            .write("window.json", &saved.encode().unwrap())
+            .unwrap();
+        let (tx, rx) = sync::sync_channel(1);
+        let host = Host::with_profile(
+            Bell(tx),
+            "en".into(),
+            Some(home.0.clone()),
+            Some(Profile {
+                settings,
+                crashes: home.0.join("crashes"),
+                build: None,
+            }),
+            || Some(crate::unix::storage::temporary()),
+        )
+        .unwrap();
+        host.appearance(true, false);
+        let mut shell = Shell {
+            host,
+            rx,
+            events: VecDeque::new(),
+            id: 0,
+            view: 1,
+            revision: 0,
+            focus: None,
+            screen: String::new(),
+        };
+        shell.call(json!({"op":"restoreWindow"}));
+        for view in [1, 2] {
+            shell.view = view;
+            if view == 2 {
+                shell.call(json!({"op":"open","view":view}));
+            }
+            let reads = shell.disk().reads.load(Ordering::SeqCst);
+            if !visible_first {
+                shell.panel(json!({"action":"visible","visible":true}));
+                shell.assert_panel_hidden(reads);
+            }
+            if view == 1 {
+                shell.call(json!({"op":"restart","view":view}));
+            }
+            let session = shell.wait(|v| {
+                v["event"] == "session" && v["view"] == view && v["value"]["stage"] == "ready"
+            });
+            shell.show(view, session["value"]["attempt"].as_u64().unwrap());
+            if visible_first {
+                shell.panel(json!({"action":"visible","visible":true}));
+            }
+            shell.listed();
+            assert!(shell.disk().reads.load(Ordering::SeqCst) > reads);
+            shell.panel(json!({"action":"visible","visible":false}));
+            shell.events.retain(|v| v["event"] != "files");
+        }
+        shell.host.activity(0, 1, true);
+        let before = shell.disk().reads.load(Ordering::SeqCst);
+        shell.panel(json!({"action":"visible","visible":true}));
+        shell.assert_panel_hidden(before);
+        shell.host.activity(1, 2, false);
+        shell.wait(|v| {
+            v["event"] == "files"
+                && v["view"] == 2
+                && v["value"]["kind"] == "end"
+                && v["value"]["revision"].as_u64().is_some_and(|r| r > 0)
+        });
+        // A restored panel can replay its cached end before the new read.
+        let deadline = Instant::now() + WAIT;
+        while shell.disk().reads.load(Ordering::SeqCst) == before {
+            shell.read(deadline);
+        }
+        shell.finish();
+    }
+}
+
+impl Shell {
+    fn assert_panel_hidden(&mut self, reads: usize) {
+        // This command is handled after visibility and its synchronization.
+        let id = self.send(json!({"op":"files","view":self.view,"action":"show"}));
+        assert_eq!(self.wait(|v| v["id"] == id)["code"], "files.stale");
+        assert_eq!(self.disk().reads.load(Ordering::SeqCst), reads);
     }
 }

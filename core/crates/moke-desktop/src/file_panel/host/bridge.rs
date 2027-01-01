@@ -2,23 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use crate::{disk::grant::Grant, unix::host::Host};
-use files::{Content, Key};
+use crate::disk::grant::Grant;
+use files::Key;
 use panel::{Input, Native, NativeResult, Reply, Source};
 use serde_json::{Value, json};
-#[cfg(any(target_os = "macos", test))]
-use std::os::unix::ffi::OsStrExt;
-use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
-fn name(value: &Value) -> Result<OsString> {
-    if let Some(text) = value.as_str() {
-        return Ok(text.into());
-    }
-    let bytes: Vec<u8> = serde_json::from_value(value.clone()).map_err(|_| "invalid")?;
-    if bytes.contains(&0) {
+fn name(value: &Value) -> Result<std::ffi::OsString> {
+    let name: panel::command::Name =
+        serde_json::from_value(value.clone()).map_err(|_| "invalid")?;
+    let key = name.key();
+    if key.as_encoded_bytes().contains(&0) {
         return Err("invalid");
     }
-    Ok(OsString::from_vec(bytes))
+    Ok(key.to_os_string())
 }
 
 fn source(path: PathBuf, remote: bool) -> Result<Source> {
@@ -68,36 +64,31 @@ fn sources(paths: Vec<PathBuf>, remote: bool, skipped: impl FnOnce()) -> Result<
     Ok(files)
 }
 
-fn skip_notice<W: Wake>(shared: &Shared<W>, pane: u64, zh: bool) {
+fn skip_notice<S: Sink>(shared: &Arc<S>, pane: u64, zh: bool) {
     let code = "files.skippedSources";
-    shared.events.notify(
+    shared.events().notify(
         pane,
         "files",
         json!({"kind":"notice","reason":{"code":code,"text":crate::message::text(code,zh)}}),
     );
 }
 
-impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
-    pub(super) fn native_file_action(&mut self, job: Job) {
+impl<S: Sink> Bridge<S> {
+    pub(super) fn native_file_action(&mut self, job: Job, can_insert: &impl Fn(u64) -> bool) {
         let (pane, insert) = match &job.work {
             Task::Trash { pane, .. } => (*pane, false),
             Task::Native { pane, action, .. } => (*pane, matches!(action, Native::Insert(_))),
             _ => return,
         };
-        let valid_input = !insert
-            || self.current.view == pane
-                && self
-                    .input_target(self.current)
-                    .is_ok_and(|p| !p.composing && p.stage == Stage::Ready);
-        let Some(f) = self.files.as_mut() else { return };
+        let valid_input = !insert || self.current == Some(pane) && can_insert(pane);
         let valid = match &job.work {
             Task::Native {
                 binding, action, ..
             } => {
-                f.seen.get(&pane).is_some_and(|s| s.binding == *binding)
-                    && (matches!(action, Native::Launch(_)) || f.showing == Some(pane))
+                self.seen.get(&pane).is_some_and(|s| s.binding == *binding)
+                    && (matches!(action, Native::Launch(_)) || self.showing == Some(pane))
             }
-            Task::Trash { .. } => f
+            Task::Trash { .. } => self
                 .seen
                 .get(&pane)
                 .is_some_and(|s| matches!(s.binding, Binding::Local(_))),
@@ -145,43 +136,51 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     Some(disk::Update::Finished { result, .. }) => result,
                     _ => Err(disk::Error::Cancelled),
                 };
-                let _ = tx
-                    .send(Work::Files(Box::new(Message::Checked(id, result))))
-                    .await;
+                let _ = tx.send(Message(Event::Checked(id, result))).await;
             });
         } else {
-            request.publish(&self.shared.events);
+            request.publish(self.shared.events());
         }
-        f.native.insert(id, (pane, request, trash));
+        self.native.insert(id, (pane, request, trash));
     }
 
-    pub(in crate::unix::host) fn file_command(&mut self, c: Command) -> Result<CommandReply> {
-        let f = self
-            .files
-            .as_mut()
-            .filter(|f| !f.unavailable)
-            .ok_or("unsupported")?;
+    pub fn command(
+        &mut self,
+        id: u64,
+        view: u64,
+        args: Value,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<CommandReply> {
+        if self.unavailable {
+            return Err("unsupported");
+        }
+        let c = Command {
+            id,
+            view,
+            args,
+            cancel,
+        };
         let pane = c.view;
         let action = c.args["action"].as_str().ok_or("invalid")?;
         match action {
             "visible" => {
                 let shown = c.args["visible"].as_bool().ok_or("invalid")?;
-                if shown && self.current.view != pane {
+                if shown && self.current != Some(pane) {
                     return Err("files.stale");
                 }
-                f.visible = shown;
+                self.visible = shown;
             }
             "nativeReply" => {
                 let id = c.args["request"].as_u64().ok_or("invalid")?;
-                let (_, pending, _) = f.native.get(&id).ok_or("files.stale")?;
+                let (_, pending, _) = self.native.get(&id).ok_or("files.stale")?;
                 let reply = pending.decode(c.args)?;
-                let (_, pending, _) = f.native.remove(&id).ok_or("files.stale")?;
-                let remote = f.provider.ready.lock().unwrap().contains_key(&pane);
+                let (_, pending, _) = self.native.remove(&id).ok_or("files.stale")?;
+                let remote = self.provider.ready.lock().unwrap().contains_key(&pane);
                 match reply {
                     NativeResult::Reply(reply) => pending.complete(reply)?,
                     NativeResult::Sources(paths) => {
                         let shared = self.shared.clone();
-                        let zh = f.zh;
+                        let zh = self.zh;
                         tokio::task::spawn_blocking(move || {
                             let _ =
                                 pending.complete(Reply::Sources(sources(paths, remote, || {
@@ -200,17 +199,17 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 }
             }
             "prepareClose" | "confirmClose" | "closeState" | "reopen" => {
-                return f.file_close_command(&c, action);
+                return self.file_close_command(&c, action);
             }
-            "retryStorage" => self.desktop.files.command(
-                f.queue.run,
+            "retryStorage" => self.provider.registry.command(
+                self.queue.run,
                 moke_kernel::files::queue::Command::RetryStorage,
             ),
             "clearRecords" => {
                 let shared = self.shared.clone();
-                let queue = f.queue.clone();
-                let files = f.provider.registry.clone();
-                let app = f.app.clone();
+                let queue = self.queue.clone();
+                let files = self.provider.registry.clone();
+                let app = self.app.clone();
                 tokio::spawn(async move {
                     if let Some(snapshot) = files.snapshot(queue.run) {
                         for (id, kind) in snapshot.leftovers {
@@ -226,15 +225,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                                 }
                             }
                         }
-                        shared.events.finish(c.id, Ok(()));
+                        shared.events().finish(c.id, Ok(()));
                     } else {
-                        shared.events.finish(c.id, Err("files.stale"))
+                        shared.events().finish(c.id, Err("files.stale"))
                     }
                 });
                 return Ok(CommandReply::Later);
             }
             "drop" => {
-                if f.showing != Some(pane) {
+                if self.showing != Some(pane) {
                     return Err("files.stale");
                 }
                 let scope = Scope {
@@ -248,9 +247,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     .map(name)
                     .transpose()?
                     .map(Key::from);
-                let remote = f.provider.ready.lock().unwrap().contains_key(&pane);
-                let panel = f.panel.clone();
-                let zh = f.zh;
+                let remote = self.provider.ready.lock().unwrap().contains_key(&pane);
+                let panel = self.panel.clone();
+                let zh = self.zh;
                 let shared = self.shared.clone();
                 tokio::task::spawn_blocking(move || {
                     let result = (|| {
@@ -277,16 +276,16 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                         args: json!({"op":"files","action":"interaction","reason":"drag",
                             "active":false,"view":pane,"revision":scope.revision}),
                     });
-                    shared.events.finish(c.id, result);
+                    shared.events().finish(c.id, result);
                 });
                 return Ok(CommandReply::Later);
             }
             _ => {
                 let ending = action == "interaction" && c.args["active"] == false;
-                if !ending && !matches!(action, "answer" | "stop") && f.showing != Some(pane) {
+                if !ending && !matches!(action, "answer" | "stop") && self.showing != Some(pane) {
                     return Err("files.stale");
                 }
-                f.panel.submit(Input::Command {
+                self.panel.submit(Input::Command {
                     id: c.id,
                     view: pane,
                     args: c.args,
@@ -295,33 +294,5 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
         }
         Ok(CommandReply::Now(None))
-    }
-}
-
-impl<W: Wake + Send + Sync + 'static> Host<W> {
-    /// Text and image bytes remain in Rust until retrieved. A stored image
-    /// or a launch token instead identifies a private read-only path.
-    pub fn file_content(&self, view: u64, id: u64) -> Option<Content> {
-        self.shared.files.get()?.app.content(view, id)
-    }
-    pub fn file_copy(&self, view: u64, token: u64) -> Option<PathBuf> {
-        self.shared.files.get()?.copies.path(view, token)
-    }
-    #[cfg(any(target_os = "macos", test))]
-    pub(crate) fn file_bytes(&self, view: u64, id: u64, copy: bool) -> Option<(Arc<[u8]>, bool)> {
-        let path = |token| {
-            Some((
-                Arc::from(self.file_copy(view, token)?.as_os_str().as_bytes()),
-                true,
-            ))
-        };
-        if copy {
-            return path(id);
-        }
-        match self.file_content(view, id)? {
-            Content::Text { bytes, .. } | Content::Image(bytes) => Some((bytes, false)),
-            Content::Info => None,
-            Content::Stored(token) => path(token),
-        }
     }
 }

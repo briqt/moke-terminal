@@ -319,26 +319,21 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                     std::panic::catch_unwind(guard).and_then(|(options, mut desktop, home)| {
                         let runtime = desktop.handle().clone();
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            let mut panel = crate::file_panel::enabled()
-                                .then(|| {
-                                    let path = if isolated_home.is_none() {
-                                        downloads()
-                                    } else {
-                                        None
-                                    }
-                                    .filter(|p| p.is_absolute())
-                                    .unwrap_or_else(|| PathBuf::from(&home).join("Downloads"));
-                                    files::Bridge::start(
-                                        &mut desktop,
-                                        &shared,
-                                        &tx,
-                                        path,
-                                        isolated_home.clone(),
-                                        locale.starts_with("zh"),
-                                    )
-                                })
-                                .flatten();
-                            let retired = panel.as_mut().and_then(|f| f.reaper.take());
+                            let mut panel = files::Bridge::start(
+                                &mut desktop,
+                                &shared,
+                                isolated_home.clone(),
+                                locale.starts_with("zh"),
+                                || {
+                                    downloads()
+                                        .filter(|p| p.is_absolute())
+                                        .unwrap_or_else(|| PathBuf::from(&home).join("Downloads"))
+                                },
+                            );
+                            if let Some(files) = &panel {
+                                let _ = shared.files.set(files.data());
+                            }
+                            let retired = panel.as_mut().and_then(|f| f.take_reaper());
                             let mut window = Window::new(&desktop, &shared, tx, options, data);
                             window.files = panel;
                             window.home = home;
@@ -518,7 +513,8 @@ struct Window<'a, W> {
     locale: String,
     isolated_home: Option<PathBuf>,
     hidden: HashMap<u64, Instant>,
-    files: Option<Box<files::Bridge>>,
+    files: Option<Box<files::Bridge<Shared<W>>>>,
+    file_endings: HashMap<u64, (Pane, Option<u64>)>,
     high: u64,
     attempt: u64,
     failed: HashMap<u64, Value>,
@@ -567,6 +563,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             isolated_home: None,
             hidden: HashMap::new(),
             files: None,
+            file_endings: HashMap::new(),
             high: 0,
             attempt: 0,
             failed: HashMap::new(),
@@ -625,6 +622,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                         None => std::future::pending().await,
                     }
                 } => Work::Check,
+                message = files::next(&self.files) => Work::Files(Box::new(message)),
                 work = async {
                     match pending.take() {
                         Some(next) => Some(next),
@@ -864,7 +862,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                                 matches!(signal, moke_vt::status::ProgramSignal::Prompt)
                             })
                         {
-                            let _ = f.panel.submit(crate::file_panel::Input::Refresh(view));
+                            f.refresh(view);
                         }
                         if p.status.observe(s, remote, seen) || opened {
                             p.inspect(&self.tx);
@@ -900,7 +898,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         }
         match c.op {
             Op::Info => Ok(Reply::Now(Some(
-                json!({"files":self.files.as_ref().is_some_and(|f| !f.unavailable)}),
+                json!({"files":self.files.as_ref().is_some_and(|f| f.available())}),
             ))),
             Op::Files => self.file_command(c),
             Op::TelnetCoding => self.telnet_coding(&c),
@@ -1029,10 +1027,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             Op::Link | Op::CopyLink => self.link_command(&c).await.map(Reply::Now),
             Op::SelectAll | Op::Copy | Op::CopyDone => self.copy_command(&c).await.map(Reply::Now),
             Op::Foreground => {
-                if let Some(f) = &self.files
-                    && let Some(v) = f.showing
-                {
-                    let _ = f.panel.submit(crate::file_panel::Input::Refresh(v));
+                if let Some(f) = &self.files {
+                    f.foreground();
                 }
                 self.foreground(&c).map(|()| Reply::Later)
             }

@@ -14,7 +14,11 @@ use moke_kernel::{
     },
     platform::{HostAnswer as Answer, HostRequest as Call},
 };
-use std::{fs::File, os::fd::OwnedFd, sync::OnceLock};
+#[cfg(unix)]
+use std::os::fd::OwnedFd;
+#[cfg(windows)]
+use std::os::windows::io::OwnedHandle as OwnedFd;
+use std::{fs::File, sync::OnceLock};
 
 pub(super) struct Provider {
     pub(super) registry: Arc<Registry>,

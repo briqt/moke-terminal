@@ -16,10 +16,9 @@ struct Question {
 #[derive(Default)]
 pub(super) struct Closing {
     requests: HashMap<u64, Question>,
-    ending: HashMap<u64, (Pane, Option<u64>)>,
 }
-impl Bridge {
-    fn question(&mut self, c: &Command, views: HashSet<u64>, exit: bool) -> Result<Value> {
+impl<S: Sink> Bridge<S> {
+    fn question(&mut self, id: u64, views: HashSet<u64>, exit: bool) -> Result<Value> {
         let close = self.app.prepare_close(views.clone(), exit)?;
         let note = crate::message::files::closing(&close, self.zh);
         let count = close.count();
@@ -27,7 +26,7 @@ impl Bridge {
             .requests
             .retain(|_, q| q.confirmed || q.exit != exit || q.views != views);
         self.closing.requests.insert(
-            c.id,
+            id,
             Question {
                 views,
                 exit,
@@ -36,7 +35,7 @@ impl Bridge {
                 close,
             },
         );
-        Ok(json!({"request":c.id,"count":count,"note":note}))
+        Ok(json!({"request":id,"count":count,"note":note}))
     }
     pub(super) fn file_close_command(&mut self, c: &Command, action: &str) -> Result<CommandReply> {
         if action == "prepareClose" {
@@ -49,7 +48,7 @@ impl Bridge {
             };
             views.retain(|p| self.seen.contains_key(p));
             return self
-                .question(c, views, exit)
+                .question(c.id, views, exit)
                 .map(|q| CommandReply::Now(Some(q)));
         }
         let id = c.args["request"].as_u64().ok_or("invalid")?;
@@ -83,7 +82,7 @@ impl Bridge {
         };
         Ok(CommandReply::Now(Some(result)))
     }
-    fn reopen(&mut self, pane: u64) {
+    pub fn reopen(&mut self, pane: u64) {
         self.closing.requests.retain(|_, q| {
             if !q.exit && q.views.contains(&pane) {
                 if q.confirmed {
@@ -95,48 +94,41 @@ impl Bridge {
             }
         });
     }
-    pub(super) fn remove(&mut self, pane: u64) {
+    /// True means the caller must retain this terminal until Retired.
+    pub fn remove(&mut self, pane: u64) -> bool {
+        if self.unavailable || !self.seen.contains_key(&pane) {
+            return false;
+        }
         self.provider.ready.lock().unwrap().remove(&pane);
         self.seen.remove(&pane);
         self.provider.release_page(Some(pane));
         self.native.retain(|_, (owner, _, _)| *owner != pane);
-        let _ = self.panel.submit(panel::Input::Remove(pane));
+        self.panel.submit(panel::Input::Remove(pane)).is_ok()
     }
-}
-
-impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
-    pub(in crate::unix::host) fn files_before_close(
-        &mut self,
-        c: &Command,
-    ) -> Result<Option<CommandReply>> {
-        let Some(f) = &mut self.files else {
-            return Ok(None);
-        };
-        if f.unavailable {
+    pub fn before_close(&mut self, id: u64, view: u64) -> Result<Option<Value>> {
+        if self.unavailable {
             return Ok(None);
         }
-        if let Some(q) = f
+        if let Some(q) = self
             .closing
             .requests
             .values()
-            .find(|q| q.confirmed && (q.exit || q.views.contains(&c.view)))
+            .find(|q| q.confirmed && (q.exit || q.views.contains(&view)))
         {
-            return match f.app.close_state(&q.close)? {
+            return match self.app.close_state(&q.close)? {
                 CloseState::Waiting => Err("files.stopping"),
                 CloseState::UnsavedDownloads if !q.exit_anyway => Err("files.unsavedExit"),
                 _ => Ok(None),
             };
         }
-        let views: HashSet<_> = [c.view].into();
-        let close = f.app.prepare_close(views.clone(), false)?;
+        let views: HashSet<_> = [view].into();
+        let close = self.app.prepare_close(views.clone(), false)?;
         if close.count() != 0 {
-            return Ok(Some(CommandReply::Now(Some(
-                json!({"files":f.question(c,views,false)?}),
-            ))));
+            return Ok(Some(json!({"files":self.question(id,views,false)?})));
         }
-        f.app.confirm_close(&close)?;
-        f.closing.requests.insert(
-            c.id,
+        self.app.confirm_close(&close)?;
+        self.closing.requests.insert(
+            id,
             Question {
                 close,
                 views,
@@ -147,49 +139,21 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         );
         Ok(None)
     }
-    pub(in crate::unix::host) fn files_reopened(&mut self, pane: u64) {
-        if let Some(f) = &mut self.files {
-            f.reopen(pane);
-        }
-    }
-    pub(in crate::unix::host) fn files_retired(&mut self, pane: u64) {
-        let Some(f) = &mut self.files else { return };
-        if let Some((p, command)) = f.closing.ending.remove(&pane) {
-            f.closing
-                .requests
-                .retain(|_, q| q.exit || q.views.iter().any(|v| f.seen.contains_key(v)));
-            self.retire(p, command);
-        }
-    }
-    pub(in crate::unix::host) fn files_end(&mut self, pane: Pane, command: Option<u64>) {
-        if let Some(f) = &mut self.files
-            && !f.unavailable
-            && f.seen.contains_key(&pane.view)
-        {
-            let id = pane.view;
-            f.closing.ending.insert(id, (pane, command));
-            f.remove(id);
-            return;
-        }
-        self.retire(pane, command);
+    pub(super) fn retired(&mut self) {
+        self.closing
+            .requests
+            .retain(|_, q| q.exit || q.views.iter().any(|v| self.seen.contains_key(v)));
     }
 
-    pub(in crate::unix::host) async fn close_files(&mut self) {
-        let Some(mut f) = self.files.take() else {
-            return;
-        };
-        for pane in f.seen.keys().copied().collect::<Vec<_>>() {
-            f.remove(pane);
+    pub async fn finish(mut self: Box<Self>, desktop: &Desktop, deadline: Instant) {
+        for pane in self.seen.keys().copied().collect::<Vec<_>>() {
+            self.remove(pane);
         }
-        for (pane, cmd) in std::mem::take(&mut f.closing.ending).into_values() {
-            self.retire(pane, cmd);
-        }
-        f.provider.copies.close();
-        drop(f);
-        // Leave time for the catalog seal, even when the key store is blocked.
+        self.provider.copies.close();
+        drop(self);
         let now = Instant::now();
-        let budget = self.shared.deadline().saturating_duration_since(now) / 2;
+        let budget = deadline.saturating_duration_since(now) / 2;
         let until = now + budget.min(Duration::from_secs(2));
-        let _ = tokio::time::timeout_at(until, self.desktop.finish_files()).await;
+        let _ = tokio::time::timeout_at(until, desktop.finish_files()).await;
     }
 }

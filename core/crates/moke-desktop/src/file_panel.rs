@@ -8,6 +8,8 @@ mod command;
 #[cfg(unix)]
 mod downloads;
 mod events;
+#[cfg(unix)]
+pub mod host;
 mod preview;
 mod remote;
 mod transfers;
