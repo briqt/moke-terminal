@@ -12,6 +12,7 @@ pub(crate) struct PaneView {
     pub(crate) host: Rc<Host<Bell>>,
     pub(super) body: gtk::Box,
     pub(super) overlay: gtk::Overlay,
+    pub(super) content: gtk::Overlay,
     pub(super) screen: Terminal,
     pub(super) hint: hint::Hint,
     pub(super) details: gtk::Button,
@@ -46,6 +47,7 @@ impl PaneView {
             screen,
             body: gtk::Box::new(gtk::Orientation::Vertical, 0),
             overlay: gtk::Overlay::new(),
+            content: gtk::Overlay::new(),
             hint: hint::Hint::new(),
             details: gtk::Button::builder()
                 .label(tr("Details", "详情"))
@@ -85,21 +87,49 @@ impl PaneView {
                 .build();
             self.body.append(&scroll);
         }
+        self.content.set_child(Some(&self.screen));
+        self.install_find(&self.content);
         let overlay = &self.overlay;
-        overlay.set_child(Some(&self.screen));
-        self.install_find(overlay);
+        overlay.set_child(Some(&self.content));
         self.screen
             .bind_property("visible", overlay, "visible")
             .sync_create()
             .build();
         self.body.append(overlay);
         self.hint.bar.append(&self.details);
-        overlay.add_overlay(&self.hint.bar);
-        overlay.add_overlay(&self.uploads.body);
+        self.content.add_overlay(&self.hint.bar);
+        self.content.add_overlay(&self.uploads.body);
         self.screen.install(self);
         self.install_pointer();
         self.install_drop();
     }
+    /// Confine directional navigation to the current question. Let the
+    /// focused control handle editing, scrolling and list movement first.
+    pub(super) fn move_focus(&self, direction: gtk::DirectionType) -> bool {
+        if matches!(
+            direction,
+            gtk::DirectionType::TabForward | gtk::DirectionType::TabBackward
+        ) {
+            return false;
+        }
+        let buttons = self
+            .pasting
+            .borrow()
+            .as_ref()
+            .filter(|q| q.layer.focus_child().is_some())
+            .map(|q| q.actions.clone());
+        let Some(panel) = buttons.as_ref().or_else(|| {
+            [&self.login.ask, &self.remote.panel]
+                .into_iter()
+                .find(|w| w.focus_child().is_some())
+        }) else {
+            return false;
+        };
+        // At an edge the button keeps focus instead of moving into the sidebar.
+        panel.child_focus(direction);
+        true
+    }
+
     pub(super) fn set_focus(&self, active: bool) {
         self.screen.sync_im();
         if !active {
@@ -125,6 +155,8 @@ impl PaneView {
         self.closing.set(true);
         self.dismiss_fingerprint();
         self.end_paste();
+        self.close_find(false);
+        self.login.question.set(None);
         self.login.password.set_text("");
         self.reset_pointer();
         self.screen.clear();

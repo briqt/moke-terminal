@@ -54,6 +54,8 @@ sudo /usr/sbin/sshd -f /dev/null -h "$work/host" -p "$port" -o ListenAddress=127
 # Run inside a session bus of its own.
 session() {
   export XDG_RUNTIME_DIR="$MOKE_TEST_HOME/run" GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none
+  # The paste preview checks the dialog role, modal state and descriptions.
+  if [[ $2 == window::tests::desktop_session ]]; then export GTK_A11Y=test; fi
   export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman LANG=C.UTF-8 LANGUAGE=zh_CN
   unset WAYLAND_DISPLAY SWAYSOCK DISPLAY
   mkdir "$XDG_RUNTIME_DIR"

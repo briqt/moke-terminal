@@ -251,6 +251,7 @@ fn desktop_session() {
     assert!(ui.pane.login.cancel_login.has_focus());
     assert!(!ui.pane.login.answer.has_css_class("suggested-action"));
     capture(&ui, &dir, "fingerprint.png");
+    pane::arrows(&ui, &ui.pane.login.ask);
     ui.pane.login.answer.emit_clicked();
     until("password", || {
         ui.pane.login.password.is_visible() && ui.pane.login.answer.is_sensitive()
@@ -288,6 +289,7 @@ fn desktop_session() {
     until("password after cancel", || {
         ui.pane.login.password.is_visible() && ui.pane.login.answer.is_sensitive()
     });
+    pane::arrows(&ui, &ui.pane.login.ask);
     ui.pane.login.password.set_text(&secret);
     ui.pane.login.answer.emit_clicked();
     assert!(ui.pane.login.password.text().is_empty());
@@ -669,8 +671,7 @@ fn paste_preview(ui: &Rc<Window>, dir: &Path) {
         )
     );
     capture(ui, dir, "paste.png");
-    send_key("Tab");
-    until("Tab goes to cancel", || cancel.has_focus());
+    pane::preview(ui, &layer, &accept, &cancel);
     send_key("Return");
     until("paste dismissed", || asked().is_none());
     until("paste focus restored", || {
@@ -705,6 +706,7 @@ fn paste_preview(ui: &Rc<Window>, dir: &Path) {
     assert!(!ui.pane.screen.output().contains("second"));
     paste();
     until("another preview", || asked().is_some());
+    pane::arrows(ui, &asked().unwrap());
     send_key("Escape");
     until("cancel restores input", || {
         asked().is_none() && ui.pane.screen.context().is_some()
@@ -944,6 +946,7 @@ fn multiplex_session() {
     );
     until("ready for a name", || first.focus_child().is_some());
     capture(&ui, &dir, "remote-first.png");
+    pane::arrows(&ui, &ui.pane.remote.panel);
     first.set_text("work");
     first.emit_by_name::<()>("entry-activated", &[]);
     until("attached shell", || {
@@ -1878,6 +1881,7 @@ fn terminal_keys() {
     send(&["-k", "F6"]);
     until("return to terminal", || screen.context().is_some());
     pane::first_key(&ui);
+    pane::covered_controls(&ui);
     ui.shutdown();
     until("shutdown", || ui.host.drained());
 }

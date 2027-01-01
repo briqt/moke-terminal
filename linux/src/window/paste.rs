@@ -8,6 +8,8 @@ use gtk::Orientation::{Horizontal, Vertical};
 pub(super) struct Question {
     focus: Focus,
     token: u64,
+    sensitive: bool,
+    pub actions: gtk::Box,
     pub layer: gtk::ScrolledWindow,
     pub accept: gtk::Button,
 }
@@ -34,7 +36,7 @@ impl PaneView {
         let current = !self.closing.get() && self.screen.focus() == Some(question.focus);
         let restore = question.layer.focus_child().is_some();
         self.overlay.remove_overlay(&question.layer);
-        self.screen.set_sensitive(true);
+        self.content.set_sensitive(question.sensitive);
         if let Some(yes) = answer {
             self.request(json!({"op":"pasteDecision","view":question.focus.view,
                 "token":question.token,"accept":yes && current}));
@@ -57,7 +59,10 @@ impl PaneView {
             .as_array()
             .and_then(|items| items.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
         let Some(lines) = lines.filter(|lines| {
-            !lines.is_empty() && focus.view == view && self.screen.focus() == Some(focus)
+            !lines.is_empty()
+                && focus.view == view
+                && self.screen.focus() == Some(focus)
+                && self.window.visible_dialog().is_none()
         }) else {
             self.request(json!({"op":"pasteDecision","view":view,"token":token,"accept":false}));
             return;
@@ -139,7 +144,17 @@ impl PaneView {
             .accessible_role(gtk::AccessibleRole::AlertDialog)
             .child(&clamp)
             .build();
-        layer.update_property(&[gtk::accessible::Property::Label(&title)]);
+        layer.update_property(&[
+            gtk::accessible::Property::Label(&title),
+            gtk::accessible::Property::Modal(true),
+        ]);
+        layer.update_relation(&[
+            gtk::accessible::Relation::LabelledBy(&[heading.upcast_ref()]),
+            gtk::accessible::Relation::DescribedBy(&[
+                explanation.upcast_ref(),
+                preview.upcast_ref(),
+            ]),
+        ]);
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         keys.connect_key_pressed(glib::clone!(
@@ -158,7 +173,7 @@ impl PaneView {
                     Key::Return | Key::KP_Enter => {
                         pane.answer_paste(view, token, Some(accept.has_focus()))
                     }
-                    Key::Tab | Key::ISO_Left_Tab => {
+                    Key::Tab | Key::ISO_Left_Tab | Key::KP_Tab => {
                         if accept.has_focus() {
                             cancel.grab_focus();
                         } else {
@@ -173,13 +188,17 @@ impl PaneView {
         layer.add_controller(keys);
         self.overlay.add_overlay(&layer);
         self.overlay.set_clip_overlay(&layer, true);
-        self.screen.set_sensitive(false);
+        // Disable the whole subtree. Each child keeps its own sensitive flag.
+        let sensitive = self.content.get_sensitive();
         self.pasting.replace(Some(Question {
+            sensitive,
+            actions,
             focus,
             token,
             layer,
             accept: accept.clone(),
         }));
         accept.grab_focus();
+        self.content.set_sensitive(false);
     }
 }

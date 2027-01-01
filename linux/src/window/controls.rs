@@ -502,6 +502,15 @@ impl Window {
         self.split.set_content(Some(&main));
         self.window.set_content(Some(&self.split));
         context::keep_menus_clear(&self.window);
+        self.window.connect_move_focus(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |window, direction| {
+                if window.visible_dialog().is_none() && ui.pane.move_focus(direction) {
+                    window.stop_signal_emission_by_name("move-focus");
+                }
+            }
+        ));
 
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -552,9 +561,11 @@ impl Window {
                 } else if key == Key::F6
                     && mods.is_empty()
                     && !ui.pane.screen.has_focus()
-                    && ui.pane.screen.focus().is_some()
+                    && (ui.pane.screen.focus().is_some()
+                        || ui.pane.login.ask.is_visible()
+                        || ui.pane.remote.panel.is_visible())
                 {
-                    ui.pane.screen.grab_focus();
+                    ui.pane.focus_terminal();
                 } else if command && key.to_lower() == Key::h {
                     ui.show_hosts();
                 } else if command && key.to_lower() == Key::b {

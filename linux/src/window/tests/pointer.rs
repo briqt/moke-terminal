@@ -419,6 +419,18 @@ fn a_mouse_that_is_pulled_out_opens_no_menu() {
     arrive(&ui, &mut mouse, &row(2));
     assert!(menus(&ui).is_empty());
     capture(&ui, &dir, "pulled-out.png");
+    until("shell after click", || ui.pane.screen.context().is_some());
+    ui.pane.receive(view, "pasteConfirm", &json!({"token":71,"first":["test"]}));
+    let accept = ui.pane.pasting.borrow().as_ref().unwrap().accept.clone();
+    until("preview button", || accept.has_focus() && accept.width() > 0);
+    let heading = ui.list.row_at_index(0).unwrap();
+    arrive(&ui, &mut mouse, &heading);
+    mouse.button(LEFT, true);
+    mouse.button(LEFT, false);
+    until("sidebar after click", || ui.list.focus_child().is_some());
+    send_key("F6");
+    until("F6 returns to the preview", || accept.has_focus());
+    ui.pane.receive(view, "pasteConfirm", &json!({"token":71,"closed":true}));
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }

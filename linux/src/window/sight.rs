@@ -161,6 +161,8 @@ impl PaneView {
         self.end_paste();
         self.close_find(false);
         self.reset_pointer();
+        self.login.password.set_text("");
+        self.login.question.set(None);
         self.screen.clear();
         if !self.released.replace(true) {
             self.withdraw(self.focus.get());

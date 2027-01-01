@@ -124,8 +124,15 @@ fn independent(ui: &Rc<Window>, second: u64) {
     assert!(pane.screen.is_sensitive() && !other.screen.is_sensitive());
     other.receive(second, "pasteConfirm", &json!({"token":7,"closed":true}));
     assert!(other.pasting.borrow().is_none());
+    other.show_prompt(Some(&json!({"attempt":1,"ask":3,"kind":"password"})));
+    other.login.password.set_text("discard");
+    other.bind(second);
+    assert!(other.login.question.get().is_none() && other.login.password.text().is_empty());
     other.detach();
+    other.find.bar.set_visible(true);
+    other.login.question.set(Some((second, 1, 4)));
     other.stop();
+    assert!(other.login.question.get().is_none() && !other.find.bar.is_visible());
     other.finish();
     pane.overlay.remove_overlay(&other.body);
     let weak = Rc::downgrade(&other);
@@ -135,4 +142,100 @@ fn independent(ui: &Rc<Window>, second: u64) {
     assert_eq!(pane.screen.focus(), Some(first));
     assert!(pane.bound() && !pane.closing.get());
     assert!(pane.screen.output().contains("focus-d"));
+}
+
+/// Wait for key release at the window, including when the press moved focus.
+fn navigate(ui: &Window, key: &str) {
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let released = Rc::new(Cell::new(false));
+    let flag = released.clone();
+    keys.connect_key_released(move |_, _, _, _| flag.set(true));
+    ui.window.add_controller(keys.clone());
+    send_key(key);
+    until(key, || released.get());
+    ui.window.remove_controller(&keys);
+}
+
+pub(super) fn arrows(ui: &Window, panel: &impl IsA<gtk::Widget>) {
+    let panel = panel.upcast_ref::<gtk::Widget>();
+    assert!(
+        panel.focus_child().is_some(),
+        "initial focus in {}",
+        panel.type_()
+    );
+    for key in ["Left", "Left", "Up", "Down"] {
+        navigate(ui, key);
+        let focus = gtk::prelude::GtkWindowExt::focus(&ui.window).unwrap();
+        assert!(
+            focus.is_ancestor(panel),
+            "{key} left {} for {}",
+            panel.type_(),
+            focus.type_()
+        );
+    }
+}
+
+pub(super) fn preview(
+    ui: &Rc<Window>,
+    layer: &gtk::ScrolledWindow,
+    accept: &gtk::Button,
+    cancel: &gtk::Button,
+) {
+    navigate(ui, "Tab");
+    assert!(cancel.has_focus());
+    navigate(ui, "Right");
+    assert!(accept.has_focus());
+    arrows(ui, layer);
+    assert!(cancel.has_focus());
+    assert!(gtk::test_accessible_has_property(
+        layer,
+        gtk::AccessibleProperty::Modal
+    ));
+    for relation in [
+        gtk::AccessibleRelation::LabelledBy,
+        gtk::AccessibleRelation::DescribedBy,
+    ] {
+        assert!(gtk::test_accessible_has_relation(layer, relation));
+    }
+}
+
+pub(super) fn covered_controls(ui: &Rc<Window>) {
+    let pane = &ui.pane;
+    let view = pane.focus.get().view;
+    pane.open_find();
+    pane.hint.bar.set_visible(true);
+    pane.hint.bar.set_sensitive(false);
+    pane.uploads.body.set_visible(true);
+    pane.receive(view, "pasteConfirm", &json!({"token":47,"first":["test"]}));
+    assert!(pane.pasting.borrow().is_some());
+    for widget in [&pane.find.bar, &pane.hint.bar, &pane.uploads.body] {
+        assert!(!widget.is_sensitive());
+    }
+    assert!(!pane.find.entry.grab_focus());
+    let layer = pane.pasting.borrow().as_ref().unwrap().layer.clone();
+    arrows(ui, &layer);
+    send_key("Escape");
+    until("dismiss preview above controls", || {
+        pane.pasting.borrow().is_none()
+    });
+    assert!(pane.find.bar.is_sensitive() && pane.uploads.body.is_sensitive());
+    assert!(!pane.hint.bar.is_sensitive());
+    pane.hint.bar.set_sensitive(true);
+    pane.hint.hide();
+    pane.uploads.body.set_visible(false);
+    pane.close_find(true);
+    ui.confirm_close(view, "Test");
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .and_downcast::<adw::AlertDialog>()
+        .unwrap();
+    assert_eq!(pane.screen.focus(), Some(pane.focus.get()));
+    pane.receive(view, "pasteConfirm", &json!({"token":48,"first":["stale"]}));
+    assert!(pane.pasting.borrow().is_none());
+    respond(ui, &dialog, "cancel");
+    until("modal closed", || {
+        ui.window.visible_dialog().is_none() && pane.screen.context().is_some()
+    });
 }
