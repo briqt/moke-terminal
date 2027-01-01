@@ -73,3 +73,78 @@ pub fn rounds(mut seed: u64) -> impl Iterator<Item = Round> {
         }
     })
 }
+
+/// What happens around the questions of a window. Each line and each key has a letter of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    /// A paste that has to ask, which nobody ever agrees to.
+    Lines(char, char),
+    Line(char),
+    Key(char),
+    /// The window asks something else, and takes the keyboard for that long.
+    Question,
+}
+
+pub struct Dice(pub u64);
+impl Dice {
+    pub fn roll(&mut self, sides: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (self.0 >> 32) as usize % sides
+    }
+
+    /// The last question is followed by input that has nothing to wait for.
+    pub fn acts(&mut self) -> Vec<Act> {
+        let mut letters = ('a'..='z').chain('A'..='Z');
+        let mut next = || letters.next().unwrap();
+        let mut acts = vec![];
+        for section in (0..2 + self.roll(2)).rev() {
+            for _ in 0..1 + self.roll(3) {
+                acts.push(match self.roll(5) {
+                    0 | 1 if section != 0 => Act::Lines(next(), next()),
+                    2 => Act::Line(next()),
+                    _ => Act::Key(next()),
+                });
+            }
+            if section != 0 {
+                acts.push(Act::Question);
+            }
+        }
+        acts
+    }
+}
+
+/// Lines never arrive without an answer, nor does the key that follows them. Whatever does
+/// not follow any arrives in order, and a question begins that anew.
+pub fn verify(acts: &[Act], got: &str) {
+    let (mut behind, mut asked) = (false, false);
+    let mut order = got.chars();
+    for act in acts {
+        let (letter, expected) = match *act {
+            Act::Lines(a, b) => {
+                assert!(!got.contains([a, b]), "{acts:?} sent {got:?}");
+                (behind, asked) = (true, true);
+                continue;
+            }
+            Act::Question => {
+                behind = false;
+                continue;
+            }
+            Act::Key(c) if behind && std::mem::take(&mut asked) => (c, Some(false)),
+            // This one withdrew the question, or went with it.
+            Act::Key(c) => (c, (!behind).then_some(true)),
+            Act::Line(c) => {
+                asked = false;
+                (c, (!behind).then_some(true))
+            }
+        };
+        let came = got.contains(letter);
+        assert!(
+            expected.is_none_or(|e| e == came),
+            "{acts:?} sent {got:?}, {letter}"
+        );
+        if came {
+            assert_eq!(order.next(), Some(letter), "{acts:?} sent {got:?}");
+        }
+    }
+    assert_eq!(order.next(), None, "{acts:?} sent {got:?}");
+}

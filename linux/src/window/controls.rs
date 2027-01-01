@@ -1212,6 +1212,7 @@ impl Window {
                 }
             ),
         );
+        self.pane.refuse_paste();
         dialog.present(Some(&self.window));
     }
 }

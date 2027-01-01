@@ -42,12 +42,28 @@ pub(super) enum End {
     Stop,
     /// The next independent input (another paste or an interrupt) is here.
     Replace,
+    /// A question of the window took the keyboard. A paste from before that no longer asks.
+    Refuse,
+    /// A paste that was refused would ask now.
+    Refused,
     /// Keep the active paste, but abandon any deferred input.
     Blur(u64),
     Read(Focus, Flag, Result<ClipboardData>),
     Sent(Focus, Flag, Result<()>),
     /// A synchronous refusal or hand-off to an upload.
     Missed(Focus),
+}
+
+fn refused(work: &Work) -> bool {
+    matches!(work, Work::Refused(..))
+}
+
+/// What is left of lost input if its paste was refused. Input must not run without the part
+/// that was typed before it.
+fn refusal(view: u64, lost: &[Work]) -> Option<Work> {
+    let at = lost.iter().position(refused)?;
+    let whole = matches!(lost[at], Work::Refused(_, true)) && lost[at..].iter().all(refused);
+    Some(Work::Refused(view, whole))
 }
 
 impl Pane {
@@ -79,7 +95,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let mut lost = None;
         let mut early = Vec::new();
         let mut overflowed = false;
-        let replaced = matches!(end, End::Replace);
+        let replaced = matches!(end, End::Replace | End::Refuse);
+        // Input behind a refused paste does not belong to it. Like any other, it arrives even if
+        // the window was left in the meantime, because what follows must not run without it.
+        let apart = matches!(end, End::Refused);
         let mut closed = None;
         let (focus, mut outcome, replay) = match end {
             End::Missed(f) => (f, Err("cancelled"), false),
@@ -88,9 +107,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 lost = Some(last);
                 overflowed = std::mem::take(&mut p.overflowed);
                 early = std::mem::take(&mut p.early);
+                p.early.extend(refusal(view, &early));
                 (t.focus, Ok(Delivery::Inline), false)
             }
-            End::Stop | End::Replace => {
+            End::Refuse if p.transfer.is_some() && !p.asks() => {
+                p.early.push(Work::Refused(view, true));
+                return;
+            }
+            End::Stop | End::Replace | End::Refuse | End::Refused => {
                 // Returning to a visible pane can reuse its binding, even
                 // after a read was refused before a transfer could start.
                 if replaced {
@@ -98,12 +122,21 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 }
                 let Some(t) = p.transfer.take() else { return };
                 early = std::mem::take(&mut p.early);
-                p.overflowed = false;
+                overflowed = std::mem::take(&mut p.overflowed);
                 t.cancel.store(true, Ordering::Release);
                 closed = t.asked.map(|(token, _)| token);
                 let _ =
                     crate::transfer::finish(&p.session, t.cancel, t.opened, Err("cancelled")).await;
-                (t.focus, Err("cancelled"), false)
+                if apart
+                    && let Some(at) = early.iter().position(refused)
+                    && matches!(early[at], Work::Refused(_, true))
+                {
+                    early.drain(..=at);
+                    let current = self.input_target(t.focus).is_ok();
+                    (t.focus, Ok(Delivery::Inline), current)
+                } else {
+                    (t.focus, Err("cancelled"), false)
+                }
             }
             End::Read(f, ref cancel, _) | End::Sent(f, ref cancel, _) => {
                 // Keep the position until the matching interrupt or surface
@@ -138,10 +171,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let mut pending = early.into_iter();
         let mut initial = true;
         loop {
-            if replay && !pending.as_slice().is_empty() {
+            if replay && !apart && !pending.as_slice().is_empty() {
                 let activity = *self.shared.activity.lock().unwrap();
                 if activity.supersedes(epoch) {
                     lost = Some(activity.lost_through);
+                    // A read has already turned into a paste, which goes on without them.
+                    if let Some(p) = self.panes.get_mut(&view).filter(|p| p.transfer.is_some()) {
+                        p.early.extend(refusal(view, pending.as_slice()));
+                    }
                 }
             }
             let next = crate::transfer::release(
@@ -187,6 +224,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     async fn dispatch_input(&mut self, work: Work, replaying: bool) -> Result<Delivery> {
+        if let Work::Refused(view, _) = work {
+            // It goes on to the next paste in the queue, if that one came before it.
+            if let Some(p) = self.panes.get_mut(&view).filter(|p| p.transfer.is_some()) {
+                p.early.push(work);
+            }
+            return Ok(Delivery::Inline);
+        }
         let (focus, interrupt, epoch) = match &work {
             Work::Key(focus, key, n) => (*focus, interrupts(key), Some(*n)),
             Work::Text(focus, _, None, n) => (*focus, false, Some(*n)),
@@ -312,11 +356,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         cancel: Flag,
         paste: Result<(Paste, Option<images::Pending>)>,
     ) {
-        let Some(t) = self
-            .panes
-            .get_mut(&f.view)
-            .and_then(|p| p.transfer(&cancel))
-        else {
+        let Some(p) = self.panes.get_mut(&f.view) else {
+            return;
+        };
+        let refused = p.early.iter().any(refused);
+        let Some(t) = p.transfer(&cancel) else {
             return;
         };
         let result = match paste {
@@ -325,6 +369,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             Ok((paste, image)) => {
                 t.image = image;
                 if let Some(preview) = paste.preview() {
+                    if refused {
+                        self.finish_input(f.view, End::Refused).await;
+                        return;
+                    }
                     self.token += 1;
                     t.asked = Some((self.token, paste));
                     self.shared.events.notify(
@@ -344,6 +392,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     pub(super) async fn decide_paste(&mut self, c: &Command) -> Result<()> {
+        if c.args["token"] == 0 {
+            self.finish_input(c.view, End::Refuse).await;
+            return Ok(());
+        }
         let p = self.panes.get_mut(&c.view).ok_or("stale")?;
         let token = |(token, _): &mut (u64, Paste)| c.args["token"] == *token;
         let t = p.transfer.as_mut().ok_or("stale")?;

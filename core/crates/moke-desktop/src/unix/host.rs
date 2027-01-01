@@ -210,6 +210,9 @@ enum Work {
     ),
     Loaded(Focus, Flag, Result<ClipboardData>),
     Composing(Focus, bool),
+    /// Where a paste of this view was refused, among the input that waits for it. False once
+    /// some of the input behind that was lost.
+    Refused(u64, bool),
     Update(u64, u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
     Chosen(u64, Result<crate::remote::sessions::Answer>),
     /// What a request for a session looked up, by its view and number.
@@ -687,7 +690,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     async fn handle(&mut self, work: Work) {
         let events = &self.shared.events;
         match work {
-            Work::Check => {}
+            Work::Check | Work::Refused(..) => {}
             Work::Appearance(dark, system_high) => {
                 let old = self.colors();
                 self.look = Some((dark, system_high));

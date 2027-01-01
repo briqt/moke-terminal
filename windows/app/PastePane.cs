@@ -106,6 +106,13 @@ public sealed partial class PaneView
         : host.Send("pasteDecision", prompt.View, new() { ["token"] = prompt.Token, ["accept"] = accept },
             result => window.Report("paste", result.Str("code"), attached: accept && CurrentPaste(prompt) && pendingPaste == null));
 
+    // What is typed once the keyboard is back is new input. A paste from before
+    // that has not asked yet no longer does.
+    internal void RefusePaste()
+    {
+        if (attached) host.Send("pasteDecision", bound, new() { ["token"] = 0, ["accept"] = false });
+    }
+
     private void ClearPaste()
     {
         if (pendingPaste is not { } prompt) return;

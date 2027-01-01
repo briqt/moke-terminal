@@ -108,6 +108,7 @@ public sealed partial class MainWindow
                 row == null ? Strings.ConfirmWindow : Strings.ConfirmSession;
             Consequence.Text = message;
             AutomationProperties.SetHelpText(Confirm, Question.Text + " " + message);
+            view.RefusePaste();
             view.SetFocus(false);
             Shield.Visibility = Visibility.Visible;
             Shield.UpdateLayout();

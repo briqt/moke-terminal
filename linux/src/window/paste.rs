@@ -21,6 +21,15 @@ impl PaneView {
         }
     }
 
+    /// What is typed once the keyboard is back is new input. A paste from before that has not
+    /// asked yet no longer does.
+    pub(super) fn refuse_paste(&self) {
+        let view = self.focus.get().view;
+        if view != 0 {
+            self.request(json!({"op":"pasteDecision","view":view,"token":0,"accept":false}));
+        }
+    }
+
     fn answer_paste(&self, view: u64, token: u64, answer: Option<bool>) {
         // A signal from the previous preview cannot answer its replacement.
         let question = self

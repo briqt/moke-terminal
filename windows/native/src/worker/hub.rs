@@ -708,6 +708,7 @@ impl Hub {
             | Message::Size(..)
             | Message::Current(_)
             | Message::Focus(_)
+            | Message::Refused(_)
             | Message::Shutdown => (),
         }
     }
@@ -1625,6 +1626,225 @@ mod tests {
             }
             assert_eq!(got, expected);
         });
+    }
+
+    /// The keyboard as the interface gives it away. The view notices that before the messages.
+    struct Keyboard(Arc<AtomicBool>);
+
+    impl Keyboard {
+        fn of(hub: &Hub) -> Self {
+            Self(hub.views[0].revoked.clone())
+        }
+
+        fn away_and_back(&mut self) -> [Message; 2] {
+            std::mem::take(&mut self.0).store(true, Ordering::Release);
+            [Message::Focus(None), Message::Focus(Some(self.0.clone()))]
+        }
+
+        /// The window asks something else, which refuses whatever was pasted before.
+        fn question(&mut self, hub: &Hub, id: u64) -> [Message; 3] {
+            let cancel = hub.shared.events.accept(id).unwrap();
+            let no = json!({"token":0,"accept":false});
+            let refusal = Message::Command(1, id, Op::PasteDecision, cancel, no);
+            let [away, back] = self.away_and_back();
+            [refusal, away, back]
+        }
+    }
+
+    /// Runs the current paste until it ends or has to ask.
+    async fn advance(v: &mut View) -> Option<Result<moke_desktop::transfer::Delivery>> {
+        use std::task::Poll;
+        std::future::poll_fn(|cx| {
+            let t = v.transfer.as_mut().unwrap();
+            if let Poll::Ready(outcome) = t.task.as_mut().poll(cx) {
+                Poll::Ready(Some(outcome))
+            } else if v.waiting_for_paste() {
+                Poll::Ready(None)
+            } else {
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
+    #[test]
+    fn a_question_of_the_window_refuses_a_paste_before_and_after_it_asks() {
+        use super::super::tests::{RETURNS, TYPED};
+        with_sample_hub(async |kernel, hub| {
+            let mut keyboard = Keyboard::of(hub);
+            for (id, (text, asks)) in [("b\nc", true), ("b\nc", false), ("b", false)]
+                .into_iter()
+                .enumerate()
+            {
+                TYPED.take();
+                RETURNS.set(0);
+                let paste = Action::Text(text.to_owned().into());
+                let v = &mut hub.views[0];
+                v.start_transfer(paste, 0, Default::default())
+                    .await
+                    .unwrap();
+                if asks {
+                    assert_eq!(advance(v).await, None);
+                }
+                // Typed before, so it belongs to the paste.
+                hub.send_local(kernel, stroke(13, 28, 0)).await;
+                for msg in keyboard.question(hub, 1 + id as u64) {
+                    hub.send_local(kernel, msg).await;
+                }
+                hub.send_local(kernel, Message::Text("new".to_owned().into(), 0))
+                    .await;
+                hub.send_local(kernel, stroke(13, 28, 0)).await;
+                let v = &mut hub.views[0];
+                assert_eq!(v.pasting(), !asks);
+                if !asks {
+                    let outcome = advance(v).await.expect("no question after the answer");
+                    v.resume_input(kernel, End::Complete(outcome)).await;
+                }
+                assert!(!hub.views[0].pasting());
+                assert_eq!(
+                    (TYPED.take().as_str(), RETURNS.get()),
+                    ("new", 1),
+                    "{text:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn a_command_is_not_run_without_what_was_typed_before_the_second_question() {
+        use super::super::tests::{RETURNS, TYPED};
+        #[derive(Clone, Copy, PartialEq)]
+        enum Ends {
+            After,
+            During,
+            /// The second question is there, but the worker does not know that yet.
+            Before,
+            /// Something without a question had the keyboard in between.
+            Lost,
+        }
+        with_sample_hub(async |kernel, hub| {
+            let mut keyboard = Keyboard::of(hub);
+            for (round, end) in [Ends::After, Ends::During, Ends::Before, Ends::Lost]
+                .into_iter()
+                .enumerate()
+            {
+                TYPED.take();
+                RETURNS.set(0);
+                let id = round as u64 * 2 + 1;
+                let paste = Action::Text("b\nc".to_owned().into());
+                let v = &mut hub.views[0];
+                v.start_transfer(paste, 0, Default::default())
+                    .await
+                    .unwrap();
+                for msg in keyboard.question(hub, id) {
+                    hub.send_local(kernel, msg).await;
+                }
+                hub.send_local(kernel, Message::Text("echo ".to_owned().into(), 0))
+                    .await;
+                let mut again = Vec::new();
+                if end == Ends::Lost {
+                    again.extend(keyboard.away_and_back());
+                } else {
+                    again.extend(keyboard.question(hub, id + 1));
+                }
+                let ends = match end {
+                    Ends::Before => 0,
+                    Ends::During => 2,
+                    _ => again.len(),
+                };
+                for (n, msg) in again.into_iter().enumerate() {
+                    if n == ends {
+                        let v = &mut hub.views[0];
+                        let outcome = advance(v).await.unwrap();
+                        v.resume_input(kernel, End::Complete(outcome)).await;
+                    }
+                    hub.send_local(kernel, msg).await;
+                }
+                hub.send_local(kernel, Message::Text("reboot".to_owned().into(), 0))
+                    .await;
+                let v = &mut hub.views[0];
+                if matches!(end, Ends::During | Ends::Before) {
+                    assert!(!v.pasting());
+                    hub.send_local(kernel, stroke(13, 28, 0)).await;
+                } else {
+                    // The return is still in the channel when the paste gives way.
+                    let enter = stroke(13, 28, 0);
+                    let outcome = advance(v).await.unwrap();
+                    v.resume_input(kernel, End::Complete(outcome)).await;
+                    hub.send_local(kernel, enter).await;
+                }
+                let expected = if end == Ends::Lost {
+                    (String::new(), 0)
+                } else {
+                    ("echo reboot".to_owned(), 1)
+                };
+                assert_eq!((TYPED.take(), RETURNS.get()), expected);
+                for msg in keyboard.away_and_back() {
+                    hub.send_local(kernel, msg).await;
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn refused_lines_never_arrive_and_new_input_always_does() {
+        use super::super::tests::TYPED;
+        use model::Act;
+        for seed in [7, 149, 303] {
+            with_sample_hub(async |kernel, hub| {
+                let clock = hub.shared.input_epoch.clone();
+                let mut keyboard = Keyboard::of(hub);
+                let mut dice = model::Dice(seed);
+                let mut id = 0;
+                for _ in 0..40 {
+                    TYPED.take();
+                    // What a paste sends is not typed, so only the keys are compared. Behind
+                    // another one it does not outlast a question.
+                    let mut asked = false;
+                    let mut script = dice.acts();
+                    for act in &mut script {
+                        asked |= *act == Act::Question;
+                        match *act {
+                            Act::Line(c) => *act = Act::Key(c),
+                            Act::Lines(c, _) if asked => *act = Act::Key(c),
+                            _ => (),
+                        }
+                    }
+                    let mut acts = script.iter();
+                    let mut posted = std::collections::VecDeque::new();
+                    while acts.len() != 0 || !posted.is_empty() || hub.views[0].pasting() {
+                        let choice = dice.roll(3);
+                        let v = &mut hub.views[0];
+                        if acts.len() == 0 && posted.is_empty() {
+                            assert!(!v.waiting_for_paste(), "{script:?} still asks");
+                        }
+                        if choice == 0
+                            && let Some(act) = acts.next()
+                        {
+                            id += 1;
+                            let text = match *act {
+                                Act::Question => {
+                                    posted.extend(keyboard.question(hub, id));
+                                    continue;
+                                }
+                                Act::Key(c) | Act::Line(c) => c.to_string(),
+                                Act::Lines(a, b) => format!("{a}\n{b}"),
+                            };
+                            posted.push_back(Message::Text(text.into(), clock.stamp()));
+                        } else if choice == 1 && v.pasting() && !v.waiting_for_paste() {
+                            if let Some(outcome) = advance(v).await {
+                                assert!(outcome.is_err(), "{script:?}");
+                                v.resume_input(kernel, End::Complete(outcome)).await;
+                            }
+                        } else if let Some(msg) = posted.pop_front() {
+                            hub.send_local(kernel, msg).await;
+                        }
+                    }
+                    crate::tests::drain(&hub.shared.events);
+                    model::verify(&script, &TYPED.take());
+                }
+            });
+        }
     }
 
     #[test]

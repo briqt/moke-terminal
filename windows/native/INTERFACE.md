@@ -240,7 +240,7 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"link","view":2,"x":120,"y":64}` | Look up the link at a panel position, in the picture shown when the command is sent. Data is `{"link":null}` or `{"link":{"url":"https://…","opens":true}}`. Without `opens`, offer only to copy it. |
 | `{"op":"copyLink","view":2,"url":"https://…"}` | Copy a link from that reply. The selection stays. |
 | `{"op":"dropFiles","view":2,"paths":["C:\\one.txt"]}` | Insert a nonempty list of absolute paths into the focused local shell, or offer to upload the files of a remote one. A remote view adds the input target of `paste`. |
-| `{"op":"pasteDecision","view":2,"token":7,"accept":true}` | Answer the current paste prompt once. False cancels. |
+| `{"op":"pasteDecision","view":2,"token":7,"accept":true}` | Answer the current paste prompt once. False cancels. Token 0 with false refuses a paste that has not asked yet as well. |
 | `{"op":"upload","view":2,"token":3,"action":"confirm"}` | `confirm` sends the shown or failed files, `insert` inserts their paths, `close` stops or forgets the batch. |
 
 Pass optional `"requireUndo":true` on close when relying on the undo period.
@@ -543,6 +543,10 @@ Send pasteDecision for the displayed token on Enter or Paste, with accept
 false on Escape or Cancel. Unrelated, late and duplicate replies cannot
 authorize a batch. A decision acknowledges only the answer. A menu paste
 keeps its own command ID until completion, cancellation or failure.
+Send token 0 with accept false when a question of the window is about to
+take the keyboard, before moke_focus. It withdraws the prompt, or keeps a
+paste that is still being prepared from showing one. Input from before is
+dropped with such a paste, and input from after the question is not.
 The closed event retires the matching prompt and replaces any unread prompt
 for this view. Keep a pending paste and its preview through window
 deactivation and minimization. Only accept a decision in the foreground.

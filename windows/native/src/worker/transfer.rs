@@ -6,8 +6,26 @@ use moke_desktop::transfer::Delivery;
 use moke_desktop::{paste::Target, remote::upload::Goal};
 use moke_kernel::session::InputPlace;
 use std::sync::atomic::AtomicU64;
-use std::{cell::RefCell, pin::Pin, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    pin::Pin,
+    rc::Rc,
+};
 use tokio::sync::oneshot;
+
+/// A paste would ask now, after it was refused.
+const REFUSED: &str = "refused";
+
+fn refused(message: &Message) -> bool {
+    matches!(message, Message::Refused(_))
+}
+
+/// A question of the window takes the keyboard right after its refusal. Keys from before that
+/// are complete, and go on without the keyboard. Whatever else takes it can cut them off, and
+/// later input must not run without the part before it. A paste cannot start any more.
+fn stands(input: &[Message]) -> bool {
+    input.last().is_some_and(refused) && !input.iter().any(begins_paste)
+}
 
 // View IDs can outlive a connection. Never reuse a decision on another view.
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
@@ -33,6 +51,8 @@ pub(super) struct Transfer {
     selection: Option<(Mark, Mark)>,
     bracket: Arc<AtomicBool>,
     original: moke_kernel::session::Session,
+    /// The queue behind it has the place where the user went on without it.
+    refused: Rc<Cell<bool>>,
     pub(super) task: Pin<Box<dyn Future<Output = Result<Delivery>>>>,
 }
 
@@ -63,9 +83,25 @@ impl View {
             .is_some_and(|t| t.reply.borrow().is_some())
     }
 
+    /// A paste from before that has not asked yet no longer does.
+    pub(super) fn refuse_paste(&mut self, whole: bool) {
+        if let Some(t) = self.transfer.as_ref().filter(|t| t.selection.is_none()) {
+            t.refused.set(true);
+            self.early.push(Message::Refused(whole));
+        }
+    }
+
     // Only an explicit reply to this prompt can release the prepared text.
     // Queued key events, including an earlier Enter, are never replies.
     pub(super) async fn decide_paste(&mut self, token: u64, accept: bool) -> Result<()> {
+        if token == 0 {
+            if self.waiting_for_paste() {
+                self.finish_input(End::Boundary).await;
+            } else {
+                self.refuse_paste(true);
+            }
+            return Ok(());
+        }
         let t = self
             .transfer
             .as_ref()
@@ -194,6 +230,8 @@ impl View {
         let size = self.size;
         let reply = Rc::new(RefCell::new(None));
         let prompt = reply.clone();
+        let refused = Rc::new(Cell::new(false));
+        let declined = refused.clone();
         let task = Box::pin(async move {
             use crate::attachment::{Attachment, Prepared};
             let prepared = match action {
@@ -233,6 +271,9 @@ impl View {
                 if revoked.load(Ordering::Acquire) || flag.load(Ordering::Acquire) {
                     return Err("cancelled");
                 }
+                if declined.get() {
+                    return Err(REFUSED);
+                }
                 let (tx, rx) = oneshot::channel();
                 prompt.replace(Some(tx));
                 let row = surface.cursor.load(Ordering::Acquire) >> 16;
@@ -265,6 +306,7 @@ impl View {
             selection,
             bracket,
             original: shell.session.clone(),
+            refused,
             task,
         });
         Ok(())
@@ -326,7 +368,7 @@ pub(super) enum End {
 
 impl View {
     pub(super) async fn resume_input(&mut self, kernel: &Kernel, end: End) {
-        let mut paste = self.pasting();
+        let mut paste = self.pasting() && !matches!(end, End::Complete(Err(REFUSED)));
         let pending = self.finish_input(end).await;
         for msg in pending {
             // The first paste may itself be waiting behind Shift+Enter.
@@ -347,6 +389,10 @@ impl View {
     /// successful transfer is incomplete if any later input was lost.
     pub(super) async fn finish_input(&mut self, end: End) -> Vec<Message> {
         let active = self.pasting();
+        let declined = matches!(end, End::Complete(Err(REFUSED)));
+        // Input behind a refused paste does not belong to it. Like any other, it arrives even if
+        // the keyboard is gone, because what follows must not run without it.
+        let apart = declined && !self.departed.load(Ordering::Acquire);
         let mut pending = match end {
             // A foreground lookup can hold ordinary typing ahead of
             // a paste. Keep only that prefix on a change of focus.
@@ -357,6 +403,16 @@ impl View {
                     .position(begins_paste)
                     .unwrap_or(self.early.len());
                 self.early.split_off(split)
+            }
+            End::Blur if active => {
+                let mut lost = std::mem::take(&mut self.early);
+                let at = lost.iter().position(refused).unwrap_or(lost.len());
+                if stands(&lost[at..]) {
+                    self.early = lost.split_off(at);
+                } else if at < lost.len() {
+                    self.early.push(Message::Refused(false));
+                }
+                lost
             }
             End::Missed => Vec::new(),
             End::Resume | End::Stop(_) => std::mem::take(&mut self.early),
@@ -370,6 +426,7 @@ impl View {
             End::Stop(_) | End::Boundary | End::Complete(_) => {
                 let completed = matches!(end, End::Complete(_));
                 let delivery = match end {
+                    End::Complete(_) if declined => Err("cancelled"),
                     End::Complete(outcome) => outcome,
                     End::Stop(code) => Err(code),
                     _ => Err("cancelled"),
@@ -399,7 +456,7 @@ impl View {
                         )
                         .await;
                         current = current
-                            && self.can_paste()
+                            && (apart || self.can_paste())
                             && self.input() == t.destination
                             && self.shell.as_ref().is_some_and(|s| {
                                 !s.answer_submitted() && s.encoding_revision == t.revision
@@ -439,6 +496,13 @@ impl View {
                     current,
                 )
             }
+        };
+        let (outcome, current) = match pending.iter().position(refused) {
+            Some(at) if declined && matches!(pending[at], Message::Refused(true)) => {
+                pending.drain(..=at);
+                (Ok(Delivery::Inline), current)
+            }
+            _ => (outcome, current && !declined),
         };
         let next = moke_desktop::transfer::release(outcome, current, &pending, begins_paste);
         let overflowed = !matches!(end, End::Missed)

@@ -893,6 +893,8 @@ impl View {
             | Message::Shutdown
             | Message::Cancel
             | Message::Text(..) => {}
+            // It goes on to the next paste in the queue, if that one came before it.
+            Message::Refused(whole) => self.refuse_paste(whole),
         }
         Ok(())
     }

@@ -349,8 +349,10 @@ impl Op {
             {
                 Self::Upload
             }
+            // Number 0 refuses whatever was pasted before, even if it did not ask yet.
             "pasteDecision"
-                if v["token"].as_u64().is_some_and(|n| n > 0) && v["accept"].is_boolean() =>
+                if v["token"].as_u64().is_some_and(|n| n > 0) && v["accept"].is_boolean()
+                    || v["token"] == 0 && v["accept"] == false =>
             {
                 Self::PasteDecision
             }

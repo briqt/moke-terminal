@@ -1639,6 +1639,20 @@ import Network
         try key(53, "\u{1b}")
         try require(!workspace.asking && workspace.rows.contains(row), "escape keeps the window")
         try types("refused")
+        // Hold the clipboard reply until after Escape and the next keystrokes.
+        let terminal = workspace.pane.terminal
+        guard let target = terminal.readTarget, let ticket = workspace.host.beginRead(target) else {
+            throw Failure.failed("pending clipboard read")
+        }
+        workspace.requestClose()
+        try wait("close while reading") { workspace.awaitingConfirmation }
+        try key(53, "\u{1b}")
+        try firstInput(workspace, after:"cancelling close during a paste")
+        terminal.insertText("resumed", replacementRange:NSRange(location:NSNotFound, length:0))
+        terminal.sendKey?(36, 13, 0)
+        workspace.host.finishRead(target, ticket, .text("pasted one\npasted two\n"))
+        try wait("typing after close cancellation") { text().contains("resumed") }
+        try require(!workspace.asking && !text().contains("pasted"), "late paste question")
         paste()
         try wait("paste asks again") { workspace.asking }
         workspace.connect()

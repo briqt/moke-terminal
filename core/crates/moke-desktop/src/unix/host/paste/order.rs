@@ -631,3 +631,254 @@ fn the_first_word_after_a_withdrawn_question_is_new_input() {
         assert_eq!(wire(w, f).await, "new");
     });
 }
+
+/// A question of the window refuses whatever was pasted before.
+fn question(ui: &Host<Bell>, f: Focus, id: u64) {
+    let no = json!({"op":"pasteDecision","view":f.view,"token":0,"accept":false});
+    assert_eq!(ui.command(id, no.to_string().as_bytes()), OK);
+}
+
+async fn settle(w: &mut Window<'_, Bell>, rx: &mut mpsc::Receiver<Work>) {
+    while w.panes[&1].transfer.is_some() || !rx.is_empty() {
+        assert!(!w.panes[&1].asks());
+        let work = rx.recv().await.unwrap();
+        w.handle(work).await;
+    }
+}
+
+#[test]
+fn a_question_of_the_window_refuses_a_paste_before_and_after_it_asks() {
+    with_shell(async |w, ui, rx, f| {
+        record(w, f).await;
+        for (id, (text, asks)) in [("a\nb", true), ("a\nb", false), ("c", false)]
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(ui.text(f, text, true), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            let mut prepared = rx.recv().await;
+            if asks {
+                w.handle(prepared.take().unwrap()).await;
+                assert!(w.panes[&1].asks());
+            }
+            // Typed before, so it belongs to the paste.
+            assert_eq!(ui.key(f, enter()), OK);
+            question(ui, f, 1 + id as u64);
+            assert_eq!(ui.text(f, "new", false), OK);
+            assert_eq!(ui.key(f, enter()), OK);
+            while let Ok(work) = rx.try_recv() {
+                w.handle(work).await;
+            }
+            if let Some(work) = prepared {
+                w.handle(work).await;
+            }
+            settle(w, rx).await;
+        }
+        assert_eq!(wire(w, f).await, "new\rnew\rc\rnew\r");
+    });
+}
+
+#[test]
+fn a_command_is_not_run_without_what_was_typed_before_the_second_question() {
+    with_shell(async |w, ui, rx, f| {
+        record(w, f).await;
+        ui.activity(1, 1, false);
+        w.handle(rx.try_recv().unwrap()).await;
+        w.refresh().await;
+        let mut expected = String::new();
+        #[derive(PartialEq)]
+        enum Window {
+            Stays,
+            /// Another window takes the keyboard for a while, and the worker sees that at once.
+            Leaves,
+            /// The worker sees it once the paste has given way.
+            LeavesUnseen,
+        }
+        let mut n = 1;
+        for (round, window) in [Window::Stays, Window::Leaves, Window::LeavesUnseen]
+            .into_iter()
+            .enumerate()
+        {
+            let id = round as u64 * 2 + 1;
+            assert_eq!(ui.text(f, "a\nb", true), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            let prepared = rx.recv().await.unwrap();
+            question(ui, f, id);
+            assert_eq!(ui.text(f, "echo ", false), OK);
+            if window != Window::LeavesUnseen {
+                question(ui, f, id + 1);
+            }
+            while let Ok(work) = rx.try_recv() {
+                w.handle(work).await;
+            }
+            if window != Window::Stays {
+                n += 1;
+                ui.activity(0, 2 * n, false);
+                ui.activity(n, 2 * n + 1, false);
+            }
+            if window == Window::Leaves {
+                w.refresh().await;
+            }
+            assert_eq!(ui.text(f, "reboot", false), OK);
+            assert_eq!(ui.key(f, enter()), OK);
+            // Some of it can still be in the channel when the paste gives way.
+            let taken = match window {
+                Window::Stays => 1,
+                _ => 0,
+            };
+            for _ in 0..taken {
+                w.handle(rx.try_recv().unwrap()).await;
+            }
+            w.handle(prepared).await;
+            settle(w, rx).await;
+            if window != Window::Leaves {
+                expected.push_str("echo reboot\r");
+            }
+            assert_eq!(ui.text(f, "|", false), OK);
+            settle(w, rx).await;
+            expected.push('|');
+        }
+        assert_eq!(wire(w, f).await, expected);
+    });
+}
+
+#[test]
+fn a_refused_read_does_not_ask_after_the_window_was_left() {
+    with_shell(async |w, ui, rx, f| {
+        record(w, f).await;
+        ui.activity(1, 1, false);
+        w.handle(rx.try_recv().unwrap()).await;
+        w.refresh().await;
+        assert_eq!(ui.begin_read(f, 1), OK);
+        assert_eq!(ui.key(f, enter()), OK);
+        question(ui, f, 2);
+        while let Ok(work) = rx.try_recv() {
+            w.handle(work).await;
+        }
+        ui.finish_read(1, Ok(ClipboardData::Text("a\nb".to_owned().into())));
+        let loaded = rx.recv().await.unwrap();
+        ui.activity(0, 2, false);
+        ui.activity(2, 3, false);
+        w.handle(loaded).await;
+        w.refresh().await;
+        assert_eq!(ui.text(f, "new", false), OK);
+        settle(w, rx).await;
+        assert_eq!(wire(w, f).await, "new");
+    });
+}
+
+#[test]
+fn input_after_the_question_is_new_even_if_the_worker_is_behind() {
+    with_shell(async |w, ui, rx, f| {
+        record(w, f).await;
+        assert_eq!(ui.text(f, "a\nb", true), OK);
+        w.handle(rx.try_recv().unwrap()).await;
+        w.handle(rx.recv().await.unwrap()).await;
+        assert!(w.panes[&1].asks());
+        // This withdraws the question of the paste, with all that is in the channel.
+        assert_eq!(ui.key(f, enter()), OK);
+        question(ui, f, 1);
+        assert_eq!(ui.text(f, "new", false), OK);
+        while let Ok(work) = rx.try_recv() {
+            w.handle(work).await;
+        }
+        assert_eq!(wire(w, f).await, "new");
+    });
+}
+
+#[test]
+fn refused_lines_never_arrive_and_new_input_always_does() {
+    for seed in [7, 149, 303] {
+        with_shell(async |w, ui, rx, f| {
+            record(w, f).await;
+            let mut dice = model::Dice(seed);
+            let mut rounds = vec![];
+            let mut id = 0;
+            for _ in 0..40 {
+                let acts = dice.acts();
+                exercise_questions(w, ui, rx, f, &mut dice, &acts, &mut id).await;
+                assert_eq!(ui.text(f, "|", false), OK);
+                w.handle(rx.recv().await.unwrap()).await;
+                rounds.push(acts);
+            }
+            let got = wire(w, f).await;
+            assert_eq!(got.matches('|').count(), rounds.len());
+            for (acts, got) in rounds.iter().zip(got.split('|')) {
+                model::verify(acts, got);
+            }
+        });
+    }
+}
+
+/// The dice alone decide when the worker sees an act and when it sees that a read, a
+/// preparation or a send has come to its end.
+async fn exercise_questions(
+    w: &mut Window<'_, Bell>,
+    ui: &Host<Bell>,
+    rx: &mut mpsc::Receiver<Work>,
+    f: Focus,
+    dice: &mut model::Dice,
+    acts: &[model::Act],
+    id: &mut u64,
+) {
+    let mut acts = acts.iter();
+    let (mut posted, mut ended) = (std::collections::VecDeque::new(), None);
+    loop {
+        // Wait for the end that the current paste will have, and leave out older ones.
+        loop {
+            let p = w.panes.get_mut(&1).unwrap();
+            let current = |work: &Work, p: &mut Pane| match work {
+                Work::Loaded(_, c, _) | Work::Prepared(_, c, _) | Work::Pasted(_, c, _) => {
+                    Some(p.transfer(c).is_some())
+                }
+                _ => None,
+            };
+            ended = ended.take().filter(|work| current(work, p) == Some(true));
+            let due = ended.is_none() && p.transfer.is_some() && !p.asks();
+            let work = match rx.try_recv() {
+                Ok(work) => work,
+                Err(_) if due => rx.recv().await.unwrap(),
+                Err(_) => break,
+            };
+            match current(&work, p) {
+                Some(true) => ended = Some(work),
+                Some(false) => (),
+                None => posted.push_back(work),
+            }
+        }
+        let (mut data, mut n) = ([0; 8192], 0);
+        while ui.poll(&mut data, &mut n) == OK {}
+        let choice = dice.roll(3);
+        if choice == 0
+            && let Some(act) = acts.next()
+        {
+            *id += 1;
+            let text = match *act {
+                model::Act::Key(c) => {
+                    assert_eq!(ui.text(f, &c.to_string(), false), OK);
+                    continue;
+                }
+                model::Act::Question => {
+                    question(ui, f, *id);
+                    continue;
+                }
+                model::Act::Line(c) => c.to_string(),
+                model::Act::Lines(a, b) => format!("{a}\n{b}"),
+            };
+            if dice.roll(2) == 0 {
+                assert_eq!(ui.text(f, &text, true), OK);
+            } else {
+                assert_eq!(ui.begin_read(f, *id), OK);
+                ui.finish_read(*id, Ok(ClipboardData::Text(text.into())));
+            }
+        } else if choice == 1
+            && let Some(work) = ended.take()
+        {
+            w.handle(work).await;
+        } else if let Some(work) = posted.pop_front() {
+            w.handle(work).await;
+        } else if acts.len() == 0 && ended.is_none() {
+            return;
+        }
+    }
+}

@@ -838,6 +838,7 @@ import CMoke
         confirmation?.dismiss()
         if !pane.paused {
             pane.dismiss()
+            pane.refusePaste()
             pane.feedback.connection(nil)
         }
         let question = QuestionPanel(title, detail: detail, confirm: confirm,

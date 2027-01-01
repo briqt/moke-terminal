@@ -355,6 +355,13 @@ import CMoke
         if let paste, paste.token == token { dismiss() }
     }
 
+    /// What is typed once the keyboard is back is new input. A paste from before that has not asked
+    /// yet no longer does.
+    func refusePaste() {
+        guard let target = terminal.readTarget else { return }
+        host.send(["op":"pasteDecision", "view":target.view, "token":0, "accept":false])
+    }
+
     func confirmPaste(_ value: Payload, _ answer: PasteAnswer) {
         let preview = (value["first"] as? [String] ?? []).joined(separator: "\n")
         let lines = value.number("lines")

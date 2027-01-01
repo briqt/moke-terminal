@@ -151,6 +151,9 @@ enum Message {
     Focus(Option<Arc<AtomicBool>>),
     Key(input::Stroke, u64),
     Text(moke_desktop::remote::InputText, u64),
+    /// Where a paste was refused, among the input that waits for it. False once some of the
+    /// input behind that was lost.
+    Refused(bool),
     Compose(String),
     Pointer(Pointer, u32, graphics::Presented),
     Command(u64, u64, Op, Arc<AtomicBool>, serde_json::Value),

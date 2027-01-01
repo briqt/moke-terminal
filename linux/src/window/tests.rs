@@ -720,6 +720,24 @@ fn paste_preview(ui: &Rc<Window>, dir: &Path) {
     });
     assert!(!ui.pane.screen.output().contains("second"));
     assert!(asked().is_none() && ui.pane.screen.has_focus());
+
+    // Hold the clipboard reply until after the next command. The paste must not ask any more.
+    let focus = ui.pane.focus.get();
+    let ticket = ui.pane.start_read(focus).unwrap();
+    ui.confirm_close(focus.view, "Test");
+    let dialog = ui.window.visible_dialog();
+    let dialog = dialog.and_downcast::<adw::AlertDialog>().unwrap();
+    respond(ui, &dialog, "cancel");
+    until("close cancelled", || {
+        ui.window.visible_dialog().is_none() && ui.pane.screen.context().is_some()
+    });
+    enter(ui, "printf 'resumed-%s\\n' typing");
+    let late = content::Offer::Text("echo second\necho third\n".into());
+    ui.host.finish_read(ticket, late.data());
+    until("typing after the close was cancelled", || {
+        ui.pane.screen.output().contains("resumed-typing")
+    });
+    assert!(asked().is_none() && !ui.pane.screen.output().contains("second"));
 }
 
 fn send_key(key: &str) {
