@@ -3,6 +3,7 @@
 
 #if DEBUG
 import AppKit
+import Metal
 
 extension Check {
     static func checkSplitWindow(_ home: URL, _ directory: URL) throws {
@@ -108,6 +109,7 @@ extension Check {
             try wait("cat ready") { contains(pane,"Session \(row.id)") }
         }
         try screenshot("side")
+        try checkPresentation(w, left.terminal, right.terminal)
         try checkTitleButtons(w, width:320..<CGFloat.infinity, visible:[0,1,2,3])
         let menu = w.paneMenu()
         menu.delegate?.menuNeedsUpdate?(menu)
@@ -220,6 +222,7 @@ extension Check {
         try require(try key(6,"Z",[.command,.shift]),"zoom shortcut")
         try wait("zoom") { w.panes.count == 1 }
         try screenshot("zoom")
+        try require(w.panePresentation == nil, "one visible pane presents directly")
         try checkTitleButtons(w, width:320..<CGFloat.infinity, visible:[0,1,2,3])
         w.connect()
         w.sidebar.choose?(first)
@@ -274,6 +277,30 @@ extension Check {
         w.select(front)
         w.zoom(front)
         try wait("saved zoom") { w.panes.count == 1 && w.tabs.tab(front.id)?.zoom == front.id }
+    }
+
+    private static func checkPresentation(_ w: Workspace, _ left: TerminalView, _ right: TerminalView) throws {
+        guard let batch = w.panePresentation else { throw Failure.failed("split presentation") }
+        try wait("previous display") { batch.command == nil }
+        left.draw()
+        guard let pair = batch.command else { throw Failure.failed("first drawable") }
+        right.draw()
+        try require(batch.command === pair, "drawables in the same pass share a command buffer")
+        try wait("split display") { pair.status == .completed }
+        // A context menu tracks events inside a main-queue callback. Only
+        // the current pane needs a redraw, and the menu can remain open.
+        var submitted: Bool?
+        DispatchQueue.main.async {
+            right.draw()
+            guard let single = batch.command else { submitted = false; return }
+            let deadline = Date(timeIntervalSinceNow: 2)
+            while batch.command === single && Date() < deadline {
+                _ = RunLoop.main.run(mode: .eventTracking, before: Date(timeIntervalSinceNow: 0.01))
+            }
+            submitted = single.status != .notEnqueued
+        }
+        try wait("menu tracking") { submitted != nil }
+        try require(submitted == true, "display the current pane during menu tracking")
     }
 
     private static func checkTitleButtons(_ w: Workspace, width: Range<CGFloat>, visible: Set<Int>) throws {

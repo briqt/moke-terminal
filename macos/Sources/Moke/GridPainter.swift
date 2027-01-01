@@ -166,7 +166,7 @@ private final class Atlas {
     }
 
     func encode(_ frame: MokeFrame, to output: MTLTexture, grid: GridMetrics, scale: CGFloat,
-                focused: Bool, query: UInt64 = 0) -> MTLCommandBuffer? {
+                focused: Bool, query: UInt64 = 0, into batch: MTLCommandBuffer? = nil) -> MTLCommandBuffer? {
         let cw = Int((grid.width * scale).rounded()), ch = Int((grid.height * scale).rounded())
         let count = Int(frame.cols) * Int(frame.rows)
         guard count > 0, let buffer = device.makeBuffer(length: count * 16, options: .storageModeShared) else { return nil }
@@ -181,7 +181,7 @@ private final class Atlas {
                   build(frame, query, replacement, words) else { return nil }
             atlas = replacement
         }
-        guard let atlas, let command = queue.makeCommandBuffer(),
+        guard let atlas, let command = batch ?? queue.makeCommandBuffer(),
               let encoder = command.makeComputeCommandEncoder() else { return nil }
         var dims = SIMD4(UInt32(cw), UInt32(ch), UInt32(frame.cols), UInt32(frame.rows))
         let shape = moke_cursor_shape(frame.visible, frame.shape, focused ? 1 : 0)

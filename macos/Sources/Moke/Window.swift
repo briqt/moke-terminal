@@ -38,6 +38,8 @@ import CMoke
     let side: NSSplitViewItem
     private(set) var pane: PaneView
     private(set) var panes: [PaneView]
+    private lazy var presentation = PanePresentation()
+    var panePresentation: PanePresentation? { panes.count > 1 ? presentation : nil }
     private var paneSettings = Payload()
     private var paper: UInt32 = 0
     private var pendingSplit: (view: UInt64, navigation: UInt64)?

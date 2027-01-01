@@ -330,9 +330,10 @@ struct GridMetrics {
         preeditLayer.isHidden = hiddenInput || !hasMarkedText()
         preeditLayer.frame = CGRect(origin: preeditOrigin, size: CGSize(width: ceil(preedit.size().width), height: grid.height))
         CATransaction.commit()
+        let batch = (window as? SessionWindow)?.owner?.panePresentation
         guard let drawable = currentDrawable,
               let command = painter.encode(screen.frame, to: drawable.texture, grid: grid, scale: scale,
-                                          focused: keyboardFocus, query: findQuery) else {
+                                          focused: keyboardFocus, query: findQuery, into: batch?.command) else {
             if active && !retryScheduled && window?.occlusionState.contains(.visible) == true {
                 retryScheduled = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
@@ -343,20 +344,26 @@ struct GridMetrics {
             }
             return
         }
+        let receipt: PanePresentation.Receipt?
         if rendered != serial {
             rendered = serial
-            // Metal calls this on a thread of its own. Not every SDK says so.
-            drawable.addPresentedHandler { @Sendable [weak self] _ in
-                DispatchQueue.main.async {
-                    #if DEBUG
-                    if self?.untold == true { return }
-                    #endif
-                    self?.didPresent(serial)
-                }
+            receipt = { [weak self] fallback in
+                #if DEBUG
+                if !fallback && self?.untold == true { return }
+                #endif
+                self?.didPresent(serial)
             }
-            // The next frame waits for this one. Without a display to time them, the call above can come
-            // half a minute late. A display is faster than this.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.didPresent(serial) }
+        } else { receipt = nil }
+        if let batch {
+            batch.submit(command, drawable:drawable, receipt:receipt)
+            return
+        }
+        if let receipt {
+            drawable.addPresentedHandler { @Sendable _ in
+                DispatchQueue.main.async { receipt(false) }
+            }
+            // Without a display Metal can take seconds to report a presentation.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { receipt(true) }
         }
         command.present(drawable)
         command.commit()
