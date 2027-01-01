@@ -11,7 +11,7 @@ use super::{
     local::{CreateKind, HostFiles, OpenMode, Opened},
     queue::{Discard, Discarded, Failure, Job, Removal, Row, Sent, Storage, Ticket, Version},
     registry::Stamp,
-    remote::{Connector, Dialer, Remote, RemoteFile, SshHandshake, Stop, connect_expecting},
+    remote::{Connector, Dialer, Pace, Remote, RemoteFile, SshHandshake, Stop, connect_expecting},
     targets::{Evidence, Key, Operation, Outcome, Purpose, Refused},
 };
 use crate::{
@@ -537,16 +537,17 @@ async fn acquire(kernel: &'static Kernel, source: OperationId, job: Job) {
         _=retired=>return,
         answer=kernel.port.ask(source,request.request())=>answer
     };
-    let (resource, target, epoch, binding, child) = match answer {
+    let (resource, target, epoch, binding, session, child) = match answer {
         Ok((
             Answer::Attempt {
                 resource,
                 target,
                 epoch,
                 binding,
+                session,
             },
             child,
-        )) => (resource, target, epoch, binding, child),
+        )) => (resource, target, epoch, binding, session, child),
         Ok((Answer::Failure { message, .. }, _)) => {
             return settle(registry, t, Err(Failure::Text(message)), None);
         }
@@ -568,18 +569,6 @@ async fn acquire(kernel: &'static Kernel, source: OperationId, job: Job) {
         root,
         lane: kernel.lane.clone(),
     };
-    let target = Arc::new(target);
-    let connector = Dialer {
-        port: kernel.port.clone(),
-        root,
-        target: target.clone(),
-        epoch,
-        handshake: SshHandshake {
-            target,
-            executor: kernel.ssh.clone(),
-        },
-        notice: Arc::default(),
-    };
     let attempt = Attempt {
         job: &job,
         files: registry,
@@ -590,12 +579,30 @@ async fn acquire(kernel: &'static Kernel, source: OperationId, job: Job) {
         written: Arc::default(),
     };
     let written = attempt.written.clone();
-    let (result, observed) = attempt.run(&connector).await;
+    let mut notice = None;
+    let (result, observed) = if let Some(session) = session {
+        attempt.run_beside(session).await
+    } else {
+        let target = Arc::new(target);
+        let connector = Dialer {
+            port: kernel.port.clone(),
+            root,
+            target: target.clone(),
+            epoch,
+            handshake: SshHandshake {
+                target,
+                executor: kernel.ssh.clone(),
+            },
+            notice: Arc::default(),
+        };
+        let ended = attempt.run(&connector).await;
+        notice = connector.notice.lock().unwrap().take();
+        ended
+    };
     let result = match result {
         Ok(pos) => Ok(pos),
         Err(Error::Reason(f)) => Err(f),
         Err(Error::File(error) | Error::Lost(error)) => {
-            let notice = connector.notice.lock().unwrap().take();
             registry.book.lock().unwrap().errors.insert(root, error);
             let reply = kernel
                 .port
@@ -662,6 +669,15 @@ fn unverified() -> Error {
 }
 fn changed() -> Error {
     Error::Reason(Failure::Result(ResultKind::Changed))
+}
+/// There is no terminal session to go beside, or it has no connection.
+fn unconnected() -> Error {
+    Error::File(FileError::Connect {
+        error: SshError::Io {
+            kind: moke_ssh::IoKind::Reset,
+        },
+        dial: None,
+    })
 }
 fn failed(stage: TransferStage, confirmed: i64, effect: TransferEffect) -> Error {
     Error::Reason(Failure::Result(ResultKind::Failed {
@@ -1160,9 +1176,28 @@ impl Attempt<'_> {
         }
     }
 
-    /// Runs on a connection of its own, and once more on another one if the
-    /// network failed before anything was changed. The second one has to lead
-    /// to the same place, and to the same server if one was reached.
+    /// Runs on the connection of a terminal session and on no other, so that
+    /// nobody signs in again. The session has to be at the same place: its
+    /// server may know the user by another account as well.
+    #[cfg(feature = "vt")]
+    async fn run_beside(&self, session: OperationId) -> (ResultOf<i64>, Option<SftpAttrs>) {
+        let row = &self.job.row;
+        let Ok(Some(session)) = self.local.port.session(session).await else {
+            return (Err(unconnected()), None);
+        };
+        if !authorized(row, session.target()) {
+            return (Err(Error::Reason(row.changed())), None);
+        }
+        self.run(&super::remote::Beside { session }).await
+    }
+    #[cfg(not(feature = "vt"))]
+    async fn run_beside(&self, _: OperationId) -> (ResultOf<i64>, Option<SftpAttrs>) {
+        (Err(unconnected()), None)
+    }
+
+    /// Runs on what `connector` gives, and once more on another connection if
+    /// the network failed before anything was changed. The second one has to
+    /// lead to the same place, and to the same server if one was reached.
     async fn run<C: Connector>(&self, connector: &C) -> (ResultOf<i64>, Option<SftpAttrs>) {
         let mut server = self.job.row.server.clone();
         let ended = self.run_once(connector, &mut server).await;
@@ -1189,7 +1224,15 @@ impl Attempt<'_> {
         let error = match connect_expecting(self.owner, connector, &stop, server.as_ref()).await {
             Ok(connection) => {
                 server.get_or_insert_with(|| connection.host_keys());
-                return self.execute(&*connection).await;
+                let ended = self.execute(&*connection).await;
+                // The terminal took its connection along. What the server
+                // confirmed until then is kept to go on from.
+                let taken = connection.shared() && !connection.alive();
+                return match ended.0 {
+                    Ok(_) | Err(Error::Lost(_)) => ended,
+                    Err(_) if taken => (Err(interrupted()), None),
+                    Err(_) => ended,
+                };
             }
             Err(Dialed {
                 error: SshError::OtherHostKey,
@@ -1401,8 +1444,9 @@ impl Attempt<'_> {
                 Some(original) => file.adopt_owner(original).await?.permissions(original),
                 None => None,
             };
+            let pace = Pace::on(remote, &file, UPLOAD_BATCH_BYTES as usize).await?;
             let pos = self
-                .send(&file, next, &plan, purpose, &batches, &mut sent)
+                .send(pace, next, &plan, purpose, &batches, &mut sent)
                 .await?;
             let attrs = file.stat().await.ok();
             file.close()
@@ -1475,8 +1519,9 @@ impl Attempt<'_> {
                 Err(e) => return Err(e.into()),
             }
         };
+        let pace = Pace::on(remote, &file, UPLOAD_BATCH_BYTES as usize).await?;
         let pos = self
-            .send(&file, next, &plan, purpose, &batches, &mut sent)
+            .send(pace, next, &plan, purpose, &batches, &mut sent)
             .await?;
         let size = bounded_size(file.stat().await?.size)?;
         file.close()
@@ -1624,13 +1669,14 @@ impl Attempt<'_> {
     }
     async fn send(
         &self,
-        file: &impl RemoteFile,
+        mut pace: Pace<'_, impl RemoteFile>,
         mut next: Option<Block>,
         plan: &TransferPlan,
         purpose: Purpose,
         batches: &[(u64, Arc<[u8]>)],
         sent: &mut Sent,
     ) -> ResultOf<i64> {
+        let file = pace.file;
         let mut pos = plan.offset;
         for (offset, bytes) in batches {
             if *offset != pos as u64 {
@@ -1642,7 +1688,6 @@ impl Attempt<'_> {
             pos += bytes.len() as i64;
         }
         while let Some(block) = next {
-            *sent = block.sent;
             let end = pos + block.bytes.len() as i64;
             if let Some(expected) = plan.total
                 && end > expected
@@ -1652,13 +1697,30 @@ impl Attempt<'_> {
                     actual: end,
                 })));
             }
-            self.write_batch(file, purpose, pos, block.bytes.into(), false, sent)
+            // Only the first block can be more than goes on the way at once.
+            let mut rest = block.bytes;
+            while rest.len() > pace.size() {
+                let later = rest.split_off(pace.size());
+                sent.push(&rest);
+                let length = rest.len();
+                let began = Instant::now();
+                self.write_batch(file, purpose, pos, rest.into(), false, sent)
+                    .await?;
+                pace.took(length, began.elapsed());
+                pos += length as i64;
+                rest = later;
+            }
+            *sent = block.sent;
+            let length = rest.len();
+            let began = Instant::now();
+            self.write_batch(file, purpose, pos, rest.into(), false, sent)
                 .await?;
+            pace.took(length, began.elapsed());
             pos = end;
             let broken = failed(TransferStage::Read, pos, TransferEffect::PossiblyPartial);
             next = match block.input {
                 Some(input) => {
-                    self.read_on(input, sent.clone(), UPLOAD_BATCH_BYTES, broken)
+                    self.read_on(input, sent.clone(), pace.size() as i64, broken)
                         .await?
                 }
                 None => None,
@@ -1941,11 +2003,14 @@ impl Attempt<'_> {
         }
         let mut pos = plan.offset;
         self.progress(pos);
+        let mut pace = Pace::on(remote, &file, 128 * 1024).await?;
         loop {
+            let began = Instant::now();
             let data = file
-                .read_at(pos as u64, 128 * 1024)
+                .read_at(pos as u64, pace.size() as u32)
                 .await
                 .map_err(|_| failed(TransferStage::Read, pos, TransferEffect::PossiblyPartial))?;
+            pace.took(data.len(), began.elapsed());
             if data.is_empty() {
                 break;
             }

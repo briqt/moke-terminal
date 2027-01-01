@@ -142,6 +142,7 @@ pub struct Session {
     output: Arc<AtomicBool>,
     pub(crate) outgoing: Arc<Outgoing>,
     place: Arc<Mutex<InputPlace>>,
+    target: Arc<EffectiveTarget>,
     server: Server,
     tx: mpsc::Sender<Job>,
     end: End,
@@ -233,6 +234,11 @@ impl Session {
     /// a shell retry when a probe ended the authenticated connection.
     pub(crate) fn server(&self) -> Option<HostKeys> {
         self.server.get().cloned()
+    }
+    /// The account and the route it was opened for, whatever the host has
+    /// recorded by now. The key of a server says nothing about either.
+    pub(crate) fn target(&self) -> &EffectiveTarget {
+        &self.target
     }
     /// Wait until opening has either succeeded or failed. A failed probe
     /// can still identify the authenticated server for a plain shell retry.
@@ -501,6 +507,7 @@ impl Port {
                     output: output.clone(),
                     outgoing: outgoing.clone(),
                     place: place.clone(),
+                    target: Arc::new(seed.target.clone()),
                     server: server.clone(),
                     tx,
                     end: end.clone(),

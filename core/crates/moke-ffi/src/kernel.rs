@@ -236,7 +236,8 @@ impl HostAnswer {
             },
             Self::Refused { reason } => K::Refused { reason },
             Self::Settled { insert } => K::Settled { insert },
-            Self::Attempt {resource,target,epoch,binding} => K::Attempt {resource,target,epoch,binding},
+            // This host keeps no connection that a transfer could go over.
+            Self::Attempt {resource,target,epoch,binding} => K::Attempt {resource,target,epoch,binding,session:None},
             Self::Destination {target,epoch,binding} => K::Destination {target,epoch,binding},
             Self::Localized {messages} => K::Localized {messages},
             Self::Explained {text} => K::Explained {text},

@@ -85,7 +85,7 @@ async fn host(kernel: &'static Kernel, dir: PathBuf, copies: Copies) {
                             TransferCall::Attempt{attempt:sequence,..}=>{
                                 attempt=sequence;
                                 assert!(offered.insert(id.owner));
-                                HostAnswer::Attempt{resource:100+attempt,target:target(),epoch:0,binding:id.owner}
+                                HostAnswer::Attempt{resource:100+attempt,target:target(),epoch:0,binding:id.owner,session:None}
                             }
                             TransferCall::Destination{..}=>{
                                 if attempt==1 && kernel.files.snapshot(1).unwrap().rows[0].done>0{

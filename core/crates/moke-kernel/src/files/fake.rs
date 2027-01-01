@@ -19,6 +19,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 use tokio::sync::watch;
 
@@ -70,6 +71,11 @@ struct State {
     hides_owners: bool,
     /// The keys the address shows to new connections.
     host_keys: Option<HostKeys>,
+    /// Whether a terminal is on every connection.
+    shared: bool,
+    /// Bytes a second that reads and writes get, and the time a question takes.
+    link: Option<(u32, Duration)>,
+    heaviest: usize,
     log: Vec<String>,
 }
 
@@ -177,6 +183,26 @@ impl Fs {
     /// Another server answers at the address from now on.
     pub(crate) fn host_keys(&self, keys: HostKeys) {
         self.state.lock().unwrap().host_keys = Some(keys);
+    }
+    pub(crate) fn share(&self) {
+        self.state.lock().unwrap().shared = true;
+    }
+    pub(crate) fn carries(&self, rate: u32, trip: Duration) {
+        self.state.lock().unwrap().link = Some((rate, trip));
+    }
+    /// The most that one read or write put on the way.
+    pub(crate) fn heaviest(&self) -> usize {
+        self.state.lock().unwrap().heaviest
+    }
+    async fn carry(&self, bytes: usize) {
+        let link = {
+            let mut state = self.state.lock().unwrap();
+            state.heaviest = state.heaviest.max(bytes);
+            state.link
+        };
+        if let Some((rate, trip)) = link {
+            tokio::time::sleep(trip + Duration::from_secs(bytes as u64) / rate).await;
+        }
     }
     pub(crate) fn own(&self, path: &str, owner: (u32, u32)) {
         self.state.lock().unwrap().owners.insert(path.into(), owner);
@@ -677,6 +703,9 @@ impl Remote for FakeRemote {
     fn alive(&self) -> bool {
         !*self.dead.borrow()
     }
+    fn shared(&self) -> bool {
+        self.fs.state.lock().unwrap().shared
+    }
     fn host_keys(&self) -> HostKeys {
         self.host_keys.clone()
     }
@@ -720,6 +749,7 @@ impl RemoteFile for FakeFile {
             return Err(status(3));
         }
         self.step("read").await?;
+        self.fs.carry(len as usize).await;
         // Only the bytes read are copied, so large files stay cheap.
         let s = self.fs.state.lock().unwrap();
         match s.nodes.get(&self.path) {
@@ -736,6 +766,7 @@ impl RemoteFile for FakeFile {
             return Err(status(3));
         }
         self.step("write").await?;
+        self.fs.carry(data.len()).await;
         self.fs
             .record(format!("write {} {offset}+{}", self.path, data.len()));
         let mut s = self.fs.state.lock().unwrap();
@@ -772,6 +803,7 @@ impl RemoteFile for FakeFile {
     }
     async fn stat(&self) -> Result<SftpAttrs, SshError> {
         self.step("fstat").await?;
+        self.fs.carry(0).await;
         self.fs.attrs_of(&self.path).ok_or(status(NO_SUCH_FILE))
     }
     async fn adopt_owner(&self, original: &SftpAttrs) -> Result<Ownership, SshError> {

@@ -1,8 +1,8 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! File pages, transfers and attachments. Each owner opens its own SFTP
-//! connections and never borrows a terminal's.
+//! File pages, transfers and attachments. Each owner has an SFTP channel of
+//! its own, on a connection it dialed or on that of a terminal session.
 pub mod attach;
 #[cfg(test)]
 mod fake;

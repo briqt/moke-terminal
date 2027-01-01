@@ -177,7 +177,15 @@ pub enum HostAnswer {
         message: String,
         code: Option<String>,
     },
-    Attempt { resource: u64, target: EffectiveTarget, epoch: u64, binding: OperationId },
+    Attempt {
+        resource: u64,
+        target: EffectiveTarget,
+        epoch: u64,
+        binding: OperationId,
+        /// The terminal session whose connection the transfer goes over, and
+        /// over no other. Without one it dials a connection of its own.
+        session: Option<OperationId>,
+    },
     Destination { target: EffectiveTarget, epoch: u64, binding: OperationId },
     Localized { messages: Vec<String> },
     Explained { text: String },

@@ -1697,8 +1697,9 @@ fn a_data_or_control_session_needs_the_executor_of_its_own_kernel() {
 
 /// A pooled provider that counts borrows and never lends a connection.
 #[derive(Default)]
-pub(super) struct Lending {
-    pub(super) holds: AtomicUsize,
+pub(crate) struct Lending {
+    pub(crate) holds: AtomicUsize,
+    reason: Option<Unreached>,
 }
 impl Lend for Lending {
     fn command(&self, _: String) -> Io<Result<String, Unreached>> {
@@ -1706,8 +1707,29 @@ impl Lend for Lending {
     }
     fn hold(&self) -> Io<Result<(Arc<SshSession>, Hold), Unreached>> {
         self.holds.fetch_add(1, Ordering::AcqRel);
-        Box::pin(async { Err(Unreached::Failed) })
+        let reason = self.reason.unwrap_or(Unreached::Failed);
+        Box::pin(async move { Err(reason) })
     }
+}
+/// A ready terminal at `target`, whose connection cannot be had for `reason`.
+pub(crate) async fn unlent(
+    port: &Port,
+    op: OperationId,
+    target: EffectiveTarget,
+    reason: Unreached,
+) -> (Session, Arc<Lending>) {
+    let lend = Arc::new(Lending {
+        reason: Some(reason),
+        ..Default::default()
+    });
+    let mut live = Fake::new().live();
+    live.lend = Some(Lender::Pool(lend.clone()));
+    let link = connector(async move { Ok(live) });
+    let seed = Seed { target, ..seed() };
+    let opened = port.open_session(op, seed, Membership::Absent, link).await;
+    assert_eq!(opened.unwrap(), Admission::Accepted);
+    until(port, op, ready(op)).await;
+    (port.session(op).await.unwrap().unwrap(), lend)
 }
 
 #[tokio::test(start_paused = true)]

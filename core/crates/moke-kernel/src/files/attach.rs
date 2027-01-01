@@ -6,7 +6,7 @@
 use super::{
     FileError, LocalRefusal,
     local::{Lane, Opened, Reservation},
-    remote::{Connector, Remote, RemoteFile, Stop, WRITE, connect_expecting},
+    remote::{Connector, Remote, RemoteFile, Stop, WRITE, connect_expecting, next_size},
 };
 use crate::executor::{Owner, Phase, Pools, Work};
 use moke_domain::{attachment_candidate, attachment_directory, attachment_name};
@@ -145,18 +145,8 @@ async fn prepare(remote: &impl Remote, directory: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Fills a fast link, and leaves a slow one to the terminal: what is typed
-/// waits behind at most one write. `took` is without the round trip, which
-/// anything typed needs as well.
-fn next_write(size: usize, sent: usize, took: Duration, largest: usize) -> usize {
-    if took > Duration::from_millis(300) {
-        (size / 2).max(WRITE)
-    } else if sent == size && took < Duration::from_millis(125) {
-        (size * 2).min(largest)
-    } else {
-        size
-    }
-}
+/// A batch is over soon, and its user waits for it.
+const WAIT: Duration = Duration::from_millis(250);
 
 impl<C: Connector, L: Sources> Attachment<'_, C, L> {
     fn check(&self) -> Result<(), Error> {
@@ -306,6 +296,7 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
                 }
             };
             let trip = asked.elapsed() / 2;
+            let largest = if remote.shared() { 16 * WRITE } else { WRITE };
             // Before anything else can fail or stop.
             self.left.lock().unwrap().files.push(Written {
                 path: path.clone(),
@@ -313,9 +304,7 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
                 confirmed: 0,
                 sent: 0,
             });
-            let written = self
-                .write(&source.uri, &path, &file, remote.largest_write(), trip)
-                .await;
+            let written = self.write(&source.uri, &path, &file, largest, trip).await;
             let closed = file.close().await;
             written?;
             closed?;
@@ -390,7 +379,7 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
             offset = end;
             self.progress.send_modify(|total| *total += n as u64);
             let took = sent.elapsed().saturating_sub(trip);
-            let size = next_write(buffer.len(), n, took, largest);
+            let size = next_size(buffer.len(), n, took, WAIT, largest);
             buffer.resize(size, 0);
         }
         if opened.adapted {
@@ -718,9 +707,9 @@ mod tests {
             (128 * K, 128 * K, ms(301), 64 * K),
             (32 * K, 32 * K, ms(900), 32 * K),
         ] {
-            assert_eq!(next_write(size, sent, took, 512 * K), expected);
+            assert_eq!(next_size(size, sent, took, WAIT, 512 * K), expected);
         }
-        assert_eq!(next_write(WRITE, WRITE, ms(1), WRITE), WRITE);
+        assert_eq!(next_size(WRITE, WRITE, ms(1), WAIT, WRITE), WRITE);
     }
 
     #[tokio::test]

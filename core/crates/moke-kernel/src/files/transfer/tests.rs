@@ -192,7 +192,9 @@ impl Fixture {
         let attempt = self.attempt(&job, &owner);
         let connector = self.fs.connector();
         let (result, observed) = self.drive(change, attempt.run(&connector)).await;
-        self.finish(&job, result, observed).await
+        let row = self.finish(&job, result, observed).await;
+        leave(&self.files, &job.ticket, &attempt.written);
+        row
     }
     async fn download_once(&self) -> Row {
         let run = self.files.book.lock().unwrap().queue.run;
@@ -2804,6 +2806,202 @@ async fn a_deletion_past_its_deadline_holds_only_its_own_row_until_the_host_retu
                     .any(|n| matches!(n, Notice::Request { .. }))
             );
         }
+    })
+    .await;
+}
+
+#[cfg(feature = "vt")]
+#[tokio::test(start_paused = true)]
+async fn a_transfer_that_cannot_go_beside_its_terminal_goes_nowhere() {
+    use crate::session::{Unreached, fake::unlent};
+    use std::sync::atomic::Ordering;
+    let lost = || SshError::Io {
+        kind: moke_ssh::IoKind::Reset,
+    };
+    let account = || {
+        let mut target = target();
+        target.host.endpoint.username = "somebody".into();
+        target
+    };
+    bounded(async {
+        for upload in [false, true] {
+            // Where the terminal is and why it lends nothing, then how often
+            // it was asked and what is told.
+            for (case, at, reason, asked, told) in [
+                ("lost", target(), Unreached::Failed, 2, Ok(lost())),
+                ("asks", target(), Unreached::Asks, 1, Ok(SshError::AuthInput)),
+                ("server", target(), Unreached::OtherServer, 1, Err(Failure::OtherServer)),
+                (
+                    "account",
+                    account(),
+                    Unreached::Failed,
+                    0,
+                    Err(Failure::Destination {
+                        upload,
+                        missing: false,
+                    }),
+                ),
+                ("ended", target(), Unreached::Failed, 0, Ok(lost())),
+                ("unknown", target(), Unreached::Failed, 0, Ok(lost())),
+            ] {
+                let (f, _) = fresh(upload);
+                let (session, lend) = unlent(&f.local.port, root(50), at, reason).await;
+                if case == "ended" {
+                    session.stop();
+                    while session.turn(|_| ()).await.is_ok() {
+                        tokio::task::yield_now().await;
+                    }
+                }
+                let (job, owner) = f.next(2);
+                let attempt = f.attempt(&job, &owner);
+                let beside = root(if case == "unknown" { 51 } else { 50 });
+                // Any request to dial or to open something here fails this.
+                let ended = f.drive(Change::None, attempt.run_beside(beside)).await;
+                let told = told.map(|error| FileError::Connect { error, dial: None });
+                let ended = match ended.0 {
+                    Err(Error::Reason(failure)) => Err(failure),
+                    Err(Error::File(error) | Error::Lost(error)) => Ok(error),
+                    Ok(_) => panic!("{case}"),
+                };
+                assert_eq!(ended, told, "{case}");
+                assert_eq!(lend.holds.load(Ordering::Acquire), asked, "{case}");
+                assert_eq!((f.opened.get(), f.path.exists()), (0, upload), "{case}");
+                session.stop();
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transfer_ends_with_the_connection_of_its_terminal_and_goes_on_over_the_next() {
+    use moke_domain::CheckpointState::Done;
+    let bytes: Vec<u8> = (0..1_200_000).map(|n| (n % 251) as u8).collect();
+    bounded(async {
+        for (upload, shared) in [(false, true), (true, true), (false, false), (true, false)] {
+            let case = format!("{upload} {shared}");
+            let f = Fixture::new();
+            if shared {
+                f.fs.share();
+            }
+            f.fs.carries(1_000_000, Duration::ZERO);
+            if upload {
+                fs::write(&f.path, &bytes).unwrap();
+            } else {
+                f.fs.file("/item", &bytes);
+            }
+            let row = f.task(upload);
+            f.files.enqueue(1, vec![(row, None)], None).unwrap();
+            let steps: &[_] = if upload {
+                &[("write", 2)]
+            } else {
+                &[("fstat", 0), ("read", 2)]
+            };
+            for (op, count) in steps {
+                let (job, owner) = f.next(2);
+                let attempt = f.attempt(&job, &owner);
+                let line = f.fs.clone();
+                f.fs.after(op, *count, move || line.cut());
+                let connector = f.fs.connector();
+                let ended = f.drive(Change::None, attempt.run(&connector)).await;
+                // What failed last says nothing about a connection that the
+                // terminal took along.
+                let interrupted = matches!(ended.0, Err(Error::Reason(Failure::Interrupted)));
+                assert_eq!(interrupted, shared, "{case} {op} {:?}", ended.0);
+                let row = f.finish(&job, ended.0, ended.1).await;
+                leave(&f.files, &job.ticket, &attempt.written);
+                assert_eq!(row.done > 0, *count > 0, "{case} {op} {row:?}");
+                f.files.retry(1, "id", None, None);
+            }
+            // Another machine is asked for nothing, whoever signed in there.
+            let calls = || ["lstat", "stat", "open", "write"].map(|op| f.fs.calls(op));
+            let before = (calls(), f.fs.log());
+            f.fs.host_keys(server("second"));
+            let row = f.dial_once(Change::None).await;
+            assert_eq!(row.error, Some(Failure::OtherServer), "{case}");
+            assert_eq!((calls(), f.fs.log()), before, "{case}");
+            f.fs.host_keys(server("first"));
+            f.files.retry(1, "id", None, None);
+            let row = f.dial_once(Change::None).await;
+            assert_eq!(row.state, Done, "{case} {row:?}");
+            assert!(fs::read(&f.path).unwrap() == bytes, "{case}");
+            assert!(
+                matches!(f.fs.node("/item"), Some(Node::File { bytes: there, .. }) if there == bytes),
+                "{case}"
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_transfer_leaves_a_slow_link_to_the_terminal_on_it() {
+    use moke_domain::CheckpointState::Done;
+    const K: usize = 1024;
+    let bytes: Vec<u8> = (0..2_000_000).map(|n| (n % 251) as u8).collect();
+    bounded(async {
+        // The most that one write and one read put on the way, by what the
+        // link carries in a second and how long its round trip is.
+        for (shared, rate, trip, write, read) in [
+            (false, 600_000, 40, 512 * K, 128 * K),
+            (true, 600_000, 40, 32 * K, 32 * K),
+            (true, 2_000_000, 200, 128 * K, 128 * K),
+            (true, 50_000_000, 20, 512 * K, 128 * K),
+        ] {
+            for upload in [false, true] {
+                let f = Fixture::new();
+                if shared {
+                    f.fs.share();
+                }
+                f.fs.carries(rate, Duration::from_millis(trip));
+                let mut approval = None;
+                if upload {
+                    fs::write(&f.path, &bytes).unwrap();
+                    // One that is replaced has a large part of the source read
+                    // before anything is written.
+                    f.fs.file("/item", b"old");
+                    approval = f.fs.attrs_of("/item");
+                } else {
+                    f.fs.file("/item", &bytes);
+                }
+                let row = f.task(upload);
+                f.files.enqueue(1, vec![(row, approval)], None).unwrap();
+                let row = f.dial_once(Change::None).await;
+                assert_eq!(row.state, Done, "{row:?}");
+                assert!(fs::read(&f.path).unwrap() == bytes);
+                assert!(
+                    matches!(f.fs.node("/item"), Some(Node::File { bytes: there, .. }) if there == bytes)
+                );
+                let most = if upload { write } else { read };
+                assert_eq!(f.fs.heaviest(), most, "{shared} {rate} {upload}");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_source_sent_in_pieces_goes_on_from_the_last_of_them() {
+    use moke_domain::CheckpointState::Done;
+    let bytes: Vec<u8> = (0..1_200_000).map(|n| (n % 251) as u8).collect();
+    bounded(async {
+        let f = Fixture::new();
+        f.fs.share();
+        f.fs.file("/item", b"old");
+        fs::write(&f.path, &bytes).unwrap();
+        let row = (f.task(true), f.fs.attrs_of("/item"));
+        f.files.enqueue(1, vec![row], None).unwrap();
+        let line = f.fs.clone();
+        f.fs.after("write", 2, move || line.cut());
+        let row = f.dial_once(Change::Stream).await;
+        assert_eq!(row.done, (32 + 64) * 1024, "{row:?}");
+        // A stream is only gone on with if all of what was sent is there.
+        f.files.retry(1, "id", None, None);
+        let row = f.dial_once(Change::Stream).await;
+        assert_eq!(row.state, Done, "{row:?}");
+        assert!(
+            matches!(f.fs.node("/item"), Some(Node::File { bytes: there, .. }) if *there == bytes)
+        );
     })
     .await;
 }

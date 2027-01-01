@@ -31,7 +31,10 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::{
+    sync::{mpsc, watch},
+    time::Instant,
+};
 
 /// The remote file system of one connection.
 pub trait Remote: Send + Sync + 'static {
@@ -86,10 +89,10 @@ pub trait Remote: Send + Sync + 'static {
     /// Standard output of a command that exits with status zero.
     fn exec(&self, command: &str) -> impl Future<Output = Option<String>> + Send;
     fn alive(&self) -> bool;
-    /// How much one write may put on the way at most. More fills a fast
-    /// link, and holds up whatever else is on the connection for longer.
-    fn largest_write(&self) -> usize {
-        WRITE
+    /// Whether a terminal is on the same connection. What is typed waits
+    /// behind whatever was put on the way before it.
+    fn shared(&self) -> bool {
+        false
     }
     /// The host keys this connection was verified with.
     fn host_keys(&self) -> HostKeys;
@@ -99,6 +102,69 @@ pub trait Remote: Send + Sync + 'static {
 
 /// One write to a connection of its own.
 pub const WRITE: usize = 32 * 1024;
+
+/// How much the next read or write puts on the way, after one of `size` bytes
+/// that got `done` of them. Fills a fast link, and leaves a slow one to the
+/// terminal: what is typed waits behind at most one of them, for about `wait`.
+/// `took` is without the round trip, which anything typed needs as well.
+pub(super) fn next_size(
+    size: usize,
+    done: usize,
+    took: Duration,
+    wait: Duration,
+    largest: usize,
+) -> usize {
+    if took > wait * 6 / 5 {
+        (size / 2).max(WRITE)
+    } else if done == size && took < wait / 2 {
+        (size * 2).min(largest)
+    } else {
+        size
+    }
+}
+
+/// How much a transfer puts on the way with one read or write of `file`.
+pub(super) struct Pace<'a, F> {
+    pub(super) file: &'a F,
+    size: usize,
+    largest: usize,
+    /// How long a question takes that carries nothing. `None` where no
+    /// terminal waits, and every read or write is the largest.
+    trip: Option<Duration>,
+}
+impl<'a, F: RemoteFile> Pace<'a, F> {
+    /// A transfer can run for long while somebody types.
+    const WAIT: Duration = Duration::from_millis(100);
+
+    pub(super) async fn on(
+        remote: &impl Remote,
+        file: &'a F,
+        largest: usize,
+    ) -> Result<Self, SshError> {
+        let (size, trip) = if remote.shared() {
+            let asked = Instant::now();
+            file.stat().await?;
+            (WRITE, Some(asked.elapsed()))
+        } else {
+            (largest, None)
+        };
+        Ok(Self {
+            file,
+            size,
+            largest,
+            trip,
+        })
+    }
+    pub(super) fn size(&self) -> usize {
+        self.size
+    }
+    pub(super) fn took(&mut self, bytes: usize, time: Duration) {
+        if let Some(trip) = self.trip {
+            let took = time.saturating_sub(trip);
+            self.size = next_size(self.size, bytes, took, Self::WAIT, self.largest);
+        }
+    }
+}
 
 /// An open remote file. Its handle closes on its own path when dropped.
 pub trait RemoteFile: Send + Sync + 'static {
@@ -570,12 +636,8 @@ impl Remote for Sftp {
     fn host_keys(&self) -> HostKeys {
         self.route.host_keys()
     }
-    fn largest_write(&self) -> usize {
-        if self.borrowed.is_some() {
-            16 * WRITE
-        } else {
-            WRITE
-        }
+    fn shared(&self) -> bool {
+        self.borrowed.is_some()
     }
     fn abort(&self) {
         if self.borrowed.is_some() {
