@@ -53,8 +53,11 @@ pub(super) async fn log_changes(root: &Path) {
         Answer::Checked
     ));
     // The native trash action is represented by a move inside the fixture.
+    let disk = Disk::default();
+    assert_eq!(disk.verify_trash(item.clone()).await, Ok(Presence::Here));
     let recycled = root.join("recycled");
     fs::rename(&path, &recycled).unwrap();
+    assert_eq!(disk.verify_trash(item.clone()).await, Ok(Presence::Gone));
     writer.write_all(b"c").unwrap();
     assert_eq!(fs::read(&recycled).unwrap(), b"abc");
     fs::rename(&recycled, &path).unwrap();
@@ -86,6 +89,13 @@ pub(super) async fn log_changes(root: &Path) {
     fs::rename(&path, &original).unwrap();
     fs::write(&path, b"abcde").unwrap();
     assert!(!log_item(root).await.same_file(&item));
+    assert_eq!(
+        disk.verify_trash(item.clone()).await,
+        Ok(Presence::Replaced)
+    );
+    let mut lost = item.clone();
+    lost.directory.path = root.join("missing");
+    assert!(disk.verify_trash(lost).await.is_err());
     for op in [
         Operation::Check(item.clone()),
         rename(),
@@ -104,4 +114,51 @@ pub(super) async fn log_changes(root: &Path) {
     drop(writer);
     assert!(!path.exists());
     assert_eq!(fs::read(original).unwrap(), b"abcde");
+}
+
+/// These rows never reach the filesystem. The synthetic disk supplies the
+/// same opaque evidence as a real attributes block.
+pub(crate) fn fake_list(name: &OsStr, number: u128) -> Vec<Update> {
+    let id = Identity {
+        volume: 9,
+        file: 1,
+        generation: 10,
+        #[cfg(target_os = "linux")]
+        has_mount_id: false,
+    };
+    let dir = Directory {
+        path: std::env::temp_dir(),
+        id,
+    };
+    let item = Item {
+        directory: dir.clone(),
+        name: name.to_owned(),
+        id: Identity { file: number, ..id },
+        kind: EntryKind::Regular,
+        version: Default::default(),
+        offline: false,
+        #[cfg(unix)]
+        target: None,
+    };
+    vec![
+        Update::Opened(dir),
+        Update::Names(vec![Name {
+            name: name.to_owned(),
+            kind: item.kind,
+        }]),
+        Update::Details(vec![Detail {
+            name: name.to_owned(),
+            attributes: Ok(Attributes {
+                item,
+                size: Some(7),
+                modified: Some(1),
+                mode: None,
+                hidden: false,
+                offline: false,
+                package: false,
+                link_directory: false,
+            }),
+        }]),
+        Update::Listed { watching: true },
+    ]
 }

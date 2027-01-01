@@ -23,6 +23,7 @@ impl Operation {
             | Self::CheckAlias { item, .. }
             | Self::Preview { item, .. }
             | Self::Check(item)
+            | Self::VerifyTrash(item)
             | Self::Rename { item, .. }
             | Self::Remove(item) => Volume::Known(item.directory.id.volume),
             Self::Create { directory, .. } | Self::Copy { directory, .. } => {

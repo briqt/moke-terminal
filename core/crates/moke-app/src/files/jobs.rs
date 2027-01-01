@@ -71,7 +71,7 @@ impl Connection {
             return Err("files.serverChanged");
         }
         if scope.pane != self.pane
-            || !browser.can_change(scope)
+            || !browser.can_transfer(scope)
             || !matches!(browser.binding(scope.pane),Some(Binding::Remote{host,link}) if host==&self.target.host.id && link==&self.link)
         {
             return Err("files.stale");
@@ -116,7 +116,6 @@ pub struct Upload {
     pub name: String,
     /// Native source reference, never the display label.
     pub uri: String,
-    pub directory: bool,
 }
 
 pub struct Download {
@@ -136,7 +135,6 @@ pub struct Uploads {
     listed_at: page::Directory,
     child_names: Option<HashSet<String>>,
     inspected: bool,
-    pub skipped_folders: usize,
 }
 
 impl Uploads {
@@ -147,7 +145,7 @@ impl Uploads {
         scope: Scope,
         connection: Connection,
         into: Option<(&Key, page::Listing)>,
-        mut files: Vec<Upload>,
+        files: Vec<Upload>,
     ) -> Result<Self, &'static str> {
         let mut directory = connection.listed(browser, scope)?;
         if browser.visible() != Some(scope) {
@@ -169,9 +167,6 @@ impl Uploads {
             directory = child.directory;
             child_names = Some(child.entries.into_iter().map(|e| e.name).collect());
         }
-        let count = files.len();
-        files.retain(|source| !source.directory);
-        let skipped_folders = count - files.len();
         let mut names = HashSet::new();
         for file in &files {
             if file.uri.is_empty() || !valid_entry_name(&file.name) {
@@ -186,17 +181,12 @@ impl Uploads {
             connection,
             directory,
             files,
-            skipped_folders,
             occupied: HashMap::new(),
             child_names,
             listed_at,
             inspected: false,
         })
     }
-    pub fn notice(&self) -> Option<&'static str> {
-        (self.skipped_folders > 0).then_some("files.skipFolder")
-    }
-
     /// Each inspection must be answered, including a proven absence. A
     /// refused lookup cannot authorize a write.
     pub fn inspections(&self) -> (&page::Directory, &HostKeys, impl Iterator<Item = &str>) {
@@ -709,14 +699,6 @@ impl Jobs {
             return CloseState::UnsavedDownloads;
         }
         CloseState::Ready
-    }
-
-    pub fn close_ready(&self, status: &TransferStatus, close: &Close, exit_anyway: bool) -> bool {
-        match self.close_state(status, close) {
-            CloseState::Waiting => false,
-            CloseState::Ready => true,
-            CloseState::UnsavedDownloads => exit_anyway,
-        }
     }
 
     pub fn discarded(result: Discarded) -> Option<TransferEvent> {

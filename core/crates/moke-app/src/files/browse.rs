@@ -251,8 +251,10 @@ impl<D, I: Eq> Page<D, I> {
             .or_else(|| self.list.status())
     }
     fn writable(&self) -> bool {
+        !self.loading && self.trusted()
+    }
+    fn trusted(&self) -> bool {
         !self.dirty
-            && !self.loading
             && self.binding.unavailable().is_none()
             && self.directory.as_ref().is_some_and(Directory::writable)
     }
@@ -286,6 +288,7 @@ enum Intent {
 
 struct Read<D, I> {
     scope: Scope,
+    previous: u64,
     path: Path,
     intent: Intent,
     busy_at: Option<Duration>,
@@ -325,7 +328,8 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
             p.notice = Some("files.unknownPending");
         }
     }
-    pub(super) fn request(&self) -> u64 {
+    /// Native actions and panel operations share the same serial space.
+    pub fn request(&self) -> u64 {
         // A page and its retained receipts can outlive the window.
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -364,6 +368,37 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
         } else {
             "files.listRead"
         }
+    }
+    /// An automatic reread stages a new listing alongside the complete one.
+    /// A file picker can return during that read. Never admit a new target
+    /// during navigation, a failed refresh or a change of binding.
+    pub fn can_transfer(&self, scope: Scope) -> bool {
+        self.pages.get(&scope.pane).is_some_and(|page| {
+            page.revision == scope.revision
+                && page.trusted()
+                && page.list.complete()
+                && (!page.loading
+                    || self.read.as_ref().is_some_and(|r| {
+                        r.scope == scope && r.intent == Intent::Refresh && r.path == page.path()
+                    }))
+        })
+    }
+    /// Until a staged refresh lands, the visible rows still belong to the
+    /// previous revision. Only a drag over those rows can use that revision.
+    pub fn drop_scope(&self, shown: Scope) -> Option<Scope> {
+        let scope = self.visible()?;
+        if !self.can_transfer(scope) {
+            return None;
+        }
+        (scope == shown
+            || self.read.as_ref().is_some_and(|r| {
+                r.scope == scope
+                    && r.intent == Intent::Refresh
+                    && !r.listed
+                    && scope.pane == shown.pane
+                    && shown.revision == r.previous
+            }))
+        .then_some(scope)
     }
     pub fn can_change(&self, scope: Scope) -> bool {
         self.pages
@@ -524,6 +559,7 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
         self.cancel(out);
         let page = self.pages.get_mut(&pane).unwrap();
         self.next += 1;
+        let previous = page.revision;
         page.revision = self.next;
         let scope = Scope {
             pane,
@@ -537,6 +573,7 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
         page.notice = page.uncertain.then_some("files.unknownPending");
         self.read = Some(Read {
             scope,
+            previous,
             path: path.clone(),
             intent,
             busy_at: Some(now + Duration::from_millis(400)),
@@ -680,7 +717,9 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
     }
     fn resume_follow(&mut self, pane: PaneId, now: Duration) -> Vec<Event> {
         let mut out = vec![];
-        let page = &self.pages[&pane];
+        let Some(page) = self.pages.get(&pane) else {
+            return out;
+        };
         if self.visible == Some(pane)
             && self.switch_at.is_none()
             && page.follows()

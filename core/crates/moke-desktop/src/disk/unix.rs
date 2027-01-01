@@ -106,6 +106,17 @@ pub(super) fn run(op: Operation, work: &Work) -> Result<()> {
             let other = stat(&dir, Some(&leaf(&requested)?))?;
             other.verify(item.id)
         }
+        Operation::VerifyTrash(item) => {
+            let dir = item.directory.checked()?;
+            let presence = match stat(&dir, Some(&leaf(&item.name)?)) {
+                Ok(found) if found.id == item.id && found.kind() == item.kind => Presence::Here,
+                Ok(_) => Presence::Replaced,
+                Err(Error::Missing) => Presence::Gone,
+                Err(error) => return Err(error),
+            };
+            item.directory.checked()?;
+            work.emit(Update::Presence(presence))
+        }
         Operation::Check(item) => {
             let dir = item.directory.checked()?;
             item.selected(&dir)?;

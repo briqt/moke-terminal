@@ -292,10 +292,11 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Batch<D, I> {
         if !directory.writable() {
             return Err("files.unsupportedLocation");
         }
-        if matches!(change, Change::Copy(_)) && !browser.can_change(scope) {
-            return Err(browser.list_error(scope));
-        }
-        if !browser.can_change(scope) {
+        if matches!(change, Change::Copy(_)) {
+            if !browser.can_transfer(scope) {
+                return Err(browser.list_error(scope));
+            }
+        } else if !browser.can_change(scope) {
             return Err("files.stale");
         }
         if browser.changing(scope.pane) {
@@ -456,7 +457,9 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Batch<D, I> {
         };
         browser.binding(scope.pane) == Some(&self.binding)
             && browser.directory(scope) == Some(&self.directory)
-            && browser.can_change(scope)
+            && (browser.can_change(scope)
+                || matches!(self.work.front(), Some(Action::Copy { .. }))
+                    && browser.can_transfer(scope))
             && self.work.iter().all(|action| match action {
                 Action::Remove(item) => browser
                     .item(scope, &item.name)
@@ -912,13 +915,19 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Edit<D, I> {
         self.submitted = result.is_ok();
         Some(result)
     }
-    /// The caller retires the editor unless the server rejected just the name.
+    pub fn original(&self) -> Option<&Key> {
+        self.original.as_ref().map(|i| &i.name)
+    }
+    pub fn folder(&self) -> bool {
+        self.folder
+    }
+    /// True only when the original field can still correct a name error.
     pub fn finish(
         &mut self,
         browser: &mut Browser<D, I>,
         error: Option<&'static str>,
         now: Duration,
-    ) -> Vec<Event> {
+    ) -> (bool, Vec<Event>) {
         if matches!(
             error,
             Some("files.invalidName" | "files.invalidWindowsName" | "files.exists")
@@ -929,12 +938,15 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Edit<D, I> {
         }) {
             self.error = error;
             self.submitted = false;
-            return vec![];
+            return (true, vec![]);
         }
         self.submitted = true;
         if browser.binding(self.scope.pane) != Some(&self.binding) {
-            return vec![];
+            return (false, vec![]);
         }
-        browser.interaction(self.scope.pane, Interaction::Edit, false, now)
+        (
+            false,
+            browser.interaction(self.scope.pane, Interaction::Edit, false, now),
+        )
     }
 }

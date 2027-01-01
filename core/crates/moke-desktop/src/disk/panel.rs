@@ -102,6 +102,29 @@ pub fn listed(update: Update) -> Option<files::Update<Directory, Selected<Item>>
     })
 }
 
+impl Disk {
+    /// A shell acknowledgement, or the loss of one, cannot prove a move.
+    /// Loss of the entire parent gives no evidence about the selected leaf.
+    pub async fn verify_trash(&self, item: Item) -> Result<Presence> {
+        if !item.identifiable() {
+            return Err(Error::Unsupported);
+        }
+        let mut request = self.start(Operation::VerifyTrash(item));
+        let mut seen = None;
+        while let Some(update) = request.next().await {
+            match update {
+                Update::Presence(p) if seen.is_none() => seen = Some(p),
+                Update::Finished { result, .. } => {
+                    result?;
+                    return seen.ok_or(Error::Io);
+                }
+                _ => return Err(Error::Invalid),
+            }
+        }
+        Err(Error::Cancelled)
+    }
+}
+
 impl Request {
     /// Wait for the final result too. A cancellation or timeout discards queued bytes.
     pub async fn read(mut self) -> Result<files::Sample> {

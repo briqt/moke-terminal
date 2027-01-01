@@ -1,0 +1,191 @@
+// Copyright (C) 2026 郑州墨客智能科技有限公司
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use moke_domain::files::{Icon, Sort, display_name};
+use std::ffi::OsStr;
+
+pub(super) fn key(name: &OsStr) -> Value {
+    if let Some(s) = name.to_str() {
+        return Value::from(s);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        json!(name.as_bytes())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        json!(name.encode_wide().collect::<Vec<_>>())
+    }
+}
+
+pub(super) fn label(name: &OsStr) -> String {
+    display_name(&name.to_string_lossy())
+}
+
+fn path_value(path: &Path) -> Value {
+    match path {
+        Path::Roots => json!({"roots":true}),
+        Path::Home => json!({"home":true}),
+        Path::Local(p) => json!({"path":key(p.as_os_str()),"display":label(p.as_os_str())}),
+        Path::Remote(p) => json!({"path":p,"display":display_name(p)}),
+    }
+}
+
+pub(super) fn message(code: &str, zh: bool) -> Value {
+    let action = recovery(code).map(|recovery| {
+        let word = match recovery {
+            Recovery::ShowHidden => "showHidden",
+            Recovery::ShowCopy => "showCopy",
+            Recovery::ClearFilter => "clearFilter",
+            Recovery::Parent => "parent",
+            Recovery::Home => "home",
+            Recovery::Retry => "retry",
+            Recovery::Refresh => "refresh",
+            Recovery::Reconnect => "reconnect",
+            Recovery::ExitAnyway => "exitAnyway",
+        };
+        json!({"action":word,"label":text::button(recovery,zh)})
+    });
+    let value = message::text(code, zh);
+    json!({"code":code,"text":value,"button":action})
+}
+
+fn row(row: &Row, zh: bool) -> Value {
+    let kind = match row.kind {
+        EntryKind::Directory => "folder",
+        EntryKind::Regular => "file",
+        EntryKind::Symlink => "link",
+        EntryKind::Other => "other",
+    };
+    let icon = match row.icon {
+        Icon::Folder => "folder",
+        Icon::Image => "image",
+        _ => "file",
+    };
+    let detail = row.detail.as_ref().map(|r| match r {
+        Ok(d) => json!({
+            "size": d.size, "modified": d.modified, "mode": d.mode,
+            "offline": d.offline, "package": d.package
+        }),
+        Err(code) => json!({"error":message(code,zh)}),
+    });
+    json!({"key": key(&row.key),"name":row.display.as_ref(),"type":kind,"icon":icon,
+        "directory":row.directory(),"hidden":row.hidden,"detail":detail})
+}
+
+fn block(block: Block, zh: bool) -> Value {
+    let keys = |names: Vec<Key>| names.iter().map(|name| key(name)).collect::<Vec<_>>();
+    match block {
+        Block::Insert(items) => {
+            json!({"insert": items.into_iter().map(|(at,r)|(at,row(&r,zh))).collect::<Vec<_>>()})
+        }
+        Block::Update(items) => {
+            json!({"update":items.iter().map(|r|row(r,zh)).collect::<Vec<_>>()})
+        }
+        Block::Remove(names) => json!({"remove":keys(names)}),
+        Block::Order { start, names } => json!({"start":start,"order":keys(names)}),
+        Block::Selection { selected, names } => json!({"selected":selected,"keys":keys(names)}),
+    }
+}
+
+impl Window {
+    pub(super) fn emit(&mut self, pane: PaneId, value: Value) {
+        self.out.events.push((pane, value));
+    }
+    pub(super) fn notice(&mut self, pane: PaneId, code: &str) {
+        self.emit(
+            pane,
+            json!({"kind":"notice","reason":message(code,self.zh)}),
+        )
+    }
+    pub(super) fn display(&mut self, events: Vec<Event>) {
+        for event in events {
+            let (scope, mut value) = match event {
+                Event::Cancel(scope) => {
+                    self.work(Work::CancelRead(scope));
+                    continue;
+                }
+                Event::Read {
+                    scope,
+                    binding,
+                    path,
+                } => {
+                    let previous = match self.browser.directory(scope) {
+                        Some(files::Directory::Local { directory, .. }) => Some(directory.clone()),
+                        _ => None,
+                    };
+                    self.work(Work::Read {
+                        scope,
+                        binding,
+                        path,
+                        previous,
+                    });
+                    continue;
+                }
+                Event::Location {
+                    scope,
+                    binding,
+                    path,
+                    following,
+                    writable,
+                    view,
+                } => {
+                    let source = match binding {
+                        Binding::Local(_) => "local",
+                        Binding::Remote { .. } => "remote",
+                        Binding::Telnet => "telnet",
+                    };
+                    let sort = match view.sort {
+                        Sort::Name => "name",
+                        Sort::Time => "time",
+                        Sort::Size => "size",
+                    };
+                    (
+                        scope,
+                        json!({"kind":"location","source":source,"host":display_name(self.label(scope.pane)),
+                        "location":path_value(&path),"following":following,"writable":writable,
+                        "sort":sort,"reverse":view.reverse,"hidden":view.hidden,"filter":view.filter}),
+                    )
+                }
+                Event::Reset(scope) => (scope, json!({"kind":"reset"})),
+                Event::Rows(scope, b) => (scope, json!({"kind":"rows","block":block(b,self.zh)})),
+                Event::End(scope, anchor) => (
+                    scope,
+                    json!({"kind":"end","anchor":anchor.map(|a|json!({"key":key(&a.name),"offset":a.offset}))}),
+                ),
+                Event::NavigationError(scope, path, code) => (
+                    scope,
+                    json!({"kind":"navigationError","location":path_value(&path),"reason":message(code,self.zh)}),
+                ),
+                Event::Status(scope, code) => (
+                    scope,
+                    json!({"kind":"status","reason":code.map(|c|message(c,self.zh))}),
+                ),
+            };
+            value["revision"] = scope.revision.into();
+            self.emit(scope.pane, value);
+        }
+    }
+
+    pub(super) fn ask(&mut self, pane: PaneId, id: u64, question: &Question) {
+        let prompt = text::prompt(question, self.label(pane), self.zh);
+        let buttons = prompt
+            .choices
+            .iter()
+            .map(|&(choice, label)| json!({"choice":command::word(choice),"label":label}))
+            .collect::<Vec<_>>();
+        self.emit(pane,json!({"kind":"ask","request":id,"title":prompt.title,"message":prompt.message,"buttons":buttons}));
+    }
+
+    pub(super) fn field(&mut self, pane: PaneId) {
+        let value = self.edits.get(&pane).map(|e| {
+            json!({"text":e.draft,"selectionEnd":e.select_to,"key":e.original().map(|k|key(k)),
+                "operation":if e.original().is_some(){"rename"}else if e.folder(){"createFolder"}else{"createFile"},
+            "error":e.error.map(|code|message(code,self.zh))})
+        });
+        self.emit(pane, json!({"kind":"edit","field":value}));
+    }
+}

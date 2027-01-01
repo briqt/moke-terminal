@@ -15,6 +15,8 @@ pub mod panel;
 mod read;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::fake_list;
 mod volume;
 mod worker;
 use worker::Work;
@@ -223,6 +225,8 @@ pub enum Operation {
     },
     /// Recheck the item immediately before a native action such as trash.
     Check(Item),
+    /// After a native trash action, verify the original entry in its original parent.
+    VerifyTrash(Item),
     Create {
         directory: Directory,
         name: OsString,
@@ -245,8 +249,16 @@ pub enum Operation {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Replaced,
+    Here,
+    Gone,
+}
+
 #[derive(Debug)]
 pub enum Update {
+    Presence(Presence),
     Roots(Vec<PathBuf>),
     Opened(Directory),
     Names(Vec<Name>),

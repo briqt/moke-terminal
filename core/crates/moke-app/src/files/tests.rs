@@ -992,23 +992,13 @@ mod transfers {
             scope,
             connection(),
             None,
-            vec![
-                Upload {
-                    id: id.into(),
-                    name: "one".into(),
-                    uri: "source".into(),
-                    directory: false,
-                },
-                Upload {
-                    id: "folder".into(),
-                    name: "src".into(),
-                    uri: "source/folder".into(),
-                    directory: true,
-                },
-            ],
+            vec![Upload {
+                id: id.into(),
+                name: "one".into(),
+                uri: "source".into(),
+            }],
         )
         .unwrap();
-        assert_eq!(p.skipped_folders, 1);
         assert_eq!(p.inspected([("one".into(), None)].into()).unwrap(), None);
         p
     }
@@ -1111,14 +1101,26 @@ mod transfers {
         jobs.confirm_close(&reg, &close).unwrap();
         let mut status = reg.transfer_status(1).unwrap();
         assert_eq!(status.snapshot.rows[0].state, State::Failed);
-        assert!(!jobs.close_ready(&status, &close, false));
+        assert!(matches!(
+            jobs.close_state(&status, &close),
+            CloseState::Waiting
+        ));
         let exit = jobs.prepare_close(&status, [1].into(), true);
         jobs.confirm_close(&reg, &exit).unwrap();
         status.draining.clear();
-        assert!(jobs.close_ready(&status, &close, false));
-        assert!(jobs.close_ready(&status, &exit, false));
+        assert!(matches!(
+            jobs.close_state(&status, &close),
+            CloseState::Ready
+        ));
+        assert!(matches!(
+            jobs.close_state(&status, &exit),
+            CloseState::Ready
+        ));
         status.checkpointed = true;
-        assert!(jobs.close_ready(&status, &exit, false));
+        assert!(matches!(
+            jobs.close_state(&status, &exit),
+            CloseState::Ready
+        ));
     }
     #[test]
     fn conflict_inspection_is_bound_to_the_original_directory_and_answer() {
@@ -1134,7 +1136,6 @@ mod transfers {
                     id: i.to_string(),
                     name: format!("item{i}"),
                     uri: format!("src{i}"),
-                    directory: false,
                 })
                 .collect(),
         )
@@ -1219,7 +1220,6 @@ mod transfers {
                 id: "u".into(),
                 name: "x".into(),
                 uri: "source".into(),
-                directory: false,
             }],
         )
         .unwrap();
@@ -1308,7 +1308,10 @@ mod transfers {
             }
             jobs.confirm_close(&reg, &close).unwrap();
             let mut status = reg.transfer_status(1).unwrap();
-            assert!(!jobs.close_ready(&status, &close, false));
+            assert!(matches!(
+                jobs.close_state(&status, &close),
+                CloseState::Waiting
+            ));
             for drained in [false, true] {
                 if drained {
                     status.draining.clear();
@@ -1321,7 +1324,10 @@ mod transfers {
                     }
                 }
             }
-            assert!(jobs.close_ready(&status, &close, false));
+            assert!(matches!(
+                jobs.close_state(&status, &close),
+                CloseState::Ready
+            ));
             assert_eq!(endings, 1);
         }
     }
@@ -1335,7 +1341,10 @@ mod transfers {
             let status = reg.transfer_status(1).unwrap();
             let close = jobs.prepare_close(&status, [1].into(), exit);
             jobs.confirm_close(&reg, &close).unwrap();
-            assert!(jobs.close_ready(&status, &close, false));
+            assert!(matches!(
+                jobs.close_state(&status, &close),
+                CloseState::Ready
+            ));
             assert!(
                 jobs.upload(&reg, &b, plan(&b, s, "blocked"), Decision::Skip, 0)
                     .is_err()
@@ -1366,10 +1375,12 @@ mod transfers {
         ));
         let code = jobs.close_state(&status, &exit).notice().unwrap();
         assert_eq!(recovery(code), Some(Recovery::ExitAnyway));
-        assert!(!jobs.close_ready(&status, &exit, false));
-        assert!(jobs.close_ready(&status, &exit, true));
+
         status.draining.insert("d".into());
-        assert!(!jobs.close_ready(&status, &exit, true));
+        assert!(matches!(
+            jobs.close_state(&status, &exit),
+            CloseState::Waiting
+        ));
         let changes = jobs.update(&reg, &status, Duration::ZERO);
         assert!(changes.iter().any(|e| matches!(
             e,
@@ -1480,7 +1491,6 @@ mod transfers {
                     id: "a".into(),
                     name: "x".into(),
                     uri: "source".into(),
-                    directory: false,
                 }],
             )
             .unwrap();

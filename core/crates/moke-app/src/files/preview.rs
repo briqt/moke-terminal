@@ -339,6 +339,15 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Viewer<D, I> {
         self.content = Some(Content::Stored(token));
         vec![PreviewAction::Display(Content::Stored(token))]
     }
+    pub fn disconnect(&mut self) -> Option<PreviewAction> {
+        self.changed = true;
+        self.error = Some("files.disconnected");
+        if let Some(PreviewAction::Read { id, .. }) = self.pending.take() {
+            Some(PreviewAction::Cancel(id))
+        } else {
+            None
+        }
+    }
     fn retire(&mut self) -> Option<PreviewAction> {
         if let Some(PreviewAction::Read { id, .. }) = self.pending.take() {
             return Some(PreviewAction::Cancel(id));
@@ -439,6 +448,10 @@ impl<D: Clone + Eq, I: Clone + Eq> Copies<D, I> {
             name: files::download_name(files::local_system(), &file.item.name.to_string_lossy()),
         })
     }
+    /// Late delivery may repeat a token which is already in use by a viewer.
+    pub fn owns(&self, token: u64) -> bool {
+        self.opened.contains_key(&token) || self.launching.values().any(|&(_, t)| t == token)
+    }
     pub fn received(
         &mut self,
         browser: &Browser<D, I>,
@@ -448,19 +461,14 @@ impl<D: Clone + Eq, I: Clone + Eq> Copies<D, I> {
         let scope = self
             .pending
             .remove(&id)
-            .filter(|file| file.current(browser));
+            .filter(|file| browser.binding(file.scope.pane) == Some(&file.binding));
         match (scope.map(|file| file.scope.pane), token) {
             (Some(pane), Ok(token)) => {
                 self.launching.insert(id, (pane, token));
                 Some(CopyAction::Launch { request: id, token })
             }
             (Some(_), Err(code)) => Some(CopyAction::Notice(code)),
-            (None, Ok(token))
-                if !self.opened.contains_key(&token)
-                    && !self.launching.values().any(|&(_, t)| t == token) =>
-            {
-                Some(CopyAction::Release(token))
-            }
+            (None, Ok(token)) if !self.owns(token) => Some(CopyAction::Release(token)),
             _ => None,
         }
     }
@@ -476,6 +484,20 @@ impl<D: Clone + Eq, I: Clone + Eq> Copies<D, I> {
         }
         self.opened.insert(token, pane);
         vec![CopyAction::Notice("files.openedCopy")]
+    }
+    /// The originating connection ended. A launched application's copy
+    /// lives until its pane closes, independently of the next connection.
+    pub fn disconnect(&mut self, pane: PaneId) -> Vec<CopyAction> {
+        let mut out = vec![];
+        self.pending.retain(|&id, file| {
+            if file.scope.pane != pane {
+                return true;
+            }
+            out.push(CopyAction::Cancel(id));
+            out.push(CopyAction::Notice("files.disconnected"));
+            false
+        });
+        out
     }
     pub fn close(&mut self, pane: Option<PaneId>) -> Vec<CopyAction> {
         let mut out = vec![];

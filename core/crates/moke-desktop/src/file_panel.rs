@@ -3,43 +3,229 @@
 
 //! One serial worker per file panel. Keep sorting, filtering, comparing
 //! snapshots and encoding their rows off the terminal's input loop.
-use crate::disk::{Directory, Item};
-use moke_app::files::{Browser, Identity};
-use std::sync::mpsc;
-use tokio::sync::oneshot;
+mod changes;
+mod command;
+mod events;
+mod preview;
+mod remote;
+mod transfers;
+pub use remote::{export, remote_preview};
+mod native;
+mod receipts;
+mod worker;
+pub use native::{NativeRequest, NativeResult};
+pub use worker::{Job, Panel, Receipt};
+mod window;
+pub use changes::{local_change, remote_change};
+use receipts::Pending;
+#[cfg(test)]
+mod fixtures;
 
+use crate::{
+    disk::{self, Directory, Item},
+    message::{self, files as text},
+    protocol::{Events, Wake},
+};
+use moke_app::files::{self, *};
+use moke_domain::{EntryKind, local_shell::PasteShell, split::PaneId};
+use moke_kernel::files::{FileError, Registry, page};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, LazyLock, mpsc},
+    time::{Duration, Instant},
+};
+pub use transfers::{Application, Updates, inspect};
+use window::Window;
+
+type Result<T> = std::result::Result<T, &'static str>;
+const INVALID: &str = "invalid";
+const STALE: &str = "files.stale";
 pub type Model = Browser<Directory, Identity<Item>>;
-type Command = Box<dyn FnOnce(&mut Model) + Send>;
+pub type Selected = File<Directory, Identity<Item>>;
+pub type Mutation = Request<Directory, Identity<Item>>;
+type BatchStep = Step<Directory, Identity<Item>>;
 
-pub struct Panel(mpsc::Sender<Command>);
+pub fn enabled() -> bool {
+    static ENABLED: LazyLock<bool> = LazyLock::new(|| {
+        std::env::var_os("MOKE_FILES").as_deref() == Some(std::ffi::OsStr::new("1"))
+    });
+    *ENABLED
+}
 
-impl Panel {
-    pub fn start() -> std::io::Result<Self> {
-        let (tx, rx) = mpsc::channel::<Command>();
-        std::thread::Builder::new()
-            .name("file-panel".into())
-            .spawn(move || {
-                let mut browser = Model::default();
-                for command in rx {
-                    command(&mut browser);
-                }
-            })?;
-        Ok(Self(tx))
-    }
+/// Only Command is sourced from UI JSON. Session, visibility, native grants
+/// and the evidence returned by disk or network workers come from the host.
+pub enum Input {
+    Session {
+        pane: PaneId,
+        binding: Binding,
+        label: String,
+        home: Option<String>,
+        shell: Option<PasteShell>,
+        connection: Option<Box<Connection>>,
+    },
+    Drop {
+        scope: Scope,
+        into: Option<Key>,
+        sources: Vec<Source>,
+    },
+    Show(Option<PaneId>),
+    Remove(PaneId),
+    Terminal {
+        pane: PaneId,
+        binding: Binding,
+        path: Option<Path>,
+    },
+    Refresh(PaneId),
+    Language(bool),
+    Command {
+        id: u64,
+        view: PaneId,
+        args: Value,
+    },
+    Local(Scope, disk::Update),
+    Remote(Scope, std::result::Result<page::Listing, FileError>),
+    FailedRead(Scope, &'static str),
+    Reply(u64, Reply),
+    Timeout(u64),
+    Transfers(Arc<[TransferEvent]>),
+    Wake,
+}
 
-    /// Do not wait on this receiver in the keyboard loop. Keep final
-    /// receipts in the same order as listing and interaction changes.
-    pub fn submit<T: Send + 'static>(
-        &self,
-        apply: impl FnOnce(&mut Model) -> T + Send + 'static,
-    ) -> Result<oneshot::Receiver<T>, &'static str> {
-        let (tx, rx) = oneshot::channel();
-        self.0
-            .send(Box::new(move |browser| {
-                let _ = tx.send(apply(browser));
-            }))
-            .map_err(|_| "files.requestEnded")?;
-        Ok(rx)
+pub enum Reply {
+    Discarded(moke_kernel::files::queue::Discarded),
+    Change(Answer),
+    Trash(Trash),
+    Verified(disk::Result<disk::Presence>),
+    Preview(Result<Sample>),
+    Stored { token: u64, changed: bool },
+    Export(Result<u64>),
+    Native(Result<()>),
+    Sources(Result<Vec<Source>>),
+    Destination(Result<String>),
+    Child(Result<page::Listing>),
+    Inspected(Result<HashMap<String, Option<moke_ssh::SftpAttrs>>>),
+}
+
+pub enum Trash {
+    Reported,
+    Unavailable,
+    Cancelled,
+    Refused(disk::Error),
+}
+
+pub struct Source {
+    pub path: PathBuf,
+    /// The source reference for remote uploads, obtained by the host.
+    pub grant: Option<String>,
+    pub directory: bool,
+}
+
+/// Requests contain the original objects. A native shell never chooses
+/// the input destination, the server or the target of a pending question.
+pub enum Work {
+    CleanAbandoned,
+    Unavailable,
+    Discard {
+        id: u64,
+        run: u64,
+        task: String,
+    },
+    Read {
+        scope: Scope,
+        binding: Binding,
+        path: Path,
+        previous: Option<Directory>,
+    },
+    CancelRead(Scope),
+    /// All mutations for a removed pane have a terminal receipt. The
+    /// session owner still waits for its kernel transfers to drain.
+    Retired(PaneId),
+    Mutate(Box<Mutation>),
+    Trash {
+        pane: PaneId,
+        id: u64,
+        item: Item,
+    },
+    VerifyTrash {
+        id: u64,
+        item: Item,
+    },
+    Cancel(u64),
+    Native {
+        id: u64,
+        pane: PaneId,
+        binding: Binding,
+        action: Native,
+    },
+    Preview {
+        id: u64,
+        file: Box<Selected>,
+        offset: u64,
+        limit: usize,
+        image: bool,
+        confirmed: bool,
+    },
+    Export {
+        id: u64,
+        file: Box<Selected>,
+        name: String,
+    },
+    Release(u64),
+    Child {
+        id: u64,
+        pane: PaneId,
+        path: String,
+        server: moke_ssh::HostKeys,
+        session: moke_kernel::control::OperationId,
+    },
+    Inspect {
+        id: u64,
+        pane: PaneId,
+        session: moke_kernel::control::OperationId,
+        directory: page::Directory,
+        server: moke_ssh::HostKeys,
+        names: Vec<String>,
+    },
+}
+
+pub enum Native {
+    Copy(String),
+    Insert(String),
+    Open(Item),
+    Reveal(PathBuf),
+    Launch(u64),
+    ChooseSources,
+    SaveAs(String),
+}
+
+/// Invoke publish on the serial panel worker. Only the returned requests
+/// and next wake time need to cross back to the host loop.
+#[derive(Default)]
+pub struct Delivery {
+    events: Vec<(PaneId, Value)>,
+    completed: Option<(u64, Result<()>)>,
+    work: Vec<Work>,
+    receipts: Vec<Option<Receipt>>,
+    pub deadline: Option<Instant>,
+}
+impl Delivery {
+    pub fn publish<W: Wake>(self, events: &Events<W>) -> (Vec<Job>, Option<Instant>) {
+        for (pane, value) in self.events {
+            events.notify(pane, "files", value);
+        }
+        if let Some((id, result)) = self.completed {
+            events.finish(id, result);
+        }
+        debug_assert_eq!(self.work.len(), self.receipts.len());
+        let jobs = self
+            .work
+            .into_iter()
+            .zip(self.receipts)
+            .map(|(work, receipt)| Job { work, receipt })
+            .collect();
+        (jobs, self.deadline)
     }
 }
 
@@ -52,19 +238,24 @@ mod tests {
 
     #[test]
     fn a_busy_panel_cannot_block_or_reorder_host_commands() {
-        let panel = Panel::start().unwrap();
+        let panel = Panel::spawn(
+            Application::new(Arc::new(Registry::default()), 1),
+            false,
+            |_| {},
+        )
+        .unwrap();
         let (send, wait) = mpsc::channel();
         let (sent, received) = mpsc::channel();
         let origin = std::thread::current().id();
         let _first = panel
-            .submit(move |browser| {
+            .probe(move |browser| {
                 assert_ne!(std::thread::current().id(), origin);
                 wait.recv_timeout(Duration::from_secs(5)).unwrap();
                 browser.session(1, Binding::Telnet, Duration::ZERO);
             })
             .unwrap();
         let _second = panel
-            .submit(move |browser| sent.send(browser.binding(1).cloned()).unwrap())
+            .probe(move |browser| sent.send(browser.binding(1).cloned()).unwrap())
             .unwrap();
         send.send(()).unwrap();
         assert_eq!(
@@ -76,7 +267,12 @@ mod tests {
     #[test]
     #[ignore = "measure the host submission separately from worker processing"]
     fn remote_listing_timings() {
-        let panel = Panel::start().unwrap();
+        let panel = Panel::spawn(
+            Application::new(Arc::new(Registry::default()), 1),
+            false,
+            |_| {},
+        )
+        .unwrap();
         for count in [10_000, 50_000] {
             for refresh in [false, true] {
                 let listing = page::Listing {
@@ -108,7 +304,7 @@ mod tests {
                 let (tx, rx) = mpsc::channel();
                 let start = Instant::now();
                 let _reply = panel
-                    .submit(move |b| {
+                    .probe(move |b| {
                         let pane = count as u64;
                         b.session(
                             pane,

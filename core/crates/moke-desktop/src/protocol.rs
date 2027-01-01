@@ -156,6 +156,7 @@ pub enum Op {
     Import,
     UseKey,
     Layout,
+    Files,
 }
 /// Secret fields never enter the general JSON tree or a UI completion.
 pub struct Request {
@@ -266,6 +267,8 @@ impl Op {
             "answer" if view > 0 && v["ask"].is_u64() && v["attempt"].is_u64() => Self::Answer,
             "foreground" => Self::Foreground,
             "layout" => Self::Layout,
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+            "files" if view != 0 && crate::file_panel::enabled() => Self::Files,
             _ if view == 0 => return None,
             "clearFingerprint"
                 if v["attempt"].is_u64() && v["jump"].is_boolean() && v["saved"].is_string() =>

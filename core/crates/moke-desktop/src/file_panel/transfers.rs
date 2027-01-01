@@ -1,0 +1,694 @@
+// Copyright (C) 2026 郑州墨客智能科技有限公司
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use moke_kernel::files::queue::{Discarded, Leftover};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use moke_domain::CheckpointState as State;
+use moke_kernel::files::{queue::TransferStatus, transfer::TransferCall};
+use moke_kernel::platform::HostAnswer;
+use moke_ssh::SftpAttrs;
+use std::{
+    collections::HashSet,
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+/// One owner per running kernel queue, shared across windows. No disk,
+/// network or UI call runs while the Jobs guard is held.
+pub struct Application {
+    registry: Arc<Registry>,
+    run: u64,
+    cleanup: AtomicBool,
+    taken: AtomicBool,
+    jobs: Mutex<Jobs>,
+    pub(super) start: Instant,
+    contents: Mutex<HashMap<PaneId, (u64, Content)>>,
+}
+
+impl Application {
+    pub fn new(registry: Arc<Registry>, run: u64) -> Arc<Self> {
+        Arc::new(Self {
+            registry,
+            run,
+            jobs: Mutex::new(Jobs::new(run)),
+            cleanup: AtomicBool::new(false),
+            taken: AtomicBool::new(false),
+            start: Instant::now(),
+            contents: Mutex::default(),
+        })
+    }
+    pub(super) fn now(&self) -> Duration {
+        self.start.elapsed()
+    }
+    fn status(&self) -> Result<TransferStatus> {
+        self.registry.transfer_status(self.run).ok_or(STALE)
+    }
+    pub(super) fn take_cleanup(&self) -> bool {
+        !self.cleanup.swap(true, Ordering::AcqRel)
+    }
+    /// Exactly one subscriber advances the projection for this application.
+    pub fn take_updates(self: &Arc<Self>) -> Option<Updates> {
+        (!self.taken.swap(true, Ordering::AcqRel)).then(|| Updates(self.clone()))
+    }
+    pub(super) fn interrupt(&self, pane: PaneId) {
+        self.jobs.lock().unwrap().interrupt(&self.registry, pane);
+    }
+    pub fn attempt(
+        &self,
+        call: &TransferCall,
+        connection: &Connection,
+        resource: u64,
+    ) -> Result<HostAnswer> {
+        self.jobs
+            .lock()
+            .unwrap()
+            .attempt(call, connection, resource)
+    }
+    /// The transfer host provides a stable code, never a translated sentence
+    /// or a raw diagnostic that could be persisted in the download record.
+    pub fn explain(&self, code: &str) -> HostAnswer {
+        let text = if message::text(code, false).is_some() {
+            code
+        } else {
+            "files.requestEnded"
+        };
+        HostAnswer::Explained {
+            text: text.to_owned(),
+        }
+    }
+    pub fn prepare_close(&self, panes: HashSet<PaneId>, exit: bool) -> Result<Close> {
+        Ok(self
+            .jobs
+            .lock()
+            .unwrap()
+            .prepare_close(&self.status()?, panes, exit))
+    }
+    pub fn confirm_close(&self, close: &Close) -> Result<()> {
+        self.jobs
+            .lock()
+            .unwrap()
+            .confirm_close(&self.registry, close)
+    }
+    pub fn close_state(&self, close: &Close) -> Result<CloseState> {
+        Ok(self
+            .jobs
+            .lock()
+            .unwrap()
+            .close_state(&self.status()?, close))
+    }
+    pub fn reopen(&self, close: &Close) {
+        self.jobs.lock().unwrap().reopen(close);
+    }
+
+    /// UI events contain the token, never a JSON array of image bytes.
+    pub fn content(&self, pane: PaneId, id: u64) -> Option<Content> {
+        self.contents
+            .lock()
+            .unwrap()
+            .get(&pane)
+            .filter(|(key, _)| *key == id)
+            .map(|(_, c)| c.clone())
+    }
+    pub(super) fn owns_content(&self, token: u64) -> bool {
+        self.contents
+            .lock()
+            .unwrap()
+            .values()
+            .any(|(_, c)| matches!(c,Content::Stored(t) if *t==token))
+    }
+    pub(super) fn present(&self, pane: PaneId, model: &Model, content: Content) -> u64 {
+        let id = model.request();
+        self.contents.lock().unwrap().insert(pane, (id, content));
+        id
+    }
+    pub(super) fn clear_content(&self, pane: PaneId) {
+        self.contents.lock().unwrap().remove(&pane);
+    }
+}
+
+pub struct Updates(Arc<Application>);
+impl Updates {
+    /// On a notification or timer, send this same batch to every window.
+    pub fn update(&mut self) -> Result<(Arc<[TransferEvent]>, Option<Instant>)> {
+        let app = &self.0;
+        let mut jobs = app.jobs.lock().unwrap();
+        let changes = jobs.update(&app.registry, &app.status()?, app.now());
+        Ok((
+            changes.into(),
+            jobs.deadline().and_then(|d| app.start.checked_add(d)),
+        ))
+    }
+}
+
+impl Job {
+    /// Only the kernel can reserve and remove an incomplete download.
+    pub async fn discard(self, queue: &moke_kernel::files::transfer::Transfers) -> Result<()> {
+        let Work::Discard { run, task, .. } = self.work else {
+            return Err(INVALID);
+        };
+        if run != queue.run {
+            return Err(STALE);
+        }
+        let receipt = self.receipt.ok_or(INVALID)?;
+        receipt.reply(Reply::Discarded(queue.discard(task).await))
+    }
+}
+
+pub(super) struct Target {
+    pane: PaneId,
+    binding: Binding,
+    directory: files::Directory<Directory>,
+    entry: Option<files::Item<Identity<Item>>>,
+}
+impl Target {
+    fn capture(model: &Model, scope: Scope, key: Option<&Key>) -> Result<Self> {
+        let pane = scope.pane;
+        Ok(Self {
+            pane,
+            binding: model.binding(pane).ok_or(STALE)?.clone(),
+            directory: model.directory(scope).ok_or(STALE)?.clone(),
+            entry: key.map(|key| model.item(scope, key)).transpose()?,
+        })
+    }
+    fn current(&self, model: &Model) -> Result<Scope> {
+        let scope = model.scope(self.pane).ok_or(STALE)?;
+        if model.binding(self.pane) != Some(&self.binding)
+            || model.directory(scope) != Some(&self.directory)
+            || !model.can_transfer(scope)
+        {
+            return Err(STALE);
+        }
+        if let Some(entry) = &self.entry
+            && !entry.same_file(&model.item(scope, &entry.name)?)
+        {
+            return Err(STALE);
+        }
+        Ok(scope)
+    }
+}
+
+pub(super) enum Admission {
+    Import(Target),
+    Download(Target),
+    Child(Target, Vec<Upload>),
+    Inspect(Uploads),
+    Upload(Uploads, Question),
+    Retry(String, u64, Question),
+}
+impl Admission {
+    pub(super) fn accepts(&self, reply: &Option<Reply>) -> bool {
+        matches!(
+            (self, reply),
+            (_, None)
+                | (Self::Import(_), Some(Reply::Sources(_)))
+                | (Self::Download(_), Some(Reply::Destination(_)))
+                | (Self::Child(..), Some(Reply::Child(_)))
+                | (Self::Inspect(_), Some(Reply::Inspected(_)))
+        )
+    }
+    fn pending(self) -> Pending {
+        Pending::Transfer(Box::new(self))
+    }
+    pub(super) fn question(&self) -> Option<&Question> {
+        match self {
+            Self::Upload(_, q) | Self::Retry(_, _, q) => Some(q),
+            _ => None,
+        }
+    }
+}
+
+/// A refused inspection must never be mistaken for an available name.
+pub async fn inspect(
+    page: &page::Page,
+    directory: page::Directory,
+    server: moke_ssh::HostKeys,
+    names: Vec<String>,
+) -> Result<HashMap<String, Option<SftpAttrs>>> {
+    let mut result = HashMap::new();
+    for name in names {
+        let attrs = page
+            .inspect(directory.clone(), name.clone(), server.clone())
+            .await
+            .map_err(|e| remote_error(Context::Attributes, &e))?;
+        result.insert(name, attrs);
+    }
+    Ok(result)
+}
+
+fn created() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+fn new_id() -> Result<String> {
+    moke_app::new_id().map_err(|_| "files.busy")
+}
+
+impl Window {
+    fn connection(&self, pane: PaneId) -> Result<&Connection> {
+        self.connections.get(&pane).ok_or("files.disconnected")
+    }
+    fn question(&mut self, pane: PaneId, admission: Admission) -> Result<()> {
+        if self.pending.values().any(|(p, kind)| {
+            *p == pane && matches!(kind,Pending::Transfer(a) if a.question().is_some())
+        }) {
+            return Err("files.busy");
+        }
+        let id = self.browser.request();
+        self.ask(pane, id, admission.question().unwrap());
+        self.pending.insert(id, (pane, admission.pending()));
+        let events = self
+            .browser
+            .interaction(pane, Interaction::Question, true, self.now);
+        self.display(events);
+        Ok(())
+    }
+    pub(super) fn show_questions(&mut self, pane: PaneId) {
+        let question = self
+            .pending
+            .iter()
+            .find_map(|(&id, (owner, kind))| match kind {
+                Pending::Transfer(a) if *owner == pane => a.question().map(|q| (id, q.clone())),
+                _ => None,
+            });
+        if let Some((id, q)) = question {
+            self.ask(pane, id, &q);
+        }
+    }
+    pub(super) fn transfer_answer(
+        &mut self,
+        pane: PaneId,
+        id: u64,
+        decision: Decision,
+    ) -> Result<()> {
+        let Some((owner, Pending::Transfer(a))) = self.pending.get(&id) else {
+            return Err(STALE);
+        };
+        let question = a.question().ok_or(INVALID)?;
+        if *owner != pane
+            || !text::prompt(question, "", self.zh)
+                .choices
+                .iter()
+                .any(|(d, _)| *d == decision)
+        {
+            return Err(INVALID);
+        }
+        let Some((_, Pending::Transfer(a))) = self.pending.remove(&id) else {
+            unreachable!()
+        };
+        let result = match *a {
+            Admission::Upload(plan, _) => self.app.jobs.lock().unwrap().upload(
+                &self.app.registry,
+                &self.browser,
+                plan,
+                decision,
+                created(),
+            ),
+            Admission::Retry(task, attempt, _) => self.connection(pane).and_then(|connection| {
+                self.app.jobs.lock().unwrap().retry(
+                    &self.app.registry,
+                    connection,
+                    &task,
+                    Some((attempt, decision)),
+                )
+            }),
+            _ => unreachable!(),
+        };
+        self.resume_questions(pane);
+        result
+    }
+    fn resume_questions(&mut self, pane: PaneId) {
+        let events = self
+            .browser
+            .interaction(pane, Interaction::Question, false, self.now);
+        self.display(events);
+    }
+
+    pub(super) fn import(&mut self, scope: Scope, into: Option<Key>) -> Result<()> {
+        let target = Target::capture(&self.browser, scope, into.as_ref())?;
+        self.native(
+            scope.pane,
+            Native::ChooseSources,
+            Admission::Import(target).pending(),
+        )
+    }
+    pub(super) fn drop_files(
+        &mut self,
+        scope: Scope,
+        into: Option<Key>,
+        sources: Vec<Source>,
+    ) -> Result<()> {
+        let scope = self.browser.drop_scope(scope).ok_or(STALE)?;
+        let target = Target::capture(&self.browser, scope, into.as_ref())?;
+        self.sources(target, sources)
+    }
+    fn sources(&mut self, target: Target, mut sources: Vec<Source>) -> Result<()> {
+        let scope = target.current(&self.browser)?;
+        if self.browser.visible() != Some(scope) {
+            return Err(STALE);
+        }
+        let pane = scope.pane;
+        let remote = matches!(target.binding, Binding::Remote { .. });
+        let len = sources.len();
+        sources.retain(|s| !s.directory);
+        if sources.len() != len {
+            self.notice(
+                pane,
+                if remote {
+                    "files.skipFolder"
+                } else {
+                    "files.skipLocalFolder"
+                },
+            );
+        }
+        if sources.is_empty() {
+            return Ok(());
+        }
+        if !remote {
+            if target.entry.is_some() {
+                return Err("files.unsupportedItem");
+            }
+            return self.change(
+                scope,
+                Change::Copy(sources.into_iter().map(|s| s.path).collect()),
+            );
+        }
+        let files = sources
+            .into_iter()
+            .map(|s| {
+                Ok(Upload {
+                    id: new_id()?,
+                    name: s
+                        .path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .ok_or("files.invalidName")?
+                        .into(),
+                    uri: s.grant.ok_or("files.localOpen")?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if let Some(entry) = &target.entry {
+            if entry.kind != EntryKind::Directory {
+                return Err("files.notDirectory");
+            }
+            let Some(Path::Remote(path)) = self
+                .browser
+                .paths(scope, std::slice::from_ref(&entry.name))?
+                .pop()
+            else {
+                return Err(STALE);
+            };
+            let connection = self.connection(pane)?;
+            let Link::Ready(session) = connection.link else {
+                return Err(STALE);
+            };
+            let files::Directory::Remote { server, .. } = &target.directory else {
+                return Err(STALE);
+            };
+            if !server.same_servers(&connection.server) {
+                return Err("files.serverChanged");
+            }
+            let server = server.clone();
+            let id = self.register(pane, Admission::Child(target, files).pending());
+            self.work(Work::Child {
+                id,
+                pane,
+                path,
+                server,
+                session,
+            });
+            Ok(())
+        } else {
+            self.inspect_sources(scope, files, None)
+        }
+    }
+    fn inspect_sources(
+        &mut self,
+        scope: Scope,
+        files: Vec<Upload>,
+        child: Option<(&Key, page::Listing)>,
+    ) -> Result<()> {
+        let pane = scope.pane;
+        let connection = self.connection(pane)?;
+        let Link::Ready(session) = connection.link else {
+            return Err(STALE);
+        };
+        let plan = Uploads::prepare(&self.browser, scope, connection.clone(), child, files)?;
+        let (directory, server, names) = plan.inspections();
+        let (directory, server, names) = (
+            directory.clone(),
+            server.clone(),
+            names.map(str::to_owned).collect(),
+        );
+        let id = self.register(pane, Admission::Inspect(plan).pending());
+        self.work(Work::Inspect {
+            id,
+            pane,
+            session,
+            directory,
+            server,
+            names,
+        });
+        Ok(())
+    }
+
+    pub(super) fn download(&mut self, scope: Scope, keys: Vec<Key>, choose: bool) -> Result<()> {
+        if keys.is_empty() {
+            return Err(INVALID);
+        }
+        if choose {
+            let [key] = keys.as_slice() else {
+                return Err(INVALID);
+            };
+            let target = Target::capture(&self.browser, scope, Some(key))?;
+            if !matches!(target.binding, Binding::Remote { .. }) {
+                return Err(INVALID);
+            }
+            let name = moke_domain::files::download_name(
+                moke_domain::files::local_system(),
+                &key.to_string_lossy(),
+            );
+            self.native(
+                scope.pane,
+                Native::SaveAs(name),
+                Admission::Download(target).pending(),
+            )
+        } else {
+            let downloads = keys
+                .into_iter()
+                .map(|name| {
+                    Ok(Download {
+                        id: new_id()?,
+                        name,
+                        tree: String::new(),
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            self.queue_downloads(scope, downloads)
+        }
+    }
+    fn queue_downloads(&self, scope: Scope, downloads: Vec<Download>) -> Result<()> {
+        let connection = self.connection(scope.pane)?;
+        self.app.jobs.lock().unwrap().download(
+            &self.app.registry,
+            &self.browser,
+            scope,
+            connection,
+            downloads,
+            created(),
+        )
+    }
+    pub(super) fn admit(
+        &mut self,
+        pane: PaneId,
+        admission: Admission,
+        reply: Option<Reply>,
+    ) -> Result<()> {
+        match (admission, reply) {
+            (Admission::Import(target), Some(Reply::Sources(sources))) => {
+                self.sources(target, sources?)
+            }
+            (Admission::Download(target), Some(Reply::Destination(tree))) => {
+                let tree = tree?;
+                if tree.is_empty() {
+                    return Err(INVALID);
+                }
+                let scope = target.current(&self.browser)?;
+                let name = target.entry.ok_or(STALE)?.name;
+                self.queue_downloads(
+                    scope,
+                    vec![Download {
+                        id: new_id()?,
+                        name,
+                        tree,
+                    }],
+                )
+            }
+            (Admission::Child(target, files), Some(Reply::Child(child))) => {
+                let scope = target.current(&self.browser)?;
+                self.inspect_sources(
+                    scope,
+                    files,
+                    Some((&target.entry.ok_or(STALE)?.name, child?)),
+                )
+            }
+            (Admission::Inspect(mut plan), Some(Reply::Inspected(items))) => {
+                if let Some(q) = plan.inspected(items?)? {
+                    self.question(pane, Admission::Upload(plan, q))
+                } else {
+                    self.app.jobs.lock().unwrap().upload(
+                        &self.app.registry,
+                        &self.browser,
+                        plan,
+                        Decision::Skip,
+                        created(),
+                    )
+                }
+            }
+            (a, None) => {
+                if a.question().is_some() {
+                    self.resume_questions(pane)
+                }
+                Err("files.requestEnded")
+            }
+            _ => Err(INVALID),
+        }
+    }
+    pub(super) fn transfer(&mut self, pane: PaneId, task: &str, operation: &str) -> Result<()> {
+        let jobs = &self.app.jobs;
+        let registry = &self.app.registry;
+        match operation {
+            "cancel" => {
+                jobs.lock().unwrap().cancel(registry, task.into());
+                Ok(())
+            }
+            "remove" => {
+                let status = self.app.status()?;
+                let row = status
+                    .snapshot
+                    .rows
+                    .iter()
+                    .find(|r| r.id == task)
+                    .ok_or(STALE)?;
+                if status.draining.contains(task) || row.active() {
+                    return Err("files.stopping");
+                }
+                match status.snapshot.leftovers.get(task) {
+                    Some(Leftover::Owned) => {
+                        let id = self.register(pane, Pending::Discard);
+                        self.work(Work::Discard {
+                            id,
+                            run: self.app.run,
+                            task: task.into(),
+                        });
+                        Ok(())
+                    }
+                    Some(Leftover::Deleting) => Err("files.stopping"),
+                    other => {
+                        jobs.lock().unwrap().remove(registry, task.into())?;
+                        if other.is_some() {
+                            self.discarded(pane, Discarded::Kept);
+                        }
+                        Ok(())
+                    }
+                }
+            }
+            "retry" | "resume" => {
+                let row = jobs
+                    .lock()
+                    .unwrap()
+                    .show()
+                    .find(|t| t.id == task)
+                    .cloned()
+                    .ok_or(STALE)?;
+                if row.draining {
+                    return Err("files.stopping");
+                }
+                if let Some(question) = row.question() {
+                    if row.host != self.connection(pane)?.target.host.id {
+                        return Err(STALE);
+                    }
+                    self.question(
+                        pane,
+                        Admission::Retry(task.into(), row.restart.ok_or(STALE)?, question),
+                    )
+                } else {
+                    jobs.lock()
+                        .unwrap()
+                        .retry(registry, self.connection(pane)?, task, None)
+                }
+            }
+            _ => Err(INVALID),
+        }
+    }
+
+    pub(super) fn discarded(&mut self, pane: PaneId, outcome: Discarded) {
+        if let Some(TransferEvent::Notice(code)) = Jobs::discarded(outcome) {
+            self.notice(pane, code);
+        }
+    }
+    fn row(&mut self, task: &Task) {
+        let current = matches!(self.browser.visible().and_then(|s|self.browser.binding(s.pane)),Some(Binding::Remote{host,..}) if host==&task.host);
+        let (name, target) = text::transfer(task, current, self.zh);
+        let state = match task.state {
+            State::Queued => "queued",
+            State::Running => "running",
+            State::Failed => "failed",
+            State::Cancelled => "cancelled",
+            State::Done => "done",
+        };
+        let error = task.error().map(|e| events::message(e, self.zh));
+        self.emit(0,json!({"kind":"transfer","task":task.id,"name":name,"target":target,"upload":task.upload,
+            "done":task.done,"total":task.total,"state":state,"error":error,"draining":task.draining}));
+    }
+    pub(super) fn show_transfers(&mut self) {
+        let rows = self
+            .app
+            .jobs
+            .lock()
+            .unwrap()
+            .show()
+            .cloned()
+            .collect::<Vec<_>>();
+        self.emit(0, json!({"kind":"resetTransfers"}));
+        for row in &rows {
+            self.row(row)
+        }
+        self.summary(&rows);
+    }
+    fn summary(&mut self, rows: &[Task]) {
+        let active = rows
+            .iter()
+            .filter(|t| matches!(t.state, State::Running | State::Queued))
+            .count();
+        self.emit(0,json!({"kind":"transfers","count":rows.len(),"active":active,
+            "summary":text::summary(rows.len(),false,self.zh),"sidebar":text::summary(active,true,self.zh)}));
+    }
+    pub(super) fn transfers(&mut self, events: &[TransferEvent]) {
+        for event in events {
+            match event {
+                TransferEvent::Row(task)=>self.row(task),
+                TransferEvent::Remove(task)=>self.emit(0,json!({"kind":"removeTransfer","task":task})),
+                TransferEvent::Drained(task)=>self.emit(0,json!({"kind":"drained","task":task})),
+                TransferEvent::Refresh{pane,directory}=>{
+                    if self.browser.scope(*pane).and_then(|s|self.browser.directory(s)).is_some_and(|dir|matches!(dir,files::Directory::Remote{directory:d,..} if &d.path==directory)){self.refresh(*pane);}
+                }
+                TransferEvent::Notice(code)|TransferEvent::Storage{notice:Some(code),..}=>self.notice(0,code),
+                TransferEvent::Storage{notice:None,..}=>()
+            }
+        }
+        let rows = self
+            .app
+            .jobs
+            .lock()
+            .unwrap()
+            .show()
+            .cloned()
+            .collect::<Vec<_>>();
+        self.summary(&rows);
+    }
+}

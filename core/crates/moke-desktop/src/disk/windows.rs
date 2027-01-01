@@ -109,6 +109,25 @@ pub(super) fn run(op: Operation, work: &Work) -> Result<()> {
             }
             Ok(())
         }
+        Operation::VerifyTrash(item) => {
+            let root = parent(&item.directory, work)?;
+            let presence = match child(&root, &item.name, FILE_READ_ATTRIBUTES, SHARE) {
+                Ok(file) => {
+                    let info = basic(&file)?;
+                    if identity(&file, info.CreationTime)? == item.id
+                        && handles::file_kind(&file, info.FileAttributes)? == item.kind
+                    {
+                        Presence::Here
+                    } else {
+                        Presence::Replaced
+                    }
+                }
+                Err(Error::Missing) => Presence::Gone,
+                Err(error) => return Err(error),
+            };
+            parent(&item.directory, work)?;
+            work.emit(Update::Presence(presence))
+        }
         Operation::Check(item) => {
             let root = parent(&item.directory, work)?;
             handles::selected(&root, &item, FILE_READ_ATTRIBUTES, SHARE, work)?;

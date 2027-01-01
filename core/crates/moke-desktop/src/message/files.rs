@@ -5,6 +5,16 @@ use super::Entry;
 
 pub(super) const TEXTS: &[Entry] = &[
     Entry(
+        &["files.trashUnchanged"],
+        "此项目仍在原处。",
+        "The item is still in its original location.",
+    ),
+    Entry(
+        &["files.skipLocalFolder"],
+        "暂不支持复制目录。",
+        "Copying folders isn't supported yet.",
+    ),
+    Entry(
         &["files.remoteItemDenied"],
         "服务器拒绝访问此项目。",
         "The server denied access to this item.",
