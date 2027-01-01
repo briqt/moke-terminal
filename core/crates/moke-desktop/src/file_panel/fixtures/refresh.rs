@@ -31,6 +31,57 @@ fn rejected(d: &Delivery, code: &str) {
 }
 
 #[test]
+fn stale_view_state_during_navigation_is_silent_but_an_action_still_explains_the_refusal() {
+    let mut w = ready();
+    let revision = w.browser.displayed(7).unwrap().revision;
+    let pending = command(&mut w, json!({"action":"enter","key":"folder"}));
+    assert!(matches!(pending.work.last(), Some(Work::Read { .. })));
+    for mut args in [
+        json!({"action":"select","keys":["log"],"selected":true}),
+        json!({"action":"selectAll","count":2,"selected":true,"hidden":false,"filter":""}),
+        json!({"action":"anchor","key":"log","offset":1}),
+        json!({"action":"interaction","reason":"menu","active":true}),
+    ] {
+        args["revision"] = json!(revision);
+        let d = command(&mut w, args);
+        assert_eq!(d.completed, Some((1, Err(STALE))));
+        assert!(d.events.is_empty() && d.work.is_empty());
+    }
+    rejected(
+        &command(
+            &mut w,
+            json!({"action":"delete","keys":["log"],"revision":revision}),
+        ),
+        STALE,
+    );
+}
+
+#[test]
+fn bulk_selection_is_bound_to_the_complete_view_and_copy_uses_display_order() {
+    let mut w = ready();
+    let all = |count, selected| json!({"action":"selectAll","count":count,"selected":selected,"hidden":false,"filter":""});
+    let copy = |count| json!({"action":"copySelection","count":count});
+    assert_eq!(
+        command(&mut w, all(1, true)).completed,
+        Some((1, Err(STALE)))
+    );
+    let mut filtered = all(2, true);
+    filtered["filter"] = "log".into();
+    assert_eq!(command(&mut w, filtered).completed, Some((1, Err(STALE))));
+    assert_eq!(
+        last(&command(&mut w, all(2, true)), "rows")["block"]["all"],
+        true
+    );
+    rejected(&command(&mut w, copy(1)), "files.itemChanged");
+    let d = command(&mut w, copy(2));
+    assert!(
+        matches!(d.work.last(),Some(Work::Native { action:Native::Copy(text),.. }) if text=="/dir/folder\n/dir/log")
+    );
+    command(&mut w, all(2, false));
+    rejected(&command(&mut w, copy(0)), "files.itemChanged");
+}
+
+#[test]
 fn a_click_on_unchanged_rows_survives_both_sides_of_a_refresh() {
     for delivered in [false, true] {
         for mut args in [

@@ -46,7 +46,9 @@ pub(super) enum Command {
     Roots,
     Parent,
     Navigate {
-        path: String,
+        path: Name,
+        #[serde(default)]
+        typed: bool,
     },
     Enter {
         key: Name,
@@ -60,6 +62,15 @@ pub(super) enum Command {
     Select {
         keys: Vec<Name>,
         selected: bool,
+    },
+    SelectAll {
+        selected: bool,
+        count: usize,
+        hidden: bool,
+        filter: String,
+    },
+    CopySelection {
+        count: usize,
     },
     Anchor {
         key: Option<Name>,

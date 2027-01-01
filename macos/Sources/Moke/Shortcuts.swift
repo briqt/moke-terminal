@@ -9,6 +9,7 @@ import AppKit
     // Menu equivalents can be dispatched before sendEvent.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown { owner?.resumeSession() }
+        if event.type == .keyDown, owner?.filesShortcut(event) == true { return true }
         if event.type == .keyDown, owner?.paneShortcut(event) == true { return true }
         if event.type == .keyDown, let owner, owner.composing {
             owner.pane.handleKey(event)
@@ -25,9 +26,26 @@ import AppKit
         }
         if event.type == .keyDown, let owner {
             if event.keyCode == 53 && owner.dividers.dragging { owner.dividers.cancel(); return }
+            if owner.filesShortcut(event) { return }
             if owner.paneShortcut(event) { return }
             if owner.composing { owner.pane.handleKey(event); return }
             if owner.routeShortcut(event) { return }
+        }
+        if event.type == .leftMouseDown, let owner, let panel = owner.files, panel.visible {
+            let location = owner.content.view.convert(event.locationInWindow,from:nil)
+            if panel.overlaid && owner.content.view.bounds.contains(location) && !panel.body.frame.contains(location) {
+                panel.setShown(false)
+                return
+            }
+            if !panel.overlaid && event.clickCount == 2 &&
+                location.y >= 0 && location.y < owner.content.view.bounds.height &&
+                location.x >= owner.content.view.bounds.maxX &&
+                location.x < owner.content.view.bounds.maxX + owner.split.splitView.dividerThickness {
+                panel.width = 340
+                owner.arrangeFiles()
+                owner.placement.changed()
+                return
+            }
         }
         selectForClick(event)
         super.sendEvent(event)
@@ -46,6 +64,24 @@ import AppKit
 
 /// Keep numbered shell shortcuts away from the system screen capture keys.
 extension Workspace {
+    func filesShortcut(_ event:NSEvent) -> Bool {
+        guard let files, !composing, canOperate, hostsPage == nil, card == nil, window.attachedSheet == nil,
+              (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+        let flags = event.modifierFlags.intersection([.control,.command,.option,.shift])
+        if flags == [.command,.shift], event.charactersIgnoringModifiers?.lowercased() == "e" {
+            if !event.isARepeat { files.toggle(keyboard:true) }
+            return true
+        }
+        if files.visible && event.keyCode == 97 && (flags == .control || flags == .command || flags.isEmpty && window.firstResponder !== pane.terminal) {
+            if files.focused {
+                if side.isCollapsed { pane.focusTerminal() } else { sidebar.focusSessions() }
+            } else if window.firstResponder === pane.terminal { files.focus() }
+            else { pane.focusTerminal() }
+            return true
+        }
+        return files.key(event)
+    }
+
     @objc func previousSession() {
         guard let current, let index = rows.firstIndex(of: current), rows.count > 1 else { return }
         select(rows[(index + rows.count - 1) % rows.count])

@@ -66,6 +66,9 @@ impl Window {
             copies: Copies::start().0,
         }
     }
+    pub(super) fn home(&self, pane: PaneId) -> Option<&str> {
+        self.sessions.get(&pane)?.home.as_deref()
+    }
     pub(super) fn label(&self, pane: PaneId) -> &str {
         self.sessions.get(&pane).map_or("", |v| &v.label)
     }
@@ -167,11 +170,21 @@ impl Window {
                 self.display(events);
             }
             Input::Command { id, view, args } => {
-                let result = Command::parse(view, args)
-                    .and_then(|(cmd, revision)| self.command(view, revision, cmd));
-                if let Err(code @ (STALE | "files.itemChanged")) = result {
-                    self.notice(view, code);
-                }
+                let result = Command::parse(view, args).and_then(|(cmd, revision)| {
+                    // A late scroll or selection report isn't a failed user operation.
+                    let passive = matches!(
+                        cmd,
+                        Command::Select { .. }
+                            | Command::SelectAll { .. }
+                            | Command::Anchor { .. }
+                            | Command::Interaction { .. }
+                    );
+                    let result = self.command(view, revision, cmd);
+                    if !passive && let Err(code @ (STALE | "files.itemChanged")) = result {
+                        self.notice(view, code);
+                    }
+                    result
+                });
                 self.out.completed = Some((id, result));
             }
             Input::Local(scope, update)
@@ -417,16 +430,32 @@ impl Window {
             Parent => self
                 .browser
                 .navigate(self.browser.parent(scope).ok_or(INVALID)?, now),
-            Navigate { path } => {
+            Navigate { path, typed } => {
                 let home = self.sessions[&pane].home.as_deref();
-                let path = Path::typed(
-                    binding.system(),
-                    matches!(binding, Binding::Remote { .. }),
-                    &path,
-                    home,
-                )
-                .ok_or(INVALID)?;
-                self.browser.navigate(path, now)
+                let path = match path {
+                    Name::Text(path) => Path::typed(
+                        binding.system(),
+                        matches!(binding, Binding::Remote { .. }),
+                        &path,
+                        home,
+                    )
+                    .ok_or("files.invalidPath")?,
+                    #[cfg(unix)]
+                    Name::Raw(bytes)
+                        if matches!(binding, Binding::Local(_))
+                            && bytes.starts_with(b"/")
+                            && !bytes.contains(&0) =>
+                    {
+                        use std::os::unix::ffi::OsStringExt;
+                        Path::Local(std::ffi::OsString::from_vec(bytes).into())
+                    }
+                    _ => return Err("files.invalidPath"),
+                };
+                if typed {
+                    self.browser.navigate_input(path, now)
+                } else {
+                    self.browser.navigate(path, now)
+                }
             }
             Enter { key } => {
                 let key = checked(key, false)?;
@@ -476,6 +505,47 @@ impl Window {
             } => self
                 .browser
                 .select(scope, names.into_iter().map(Name::key), selected),
+            SelectAll {
+                selected,
+                count,
+                hidden,
+                filter,
+            } => {
+                let list = self.browser.listing(scope).ok_or(STALE)?;
+                // Filtering can change the visible set without a new directory revision.
+                if !list.complete()
+                    || list.view().hidden != hidden
+                    || list.view().filter != filter
+                    || list.rows().len() != count
+                    || self.browser.displayed(pane) != Some(shown)
+                {
+                    return Err(STALE);
+                }
+                let names: Vec<_> = list.rows().map(|r| r.key.clone()).collect();
+                self.browser.select(scope, names, selected);
+                // Only clients that request this shortcut receive its compact echo.
+                self.emit(
+                    pane,
+                    json!({"kind":"rows","revision":shown.revision,"block":{"all":selected}}),
+                );
+                return Ok(());
+            }
+            CopySelection { count } => {
+                let list = self.browser.listing(scope).ok_or(STALE)?;
+                let names: Vec<_> = list
+                    .rows()
+                    .filter(|row| list.selection().contains(&row.key))
+                    .map(|row| row.key.clone())
+                    .collect();
+                if names.is_empty() || names.len() != count {
+                    return Err("files.itemChanged");
+                }
+                for key in &names {
+                    self.browser.check_entry(shown, key, false)?;
+                }
+                let text = self.browser.path_text(scope, &names, None, false)?;
+                return self.native(pane, Native::Copy(text), Pending::Native);
+            }
             Anchor { key, offset } => {
                 self.browser.anchor(
                     scope,

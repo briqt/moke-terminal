@@ -67,7 +67,7 @@ fn row(row: &Row, zh: bool) -> Value {
     };
     let detail = row.detail.as_ref().map(|r| match r {
         Ok(d) => json!({
-            "size": d.size, "modified": d.modified, "mode": d.mode,
+            "size": d.size, "sizeLabel": d.size.map(text::bytes), "modified": d.modified, "mode": d.mode,
             "offline": d.offline, "package": d.package
         }),
         Err(code) => json!({"error":message(code,zh)}),
@@ -130,6 +130,7 @@ impl Window {
                     binding,
                     path,
                     following,
+                    at_terminal,
                     writable,
                     view,
                 } => {
@@ -145,8 +146,8 @@ impl Window {
                     };
                     (
                         scope,
-                        json!({"kind":"location","source":source,"host":display_name(self.label(scope.pane)),
-                        "location":path_value(&path),"following":following,"writable":writable,
+                        json!({"kind":"location","source":source,"host":display_name(self.label(scope.pane)),"home":self.home(scope.pane),
+                        "location":path_value(&path),"following":following,"atTerminal":at_terminal,"writable":writable,
                         "sort":sort,"reverse":view.reverse,"hidden":view.hidden,"filter":view.filter}),
                     )
                 }

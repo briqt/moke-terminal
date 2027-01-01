@@ -80,6 +80,7 @@ private final class Endpoint {
     private var completions = [UInt64: (Payload) -> Void]()
     private var buffer = [UInt8](repeating: 0, count: 4096)
     var event: ((Payload) -> Void)?
+    var fileEvent: ((Data) -> Void)?
     var receive: ((Screen) -> Void)?
     var stopped: (() -> Void)?
     var failed: (() -> Void)?
@@ -228,6 +229,10 @@ private final class Endpoint {
             let result = buffer.withUnsafeMutableBufferPointer { moke_poll(handle, $0.baseAddress, $0.count, &length) }
             if result == MOKE_EMPTY { break }
             if result == MOKE_MORE { buffer = [UInt8](repeating: 0, count: length); continue }
+            if result == MOKE_FILE_EVENT {
+                fileEvent?(Data(buffer.prefix(length)))
+                continue
+            }
             guard result == MOKE_OK, let value = try? JSONSerialization.jsonObject(
                 with: Data(buffer.prefix(length))) as? Payload else { failClosed(); return }
             if value.string("event") == "stopped" {

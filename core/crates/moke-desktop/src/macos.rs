@@ -28,7 +28,8 @@ impl Wake for Signal {
     }
 }
 type App = Host<Signal>;
-const MAC_ABI: u32 = 14;
+const MAC_ABI: u32 = 15;
+const FILE_EVENT: i32 = 3;
 #[repr(C)]
 #[derive(Default)]
 struct BuildInfo {
@@ -184,13 +185,14 @@ unsafe extern "C" fn moke_poll(app: *const App, buf: *mut u8, cap: usize, len: *
             return INVALID;
         }
         let mut n = 0;
-        let status = h.poll(
+        let status = h.poll_tagged(
             if cap == 0 {
                 &mut []
             } else {
                 unsafe { slice::from_raw_parts_mut(buf, cap) }
             },
             &mut n,
+            FILE_EVENT,
         );
         unsafe { len.write(n) };
         status

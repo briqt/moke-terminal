@@ -74,6 +74,8 @@ fn valid(key: &str, v: &Value) -> bool {
         "terminalOpacity" => matches!(v.as_u64(), Some(10..=100)),
         "terminalTransparent" => v.is_boolean(),
         "sidebarWidth" => matches!(v.as_u64(), Some(200..=360)),
+        "filesWidth" => matches!(v.as_u64(), Some(280..=560)),
+        "filesOpen" => v.is_boolean(),
         "collapsed" | "transparent" | "newTabAtHome" | "confirmClose" | "copyOnSelect"
         | "rightClickPaste" | "tmuxScroll" | "restoreWindow" | "highContrast" | "checkUpdates"
         | "previewUpdates" => v.is_boolean(),
@@ -111,6 +113,8 @@ pub fn read(s: &Settings) -> Value {
         data["window"] = Value::Null;
         data["drawingSurface"] = true.into();
     }
+    data["filesWidth"] = 340.into();
+    data["filesOpen"] = false.into();
     data["schemeDark"] = "default".into();
     data["schemeLight"] = "default_light".into();
     data["highContrast"] = false.into();
@@ -134,6 +138,8 @@ pub fn read(s: &Settings) -> Value {
         "defaultHostName",
         "tmuxScroll",
         "restoreWindow",
+        "filesWidth",
+        "filesOpen",
         "sidebarWidth",
         "collapsed",
         "checkUpdates",

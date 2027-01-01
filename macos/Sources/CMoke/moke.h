@@ -4,8 +4,8 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define MOKE_ABI 14u
-enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_BUSY = -4 };
+#define MOKE_ABI 15u
+enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_FILE_EVENT = 3, MOKE_BUSY = -4 };
 
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
 // pairs: [{name,dark,light}], more: [{name,id}].
@@ -85,6 +85,7 @@ Moke *moke_create(uint32_t abi, void (*wake)(uintptr_t), uintptr_t context, cons
                   MokeBuild build);
 int32_t moke_command(Moke *, uint64_t id, const uint8_t *, size_t);
 int32_t moke_cancel(Moke *, uint64_t id);
+// MOKE_FILE_EVENT returns a complete file event for serial background decoding.
 int32_t moke_poll(Moke *, uint8_t *, size_t capacity, size_t *bytes);
 // Copy a preview by its content ID, or a read-only path by its launch token.
 // With copy=0, text and small images return data. Stored images return paths.

@@ -132,7 +132,10 @@ extension NSTextField {
         guard let workspace else { return }
         let area = workspace.content.view
         let visible = workspace.hostsPage == nil && workspace.current != nil
-        let next = max(120, area.bounds.width - (workspace.side.isCollapsed ? 236 : 30))
+        // Without a trailing column, the file button and its toolbar
+        // margins share the terminal column with the pane titles.
+        let trailing: CGFloat = workspace.files.map { $0.visible && !$0.overlaid ? 0 : 52 } ?? 0
+        let next = max(120, area.bounds.width - (workspace.side.isCollapsed ? 236 : 30) - trailing)
         if width != next { width = next; invalidateIntrinsicContentSize() }
         let rows = visible ? workspace.panes.compactMap(\.session) : []
         let ids = Set(rows.map(\.id))

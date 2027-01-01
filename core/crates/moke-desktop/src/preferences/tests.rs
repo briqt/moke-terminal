@@ -9,6 +9,8 @@ fn only_supported_fields_and_current_shells_can_change_settings() {
     let default = read(&data);
     assert_eq!(default["font"], 21);
     assert_eq!(default["sidebarWidth"], 248);
+    assert_eq!(default["filesWidth"], 340);
+    assert_eq!(default["filesOpen"], false);
     assert_eq!(default["confirmClose"], true);
     assert_eq!(default["tmuxScroll"], true);
     assert_eq!(default["restoreWindow"], true);
@@ -24,6 +26,9 @@ fn only_supported_fields_and_current_shells_can_change_settings() {
         json!({"terminalOpacity":101}),
         json!({"sidebarWidth":199}),
         json!({"sidebarWidth":361}),
+        json!({"filesWidth":279}),
+        json!({"filesWidth":561}),
+        json!({"filesOpen":1}),
         json!({"confirmClose":0}),
         json!({"restoreWindow":1}),
         json!({"newTabAtHome":"false"}),
@@ -67,7 +72,7 @@ fn saved_geometry_round_trips_without_enabling_windows_surfaces() {
     let mut data = Settings::default();
     let frame = json!({"x":-750,"y":90,"width":1030,"height":590,"maximized":true});
     Patch::new(
-        &json!({"window":frame,"collapsed":true,"sidebarWidth":310}),
+        &json!({"window":frame,"collapsed":true,"sidebarWidth":310,"filesWidth":420,"filesOpen":true}),
         |_| unreachable!(),
     )
     .unwrap()
@@ -75,6 +80,8 @@ fn saved_geometry_round_trips_without_enabling_windows_surfaces() {
     let view = read(&data);
     assert_eq!(view["window"], frame);
     assert_eq!(view["sidebarWidth"], 310);
+    assert_eq!(view["filesWidth"], 420);
+    assert_eq!(view["filesOpen"], true);
     assert_eq!(view["collapsed"], true);
     assert!(view.get("drawingSurface").is_none());
     let mut invalid = frame;

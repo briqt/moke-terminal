@@ -36,6 +36,9 @@ import CMoke
     let split = NSSplitViewController()
     let content = NSViewController()
     let side: NSSplitViewItem
+    private(set) var files: FileInspector?
+    private var fileSettings: Payload?
+    private(set) var placingFiles = false
     private(set) var pane: PaneView
     private(set) var panes: [PaneView]
     private lazy var presentation = PanePresentation()
@@ -162,7 +165,9 @@ import CMoke
         sessionTitle.lineBreakMode = .byTruncatingTail
         window.toolbarStyle = .unified
         launcher.workspace = self
-        let toolbar = NSToolbar(identifier: "sessions")
+        // AppKit mirrors insertions across toolbars with the same identifier.
+        // The host and file buttons belong to this window alone.
+        let toolbar = NSToolbar(identifier: "sessions-\(UUID().uuidString)")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
@@ -195,6 +200,14 @@ import CMoke
         sidebar.rebuild = { [weak self] in self?.updateSidebar() }
         sidebar.choose = { [weak self] row in self?.select(row) }
         host.event = { [weak self] in self?.handle($0) }
+        host.send(["op":"info"]) { [weak self] reply in
+            guard let self, !closing, reply.data["files"] as? Bool == true else { return }
+            let panel = FileInspector(self)
+            files = panel
+            toolbar.insertItem(withItemIdentifier:.init("files"),at:toolbar.items.count)
+            if let fileSettings { restoreFiles(fileSettings) }
+            panel.select(current)
+        }
         host.receive = { [weak self] screen in
             guard let self, !closing, let target = owner(of: screen.frame.view) else { return }
             let before = target.terminal.image?.frame.background
@@ -571,6 +584,10 @@ import CMoke
     }
 
     func updateSidebar() {
+        if let files {
+            files.select(current)
+            arrangeFiles(measured:false)
+        }
         let title = Self.splits ? current?.paneCaption : current?.sessionTitle
         window.title = hostsPage != nil ? label("hosts") : title ?? label("app")
         sessionTitle.stringValue = window.title
@@ -738,9 +755,12 @@ import CMoke
         guard !checking else { return }
         side.isCollapsed.toggle()
         if !narrow { prefersSidebar = !side.isCollapsed }
+        if files?.visible == true { arrangeFiles(measured:false) }
         placement.changed()
     }
     func restoreSidebar(_ data: Payload) {
+        fileSettings = data.filter { $0.key == "filesOpen" || $0.key == "filesWidth" }
+        restoreFiles(data)
         sidebarWidth = min(360, max(200, (data["sidebarWidth"] as? NSNumber)?.doubleValue ?? 248))
         prefersSidebar = data["collapsed"] as? Bool != true
         split.splitView.setPosition(sidebarWidth, ofDividerAt: 0)
@@ -751,7 +771,12 @@ import CMoke
     func sidebarSettings() -> Payload {
         if !narrow { prefersSidebar = !side.isCollapsed }
         if !side.isCollapsed && !narrow { sidebarWidth = min(360,max(200,sidebar.view.bounds.width)) }
-        return ["sidebarWidth": Int(sidebarWidth.rounded()), "collapsed": !prefersSidebar]
+        var data: Payload = ["sidebarWidth": Int(sidebarWidth.rounded()), "collapsed": !prefersSidebar]
+        if let files {
+            data["filesOpen"] = files.shown
+            data["filesWidth"] = Int(files.width.rounded())
+        }
+        return data
     }
 
     func windowDidChangeBackingProperties(_ note: Notification) {
@@ -759,7 +784,7 @@ import CMoke
     }
     func windowDidMove(_ note: Notification) { placement.changed() }
     func windowDidResize(_ note: Notification) {
-        updateSidebarWidth()
+        if files == nil { updateSidebarWidth() } else { arrangeFiles() }
         for view in panes { view.resize() }
         feedback.position()
         placement.changed()
@@ -767,12 +792,40 @@ import CMoke
     private func updateSidebarWidth() {
         if !side.isCollapsed { sidebarWidth = max(200, sidebar.view.bounds.width) }
         let width = sidebarWidth
-        let compact = split.view.bounds.width - width - 1 < pane.preferredWidth
+        let panelWidth: CGFloat = files?.visible == true ? (files?.width ?? 0) + 1 : 0
+        let compact = split.view.bounds.width - width - 1 - panelWidth < pane.preferredWidth
         if compact != narrow {
             narrow = compact
             side.isCollapsed = narrow || !prefersSidebar
         }
     }
+    private func restoreFiles(_ data: Payload) {
+        guard let files else { return }
+        files.width = min(560,max(280,CGFloat((data["filesWidth"] as? NSNumber)?.doubleValue ?? 340)))
+        files.setShown(data["filesOpen"] as? Bool == true)
+        fileSettings = nil
+    }
+    @objc func toggleFiles() { files?.toggle(keyboard:false) }
+    func arrangeFiles(measured: Bool = true) {
+        guard let files,!placingFiles else { return }
+        placingFiles = true
+        defer { placingFiles = false }
+        if measured || files.visible != files.arranged { updateSidebarWidth() }
+        files.arranged = files.visible
+        let smallest = 40 * pane.terminal.grid.width + 2 * pane.terminal.grid.inset
+        if files.visible { split.splitView.layoutSubtreeIfNeeded() }
+        let list = side.isCollapsed ? 0 : max(side.minimumThickness,sidebar.view.bounds.width) + split.splitView.dividerThickness
+        files.layoutPanel(overlay:split.view.bounds.width - list - files.width - 1 < smallest)
+        if let item = window.toolbar?.items.first(where:{ $0.itemIdentifier.rawValue == "files" }) {
+            if let button = item.view as? NSButton {
+                button.state = files.visible ? .on : .off
+                button.contentTintColor = files.visible ? .controlAccentColor : nil
+                button.isEnabled = hostsPage == nil && current != nil
+            }
+        }
+    }
+    func windowDidMiniaturize(_ note:Notification) { files?.sync() }
+    func windowDidDeminiaturize(_ note:Notification) { files?.sync() }
     func windowDidResignKey(_ note: Notification) {
         dividers.cancel()
         inactive = true
@@ -935,6 +988,7 @@ import CMoke
         transport.stop()
         closing = true
         pendingDirectories.removeAll()
+        host.fileEvent = nil
         sideWatch = nil
         sidebar.keepTime(false)
         remotePopup?.close()
@@ -976,13 +1030,26 @@ import CMoke
         [.init("sidebar"), .init("new"), .init("chooseSession"), columnDivider, .init("current"), .flexibleSpace]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar) + [.init("ssh")]
+        toolbarDefaultItemIdentifiers(toolbar) + [.init("ssh")] + (files == nil ? [] : [.init("files")])
     }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         let action: Selector
         let symbol: String
         switch identifier.rawValue {
+        case "files":
+            guard files != nil else { return nil }
+            let title = fileLabel("title")
+            let item = NSToolbarItem(itemIdentifier:identifier)
+            let button = NSButton(image:NSImage(systemSymbolName:"folder",accessibilityDescription:title) ?? NSImage(),target:self,action:#selector(toggleFiles))
+            button.setButtonType(.toggle)
+            button.bezelStyle = .texturedRounded
+            button.toolTip = title + "  ⌘⇧E"
+            button.setAccessibilityLabel(title)
+            item.view = button
+            item.label = title
+            item.visibilityPriority = .user
+            return item
         case "paneSeparator":
             return NSTrackingSeparatorToolbarItem(identifier:identifier, splitView:split.splitView, dividerIndex:0)
         case "current":

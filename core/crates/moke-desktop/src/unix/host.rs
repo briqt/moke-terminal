@@ -452,6 +452,10 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         }
         self.post(Work::Pointer(focus, serial, event))
     }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn poll_tagged(&self, buf: &mut [u8], bytes: &mut usize, files: i32) -> i32 {
+        self.shared.events.poll_tagged(buf, bytes, files)
+    }
     pub fn poll(&self, buf: &mut [u8], bytes: &mut usize) -> i32 {
         self.shared.events.poll(buf, bytes)
     }

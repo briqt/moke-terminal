@@ -159,6 +159,8 @@ import Network
                 state.applied = true
             }
             try wait("layout settings") { state.applied }
+            let buttons = window.window.toolbar?.items.filter { $0.itemIdentifier.rawValue == "files" }
+            try require(buttons?.count == (window.files == nil ? 0 : 1), "file button belongs to this window")
             window.startWindow()
             try wait("layout start") { window.current?.stage == "ready" && window.pane.terminal.image != nil }
             if loading {
@@ -275,6 +277,10 @@ import Network
 
     private static func exercise() throws {
         let args = CommandLine.arguments
+        if args.count >= 4, args[3] == "files" {
+            try checkFiles(URL(fileURLWithPath:args[2],isDirectory:true))
+            return
+        }
         try require([3, 6, 7].contains(args.count), "output directory, optional port, user, fingerprint and that of another key")
         let directory = URL(fileURLWithPath: args[2], isDirectory: true)
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

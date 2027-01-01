@@ -5,6 +5,66 @@ use super::Entry;
 
 pub(super) const TEXTS: &[Entry] = &[
     Entry(
+        &["files.pathNotFound"],
+        "找不到此目录。",
+        "Folder not found.",
+    ),
+    Entry(
+        &["files.invalidPath"],
+        "请输入完整路径。",
+        "Enter an absolute path.",
+    ),
+    Entry(&["files.ui.file"], "文件", "File"),
+    Entry(&["files.ui.title"], "文件", "Files"),
+    Entry(&["files.ui.local"], "本机", "Local"),
+    Entry(&["files.ui.parent"], "上级目录", "Parent Folder"),
+    Entry(&["files.ui.home"], "主目录", "Home Folder"),
+    Entry(&["files.ui.root"], "根目录", "Root Folder"),
+    Entry(&["files.ui.location"], "输入路径", "Go to Folder"),
+    Entry(&["files.ui.filter"], "筛选", "Filter"),
+    Entry(
+        &["files.ui.filterHere"],
+        "筛选当前目录",
+        "Filter This Folder",
+    ),
+    Entry(
+        &["files.ui.follow"],
+        "回到终端目录",
+        "Go to Terminal Folder",
+    ),
+    Entry(&["files.ui.more"], "更多", "More"),
+    Entry(&["files.ui.refresh"], "刷新", "Refresh"),
+    Entry(&["files.ui.newFolder"], "新建目录", "New Folder"),
+    Entry(&["files.ui.newFile"], "新建文件", "New File"),
+    Entry(&["files.ui.upload"], "上传文件…", "Upload Files…"),
+    Entry(&["files.ui.sort"], "排序方式", "Sort By"),
+    Entry(&["files.ui.name"], "名称", "Name"),
+    Entry(&["files.ui.time"], "修改时间", "Date Modified"),
+    Entry(&["files.ui.size"], "大小", "Size"),
+    Entry(&["files.ui.hidden"], "显示隐藏文件", "Show Hidden Files"),
+    Entry(&["files.ui.copyFolder"], "复制当前路径", "Copy Folder Path"),
+    Entry(&["files.ui.finder"], "在访达中显示", "Show in Finder"),
+    Entry(&["files.ui.open"], "打开", "Open"),
+    Entry(&["files.ui.preview"], "预览", "Preview"),
+    Entry(&["files.ui.external"], "用其他应用打开", "Open With"),
+    Entry(&["files.ui.download"], "下载", "Download"),
+    Entry(&["files.ui.save"], "下载到…", "Download To…"),
+    Entry(&["files.ui.copy"], "复制路径", "Copy Path"),
+    Entry(
+        &["files.ui.insert"],
+        "插入路径到终端",
+        "Insert Path in Terminal",
+    ),
+    Entry(&["files.ui.rename"], "重命名", "Rename"),
+    Entry(&["files.ui.delete"], "删除", "Delete"),
+    Entry(&["files.ui.deleteRemote"], "删除…", "Delete…"),
+    Entry(&["files.ui.link"], "符号链接", "Symbolic Link"),
+    Entry(&["files.ui.folder"], "目录", "Folder"),
+    Entry(&["files.ui.picture"], "图片", "Image"),
+    Entry(&["files.ui.offline"], "未下载", "Not Downloaded"),
+    Entry(&["files.ui.permissions"], "权限", "Permissions"),
+    Entry(&["files.ui.path"], "路径", "Path"),
+    Entry(
         &["files.skippedSources"],
         "已跳过链接和无法读取的文件。",
         "Links and unreadable files were skipped.",
@@ -716,7 +776,7 @@ pub fn confirm_image(size: u64, zh: bool) -> (String, &'static str, &'static str
     )
 }
 
-fn bytes(n: u64) -> String {
+pub(crate) fn bytes(n: u64) -> String {
     let mut size = n as f64;
     for unit in ["B", "KB", "MB", "GB", "TB"] {
         if size < 1000.0 || unit == "TB" {

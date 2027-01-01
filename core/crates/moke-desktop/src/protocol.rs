@@ -221,7 +221,9 @@ impl Op {
     pub fn parse(json: &[u8]) -> Option<(Self, u64, Value)> {
         let v: Value = serde_json::from_slice(json).ok()?;
         let view = match v.get("view") {
-            Some(n) => n.as_u64().filter(|&id| moke_app::workspace::valid_view(id))?,
+            Some(n) => n
+                .as_u64()
+                .filter(|&id| moke_app::workspace::valid_view(id))?,
             None => 0,
         };
         let op = match v.get("op")?.as_str()? {
@@ -376,6 +378,7 @@ pub trait Wake {
 }
 
 struct Item {
+    files: bool,
     destination: Option<Destination>,
     state: Option<(u64, &'static str)>,
     bytes: Vec<u8>,
@@ -489,6 +492,7 @@ impl<W: Wake> Events<W> {
             s.preserve_session(view);
         }
         s.queue.push_back(Item {
+            files: false,
             state: None,
             destination: None,
             bytes: body.to_string().into_bytes(),
@@ -558,6 +562,7 @@ impl<W: Wake> Events<W> {
             s.delivered.remove(&view);
         }
         s.queue.push_back(Item {
+            files: event == "files",
             state: key,
             bytes,
             destination,
@@ -582,6 +587,7 @@ impl<W: Wake> Events<W> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.stopped = true;
         s.queue.push_back(Item {
+            files: false,
             state: None,
             destination: None,
             bytes: br#"{"event":"stopped"}"#.to_vec(),
@@ -611,6 +617,10 @@ impl<W: Wake> Events<W> {
             .copied()
     }
     pub fn poll(&self, buffer: &mut [u8], bytes: &mut usize) -> i32 {
+        self.poll_tagged(buffer, bytes, OK)
+    }
+    // A native client can decode file batches on a separate serial worker.
+    pub(crate) fn poll_tagged(&self, buffer: &mut [u8], bytes: &mut usize, files: i32) -> i32 {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(item) = s.queue.front() else {
             *bytes = 0;
@@ -624,10 +634,11 @@ impl<W: Wake> Events<W> {
             self.wake.session_delivered();
         }
         buffer[..*bytes].copy_from_slice(&item.bytes);
+        let status = if item.files { files } else { OK };
         if let Some(d) = s.queue.pop_front().and_then(|i| i.destination) {
             s.delivered.insert(d.view, d);
         }
-        OK
+        status
     }
 }
 
@@ -648,6 +659,28 @@ mod tests {
         fn session_delivered(&self) {
             self.deliveries.set(self.deliveries.get() + 1);
         }
+    }
+
+    #[test]
+    fn tagging_file_events_preserves_the_shared_queue_and_untagged_consumers() {
+        let events = Events::new(Probe::default());
+        events.notify(1, "files", json!({"kind":"end","revision":8}));
+        events.notify(1, "session", json!({}));
+        events.notify(1, "files", json!({"kind":"reset","revision":9}));
+        let mut n = 0;
+        let mut buf = [0; 256];
+        assert_eq!(events.poll_tagged(&mut [], &mut n, 3), MORE);
+        assert_eq!(events.poll_tagged(&mut buf, &mut n, 3), 3);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&buf[..n]).unwrap()["value"]["revision"],
+            8
+        );
+        assert_eq!(events.poll_tagged(&mut buf, &mut n, 3), OK);
+        assert_eq!(events.poll(&mut buf, &mut n), OK);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&buf[..n]).unwrap()["value"]["revision"],
+            9
+        );
     }
 
     #[test]

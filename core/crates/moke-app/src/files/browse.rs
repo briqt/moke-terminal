@@ -160,6 +160,7 @@ pub enum Event {
         binding: Binding,
         path: Path,
         following: bool,
+        at_terminal: bool,
         writable: bool,
         view: View,
     },
@@ -263,12 +264,19 @@ impl<D, I: Eq> Page<D, I> {
             && self.binding.unavailable().is_none()
             && self.directory.as_ref().is_some_and(Directory::writable)
     }
+    fn at_terminal(&self) -> bool {
+        self.directory
+            .as_ref()
+            .zip(self.terminal.as_ref())
+            .is_some_and(|(directory, path)| directory.path() == *path)
+    }
     fn header(&self, scope: Scope) -> Event {
         Event::Location {
             scope,
             binding: self.binding.clone(),
             path: self.path(),
             following: self.following,
+            at_terminal: self.at_terminal(),
             writable: self.writable(),
             view: self.list.view().clone(),
         }
@@ -287,7 +295,7 @@ impl<D, I: Eq> Page<D, I> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Intent {
     Follow,
-    Manual,
+    Manual { typed: bool },
     Refresh,
 }
 
@@ -585,7 +593,10 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
         page.revision = self.next;
         // Invalidate the previous directory before dispatch. Even a failed
         // navigation must not resurrect gestures queued before it began.
-        if intent == Intent::Manual || page.directory.is_none() || page.dirty || page.path() != path
+        if matches!(intent, Intent::Manual { .. })
+            || page.directory.is_none()
+            || page.dirty
+            || page.path() != path
         {
             page.arrived = self.next;
         }
@@ -651,7 +662,12 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
     }
     pub fn navigate(&mut self, path: Path, now: Duration) -> Vec<Event> {
         let mut out = vec![];
-        self.start(Intent::Manual, path, now, false, &mut out);
+        self.start(Intent::Manual { typed: false }, path, now, false, &mut out);
+        out
+    }
+    pub fn navigate_input(&mut self, path: Path, now: Duration) -> Vec<Event> {
+        let mut out = vec![];
+        self.start(Intent::Manual { typed: true }, path, now, false, &mut out);
         out
     }
     /// Coalesce background notifications. The clock is measured from the
@@ -741,9 +757,23 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
         {
             return vec![];
         }
+        let was_here = page.at_terminal();
         page.terminal = path;
         page.follow_pending = page.following;
-        self.resume_follow(pane, now)
+        let header = (!page.following
+            && self.visible == Some(pane)
+            && was_here != page.at_terminal())
+        .then(|| {
+            page.header(Scope {
+                pane,
+                revision: page.revision,
+            })
+        });
+        let mut events = self.resume_follow(pane, now);
+        if events.is_empty() {
+            events.extend(header);
+        }
+        events
     }
     fn resume_follow(&mut self, pane: PaneId, now: Duration) -> Vec<Event> {
         let mut out = vec![];
@@ -757,7 +787,7 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
             && !self
                 .read
                 .as_ref()
-                .is_some_and(|r| r.intent == Intent::Manual && !r.listed)
+                .is_some_and(|r| matches!(r.intent, Intent::Manual { .. }) && !r.listed)
         {
             self.load_current(now, true, &mut out);
         } else if page.pending_refresh && self.blocked(pane, now).is_none() {
@@ -794,6 +824,7 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
             binding: page.binding.clone(),
             path: page.path(),
             following: page.following,
+            at_terminal: page.at_terminal(),
             writable: self.can_change(scope),
         }];
         let page = self.pages.get_mut(&scope.pane).unwrap();
@@ -856,7 +887,7 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
                     return vec![];
                 }
                 let same = page.directory.as_ref() == Some(&directory);
-                if read.intent == Intent::Manual {
+                if matches!(read.intent, Intent::Manual { .. }) {
                     page.following = false;
                     page.follow_pending = false;
                 }
@@ -989,7 +1020,14 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
                     if page.displayed < page.arrived {
                         page.displayed = scope.revision;
                     }
-                    if !read.opened && read.intent == Intent::Manual {
+                    if !read.opened
+                        && let Intent::Manual { typed } = read.intent
+                    {
+                        let code = if typed && code == "files.folderMissing" {
+                            "files.pathNotFound"
+                        } else {
+                            code
+                        };
                         out.push(Event::NavigationError(scope, read.path.clone(), code));
                         page.pending_refresh = page.directory.is_some();
                         out.push(page.header(scope));

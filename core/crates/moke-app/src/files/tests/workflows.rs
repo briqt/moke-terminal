@@ -108,12 +108,12 @@ fn notifications_do_not_replace_the_requested_path_or_starve_a_refresh() {
 fn a_bad_typed_path_reports_to_the_field_and_rearms_the_old_folder() {
     let mut b = local();
     opened(&mut b, true);
-    b.navigate(dir(2, true).path(), NOW);
+    b.navigate_input(dir(2, true).path(), NOW);
     let s = b.visible().unwrap();
     let failure = b.update(s, Update::Finished(Err("files.folderMissing")), NOW);
     assert!(matches!(
         &failure[0],
-        Event::NavigationError(_, _, "files.folderMissing")
+        Event::NavigationError(_, _, "files.pathNotFound")
     ));
     assert_eq!(b.directory(s), Some(&dir(1, true)));
     assert_eq!(reads(&b.wake(LATER)), 1);
@@ -688,5 +688,33 @@ fn overwriting_a_growing_log_requires_the_confirmed_version() {
             error: Some("files.stale"),
             ..
         }))
+    ));
+}
+
+#[test]
+fn arriving_in_the_manually_chosen_folder_only_hides_the_return_button() {
+    let mut b = local();
+    opened(&mut b, true);
+    let source = Binding::Local(System::Linux);
+    b.navigate(dir(2, true).path(), NOW);
+    let s = b.visible().unwrap();
+    b.update(s, Update::Opened(dir(2, true)), NOW);
+    b.update(s, Update::Listed { watching: true }, NOW);
+    for (id, here) in [(2, true), (3, false)] {
+        let events = b.terminal(1, &source, Some(dir(id, true).path()), NOW);
+        assert!(
+            matches!(&events[..],[Event::Location{at_terminal,following:false,..}] if *at_terminal==here)
+        );
+        assert_eq!(b.directory(s), Some(&dir(2, true)));
+    }
+    b.refresh_now(1, LATER);
+    let events = b.update(
+        b.visible().unwrap(),
+        Update::Finished(Err("files.folderMissing")),
+        LATER,
+    );
+    assert!(matches!(
+        events.last(),
+        Some(Event::Status(_, Some("files.folderMissing")))
     ));
 }

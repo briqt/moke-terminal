@@ -758,3 +758,21 @@ fn a_full_command_goes_through_the_shared_worker_and_events() {
 
 mod refresh;
 mod regressions;
+
+#[cfg(unix)]
+#[test]
+fn native_breadcrumbs_preserve_raw_local_components() {
+    use std::os::unix::ffi::OsStrExt;
+    let mut w = local();
+    let d = command(&mut w, json!({"action":"navigate","path":[47,120,255]}));
+    assert!(
+        matches!(d.work.last(),Some(Work::Read{path:Path::Local(path),..}) if path.as_os_str().as_bytes()==[47,120,255])
+    );
+    for path in [json!([120, 255]), json!([47, 0])] {
+        let invalid = command(&mut w, json!({"action":"navigate","path":path}));
+        assert!(invalid.work.is_empty());
+    }
+    let mut r = remote();
+    let invalid = command(&mut r, json!({"action":"navigate","path":[47,120,255]}));
+    assert!(invalid.work.is_empty());
+}
