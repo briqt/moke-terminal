@@ -81,7 +81,11 @@ pub(super) fn stat(file: &File, name: Option<&CStr>) -> Result<Stat> {
         id: Identity {
             volume: if mount { s.stx_mnt_id } else { device },
             file: (u128::from(device) << 64) | u128::from(s.stx_ino),
-            generation: generation(s.stx_btime.tv_sec, s.stx_btime.tv_nsec.into()),
+            generation: if s.stx_mask & libc::STATX_BTIME != 0 {
+                generation(s.stx_btime.tv_sec, s.stx_btime.tv_nsec.into())
+            } else {
+                0
+            },
         },
         mode: s.stx_mode.into(),
         links: s.stx_nlink,
@@ -93,6 +97,7 @@ pub(super) fn stat(file: &File, name: Option<&CStr>) -> Result<Stat> {
         hidden: false,
         // Without mount identity a same-device bind mount cannot be ruled out.
         mount: (s.stx_attributes
+            & s.stx_attributes_mask
             & (libc::STATX_ATTR_AUTOMOUNT | libc::STATX_ATTR_MOUNT_ROOT) as u64
             != 0)
             || (!mount && u32::from(s.stx_mode) & libc::S_IFMT == libc::S_IFDIR),

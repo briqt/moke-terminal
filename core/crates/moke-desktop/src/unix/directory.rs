@@ -31,8 +31,8 @@ pub(super) struct Directory {
     dir: File,
 }
 
-fn leaf(value: &OsStr) -> io::Result<CString> {
-    if value.is_empty() || value.as_bytes().contains(&b'/') || value == "." || value == ".." {
+pub(crate) fn leaf(value: &OsStr) -> io::Result<CString> {
+    if !moke_domain::safe_entry_bytes(value.as_bytes()) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     Ok(CString::new(value.as_bytes())?)

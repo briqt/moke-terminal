@@ -2,18 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use moke_domain::files::{System, valid_name};
 
 fn new_leaf(name: &OsStr) -> Result<CString> {
-    let system = if cfg!(target_os = "macos") {
-        System::MacOS
-    } else {
-        System::Linux
-    };
-    if name.to_str().is_some_and(|s| !valid_name(system, s)) {
+    if !moke_domain::files::valid_unix_name(name.as_bytes()) {
         return Err(Error::Invalid);
     }
-    leaf(name)
+    Ok(leaf(name)?)
 }
 
 pub(super) fn status(rc: libc::c_int) -> Result<()> {

@@ -23,9 +23,14 @@ pub fn hidden(system: System, name: &str, attribute: bool) -> bool {
     }
 }
 
+/// Validate new native names without converting to display text.
+pub fn valid_unix_name(name: &[u8]) -> bool {
+    crate::safe_entry_bytes(name) && !name.contains(&b'\r') && !name.contains(&b'\n')
+}
+
 /// A new local leaf. An existing entry keeps its original spelling.
 pub fn valid_name(system: System, name: &str) -> bool {
-    if !crate::safe_entry_name(name) || name.contains(['\r', '\n']) {
+    if !valid_unix_name(name.as_bytes()) {
         return false;
     }
     if system != System::Windows {

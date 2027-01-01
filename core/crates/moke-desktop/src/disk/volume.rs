@@ -36,7 +36,7 @@ pub(super) fn lookup(path: &Path) -> Volume {
 
 #[cfg(unix)]
 pub(super) fn lookup(path: &Path) -> Volume {
-    let mounts = mounts().unwrap_or_default();
+    let mounts = mounts(false).unwrap_or_default();
     match mounts
         .iter()
         .filter(|(p, _)| path.starts_with(p))
@@ -48,7 +48,7 @@ pub(super) fn lookup(path: &Path) -> Volume {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn mounts() -> Result<Vec<(PathBuf, u64)>> {
+pub(super) fn mounts(_visible_only: bool) -> Result<Vec<(PathBuf, u64)>> {
     use std::os::unix::ffi::OsStringExt;
     fn parse(line: &[u8]) -> Option<(PathBuf, u64)> {
         let mut words = line.split(|b| *b == b' ');
@@ -78,7 +78,7 @@ pub(super) fn mounts() -> Result<Vec<(PathBuf, u64)>> {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn mounts() -> Result<Vec<(PathBuf, u64)>> {
+pub(super) fn mounts(visible_only: bool) -> Result<Vec<(PathBuf, u64)>> {
     use std::os::unix::ffi::OsStrExt;
     // SAFETY: the first query requests only the count. The second gets at
     // most the allocated number of whole records, using cached volume data.
@@ -98,7 +98,7 @@ pub(super) fn mounts() -> Result<Vec<(PathBuf, u64)>> {
         data.set_len((n as usize).min(data.capacity()));
         Ok(data
             .into_iter()
-            .filter(|m| m.f_flags & libc::MNT_DONTBROWSE as u32 == 0)
+            .filter(|m| !visible_only || m.f_flags & libc::MNT_DONTBROWSE as u32 == 0)
             .map(|m| {
                 let name = m.f_mntonname.map(|c| c as u8);
                 let len = name.iter().position(|b| *b == 0).unwrap_or(name.len());

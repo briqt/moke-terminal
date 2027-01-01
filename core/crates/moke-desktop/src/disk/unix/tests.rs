@@ -961,3 +961,21 @@ async fn the_destination_of_a_locked_copy_is_not_locked() {
     );
     fs::write(copied, "changed").unwrap();
 }
+
+#[test]
+fn invalid_encoding_cannot_hide_a_line_break_in_a_new_name() {
+    assert!(new_leaf(OsStr::from_bytes(b"a\xffb")).is_ok());
+    for value in [b"a\xff\nb", b"a\xff\rb"] {
+        let name = OsStr::from_bytes(value);
+        assert!(leaf(name).is_ok());
+        assert_eq!(new_leaf(name), Err(Error::Invalid));
+    }
+}
+
+#[test]
+fn a_link_substituted_during_open_means_changed() {
+    assert_eq!(
+        Error::from(io::Error::from_raw_os_error(libc::ELOOP)),
+        Error::Changed
+    );
+}

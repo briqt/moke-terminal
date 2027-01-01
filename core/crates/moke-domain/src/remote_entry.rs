@@ -6,7 +6,12 @@
 /// A name a listing may show and a path may address: never empty, `.`,
 /// `..`, and without a separator or NUL. The same rule admits upload names.
 pub fn safe_entry_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\0'])
+    safe_entry_bytes(name.as_bytes())
+}
+
+/// The same rule applies to native names that may contain non-UTF-8 bytes.
+pub fn safe_entry_bytes(name: &[u8]) -> bool {
+    !matches!(name, b"" | b"." | b"..") && !name.contains(&b'/') && !name.contains(&0)
 }
 
 /// The name a user typed, without surrounding white space.

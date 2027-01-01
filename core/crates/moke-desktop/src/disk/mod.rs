@@ -47,6 +47,10 @@ pub enum Error {
 impl From<io::Error> for Error {
     fn from(e: io::Error) -> Self {
         use io::ErrorKind::*;
+        #[cfg(unix)]
+        if e.raw_os_error() == Some(libc::ELOOP) {
+            return Self::Changed;
+        }
         match e.kind() {
             AlreadyExists => Self::Exists,
             NotFound => Self::Missing,
@@ -132,6 +136,8 @@ pub struct Detail {
 
 #[derive(Debug, Clone)]
 pub enum Operation {
+    /// Navigate to the roots, invalidating the current listing and monitor.
+    /// Use a separate Disk for a background volume query.
     Roots,
     /// Arm a one-shot monitor before enumerating the first name.
     /// Keep receiving after Listed when watching is true.
@@ -173,8 +179,9 @@ pub enum Update {
     Removed(u64),
     /// Cumulative bytes written to staging. This does not confirm publication.
     Copied(u64),
-    /// A cancelled or timed-out mutation has an UNKNOWN outcome. A system call may
-    /// complete later. Relist before deciding whether to retry. The count covers only
+    /// Cancellation, timeout or an I/O error during publication leaves the
+    /// outcome unknown. A system call can complete later, or its reply can be
+    /// lost. Relist before deciding whether to retry. The count covers only
     /// removals the system has already acknowledged.
     Finished {
         result: Result<()>,

@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use crate::unix::{directory::Entries, storage::at};
+use crate::unix::{
+    directory::{Entries, leaf},
+    storage::at,
+};
 pub(super) use metadata::Version;
 use metadata::{Stat, stat};
 use std::{
@@ -27,14 +30,6 @@ mod mutate;
 mod rename;
 #[path = "unix/watch.rs"]
 mod watch;
-
-fn leaf(name: &OsStr) -> Result<CString> {
-    let bytes = name.as_bytes();
-    if matches!(bytes, b"" | b"." | b"..") || bytes.contains(&b'/') {
-        return Err(Error::Invalid);
-    }
-    CString::new(bytes).map_err(|_| Error::Invalid)
-}
 
 fn folder(path: &Path) -> Result<File> {
     if !path.is_absolute() {
@@ -81,7 +76,7 @@ pub(super) fn run(op: Operation, work: &Work) -> Result<()> {
     match op {
         Operation::Roots => {
             let mut roots = vec![PathBuf::from("/")];
-            for (path, _) in volume::mounts()? {
+            for (path, _) in volume::mounts(true)? {
                 #[cfg(target_os = "linux")]
                 if ["/proc", "/sys", "/dev"]
                     .iter()
@@ -178,8 +173,10 @@ fn attributes(file: &File, dir: &Directory, name: &OsStr) -> Result<Attributes> 
     let info = stat(file, Some(&leaf(name)?))?;
     let kind = info.kind();
     #[cfg(target_os = "macos")]
-    let package =
-        kind == EntryKind::Directory && !info.offline && metadata::package(&dir.path.join(name));
+    let package = kind == EntryKind::Directory
+        && info.id.volume == dir.id.volume
+        && !info.offline
+        && metadata::package(&dir.path.join(name));
     #[cfg(target_os = "linux")]
     let package = false;
     Ok(Attributes {
