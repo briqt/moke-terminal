@@ -2,27 +2,57 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use gtk::Orientation::{Horizontal, Vertical};
 
-use super::controls::line;
+/// The preview and both buttons belong to this binding alone.
+pub(super) struct Question {
+    focus: Focus,
+    token: u64,
+    pub layer: gtk::ScrolledWindow,
+    pub accept: gtk::Button,
+}
 
 impl PaneView {
-    /// Takes the question about a paste away. That is its answer, too.
     pub(super) fn end_paste(&self) {
-        let asked = self.pasting.borrow().clone();
-        if let Some((_, dialog)) = asked {
-            controls::dismiss_dialog(&dialog);
+        if let Some(question) = self.pasting.take() {
+            self.finish_paste(question, Some(false));
         }
     }
-    pub(super) fn ask_paste(self: &Rc<Self>, view: u64, data: &Value) {
-        let focus = self.focus.get();
-        let token = data["token"].clone();
-        let over = data["closed"] == true;
-        if !over || self.pasting.borrow().as_ref().is_some_and(|p| p.0 == token) {
-            self.end_paste();
+
+    fn answer_paste(&self, view: u64, token: u64, answer: Option<bool>) {
+        // A signal from the previous preview cannot answer its replacement.
+        let question = self
+            .pasting
+            .borrow_mut()
+            .take_if(|q| q.focus.view == view && q.token == token);
+        if let Some(question) = question {
+            self.finish_paste(question, answer);
         }
-        if over {
+    }
+
+    fn finish_paste(&self, question: Question, answer: Option<bool>) {
+        let current = !self.closing.get() && self.screen.focus() == Some(question.focus);
+        let restore = question.layer.focus_child().is_some();
+        self.overlay.remove_overlay(&question.layer);
+        self.screen.set_sensitive(true);
+        if let Some(yes) = answer {
+            self.request(json!({"op":"pasteDecision","view":question.focus.view,
+                "token":question.token,"accept":yes && current}));
+        }
+        if restore && current && self.window.visible_dialog().is_none() {
+            self.screen.grab_focus();
+        }
+    }
+
+    pub(super) fn ask_paste(self: &Rc<Self>, view: u64, data: &Value) {
+        let Some(token) = data["token"].as_u64() else {
+            return;
+        };
+        if data["closed"] == true {
+            self.answer_paste(view, token, None);
             return;
         }
+        let focus = self.focus.get();
         let lines = data["first"]
             .as_array()
             .and_then(|items| items.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
@@ -32,56 +62,124 @@ impl PaneView {
             self.request(json!({"op":"pasteDecision","view":view,"token":token,"accept":false}));
             return;
         };
+        self.end_paste();
         let count = data["lines"].as_u64().unwrap_or(lines.len() as u64);
         let title = match count {
             1 => tr("Paste 1 line of text?", "粘贴 1 行文本？").to_owned(),
             n => tr("Paste {} lines of text?", "粘贴 {} 行文本？").replace("{}", &n.to_string()),
         };
-        let prompt = adw::AlertDialog::new(
-            Some(&title),
-            Some(tr(
-                "The current program will run the pasted text line by line.",
-                "当前程序会逐行执行粘贴的内容。",
-            )),
+        let note = tr(
+            "The current program will run the pasted text line by line.",
+            "当前程序会逐行执行粘贴的内容。",
         );
-        let preview = line();
+        let card = gtk::Box::builder()
+            .orientation(Vertical)
+            .css_classes(["card"])
+            .overflow(gtk::Overflow::Hidden)
+            .build();
+        let text = gtk::Box::builder()
+            .orientation(Vertical)
+            .spacing(12)
+            .margin_top(22)
+            .margin_bottom(20)
+            .margin_start(24)
+            .margin_end(24)
+            .build();
+        let heading = gtk::Label::builder()
+            .label(&title)
+            .css_classes(["title-2"])
+            .wrap(true)
+            .build();
+        let explanation = gtk::Label::builder()
+            .label(note)
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .build();
+        let preview = controls::line();
         preview.set_text(&lines.join("\n"));
-        // A text that can be selected would take the keyboard.
         preview.set_selectable(false);
         preview.set_xalign(0.);
         preview.set_lines(4);
         preview.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        prompt.set_extra_child(Some(&preview));
-        prompt.add_response("cancel", tr("Cancel", "取消"));
-        prompt.add_response("paste", tr("Paste", "粘贴"));
-        prompt.set_close_response("cancel");
-        prompt.set_default_response(Some("paste"));
-        self.pasting.replace(Some((token.clone(), prompt.clone())));
-        prompt.connect_response(
-            None,
-            glib::clone!(
-                #[weak(rename_to=ui)]
+        text.append(&heading);
+        text.append(&explanation);
+        text.append(&preview);
+        card.append(&text);
+        card.append(&gtk::Separator::new(Horizontal));
+        let actions = gtk::Box::new(Horizontal, 0);
+        let cancel = gtk::Button::with_label(tr("Cancel", "取消"));
+        let accept = gtk::Button::with_label(tr("Paste", "粘贴"));
+        for (button, yes) in [(&cancel, false), (&accept, true)] {
+            button.set_hexpand(true);
+            button.set_height_request(44);
+            button.add_css_class("flat");
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to=pane)]
                 self,
-                move |_, response| {
-                    ui.pasting.borrow_mut().take_if(|p| p.0 == token);
-                    ui.request(json!({
-                        "op": "pasteDecision",
-                        "view": view,
-                        "token": token,
-                        "accept": response == "paste" && ui.screen.focus() == Some(focus)
-                    }));
-                }
-            ),
-        );
-        prompt.connect_closed(glib::clone!(
-            #[weak(rename_to=ui)]
+                move |_| pane.answer_paste(view, token, Some(yes))
+            ));
+        }
+        actions.append(&cancel);
+        actions.append(&gtk::Separator::new(Vertical));
+        actions.append(&accept);
+        card.append(&actions);
+        let clamp = adw::Clamp::builder()
+            .maximum_size(360)
+            .tightening_threshold(310)
+            .valign(gtk::Align::Center)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(12)
+            .margin_bottom(12)
+            .child(&card)
+            .build();
+        let layer = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .css_classes(["paste-shade"])
+            .accessible_role(gtk::AccessibleRole::AlertDialog)
+            .child(&clamp)
+            .build();
+        layer.update_property(&[gtk::accessible::Property::Label(&title)]);
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to=pane)]
             self,
-            move |_| {
-                if ui.screen.focus() == Some(focus) && !ui.closing.get() {
-                    ui.screen.grab_focus();
+            #[weak]
+            cancel,
+            #[weak]
+            accept,
+            #[upgrade_or]
+            Propagation::Proceed,
+            move |_, key, _, _| {
+                use gdk::Key;
+                match key {
+                    Key::Escape => pane.answer_paste(view, token, Some(false)),
+                    Key::Return | Key::KP_Enter => {
+                        pane.answer_paste(view, token, Some(accept.has_focus()))
+                    }
+                    Key::Tab | Key::ISO_Left_Tab => {
+                        if accept.has_focus() {
+                            cancel.grab_focus();
+                        } else {
+                            accept.grab_focus();
+                        }
+                    }
+                    _ => return Propagation::Proceed,
                 }
+                Propagation::Stop
             }
         ));
-        prompt.present(Some(&self.window));
+        layer.add_controller(keys);
+        self.overlay.add_overlay(&layer);
+        self.overlay.set_clip_overlay(&layer, true);
+        self.screen.set_sensitive(false);
+        self.pasting.replace(Some(Question {
+            focus,
+            token,
+            layer,
+            accept: accept.clone(),
+        }));
+        accept.grab_focus();
     }
 }

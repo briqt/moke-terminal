@@ -79,7 +79,7 @@ impl PaneView {
         }
     }
     pub(crate) fn open_find(&self) {
-        if self.screen.focus().is_none() || self.screen.asked() {
+        if self.screen.focus().is_none() || self.screen.asked() || self.pasting.borrow().is_some() {
             return;
         }
         self.find.bar.set_visible(true);

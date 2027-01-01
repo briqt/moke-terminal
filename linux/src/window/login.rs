@@ -93,7 +93,9 @@ impl PaneView {
 
     pub(super) fn focus_terminal(&self) {
         let c = &self.login;
-        if self.remote.panel.is_visible() {
+        if let Some(question) = self.pasting.borrow().as_ref() {
+            question.accept.grab_focus();
+        } else if self.remote.panel.is_visible() {
             self.remote.browser.grab_focus();
         } else if c.ask.is_visible() {
             if c.password.is_visible() {

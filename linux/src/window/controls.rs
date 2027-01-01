@@ -519,6 +519,12 @@ impl Window {
             move |_, key, code, state| {
                 use gdk::{Key, ModifierType as M};
                 if ui.window.visible_dialog().is_some()
+                    || ui
+                        .pane
+                        .pasting
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|q| q.layer.focus_child().is_some())
                     || ui.pane.screen.has_focus() && ui.pane.screen.composing()
                     || state.intersects(M::SUPER_MASK | M::META_MASK)
                     || gtk::prelude::GtkWindowExt::focus(&ui.window)

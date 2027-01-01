@@ -29,7 +29,7 @@ pub(crate) struct PaneView {
     pub(super) closing: Cell<bool>,
     pub(super) clear_requests: RefCell<std::collections::HashSet<u64>>,
     pub(super) fingerprint_dialog: glib::WeakRef<adw::AlertDialog>,
-    pub(super) pasting: RefCell<Option<(Value, adw::AlertDialog)>>,
+    pub(super) pasting: RefCell<Option<paste::Question>>,
 }
 
 impl PaneView {
@@ -147,6 +147,7 @@ impl PaneView {
             return;
         }
         if previous["attempt"] != session["attempt"] {
+            self.end_paste();
             self.screen.accept(None);
         }
         if ["attempt", "jump", "oldFingerprint", "newFingerprint"]
@@ -296,6 +297,9 @@ impl PaneView {
         let changed = state["oldFingerprint"].is_string();
         let picker = self.remote_panel(&ui, &state, prompt.is_some() || pending || changed);
         let typing = ready && !pending && !picker && prompt.is_none() && !self.closing.get();
+        if !typing || self.screen.focus() != Some(f) {
+            self.end_paste();
+        }
         self.screen.accept(typing.then_some(f));
         self.show_upload();
         if self.find.bar.is_visible() && (!typing || f.question != 0) {

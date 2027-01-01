@@ -151,6 +151,7 @@ pub(super) fn install_style() {
          row.host:not(:first-child) { margin-top: 8px; }
          row.session.news label.title { font-weight: bold; }
          row.session.over label.title { opacity: 0.6; }
+         .paste-shade { background-color: alpha(black, 0.15); }
          .toolbar.above-terminal {
              padding: 12px;
              color: @popover_fg_color;

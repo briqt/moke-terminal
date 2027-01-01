@@ -637,23 +637,41 @@ fn paste_preview(ui: &Rc<Window>, dir: &Path) {
     let size = ui.pane.size.get();
     ui.pane
         .text(ui.pane.focus.get(), "echo first\r\necho 中文\n", true);
-    until("paste preview", || ui.window.visible_dialog().is_some());
-    let dialog = ui
-        .window
-        .visible_dialog()
-        .unwrap()
-        .downcast::<adw::AlertDialog>()
-        .unwrap();
-    let preview = dialog
-        .extra_child()
-        .unwrap()
-        .downcast::<gtk::Label>()
-        .unwrap();
-    assert_eq!(preview.text(), "echo first\necho 中文");
-    reachable(ui, &dialog);
+    until("paste preview", || ui.pane.pasting.borrow().is_some());
+    assert!(
+        ui.window.visible_dialog().is_none(),
+        "paste belongs to its pane"
+    );
+    let asked = || ui.pane.pasting.borrow().as_ref().map(|q| q.layer.clone());
+    let layer = asked().unwrap();
+    let accept = ui.pane.pasting.borrow().as_ref().unwrap().accept.clone();
+    let cancel = find_widget::<gtk::Button>(layer.upcast_ref(), &|b| {
+        b.label().as_deref() == Some(tr("Cancel", "取消"))
+    })
+    .unwrap();
+    until("pane question", || accept.has_focus() && accept.width() > 0);
+    assert!(layer.is_ancestor(&ui.pane.body));
+    assert_eq!(layer.accessible_role(), gtk::AccessibleRole::AlertDialog);
+    assert!(
+        find_widget::<gtk::Label>(layer.upcast_ref(), &|label| label.text()
+            == "echo first\necho 中文")
+        .is_some()
+    );
+    assert_eq!(ui.pane.size.get(), size);
+    let panel = layer.compute_bounds(&ui.pane.screen).unwrap();
+    assert_eq!((panel.x(), panel.y()), (0., 0.));
+    assert_eq!(
+        (panel.width(), panel.height()),
+        (
+            ui.pane.screen.width() as f32,
+            ui.pane.screen.height() as f32
+        )
+    );
     capture(ui, dir, "paste.png");
-    respond(ui, &dialog, "cancel");
-    until("paste dismissed", || ui.window.visible_dialog().is_none());
+    send_key("Tab");
+    until("Tab goes to cancel", || cancel.has_focus());
+    send_key("Return");
+    until("paste dismissed", || asked().is_none());
     until("paste focus restored", || {
         ui.pane.screen.context().is_some()
     });
@@ -663,14 +681,16 @@ fn paste_preview(ui: &Rc<Window>, dir: &Path) {
         ui.pane
             .text(ui.pane.focus.get(), "echo first\necho second\n", true)
     };
-    let asked = || ui.window.visible_dialog();
     paste();
     until("asked", || asked().is_some());
     let first = asked().unwrap();
+    let stale = ui.pane.pasting.borrow().as_ref().unwrap().accept.clone();
     paste();
     until("asked about the last one", || {
         asked().is_some_and(|dialog| dialog != first)
     });
+    stale.emit_clicked();
+    assert!(asked().is_some());
     let past = VtInput::Physical {
         key: "ENTER".into(),
         modifiers: 0,
@@ -682,6 +702,31 @@ fn paste_preview(ui: &Rc<Window>, dir: &Path) {
     });
     assert!(ui.pane.pasting.borrow().is_none());
     assert!(!ui.pane.screen.output().contains("second"));
+    paste();
+    until("another preview", || asked().is_some());
+    send_key("Escape");
+    until("cancel restores input", || {
+        asked().is_none() && ui.pane.screen.context().is_some()
+    });
+    ui.pane
+        .text(ui.pane.focus.get(), "printf 'accepted-%s\\n' paste\n", true);
+    until("ready to confirm", || asked().is_some());
+    send_key("Return");
+    until("accepted text", || {
+        ui.pane.screen.output().contains("accepted-paste")
+    });
+    assert!(!ui.pane.screen.output().contains("second"));
+    assert!(asked().is_none() && ui.pane.screen.has_focus());
+}
+
+fn send_key(key: &str) {
+    assert!(
+        std::process::Command::new("wtype")
+            .args(["-k", key])
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 fn exit_during_close_check(ui: &Rc<Window>) {
