@@ -152,10 +152,12 @@ pub(super) fn install_style() {
          row.session.news label.title { font-weight: bold; }
          row.session.over label.title { opacity: 0.6; }
          .paste-shade { background-color: alpha(black, 0.15); }
-         .toolbar.above-terminal {
-             padding: 12px;
+         .above-terminal {
              color: @popover_fg_color;
              background-color: @popover_bg_color;
+         }
+         .toolbar.above-terminal:not(.card) {
+             padding: 12px;
              border: 1px solid @borders;
              border-radius: 15px;
              box-shadow: 0 2px 8px 2px alpha(black, 0.13);

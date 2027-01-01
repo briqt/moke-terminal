@@ -18,7 +18,7 @@ impl Find {
             .valign(gtk::Align::Start)
             .margin_end(8)
             .margin_top(8)
-            .css_classes(["card", "toolbar"])
+            .css_classes(["card", "toolbar", "above-terminal"])
             .visible(false)
             .build();
         let entry = gtk::SearchEntry::builder()

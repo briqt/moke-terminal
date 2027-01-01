@@ -74,7 +74,7 @@ impl PaneView {
         );
         let card = gtk::Box::builder()
             .orientation(Vertical)
-            .css_classes(["card"])
+            .css_classes(["card", "above-terminal"])
             .overflow(gtk::Overflow::Hidden)
             .build();
         let text = gtk::Box::builder()
