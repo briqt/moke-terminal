@@ -112,7 +112,7 @@ class Evidence:
         if event == "push":
             query += "&branch=main"
         runs = self.api(f"actions/workflows/ci.yml/runs?{query}")
-        # Never search backwards for a successful run or mix attempts.
+        # Only the latest run and its current attempt can certify jobs.
         run = max(collection(runs, "workflow_runs"), key=lambda r: int(r["run_number"]))
         require(run["event"] == event and run["path"] == WORKFLOW and run["head_sha"] == sha
                 and (event != "push" or run["head_branch"] == "main") and success(run)
@@ -157,10 +157,18 @@ class Evidence:
                 yield item
 
     def digest(self, run):
-        prefix = f"distribution-{run['run_attempt']}-"
-        value, = [item["name"][len(prefix):] for item in self.artifacts(run) if item["name"].startswith(prefix)]
-        require(re.fullmatch("[0-9a-f]{64}", value), "Invalid distribution digest")
-        return value
+        # A partial rerun keeps artifacts of jobs that did not run again.
+        # Even a failed attempt can leave one. Never choose between conflicting builds.
+        digests = set()
+        for item in self.artifacts(run):
+            if not item["name"].startswith("distribution-"):
+                continue
+            match = re.fullmatch(r"distribution-([1-9][0-9]*)-([0-9a-f]{64})", item["name"])
+            require(match, "Invalid distribution artifact")
+            if int(match[1]) <= run["run_attempt"]:
+                digests.add(match[2])
+        require(len(digests) == 1, "Missing or conflicting distribution digests")
+        return digests.pop()
 
     def main(self, sha):
         run, _ = self.run("push", sha, MAIN)
@@ -294,9 +302,9 @@ def main():
             require(head == env["GITHUB_SHA"] == env["GITHUB_WORKFLOW_SHA"], "Unexpected checkout")
             if event == "pull_request":
                 pr = payload["pull_request"]
-                base = pr["base"]["sha"]
-                require(pr["base"]["ref"] == "main" and git("show", "-s", "--format=%P", head).decode().split()
-                        == [base, pr["head"]["sha"]], "Unexpected merge parents")
+                # Main can advance between the event and creation of the tested merge.
+                base, tip = git("show", "-s", "--format=%P", head).decode().split()
+                require(pr["base"]["ref"] == "main" and tip == pr["head"]["sha"], "Unexpected merge parents")
             else:
                 require(env["GITHUB_REF"] == "refs/heads/main" and payload["after"] == head
                         and payload["forced"] is False, "Unexpected push")

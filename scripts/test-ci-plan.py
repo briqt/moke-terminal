@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Exercise selection and the release gate without a token or network access."""
-from contextlib import chdir, redirect_stderr
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from copy import deepcopy
 import importlib.util
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location("ci_plan", Path(__file__).with_name("ci-plan.py"))
 ci = importlib.util.module_from_spec(SPEC)
@@ -278,6 +280,78 @@ class PlanTest(unittest.TestCase):
         later = dict(self.saved.pr, run_number=8, conclusion="failure")
         self.saved.responses[query] = page("workflow_runs", [later, self.saved.pr])
         self.assertEqual(self.push(), {})
+
+    def test_partial_rerun_uses_the_digest_left_by_the_successful_build(self):
+        # Main run 53134319310, reduced to the fields used by the gate.
+        # Only windows-x64 ran again. The API reports attempt 2 for all 15 jobs.
+        sha = "492f1dacb2648bd02511b4ece6422f58f26b42db"
+        digest = "96e90287ccaf0feb68486ee0b8bf39dd3ce9c1d59f31e4b32d0cbf1d3a42d746"
+        saved = Saved(sha, self.base, set())
+        run, jobs, artifacts = saved.add(53134319310, "push", sha, ci.MAIN)
+        run.update(run_number=1413, run_attempt=2)
+        for job in jobs:
+            job["run_attempt"] = 2
+        saved.responses["actions/runs/53134319310/attempts/2/jobs?per_page=100"] = page("jobs", jobs)
+        artifacts[0].update(name=f"distribution-1-{digest}", size_in_bytes=200)
+        self.assertEqual(saved.main(sha), (run, digest))
+        # A failed job in the current attempt cannot be excused by the old digest.
+        next(j for j in jobs if j["name"] == "windows-x64")["conclusion"] = "failure"
+        with self.assertRaises(ValueError):
+            saved.main(sha)
+
+    def test_all_eligible_distribution_digests_must_agree(self):
+        saved = Saved(self.base, self.base, set())
+        run, artifact = saved.main_run, saved.parent_artifacts[0]
+        run["run_attempt"] = 2
+
+        def digest(*names):
+            saved.responses["actions/runs/6/artifacts?per_page=100"] = page("artifacts", [
+                dict(artifact, id=i, name=f"distribution-{name}") for i, name in enumerate(names, 1)])
+            return saved.digest(run)
+
+        old, current = f"1-{DIST}", f"2-{DIST}"
+        self.assertEqual(digest(old, current), DIST)
+        self.assertEqual(digest(current, f"3-{PARENT_DIGEST}"), DIST)
+        # A conflicting digest from a failed attempt must block even a successful rebuild.
+        for names in [(old, f"2-{PARENT_DIGEST}"), (f"3-{DIST}",), (f"0-{DIST}",), (f"-1-{DIST}",),
+                      (f"01-{DIST}",), (f"x-{DIST}",), (old, "2-bad")]:
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                digest(*names)
+
+    def test_pull_request_uses_the_checked_out_merge_parents(self):
+        # Run 53134352627: the event still named the previous main tip.
+        base = "492f1dacb2648bd02511b4ece6422f58f26b42db"
+        head = "ad679fb8a5ef73ea4d1a2bf985e2c4283b13f063"
+        merge = "db3a2a1beb45c1c0cbbe0a3072aaaabeae05d52a"
+        pr = {"base": {"ref": "main", "sha": "76008bc8615f7708fba36f5e14ad87ed3bf90091"},
+              "head": {"sha": head}}
+        with tempfile.TemporaryDirectory() as directory:
+            event, output = (Path(directory) / name for name in ("event", "output"))
+            env = dict(GITHUB_EVENT_NAME="pull_request", GITHUB_SHA=merge, GITHUB_WORKFLOW_SHA=merge,
+                       GITHUB_REPOSITORY=REPO["full_name"], GITHUB_REPOSITORY_ID="42",
+                       GITHUB_EVENT_PATH=str(event), GITHUB_OUTPUT=str(output))
+
+            def selection(parents):
+                event.write_text(json.dumps({"pull_request": pr}))
+                output.write_text("")
+                with (
+                    patch.dict(ci.os.environ, env),
+                    patch.object(ci.sys, "argv", ["ci-plan.py"]),
+                    patch.object(ci, "oid", return_value=merge),
+                    patch.object(ci, "git", return_value=" ".join(parents).encode()),
+                    patch.object(ci, "selected", return_value=set()) as selected,
+                    redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()),
+                ):
+                    ci.main()
+                if output.read_text().strip():
+                    selected.assert_called_once_with(base, merge)
+                return output.read_text().splitlines()
+
+            self.assertIn("skip=" + json.dumps(sorted(ci.PR)), selection([base, head]))
+            self.assertEqual(selection([base, MERGE]), [""])
+            self.assertEqual(selection([base, head, MERGE]), [""])
+            pr["base"]["ref"] = "feature"
+            self.assertEqual(selection([base, head]), [""])
 
     def test_windows_engine_requires_an_exact_successful_main_artifact(self):
         self.revision({WINDOW: "changed"}, ci.WINDOWS | ci.COMMON)
