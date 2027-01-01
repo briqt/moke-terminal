@@ -10,10 +10,8 @@ public sealed partial class PaneView
 {
     private bool focus;
     private nint lastInput;
-    private char high;
     private long inputEpoch;
-    private bool awaitingTextKey;
-    private readonly HashSet<uint> remoteKeys = [];
+    private readonly PaneKeyboard keyboard = new();
 
     internal bool HasFocus => focus;
 
@@ -21,16 +19,7 @@ public sealed partial class PaneView
     {
         if (down) CancelDrop();
         if (key.Vk is 17 or 162 or 163) LinkModifier(down);
-        if (pasteKeys.Contains(key.Vk))
-        {
-            if (!down || (key.Flags & (1u << 30)) != 0)
-            {
-                if (!down) pasteKeys.Remove(key.Vk);
-                return true;
-            }
-            pasteKeys.Remove(key.Vk);
-        }
-        return false;
+        return keyboard.ConsumePaste(key.Vk, down, (key.Flags & (1u << 30)) != 0);
     }
 
     internal bool HandleKey(Native.Key key, bool down, uint mods)
@@ -41,7 +30,7 @@ public sealed partial class PaneView
             int allowed = Native.moke_shortcut(host.Handle, key);
             if (allowed == Native.Pass) return false;
             if (!host.Check(allowed)) return true;
-            pasteKeys.Add(key.Vk);
+            keyboard.ClaimPaste(key.Vk);
             if ((key.Flags & (1u << 30)) == 0)
             {
                 if (key.Vk == 13 && mods == 0) FinishPaste(prompt, true);
@@ -49,18 +38,12 @@ public sealed partial class PaneView
             }
             return true;
         }
-        if (current?.Remote != null)
-        {
-            // Don't send an orphaned release or auto-repeat after an input boundary.
-            if (!down && !remoteKeys.Remove(key.Vk)) return true;
-            if (down && (key.Flags & (1u << 30)) != 0 && !remoteKeys.Contains(key.Vk)) return true;
-            if (down) remoteKeys.Add(key.Vk);
-        }
+        if (current?.Remote != null && !keyboard.AcceptRemote(key.Vk, down, (key.Flags & (1u << 30)) != 0)) return true;
         int status = Native.moke_key(host.Handle, bound, key);
         if (status == Native.Pass)
         {
             // XAML may deliver a character after its original question has gone away.
-            if (down) awaitingTextKey = false;
+            if (down) keyboard.BeginText();
             return false;
         }
         host.Check(status);
@@ -87,16 +70,16 @@ public sealed partial class PaneView
             return;
         }
         if (!host.Check(status)) return;
-        if (on) lastInput = input;
-        else
+        if (on)
         {
-            remoteKeys.Clear();
-            if (current?.Remote != null) awaitingTextKey = true;
+            lastInput = input;
+            keyboard.ResetCharacter();
         }
+        else keyboard.Leave(current?.Remote != null);
         focus = on;
         if (on && active) dropFocus?.TrySetResult(true);
-        high = default;
     }
+
     private void GotTerminal(object sender, RoutedEventArgs args)
     {
         if (active) SetFocus(true);
@@ -106,23 +89,19 @@ public sealed partial class PaneView
     private void Character(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
         if (!focus || host.Closing || !CanType || !active || modal || offTerminal) return;
-        if (pendingPaste != null || awaitingTextKey) { e.Handled = true; return; }
+        if (pendingPaste != null || keyboard.AwaitingTextKey) { e.Handled = true; return; }
         CancelDrop();
-        char c = e.Character;
-        if (char.IsControl(c)) return;
-        if (char.IsHighSurrogate(c)) { high = c; return; }
-        var value = char.IsLowSurrogate(c) ? high == 0 ? "" : new string([high, c]) : c.ToString();
-        high = default;
-        if (value.Length != 0) host.Text(bound, value);
+        var value = keyboard.Character(e.Character);
+        if (value.Length == 0) return;
+        host.Text(bound, value);
         e.Handled = true;
     }
+
     internal void ResetTerminalInput()
     {
         CloseFind(false);
         ++inputEpoch;
-        remoteKeys.Clear();
-        awaitingTextKey = true;
-        high = default;
+        keyboard.Leave(remote: true);
         if (menu.IsOpen) menu.Hide();
         if (button != 0) { CancelDrag(); Terminal.ReleasePointerCaptures(); }
         ClearPaste();

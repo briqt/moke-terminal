@@ -702,6 +702,29 @@ internal static unsafe class Program
             throw new Exception("F6 did not move focus between window controls");
     }
 
+    private static void CheckPaneKeyboard()
+    {
+        var left = new PaneKeyboard();
+        var right = new PaneKeyboard();
+        left.ClaimPaste(13);
+        if (right.ConsumePaste(13, false, false) || !left.ConsumePaste(13, true, true) ||
+            !left.ConsumePaste(13, false, false) || left.ConsumePaste(13, false, false))
+            throw new Exception("Paste confirmation crossed panels or consumed a fresh key");
+
+        if (!left.AcceptRemote(65, true, false) || right.AcceptRemote(65, false, false) ||
+            !right.AcceptRemote(66, true, false)) throw new Exception("Key ownership crossed panels");
+        left.Character('\ud83d');
+        right.Character('\ud83d');
+        left.Leave(remote: true);
+        if (left.AcceptRemote(65, true, true) || left.AcceptRemote(65, false, false) ||
+            !right.AcceptRemote(66, false, false) || right.Character('\ude00') != "\U0001f600")
+            throw new Exception("Leaving a panel kept stale keys or lost its neighbor's text");
+        if (left.Character('a') != "") throw new Exception("A stale character crossed a prompt");
+        left.BeginText();
+        if (left.Character('\ude00') != "" || left.Character('b') != "b")
+            throw new Exception("A partial character survived focus loss or the first new key was lost");
+    }
+
     private static void CheckDefaultHosts()
     {
         void Check(bool actual, bool expected, string what) { if (actual != expected) throw new Exception(what); }
@@ -974,6 +997,7 @@ internal static unsafe class Program
                 throw new Exception("Unexpected window close on session exit");
         CheckImportKeys();
         CheckTerminalKeys();
+        CheckPaneKeyboard();
         CheckConfiguredJump();
         CheckCloseNote();
         // The last session of this computer gives way to the one above it, and a folded host to one in sight.

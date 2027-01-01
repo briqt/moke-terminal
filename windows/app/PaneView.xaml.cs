@@ -78,7 +78,7 @@ public sealed partial class PaneView : UserControl
         ClearPaste();
         CloseFind(false);
         ++inputEpoch;
-        high = default;
+        keyboard.Leave(current?.Remote != null);
         focus = false;
         clicks = 0;
         overPanel = null;

@@ -14,7 +14,6 @@ public sealed partial class PaneView
 {
     private sealed record PastePrompt(ulong View, ulong Token, ulong Attempt, ulong Sample, long Epoch, int Top, bool Upload = false);
     private PastePrompt? pendingPaste;
-    private readonly HashSet<uint> pasteKeys = [];
 
     private bool CurrentPaste(PastePrompt prompt) =>
         !offTerminal && !modal && !host.Closing && CanType &&
