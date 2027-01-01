@@ -18,7 +18,7 @@ pub enum Identity<I> {
     Remote(page::Entry),
 }
 
-impl<D: Clone + Eq, I: Clone + Eq> Browser<D, Identity<I>> {
+impl<D: Clone + Eq, I: Clone + Eq + super::SameFile> Browser<D, Identity<I>> {
     pub fn remote_listing(
         &mut self,
         scope: Scope,

@@ -169,6 +169,9 @@ impl Window {
             Input::Command { id, view, args } => {
                 let result = Command::parse(view, args)
                     .and_then(|(cmd, revision)| self.command(view, revision, cmd));
+                if let Err(code @ (STALE | "files.itemChanged")) = result {
+                    self.notice(view, code);
+                }
                 self.out.completed = Some((id, result));
             }
             Input::Local(scope, update)
@@ -340,6 +343,23 @@ impl Window {
         if let Stop { request } = cmd {
             return self.stop(pane, request);
         }
+        if let Interaction { reason, active } = &cmd {
+            let why = match reason.as_str() {
+                "menu" => files::Interaction::Menu,
+                "drag" => files::Interaction::Drag,
+                _ => return Err(INVALID),
+            };
+            // An interaction can outlive both its rows and the visible pane.
+            if *active {
+                self.browser.command_scope(Scope {
+                    pane,
+                    revision: revision.ok_or(STALE)?,
+                })?;
+            }
+            let events = self.browser.interaction(pane, why, *active, self.now);
+            self.display(events);
+            return Ok(());
+        }
         let scope = self
             .browser
             .visible()
@@ -352,23 +372,41 @@ impl Window {
         if let Transfer { task, operation } = cmd {
             return self.transfer(pane, &task, &operation);
         }
-        if let Some(edit) = self.edits.get(&pane)
-            && matches!(cmd, Draft { .. } | Submit { .. } | CancelEdit)
-        {
-            if revision != Some(scope.revision) && revision != Some(edit.scope.revision) {
-                return Err(STALE);
-            }
-            return self.edit_command(pane, cmd);
-        }
         if matches!(cmd, Back | Reload) {
             return self.viewer_command(pane, cmd);
         }
-        if revision != Some(scope.revision) {
-            return Err(STALE);
+        // Navigation remains possible even when the requested directory
+        // never opened. Parent belongs to the rows on screen, not the path
+        // of a read still in flight.
+        let shown = Scope {
+            pane,
+            revision: revision.unwrap_or(0),
+        };
+        match cmd {
+            Refresh | Follow | Home | Roots | Navigate { .. } => (),
+            Parent if self.browser.displayed(pane) == Some(shown) => (),
+            _ => {
+                self.browser.command_scope(shown)?;
+            }
+        }
+        if self.edits.contains_key(&pane)
+            && matches!(cmd, Draft { .. } | Submit { .. } | CancelEdit)
+        {
+            return self.edit_command(pane, cmd);
         }
         let now = self.now;
         let binding = self.browser.binding(pane).ok_or(STALE)?;
-        let keys = |names: Vec<Name>| names.into_iter().map(Name::key).collect::<Vec<_>>();
+        let checked = |name: Name, change: bool| {
+            let key = name.key();
+            self.browser.check_entry(shown, &key, change)?;
+            Ok(key)
+        };
+        let keys = |names: Vec<Name>, change: bool| {
+            names
+                .into_iter()
+                .map(|name| checked(name, change))
+                .collect::<Result<Vec<_>>>()
+        };
         let events = match cmd {
             Refresh => self.browser.refresh_now(pane, now),
             Follow => self.browser.follow(now),
@@ -391,7 +429,7 @@ impl Window {
                 self.browser.navigate(path, now)
             }
             Enter { key } => {
-                let key = key.key();
+                let key = checked(key, false)?;
                 let row = &self
                     .browser
                     .listing(scope)
@@ -435,7 +473,9 @@ impl Window {
             Select {
                 keys: names,
                 selected,
-            } => self.browser.select(scope, keys(names), selected),
+            } => self
+                .browser
+                .select(scope, names.into_iter().map(Name::key), selected),
             Anchor { key, offset } => {
                 self.browser.anchor(
                     scope,
@@ -446,28 +486,28 @@ impl Window {
                 );
                 vec![]
             }
-            Interaction { reason, active } => {
-                let why = match reason.as_str() {
-                    "menu" => files::Interaction::Menu,
-                    "drag" => files::Interaction::Drag,
-                    _ => return Err(INVALID),
-                };
-                self.browser.interaction(pane, why, active, now)
-            }
             Create { folder } => return self.begin_edit(scope, None, folder),
-            Rename { key } => return self.begin_edit(scope, Some(key.key()), false),
-            Delete { keys: names } => return self.change(scope, Change::Delete(keys(names))),
-            Preview { key } => return self.preview(scope, key.key()),
-            Open { key } => return self.open_file(scope, key.key()),
+            Rename { key } => return self.begin_edit(scope, Some(checked(key, true)?), false),
+            Delete { keys: names } => {
+                return self.change(scope, Change::Delete(keys(names, true)?));
+            }
+            Preview { key } => return self.preview(scope, checked(key, false)?),
+            Open { key } => return self.open_file(scope, checked(key, false)?),
             Reveal { key } => {
-                let names = key.into_iter().map(Name::key).collect::<Vec<_>>();
+                let names = key
+                    .map(|name| checked(name, false))
+                    .transpose()?
+                    .into_iter()
+                    .collect::<Vec<_>>();
                 let Some(Path::Local(path)) = self.browser.paths(scope, &names)?.pop() else {
                     return Err(INVALID);
                 };
                 return self.native(pane, Native::Reveal(path), Pending::Native);
             }
             CopyPath { keys: names } => {
-                let text = self.browser.path_text(scope, &keys(names), None, false)?;
+                let text = self
+                    .browser
+                    .path_text(scope, &keys(names, false)?, None, false)?;
                 return self.native(pane, Native::Copy(text), Pending::Native);
             }
             InsertPath { keys: names } => {
@@ -475,16 +515,18 @@ impl Window {
                     .shell
                     .as_ref()
                     .ok_or("files.inputUnavailable")?;
-                let text = self
-                    .browser
-                    .path_text(scope, &keys(names), Some(shell), true)?;
+                let text =
+                    self.browser
+                        .path_text(scope, &keys(names, false)?, Some(shell), true)?;
                 return self.native(pane, Native::Insert(text), Pending::Native);
             }
-            Import { into } => return self.import(scope, into.map(Name::key)),
+            Import { into } => {
+                return self.import(scope, into.map(|name| checked(name, true)).transpose()?);
+            }
             Download {
                 keys: names,
                 choose,
-            } => return self.download(scope, keys(names), choose),
+            } => return self.download(scope, keys(names, false)?, choose),
             _ => return Err(INVALID),
         };
         self.display(events);

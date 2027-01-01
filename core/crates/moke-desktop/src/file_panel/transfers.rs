@@ -157,7 +157,7 @@ impl Job {
 }
 
 pub(super) struct Target {
-    pane: PaneId,
+    shown: Scope,
     binding: Binding,
     directory: files::Directory<Directory>,
     entry: Option<files::Item<Identity<Item>>>,
@@ -166,24 +166,25 @@ impl Target {
     fn capture(model: &Model, scope: Scope, key: Option<&Key>) -> Result<Self> {
         let pane = scope.pane;
         Ok(Self {
-            pane,
+            shown: model.displayed(pane).ok_or(STALE)?,
             binding: model.binding(pane).ok_or(STALE)?.clone(),
             directory: model.directory(scope).ok_or(STALE)?.clone(),
             entry: key.map(|key| model.item(scope, key)).transpose()?,
         })
     }
     fn current(&self, model: &Model) -> Result<Scope> {
-        let scope = model.scope(self.pane).ok_or(STALE)?;
-        if model.binding(self.pane) != Some(&self.binding)
+        let scope = model.command_scope(self.shown)?;
+        if model.binding(scope.pane) != Some(&self.binding)
             || model.directory(scope) != Some(&self.directory)
             || !model.can_transfer(scope)
         {
             return Err(STALE);
         }
-        if let Some(entry) = &self.entry
-            && !entry.same_file(&model.item(scope, &entry.name)?)
-        {
-            return Err(STALE);
+        if let Some(entry) = &self.entry {
+            model.check_entry(self.shown, &entry.name, true)?;
+            if !entry.same_file(&model.item(scope, &entry.name)?) {
+                return Err("files.itemChanged");
+            }
         }
         Ok(scope)
     }
@@ -341,7 +342,10 @@ impl Window {
         into: Option<Key>,
         sources: Vec<Source>,
     ) -> Result<()> {
-        let scope = self.browser.drop_scope(scope).ok_or(STALE)?;
+        if let Some(key) = &into {
+            self.browser.check_entry(scope, key, true)?;
+        }
+        let scope = self.browser.command_scope(scope)?;
         let target = Target::capture(&self.browser, scope, into.as_ref())?;
         self.sources(target, sources)
     }

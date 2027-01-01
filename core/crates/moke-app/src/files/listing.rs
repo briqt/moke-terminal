@@ -87,6 +87,10 @@ impl Row {
 pub struct Entry<I> {
     pub row: Arc<Row>,
     pub item: Option<I>,
+    // A refresh can replace the object without changing its name or type.
+    // Zero means the entry has survived since this directory was opened.
+    kind_since: u64,
+    file_since: u64,
 }
 
 #[derive(Debug)]
@@ -174,7 +178,12 @@ impl<I: Eq> Listing<I> {
     }
 
     pub fn set_anchor(&mut self, anchor: Option<Anchor>) {
-        self.anchor = anchor.filter(|a| self.by_name.contains_key(&a.name));
+        if anchor
+            .as_ref()
+            .is_none_or(|a| self.by_name.contains_key(&a.name))
+        {
+            self.anchor = anchor;
+        }
     }
 
     pub fn status(&self) -> Option<&'static str> {
@@ -212,11 +221,9 @@ impl<I: Eq> Listing<I> {
         (self.view.hidden || !row.hidden) && files::matches_filter(&row.display, &self.view.filter)
     }
 
-    pub fn names(&mut self, names: impl IntoIterator<Item = (Key, EntryKind)>) -> Vec<Block> {
-        if self.complete {
-            return vec![];
-        }
-        let first = self.entries.len();
+    // A refresh has no intermediate consumers. Build the index once
+    // without sorting each incoming block or constructing discarded rows.
+    pub(super) fn append_names(&mut self, names: impl IntoIterator<Item = (Key, EntryKind)>) {
         for (key, kind) in names {
             if key.is_empty()
                 || key.as_ref() == OsStr::new(".")
@@ -229,6 +236,8 @@ impl<I: Eq> Listing<I> {
             self.by_name.insert(key.clone(), self.entries.len());
             self.entries.push(Entry {
                 item: None,
+                kind_since: 0,
+                file_since: 0,
                 row: Arc::new(Row {
                     icon: files::icon(kind, false, &display),
                     hidden: files::hidden(self.system, &display, false),
@@ -239,6 +248,14 @@ impl<I: Eq> Listing<I> {
                 }),
             });
         }
+    }
+
+    pub fn names(&mut self, names: impl IntoIterator<Item = (Key, EntryKind)>) -> Vec<Block> {
+        if self.complete {
+            return vec![];
+        }
+        let first = self.entries.len();
+        self.append_names(names);
         if first == self.entries.len() {
             return vec![];
         }
@@ -274,6 +291,29 @@ impl<I: Eq> Listing<I> {
         result
     }
 
+    fn set_detail(&mut self, i: usize, result: Result<(I, Detail), &'static str>) {
+        let entry = &mut self.entries[i];
+        entry.item = None;
+        let row = Arc::make_mut(&mut entry.row);
+        row.detail = Some(result.map(|d| {
+            entry.item = Some(d.0);
+            row.hidden = files::hidden(self.system, &row.display, d.1.hidden);
+            row.icon = if d.1.link_directory {
+                Icon::Folder
+            } else {
+                files::icon(row.kind, d.1.package, &row.display)
+            };
+            d.1
+        }));
+    }
+    pub(super) fn append_details(&mut self, details: Vec<Attributes<I>>) {
+        for (key, result) in details {
+            if let Some(&i) = self.by_name.get(&key) {
+                self.set_detail(i, result);
+            }
+        }
+    }
+
     pub fn details(&mut self, details: impl IntoIterator<Item = Attributes<I>>) -> Vec<Block> {
         if self.complete {
             return vec![];
@@ -285,19 +325,7 @@ impl<I: Eq> Listing<I> {
                 continue;
             };
             let before = self.matches(i);
-            let entry = &mut self.entries[i];
-            entry.item = None;
-            let row = Arc::make_mut(&mut entry.row);
-            row.detail = Some(result.map(|d| {
-                entry.item = Some(d.0);
-                row.hidden = files::hidden(self.system, &row.display, d.1.hidden);
-                row.icon = if d.1.link_directory {
-                    Icon::Folder
-                } else {
-                    files::icon(row.kind, d.1.package, &row.display)
-                };
-                d.1
-            }));
+            self.set_detail(i, result);
             let after = self.matches(i);
             changed |= before != after;
             if before && after {
@@ -405,6 +433,56 @@ impl<I: Eq> Listing<I> {
             &mut result,
         );
         result
+    }
+
+    pub(super) fn finish_refresh(&mut self, previous: &Self, revision: u64) -> Option<Vec<Block>>
+    where
+        I: super::SameFile,
+    {
+        self.complete = true;
+        // A complete order is a permutation of all indices. Reuse it as
+        // the starting point so the sort can recognize an unchanged order.
+        self.order = if previous.order.len() == self.entries.len() {
+            previous.order.clone()
+        } else {
+            (0..self.entries.len()).collect()
+        };
+        self.sort();
+        self.visible = self
+            .order
+            .iter()
+            .copied()
+            .filter(|&i| self.matches(i))
+            .collect();
+        for (index, entry) in self.entries.iter_mut().enumerate() {
+            // Repeated listings often arrive in the same order.
+            let previous = previous
+                .entries
+                .get(index)
+                .filter(|old| old.row.key == entry.row.key)
+                .or_else(|| previous.get(&entry.row.key));
+            let same_kind = previous.filter(|old| {
+                old.row.kind == entry.row.kind && old.row.directory() == entry.row.directory()
+            });
+            entry.kind_since = same_kind.map_or(revision, |old| old.kind_since);
+            entry.file_since = same_kind
+                .filter(|old| {
+                    old.item
+                        .as_ref()
+                        .zip(entry.item.as_ref())
+                        .is_some_and(|(a, b)| a.same_file(b))
+                })
+                .map_or(revision, |old| old.file_since);
+        }
+        self.restore(previous);
+        self.updates_since(previous)
+    }
+
+    pub(super) fn accepts(&self, key: &OsStr, revision: u64, change: bool) -> bool {
+        self.get(key).is_some_and(|entry| {
+            revision >= entry.kind_since
+                && (!change || entry.item.is_some() && revision >= entry.file_since)
+        })
     }
 
     pub fn updates_since(&self, previous: &Self) -> Option<Vec<Block>> {

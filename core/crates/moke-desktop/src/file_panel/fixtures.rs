@@ -45,7 +45,10 @@ fn local() -> Window {
     w
 }
 fn command(w: &mut Window, mut v: Value) -> Delivery {
-    let scope = w.browser.visible().unwrap();
+    let scope = w
+        .browser
+        .displayed(w.browser.visible().unwrap().pane)
+        .unwrap();
     v["view"] = scope.pane.into();
     v["op"] = "files".into();
     if v.get("revision").is_none() {
@@ -295,7 +298,7 @@ fn raw_names_round_trip_but_an_invented_key_is_never_a_path() {
     let mut w = local();
     for key in [json!("../other"), raw] {
         let d = command(&mut w, json!({"action":"delete","keys":[key]}));
-        assert_eq!(d.completed, Some((1, Err(STALE))));
+        assert_eq!(d.completed, Some((1, Err("files.itemChanged"))));
         assert!(d.work.is_empty());
     }
 }
@@ -753,4 +756,5 @@ fn a_full_command_goes_through_the_shared_worker_and_events() {
     assert_eq!(results[0]["value"]["recycled"], 1);
 }
 
+mod refresh;
 mod regressions;

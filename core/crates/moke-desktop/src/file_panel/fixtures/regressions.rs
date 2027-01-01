@@ -303,7 +303,7 @@ fn a_late_move_refreshes_once_without_replaying_the_outcome() {
 }
 
 #[test]
-fn drag_uses_the_visible_rows_only_until_the_staged_refresh_lands() {
+fn dropping_in_the_same_directory_survives_a_staged_refresh() {
     let mut w = remote();
     let scope = w.browser.visible().unwrap();
     w.apply(Input::Refresh(7), LATER);
@@ -318,6 +318,11 @@ fn drag_uses_the_visible_rows_only_until_the_staged_refresh_lands() {
     ));
     let current = w.browser.visible().unwrap();
     w.apply(Input::Remote(current, Ok(remote_listing())), LATER);
+    assert!(matches!(
+        w.apply(drop(), LATER).work.as_slice(),
+        [Work::Inspect { .. }]
+    ));
+    navigate(&mut w);
     assert_eq!(
         last(&w.apply(drop(), LATER), "notice")["reason"]["code"],
         STALE

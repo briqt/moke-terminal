@@ -197,7 +197,10 @@ struct Page<D, I> {
     follow_pending: bool,
     held: HashSet<Interaction>,
     list: Listing<I>,
+    // The active read can be newer than the rows the user sees.
     revision: u64,
+    displayed: u64,
+    arrived: u64,
     notice: Option<&'static str>,
     dirty: bool,
     loading: bool,
@@ -216,6 +219,8 @@ impl<D, I: Eq> Page<D, I> {
             follow_pending: false,
             held: HashSet::new(),
             revision: 0,
+            displayed: 0,
+            arrived: 0,
             notice: None,
             dirty: false,
             loading: false,
@@ -251,7 +256,7 @@ impl<D, I: Eq> Page<D, I> {
             .or_else(|| self.list.status())
     }
     fn writable(&self) -> bool {
-        !self.loading && self.trusted()
+        self.displayed >= self.arrived && self.list.complete() && self.trusted()
     }
     fn trusted(&self) -> bool {
         !self.dirty
@@ -288,7 +293,6 @@ enum Intent {
 
 struct Read<D, I> {
     scope: Scope,
-    previous: u64,
     path: Path,
     intent: Intent,
     busy_at: Option<Duration>,
@@ -369,36 +373,52 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
             "files.listRead"
         }
     }
-    /// An automatic reread stages a new listing alongside the complete one.
-    /// A file picker can return during that read. Never admit a new target
-    /// during navigation, a failed refresh or a change of binding.
-    pub fn can_transfer(&self, scope: Scope) -> bool {
-        self.pages.get(&scope.pane).is_some_and(|page| {
-            page.revision == scope.revision
-                && page.trusted()
-                && page.list.complete()
-                && (!page.loading
-                    || self.read.as_ref().is_some_and(|r| {
-                        r.scope == scope && r.intent == Intent::Refresh && r.path == page.path()
-                    }))
+    /// A header or a replay of old rows must never grant the revision
+    /// reserved for an unfinished replacement.
+    pub fn displayed(&self, pane: PaneId) -> Option<Scope> {
+        self.pages.get(&pane).map(|page| Scope {
+            pane,
+            revision: page.displayed,
         })
     }
-    /// Until a staged refresh lands, the visible rows still belong to the
-    /// previous revision. Only a drag over those rows can use that revision.
-    pub fn drop_scope(&self, shown: Scope) -> Option<Scope> {
-        let scope = self.visible()?;
-        if !self.can_transfer(scope) {
-            return None;
+
+    /// Rebase a user gesture, never a disk block or a completion receipt.
+    pub fn command_scope(&self, shown: Scope) -> Result<Scope, &'static str> {
+        let current = self
+            .visible()
+            .filter(|s| s.pane == shown.pane)
+            .ok_or("files.stale")?;
+        let page = &self.pages[&shown.pane];
+        if !(page.arrived..=page.displayed).contains(&shown.revision) {
+            return Err("files.stale");
         }
-        (scope == shown
-            || self.read.as_ref().is_some_and(|r| {
-                r.scope == scope
-                    && r.intent == Intent::Refresh
-                    && !r.listed
-                    && scope.pane == shown.pane
-                    && shown.revision == r.previous
-            }))
-        .then_some(scope)
+        Ok(current)
+    }
+
+    /// Only mutations require a continuous chain of file identities.
+    pub fn check_entry(
+        &self,
+        shown: Scope,
+        key: &std::ffi::OsStr,
+        change: bool,
+    ) -> Result<(), &'static str> {
+        self.command_scope(shown)?;
+        self.pages[&shown.pane]
+            .list
+            .accepts(key, shown.revision, change)
+            .then_some(())
+            .ok_or("files.itemChanged")
+    }
+
+    /// Accepted questions may be answered after their pane was hidden.
+    pub(super) fn same_directory(&self, issued: Scope) -> bool {
+        self.pages
+            .get(&issued.pane)
+            .is_some_and(|p| (p.arrived..=p.revision).contains(&issued.revision))
+    }
+
+    pub fn can_transfer(&self, scope: Scope) -> bool {
+        self.can_change(scope)
     }
     pub fn can_change(&self, scope: Scope) -> bool {
         self.pages
@@ -415,17 +435,20 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
         }
         self.next += 1;
         let mut page = Page::new(binding);
+        page.displayed = self.next;
         if let Some(old) = self.pages.remove(&pane)
             && let (Binding::Remote { host: a, .. }, Binding::Remote { host: b, .. }) =
                 (&old.binding, &page.binding)
             && a == b
         {
+            page.displayed = old.displayed;
             page.following = old.following;
             page.directory = old.directory;
             page.list = old.list;
             page.dirty = true;
         }
         page.revision = self.next;
+        page.arrived = self.next;
         self.pages.insert(pane, page);
         if self.visible == Some(pane) {
             self.load_current(now, true, &mut events);
@@ -559,8 +582,16 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
         self.cancel(out);
         let page = self.pages.get_mut(&pane).unwrap();
         self.next += 1;
-        let previous = page.revision;
         page.revision = self.next;
+        // Invalidate the previous directory before dispatch. Even a failed
+        // navigation must not resurrect gestures queued before it began.
+        if intent == Intent::Manual || page.directory.is_none() || page.dirty || page.path() != path
+        {
+            page.arrived = self.next;
+        }
+        if page.directory.is_none() {
+            page.displayed = self.next;
+        }
         let scope = Scope {
             pane,
             revision: self.next,
@@ -573,7 +604,6 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
         page.notice = page.uncertain.then_some("files.unknownPending");
         self.read = Some(Read {
             scope,
-            previous,
             path: path.clone(),
             intent,
             busy_at: Some(now + Duration::from_millis(400)),
@@ -810,7 +840,10 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
         }
     }
 
-    pub fn update(&mut self, scope: Scope, update: Update<D, I>, now: Duration) -> Vec<Event> {
+    pub fn update(&mut self, scope: Scope, update: Update<D, I>, now: Duration) -> Vec<Event>
+    where
+        I: super::SameFile,
+    {
         if self.visible() != Some(scope) || self.read.as_ref().is_none_or(|r| r.scope != scope) {
             return vec![];
         }
@@ -842,6 +875,8 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
                         view.filter.clear();
                     }
                     page.uncertain = false;
+                    page.arrived = scope.revision;
+                    page.displayed = scope.revision;
                     page.list = Listing::new(page.binding.system(), view);
                     page.directory = Some(directory);
                     page.dirty = false;
@@ -852,7 +887,7 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
             }
             Update::Names(names) if read.opened && !read.listed => {
                 if let Some((_, stage)) = &mut read.staging {
-                    stage.names(names);
+                    stage.append_names(names);
                 } else {
                     if read.busy_at.take().is_none() && page.list.rows().len() == 0 {
                         out.push(Event::Status(scope, page.status()));
@@ -867,7 +902,7 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
             }
             Update::Details(details) if read.opened && !read.listed => {
                 if let Some((_, stage)) = &mut read.staging {
-                    stage.details(details);
+                    stage.append_details(details);
                 } else {
                     out.extend(
                         page.list
@@ -880,6 +915,7 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
             Update::Listed { watching } if read.opened && !read.listed => {
                 read.busy_at = None;
                 read.listed = true;
+                page.displayed = scope.revision;
                 page.loading = false;
                 page.next_refresh = now.saturating_add(Duration::from_secs(1));
                 page.dirty = false;
@@ -899,9 +935,7 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
                     None
                 };
                 if let Some((directory, mut staged)) = read.staging.take() {
-                    staged.finish();
-                    staged.restore(&page.list);
-                    let delta = staged.updates_since(&page.list);
+                    let delta = staged.finish_refresh(&page.list, scope.revision);
                     page.list = staged;
                     page.directory = Some(directory);
                     if let Some(blocks) = delta {
@@ -949,6 +983,11 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
                     {
                         self.start(Intent::Follow, Path::Home, now, false, &mut out);
                         return out;
+                    }
+                    // A failed visit can leave the previous rows on screen.
+                    // Give those rows a usable revision without reviving old clicks.
+                    if page.displayed < page.arrived {
+                        page.displayed = scope.revision;
                     }
                     if !read.opened && read.intent == Intent::Manual {
                         out.push(Event::NavigationError(scope, read.path.clone(), code));

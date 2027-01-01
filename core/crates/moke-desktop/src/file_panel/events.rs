@@ -165,7 +165,8 @@ impl Window {
                     json!({"kind":"status","reason":code.map(|c|message(c,self.zh))}),
                 ),
             };
-            value["revision"] = scope.revision.into();
+            let shown = self.browser.displayed(scope.pane).unwrap_or(scope);
+            value["revision"] = shown.revision.into();
             self.emit(scope.pane, value);
         }
     }

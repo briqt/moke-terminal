@@ -455,15 +455,19 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Batch<D, I> {
         let Some(scope) = browser.scope(self.scope.pane) else {
             return false;
         };
-        browser.binding(scope.pane) == Some(&self.binding)
+        browser.same_directory(self.scope)
+            && browser.binding(scope.pane) == Some(&self.binding)
             && browser.directory(scope) == Some(&self.directory)
-            && (browser.can_change(scope)
-                || matches!(self.work.front(), Some(Action::Copy { .. }))
-                    && browser.can_transfer(scope))
+            && browser.can_change(scope)
             && self.work.iter().all(|action| match action {
-                Action::Remove(item) => browser
-                    .item(scope, &item.name)
-                    .is_ok_and(|now| now.same_file(item)),
+                Action::Remove(item) => {
+                    browser
+                        .listing(scope)
+                        .is_some_and(|list| list.accepts(&item.name, self.scope.revision, true))
+                        && browser
+                            .item(scope, &item.name)
+                            .is_ok_and(|now| now.same_file(item))
+                }
                 Action::Copy {
                     name,
                     replace: Some(item),
@@ -898,10 +902,13 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Edit<D, I> {
             .visible()
             .filter(|scope| {
                 scope.pane == self.scope.pane
+                    && browser.same_directory(self.scope)
                     && browser.binding(scope.pane) == Some(&self.binding)
                     && browser.directory(*scope) == Some(&self.directory)
                     && self.original.as_ref().is_none_or(|original| {
-                        browser
+                        browser.listing(*scope).is_some_and(|list| {
+                            list.accepts(&original.name, self.scope.revision, true)
+                        }) && browser
                             .item(*scope, &original.name)
                             .is_ok_and(|item| item.same_file(original))
                     })

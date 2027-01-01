@@ -297,7 +297,9 @@ fn a_refresh_keeps_the_old_list_until_the_replacement_is_complete() {
     b.refresh_now(1, Duration::ZERO);
     let current = b.visible().unwrap();
     assert!(!b.can_change(scope));
-    assert!(!b.can_change(current));
+    assert!(b.can_change(current));
+    assert_eq!(b.displayed(1), Some(scope));
+    assert_eq!(b.command_scope(scope), Ok(current));
     assert!(b.update(scope, Update::Changed, Duration::ZERO).is_empty());
     b.update(current, Update::Opened(dir(1, true)), Duration::ZERO);
     assert!(
@@ -385,7 +387,7 @@ fn trash_requires_a_check_and_a_stale_permanent_delete_never_runs() {
         op.reply(&mut b, trash.id, Answer::Decision(Decision::Delete), now)
             .is_empty()
     );
-    b.refresh_now(1, now);
+    b.navigate(dir(2, true).path(), now);
     let steps = op.reply(&mut b, id, Answer::Decision(Decision::Delete), now);
     assert!(matches!(
         &steps[..],
