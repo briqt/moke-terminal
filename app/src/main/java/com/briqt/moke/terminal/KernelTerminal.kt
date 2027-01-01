@@ -334,15 +334,20 @@ internal abstract class KernelTerminal(context: Context) {
         kind: InputKind = InputKind.TYPING,
         action: suspend (TerminalHandle, ULong) -> InputResult,
     ) {
-        // A refusal at admission has no input behind it. Only a paste that
-        // reached the pump can leave an Enter waiting to submit a partial line.
-        fun finish(result: InputResult?, reserved: Int = 0, queued: Boolean = false) {
-            if (queued && kind == InputKind.PASTE) {
-                // A second paste starts its own sequence, even if already queued.
-                discardThrough = if (result == InputResult.ACCEPTED) 0L else inputNumber.get()
+        // A missing piece of input can leave Enter waiting to submit a
+        // partial line. Only a write attempted by the pump has a suffix.
+        fun finish(result: InputResult?, reserved: Int = 0, attempted: Boolean = false) {
+            val full = result == InputResult.BUSY || result == InputResult.TOO_LARGE
+            if (attempted && kind != InputKind.POINTER) {
+                // A fresh paste starts its own sequence. Ordinary input
+                // after a change of login question may answer the new one.
+                when {
+                    kind == InputKind.PASTE && result == InputResult.ACCEPTED -> discardThrough = 0L
+                    full || result == null || kind == InputKind.PASTE -> discardThrough = inputNumber.get()
+                }
             }
             if (reserved != 0) pendingBytes.addAndGet(-reserved)
-            if (result == InputResult.BUSY || result == InputResult.TOO_LARGE) rejected()
+            if (full) rejected()
             if (result != InputResult.ACCEPTED) refused()
         }
 
@@ -351,12 +356,12 @@ internal abstract class KernelTerminal(context: Context) {
         if (cost > LIMIT) return finish(InputResult.TOO_LARGE)
         val number = if (kind == InputKind.TYPING) inputNumber.incrementAndGet() else 0L
         if (pendingBytes.addAndGet(cost) > LIMIT || !dispatch {
+                if (kind == InputKind.TYPING && number <= discardThrough) return@dispatch finish(null, cost)
                 var result: InputResult? = null
                 try {
-                    if (kind == InputKind.TYPING && number <= discardThrough) return@dispatch
                     result = action(it, asked)
                 } finally {
-                    finish(result, cost, queued = true)
+                    finish(result, cost, attempted = true)
                 }
             }) finish(InputResult.BUSY, cost)
     }
