@@ -4,8 +4,73 @@
 use super::*;
 use std::sync::Arc;
 
-pub(super) fn arm(folder: &File) -> Result<File> {
-    crate::config::Changes::directory_events(folder).map_err(|_| Error::Unsupported)
+pub(super) struct Monitor {
+    queue: File,
+    // A normal read handle would prevent the user ejecting this volume.
+    #[cfg(target_os = "macos")]
+    _events: File,
+}
+
+pub(super) fn arm(dir: &Directory) -> Result<Monitor> {
+    #[cfg(target_os = "macos")]
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_EVTONLY)
+        .open(&dir.path)?;
+    #[cfg(target_os = "linux")]
+    let file = folder(&dir.path)?;
+    stat(&file, None)?.verify(dir.id)?;
+    let queue = crate::config::Changes::directory_events(&file).map_err(|_| Error::Unsupported)?;
+    Ok(Monitor {
+        queue,
+        #[cfg(target_os = "macos")]
+        _events: file,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn event(queue: &File) -> Result<()> {
+    use std::io::Read;
+    let mut data = [0u8; 4096];
+    let mut queue = queue;
+    let n = queue.read(&mut data)?;
+    if n < size_of::<libc::inotify_event>() {
+        return Err(Error::Io);
+    }
+    // SAFETY: the kernel supplied one full header, possibly unaligned.
+    let event = unsafe { std::ptr::read_unaligned(data.as_ptr().cast::<libc::inotify_event>()) };
+    if event.mask & (libc::IN_DELETE_SELF | libc::IN_MOVE_SELF | libc::IN_UNMOUNT) != 0 {
+        return Err(Error::Missing);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn event(queue: &File) -> Result<()> {
+    let mut item = std::mem::MaybeUninit::<libc::kevent>::uninit();
+    let now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: read at most one pending notification and no new changes.
+    let flags = unsafe {
+        let n = libc::kevent(
+            queue.as_raw_fd(),
+            std::ptr::null(),
+            0,
+            item.as_mut_ptr(),
+            1,
+            &now,
+        );
+        if n != 1 {
+            return Err(Error::Io);
+        }
+        item.assume_init().fflags
+    };
+    if flags & (libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_REVOKE) != 0 {
+        return Err(Error::Missing);
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -39,8 +104,8 @@ fn signal(queue: &File, trigger: bool) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn wait(queue: File, work: &Work) -> Result<()> {
-    let queue = Arc::new(queue);
+pub(super) fn wait(monitor: Monitor, work: &Work) -> Result<()> {
+    let queue = Arc::new(monitor.queue);
     #[cfg(target_os = "linux")]
     let cancel = {
         // SAFETY: eventfd returns a new owned descriptor on success.
@@ -82,7 +147,7 @@ pub(super) fn wait(queue: File, work: &Work) -> Result<()> {
         let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, -1) };
         work.check()?;
         if n > 0 {
-            return Ok(());
+            return event(&queue);
         }
         let error = io::Error::last_os_error();
         if error.kind() != io::ErrorKind::Interrupted {

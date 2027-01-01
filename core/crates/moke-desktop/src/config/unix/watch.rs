@@ -73,8 +73,8 @@ struct Queue {
 pub(crate) struct Changes(Option<Mutex<Queue>>);
 
 impl Changes {
-    /// A single folder, consumed on the first event. The caller keeps the
-    /// folder descriptor open until the queue is dropped.
+    /// A single folder, consumed on the first event. Only kqueue needs
+    /// the event descriptor held open after registration.
     pub(crate) fn directory_events(folder: &File) -> io::Result<File> {
         let mut queue = Queue::empty()?;
         #[cfg(target_os = "macos")]

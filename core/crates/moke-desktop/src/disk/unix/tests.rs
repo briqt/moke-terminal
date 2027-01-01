@@ -485,8 +485,8 @@ async fn cancelling_a_silent_directory_releases_the_monitor() {
         let Operation::List(path) = op else {
             unreachable!()
         };
-        let file = folder(&path)?;
-        let queue = watch::arm(&file)?;
+        let id = stat(&folder(&path)?, None)?.id;
+        let queue = watch::arm(&Directory { path, id })?;
         ready.send(()).unwrap();
         let result = watch::wait(queue, w);
         tx.send(result).unwrap();
@@ -663,4 +663,20 @@ async fn a_late_close_error_keeps_the_original() {
     assert_eq!(finish(request).await.0, Err(Error::Full));
     assert_eq!(fs::read(root.join("target")).unwrap(), b"keep");
     assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn a_removed_folder_is_not_an_ordinary_change() {
+    let tmp = Scratch::new();
+    let path = tmp.path().join("observed");
+    fs::create_dir(&path).unwrap();
+    let (_, _, mut req) = listing(&path).await;
+    fs::remove_dir(&path).unwrap();
+    assert!(matches!(
+        next(&mut req).await,
+        Update::Finished {
+            result: Err(Error::Missing),
+            ..
+        }
+    ));
 }

@@ -114,16 +114,14 @@ pub(super) fn run(op: Operation, work: &Work) -> Result<()> {
 }
 
 fn list(path: PathBuf, work: &Work) -> Result<()> {
-    let file = folder(&path)?;
-    let dir = Directory {
-        path,
-        id: stat(&file, None)?.id,
-    };
+    let id = stat(&folder(&path)?, None)?.id;
+    let dir = Directory { path, id };
     work.list(
         dir.clone(),
-        || watch::arm(&file),
+        || watch::arm(&dir),
         || {
-            enumerate(&file, &dir, work)?;
+            // No read descriptor may survive while waiting for an eject.
+            enumerate(&dir.checked()?, &dir, work)?;
             dir.checked()?;
             Ok(())
         },
