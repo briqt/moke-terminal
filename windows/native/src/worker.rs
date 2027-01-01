@@ -18,6 +18,7 @@ use tokio::sync::watch;
 
 mod find;
 mod hub;
+pub(crate) use hub::FileData;
 mod public_key;
 use public_key::copy_public_key;
 mod links;
@@ -48,7 +49,7 @@ pub fn run(
     let _ = std::thread::Builder::new()
         .name("image cleanup".into())
         .spawn(moke_desktop::windows::storage::images::cleanup);
-    let kernel = Kernel::new();
+    let mut kernel = Kernel::new();
     let runtime = kernel.handle().clone();
     let renderer = shared.clone();
     let (failed, fault) = tokio::sync::oneshot::channel();
@@ -74,6 +75,7 @@ pub fn run(
             })
             .expect("renderer");
         let mut hub = hub::Hub::new(shared.clone());
+        hub.start_files(&mut kernel);
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             kernel.handle().block_on(async {
                 tokio::select! {

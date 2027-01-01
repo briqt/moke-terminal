@@ -3,6 +3,8 @@
 
 use super::*;
 mod choices;
+mod files;
+pub(crate) use files::Data as FileData;
 mod network;
 #[cfg(all(test, debug_assertions))]
 mod panes;
@@ -20,6 +22,7 @@ use tokio::time::Instant;
 pub(super) use moke_desktop::remote::sessions::desktop::Attachment;
 
 pub(super) struct Hub {
+    files: Option<Box<files::Files>>,
     workspace: window::Workspace,
     pub shared: Arc<Shared>,
     /// Unknown until the window reports it. No session starts before that, as
@@ -111,6 +114,7 @@ impl Hub {
             settings: Value::Null,
             colors: Default::default(),
             jobs,
+            files: None,
             workspace: Default::default(),
             remote_management: false,
             tmux_scroll: true,
@@ -150,6 +154,7 @@ impl Hub {
             writer.finish().await;
         }
         self.cancel_choices(kernel, true).await;
+        self.finish_files(kernel, deadline).await;
         self.finish_uploads(|_| true).await;
         for v in &self.views {
             if let Some(s) = &v.shell {
@@ -273,6 +278,11 @@ impl Hub {
         let mut comparisons = kernel.catalog.comparison_changes();
         let mut directory = kernel.catalog.directory();
         self.directory = directory.borrow_and_update().clone();
+        let reaper = moke_desktop::file_panel::host::reap(
+            &kernel.0,
+            self.file_bridge().and_then(|b| b.take_reaper()),
+        );
+        tokio::pin!(reaper);
         while !self.shared.events.closing.load(Ordering::Acquire) {
             let wake = self
                 .views
@@ -293,6 +303,11 @@ impl Hub {
                 .then(|| self.views.iter().position(|v| v.find.paging && v.visible()))
                 .flatten();
             tokio::select! {
+                _=&mut reaper=>unreachable!(),
+                update=files::next(&self.files),if self.files.is_some()=>{
+                    changed=false;
+                    self.files_update(kernel,update).await;
+                }
                 _=std::future::ready(()), if page.is_some()=>{
                     changed=false;
                     self.views[page.unwrap()].find_page().await;
@@ -372,6 +387,15 @@ impl Hub {
         self.close(kernel).await;
     }
     async fn snapshot_ready(&mut self, kernel: &Kernel, i: usize, snapshot: Snapshot) -> bool {
+        if let Some(bridge) = self.files.as_ref().and_then(|f| f.bridge.as_ref())
+            && snapshot
+                .update
+                .programs
+                .iter()
+                .any(|signal| matches!(signal, moke_vt::status::ProgramSignal::Prompt))
+        {
+            bridge.refresh(self.views[i].id);
+        }
         if !self.views[i].update(kernel, snapshot).await {
             return false;
         }
@@ -416,7 +440,9 @@ impl Hub {
                 v.finish_open(Err("conflict"));
                 v.close(kernel).await;
             } else if expired(v) {
-                v.discard(kernel).await;
+                if self.files.is_none() {
+                    v.discard(kernel).await;
+                }
                 gone.push((i, None));
                 continue;
             }
@@ -511,18 +537,18 @@ impl Hub {
             self.retire_picker(kernel, source, &link).await;
         }
         self.cancel_choices(kernel, false).await;
-        self.views.retain(|v| {
-            if v.removed {
-                self.shared.events.forget(v.id);
-                if v.id == self.current {
-                    self.current = 0;
-                }
-                if v.window != 0 {
-                    v.surface.retire();
-                }
+        for v in self.views.extract_if(.., |v| v.removed) {
+            self.shared.events.forget(v.id);
+            if self.current == v.id {
+                self.current = 0;
             }
-            !v.removed
-        });
+            if v.window != 0 {
+                v.surface.retire();
+            }
+            if let Some(files) = &mut self.files {
+                files.retire(kernel, v).await;
+            }
+        }
         if changed {
             let ids = self
                 .views
@@ -537,6 +563,9 @@ impl Hub {
                 .collect();
             kernel.sessions.order(ids).await;
             self.publish();
+        }
+        if self.files.is_some() {
+            self.sync_files();
         }
     }
     async fn message(&mut self, kernel: &Kernel, msg: Message) {
@@ -745,6 +774,7 @@ impl Hub {
                 self.network(kernel, job, None);
                 return Ok(None);
             }
+            Op::Files => return self.files_command(job),
             Op::Info => {
                 if job.args["tmuxClose"] == 1 {
                     self.remote_management = true;
@@ -753,6 +783,7 @@ impl Hub {
                 } else {
                     data = json!({"abi":ABI,"remote":0});
                 }
+                data["files"] = moke_desktop::file_panel::enabled().into();
             }
             Op::RemoteCreate | Op::RemoteRename | Op::RemoteCloseCheck
                 if !self.remote_management =>
@@ -824,6 +855,9 @@ impl Hub {
                     && let Some(lang) = job.args["language"].as_str()
                 {
                     kernel.catalog.set_chinese(lang == "zh");
+                    if let Some(f) = self.files.as_mut() {
+                        f.zh = lang == "zh";
+                    }
                 }
                 self.jobs.send(job).map_err(|_| "closed")?;
                 if op.is_preference_write() {
@@ -992,11 +1026,21 @@ impl Hub {
                     job.args["requireUndo"] == true && !new,
                 )? && !new
                     && !pending_remote;
+                if let Some(files) = self.file_bridge()
+                    && let Some(question) = files.before_close(id, view)?
+                {
+                    return Ok(Some(question));
+                }
                 // A lookup which has no row yet also has no slot to close.
                 let mut next = if new {
                     json!({})
                 } else {
-                    self.change(Change::Close { view, keep: undo }, &job.args["folded"])?
+                    self.change(Change::Close { view, keep: undo }, &job.args["folded"])
+                        .inspect_err(|_| {
+                            if let Some(bridge) = self.file_bridge() {
+                                bridge.reopen(view)
+                            }
+                        })?
                 };
                 next["undo"] = undo.into();
                 self.views[i].close_proof = None;
@@ -1019,7 +1063,9 @@ impl Hub {
                 if undo {
                     v.expires = Some(operations::deadline())
                 } else {
-                    v.discard(kernel).await;
+                    if self.files.is_none() {
+                        v.discard(kernel).await;
+                    }
                     v.removed = true;
                 }
                 data = next;
@@ -2104,7 +2150,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(info, json!({"abi":ABI,"remote":0}));
+            assert_eq!(info, json!({"abi":ABI,"remote":0,"files":moke_desktop::file_panel::enabled()}));
             for op in [Op::RemoteCreate, Op::RemoteRename, Op::RemoteCloseCheck] {
                 assert_eq!(
                     hub.command(&kernel, command(op, json!({}))).await,
@@ -2119,7 +2165,7 @@ mod tests {
             assert_eq!(
                 info,
                 json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
-                "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1})
+                "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1,"files":moke_desktop::file_panel::enabled()})
             );
             for op in [Op::RemoteCreate, Op::RemoteRename, Op::RemoteCloseCheck] {
                 assert_eq!(

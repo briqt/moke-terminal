@@ -79,6 +79,10 @@ fn token() -> io::Result<OwnedHandle> {
     }
 }
 
+pub fn downloads() -> io::Result<PathBuf> {
+    folder(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads)
+}
+
 pub fn profile() -> io::Result<PathBuf> {
     let token = token()?;
     let mut n = 0;

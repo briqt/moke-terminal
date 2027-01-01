@@ -828,7 +828,7 @@ pub fn summary(count: usize, active: bool, zh: bool) -> String {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn saved_beside(
     original: &std::path::Path,
     saved: &std::path::Path,
@@ -844,7 +844,7 @@ pub(crate) fn saved_beside(
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn publish_failed(path: &std::path::Path, zh: bool) -> String {
     let path = display_name(&path.to_string_lossy());
     if zh {
@@ -854,7 +854,7 @@ pub(crate) fn publish_failed(path: &std::path::Path, zh: bool) -> String {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn stage_failed(path: &std::path::Path, zh: bool) -> String {
     let path = display_name(&path.to_string_lossy());
     if zh {

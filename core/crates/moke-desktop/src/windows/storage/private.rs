@@ -40,6 +40,7 @@ pub(super) enum Grants {
     Profile,
     User,
     Administrators,
+    Copy,
 }
 
 fn descriptor(grants: Grants) -> io::Result<*mut std::ffi::c_void> {
@@ -74,6 +75,9 @@ fn descriptor(grants: Grants) -> io::Result<*mut std::ffi::c_void> {
         let sddl = match grants {
             Grants::Profile => format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{text})"),
             Grants::User => format!("O:{text}D:P(A;OICI;FA;;;{text})"),
+            // The creator keeps its initial write handle. Later opens
+            // only get read and deletion rights, never execute access.
+            Grants::Copy => format!("O:{text}D:P(A;;FRSD;;;{text})"),
             Grants::Administrators => "O:BAD:P(A;;FA;;;BA)".into(),
         };
         check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -204,7 +208,14 @@ fn create_with(path: &Path, lock: bool, grants: Grants, extra: u32) -> io::Resul
     let (sharing, mode) = if lock {
         (FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS)
     } else {
-        (0, CREATE_NEW)
+        (
+            if matches!(grants, Grants::Copy) {
+                FILE_SHARE_DELETE
+            } else {
+                0
+            },
+            CREATE_NEW,
+        )
     };
     // SAFETY: both buffers are valid and the returned handle is owned.
     let file = unsafe {
@@ -223,6 +234,9 @@ fn create_with(path: &Path, lock: bool, grants: Grants, extra: u32) -> io::Resul
         File::from_raw_handle(handle)
     };
     validate(file, false)
+}
+pub(super) fn viewer(path: &Path) -> io::Result<File> {
+    create(path, false, Grants::Copy)
 }
 pub(super) fn image(path: &Path) -> io::Result<File> {
     create(path, false, Grants::User)
@@ -307,6 +321,11 @@ pub(super) fn access_with(file: &File, grants: Grants) -> super::DirectoryAccess
             match (*ace.cast::<ACE_HEADER>()).AceType as u32 {
                 ACCESS_DENIED_ACE_TYPE => continue,
                 ACCESS_ALLOWED_ACE_TYPE => {
+                    if matches!(grants, Grants::Copy)
+                        && (*ace.cast::<ACCESS_ALLOWED_ACE>()).Mask != (FILE_GENERIC_READ | DELETE)
+                    {
+                        return TooBroad;
+                    }
                     if !trusted((&raw mut (*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast()) {
                         return TooBroad;
                     }

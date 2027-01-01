@@ -34,7 +34,6 @@ mod timing;
 mod worker;
 
 use colors::{Colors, Look, Rgb};
-#[cfg(test)]
 use moke_desktop::protocol::MORE;
 use moke_desktop::protocol::{
     BUSY, CLOSED, Destination, EMPTY, FAILED, INVALID, OK, Op, PANIC, PASS, PREVIEW, VERSION,
@@ -183,7 +182,7 @@ enum Message {
     ),
 }
 /// Counts up with every change that an app built for the last one would not survive.
-const ABI: u32 = 7;
+const ABI: u32 = 8;
 static SESSION_END: std::sync::LazyLock<moke_desktop::window::Fence> =
     std::sync::LazyLock::new(Default::default);
 
@@ -199,6 +198,7 @@ const SHUTDOWN_MS: u32 = 5_000;
 const DRAIN_MARGIN_MS: u32 = 250;
 
 struct Shared {
+    files: std::sync::OnceLock<worker::FileData>,
     input_epoch: moke_desktop::transfer::InputEpoch,
     shutdown: tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
     events: Events,
@@ -249,6 +249,7 @@ impl Shared {
 
     fn new(wake: Wake) -> Arc<Self> {
         Arc::new(Shared {
+            files: Default::default(),
             input_epoch: Default::default(),
             shutdown: tokio::sync::watch::channel(None).0,
             events: Events::new(wake),
@@ -1243,6 +1244,48 @@ pub unsafe extern "C" fn moke_cancel(h: *mut Host, id: u64) -> i32 {
         })
     }
 }
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_file_bytes(
+    h: *mut Host,
+    view: u64,
+    id: u64,
+    launch: u32,
+    buffer: *mut u8,
+    capacity: usize,
+    bytes: *mut usize,
+    path: *mut u32,
+) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            if launch > 1
+                || bytes.is_null()
+                || path.is_null()
+                || capacity > isize::MAX as usize
+                || (capacity != 0 && buffer.is_null())
+            {
+                return INVALID;
+            }
+            let Some((data, is_path)) = h
+                .shared
+                .files
+                .get()
+                .and_then(|f| f.content(view, id, launch == 1))
+            else {
+                return EMPTY;
+            };
+            *bytes = data.len();
+            *path = is_path.into();
+            if data.len() > capacity {
+                return MORE;
+            }
+            if !data.is_empty() {
+                ptr::copy_nonoverlapping(data.as_ptr(), buffer, data.len());
+            }
+            OK
+        })
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_poll(
     h: *mut Host,

@@ -55,7 +55,9 @@ impl Hub {
         for i in 0..self.views.len() {
             if cut(&self.views[i]) {
                 self.depart(i);
-                self.views[i].discard(kernel).await;
+                if self.files.is_none() {
+                    self.views[i].discard(kernel).await;
+                }
             }
         }
     }

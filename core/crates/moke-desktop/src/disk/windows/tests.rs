@@ -1305,3 +1305,136 @@ async fn preview_explicit_file_links_and_keep_directory_link_paths() {
     let tmp = Scratch::new();
     read::check_links(tmp.path()).await;
 }
+
+#[test]
+fn a_resumed_download_pins_both_original_objects_and_never_adopts_a_link() {
+    use grant::Grant;
+    use std::io::Write;
+    let temp = Scratch::new();
+    let dir = temp.path().join("out");
+    fs::create_dir(&dir).unwrap();
+    let raw = OsString::from_wide(&[b'x' as u16, 0xd800, b'y' as u16]);
+    let name = dir.join(raw);
+    let save = Grant::capture(&name, true).unwrap().encode().unwrap();
+    let (download, mut file) = Grant::download(temp.path(), "ignored", Some(&save)).unwrap();
+    file.write_all(b"part").unwrap();
+    drop(file);
+    let encoded = download.encode().unwrap();
+    assert!(!encoded.contains("volume"));
+    let restored = Grant::decode(&encoded).unwrap();
+    assert_eq!(restored.path(), name);
+    assert_eq!(restored.inspect().unwrap().0, 4);
+    drop(restored.open(false, true).unwrap());
+    assert!(restored.open(true, false).is_err());
+    assert_eq!(restored.abandon(), Err(Error::Changed));
+    let link = dir.join("other");
+    fs::hard_link(&name, &link).unwrap();
+    assert_eq!(restored.open(false, true).unwrap_err(), Error::Changed);
+    fs::remove_file(&link).unwrap();
+    let old = temp.path().join("old");
+    fs::rename(&dir, &old).unwrap();
+    fs::create_dir(&dir).unwrap();
+    fs::write(&name, "replacement").unwrap();
+    assert_eq!(restored.open(false, true).unwrap_err(), Error::Changed);
+    assert_eq!(fs::read(&name).unwrap(), b"replacement");
+}
+
+#[test]
+fn staged_downloads_publish_only_over_an_unchanged_selection() {
+    use grant::Grant;
+    use std::io::Write;
+    let temp = Scratch::new();
+    let dir = temp.path();
+    let chosen = dir.join("chosen.txt");
+    fs::write(&chosen, b"before").unwrap();
+    let download = || {
+        let save = Grant::capture(&chosen, true).unwrap().encode().unwrap();
+        let (grant, mut file) = Grant::download(dir, "server.txt", Some(&save)).unwrap();
+        file.write_all(b"from server").unwrap();
+        drop(file);
+        assert!(grant.staged());
+        Grant::decode(&grant.encode().unwrap()).unwrap()
+    };
+    let staged = download();
+    assert_eq!(staged.publish(12), Err(Error::Changed));
+    assert_eq!(fs::read(&chosen).unwrap(), b"before");
+    assert_eq!(staged.publish(11).unwrap(), chosen);
+    assert_eq!(fs::read(&chosen).unwrap(), b"from server");
+    assert!(!staged.stage_path().exists());
+    fs::write(&chosen, b"important").unwrap();
+    let staged = download();
+    let handle = open(&chosen, FILE_WRITE_ATTRIBUTES, SHARE, 0).unwrap();
+    let flags = basic(&handle).unwrap().FileAttributes;
+    handles::set_basic(&handle, flags ^ FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, 0).unwrap();
+    drop(handle);
+    let first = dir.join(moke_domain::files::candidate("chosen.txt", 1));
+    fs::write(&first, b"taken").unwrap();
+    let other = staged.publish(11).unwrap();
+    assert_eq!(
+        other,
+        dir.join(moke_domain::files::candidate("chosen.txt", 2))
+    );
+    assert_eq!(fs::read(&first).unwrap(), b"taken");
+    assert_eq!(fs::read(&other).unwrap(), b"from server");
+    assert_eq!(fs::read(&chosen).unwrap(), b"important");
+    let staged = download();
+    fs::rename(staged.stage_path(), dir.join("retained")).unwrap();
+    fs::write(staged.stage_path(), b"not ours").unwrap();
+    assert_eq!(staged.remove_stage(), Err(Error::Changed));
+    assert_eq!(fs::read(staged.stage_path()).unwrap(), b"not ours");
+    let staged = download();
+    staged.remove_stage().unwrap();
+    staged.remove_stage().unwrap();
+    assert!(!staged.stage_path().exists());
+}
+
+#[test]
+fn an_exclusive_reader_or_read_only_selection_does_not_waste_a_download() {
+    use grant::Grant;
+    use std::io::Write;
+    let temp = Scratch::new();
+    let dir = temp.path();
+    let chosen = dir.join("report.txt");
+    let alternative = dir.join(moke_domain::files::candidate("report.txt", 1));
+    for case in ["busy", "read-only", "removed"] {
+        fs::write(&chosen, b"local").unwrap();
+        let save = Grant::capture(&chosen, true).unwrap();
+        assert!(save.replaces());
+        let (grant, mut file) =
+            Grant::download(dir, "remote.txt", Some(&save.encode().unwrap())).unwrap();
+        file.write_all(b"complete").unwrap();
+        drop(file);
+        let old = fs::metadata(&chosen).unwrap().permissions();
+        let held = match case {
+            "busy" => Some(
+                fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(0)
+                    .open(&chosen)
+                    .unwrap(),
+            ),
+            "read-only" => {
+                let mut read_only = old.clone();
+                read_only.set_readonly(true);
+                fs::set_permissions(&chosen, read_only).unwrap();
+                None
+            }
+            _ => {
+                fs::remove_file(&chosen).unwrap();
+                None
+            }
+        };
+        let path = grant.publish(8).unwrap();
+        drop(held);
+        if case == "removed" {
+            assert_eq!(path, chosen);
+        } else {
+            assert_eq!(path, alternative);
+            assert_eq!(fs::read(&chosen).unwrap(), b"local");
+            fs::set_permissions(&chosen, old).unwrap();
+        }
+        assert_eq!(fs::read(&path).unwrap(), b"complete");
+        assert!(!grant.stage_path().exists());
+        fs::remove_file(path).unwrap();
+    }
+}

@@ -18,7 +18,6 @@ use std::{
 /// One owner per running kernel queue, shared across windows. No disk,
 /// network or UI call runs while the Jobs guard is held.
 pub struct Application {
-    #[cfg(unix)]
     pub(crate) downloads: super::downloads::Downloads,
     registry: Arc<Registry>,
     run: u64,
@@ -32,7 +31,6 @@ pub struct Application {
 impl Application {
     pub fn new(registry: Arc<Registry>, run: u64) -> Arc<Self> {
         Arc::new(Self {
-            #[cfg(unix)]
             downloads: Default::default(),
             registry,
             run,
@@ -313,7 +311,6 @@ impl Window {
                 created(),
             ),
             Admission::Retry(task, attempt, _) => self.connection(pane).and_then(|connection| {
-                #[cfg(unix)]
                 let old = if decision == Decision::RestartDownload {
                     self.app.download_row(&task)
                 } else {
@@ -325,7 +322,6 @@ impl Window {
                     &task,
                     Some((attempt, decision)),
                 )?;
-                #[cfg(unix)]
                 if let Some(row) = old {
                     self.app.restarted(&row);
                 }
@@ -583,7 +579,6 @@ impl Window {
         match operation {
             "cancel" => {
                 jobs.lock().unwrap().cancel(registry, task.into());
-                #[cfg(unix)]
                 self.app.cancelled(task);
                 Ok(())
             }
@@ -611,7 +606,6 @@ impl Window {
                     Some(Leftover::Deleting) => Err("files.stopping"),
                     other => {
                         jobs.lock().unwrap().remove(registry, task.into())?;
-                        #[cfg(unix)]
                         if self.app.downloads.release(row) {
                             return Ok(());
                         }
@@ -637,7 +631,6 @@ impl Window {
                     if row.host != self.connection(pane)?.target.host.id {
                         return Err(STALE);
                     }
-                    #[cfg(unix)]
                     let question = self.app.download_question(task, question);
                     self.question(
                         pane,
@@ -660,15 +653,12 @@ impl Window {
     }
     fn row(&mut self, task: &Task) {
         let current = matches!(self.browser.visible().and_then(|s|self.browser.binding(s.pane)),Some(Binding::Remote{host,..}) if host==&task.host);
-        #[cfg(unix)]
         let path = self.app.downloads.path(task);
-        #[cfg(unix)]
         let shown = path.as_ref().map(|path| {
             let mut item = task.clone();
             item.destination = path.to_string_lossy().into_owned();
             item
         });
-        #[cfg(unix)]
         let task = shown.as_ref().unwrap_or(task);
         let (name, target) = text::transfer(task, current, self.zh);
         let state = match task.state {
@@ -681,7 +671,6 @@ impl Window {
         let error = task.error().map(|e| events::message(e, self.zh));
         let event = json!({"kind":"transfer","task":task.id,"name":name,"target":target,"upload":task.upload,
             "done":task.done,"total":task.total,"state":state,"error":error,"draining":task.draining});
-        #[cfg(unix)]
         let event = if let Some(path) = path
             && task.state == State::Done
         {
@@ -721,7 +710,6 @@ impl Window {
             match event {
                 TransferEvent::Row(task)=>self.row(task),
                 TransferEvent::Remove(task)=>{
-                    #[cfg(unix)]
                     self.app.downloads.forget(task);
                     self.emit(0,json!({"kind":"removeTransfer","task":task}));
                 }

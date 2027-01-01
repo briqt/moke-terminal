@@ -12,7 +12,7 @@ namespace MokeTerminal;
 
 internal static unsafe partial class Native
 {
-    internal const uint Abi = 7;
+    internal const uint Abi = 8;
     internal const ulong Preview = long.MaxValue;
     internal const int Closed = -3, Busy = -4;
     internal const int Empty = 1, More = 2, Pass = 3;
@@ -49,6 +49,48 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial int moke_pointer(nint host, ulong view, in Pointer pointer);
     [LibraryImport(Dll)] internal static partial int moke_command(nint host, ulong id, byte* json, nuint size);
     [LibraryImport(Dll)] internal static partial int moke_cancel(nint host, ulong id);
+    [LibraryImport(Dll)] internal static partial int moke_file_bytes(nint host, ulong view, ulong id,
+        uint launch, byte* buffer, nuint capacity, out nuint bytes, out uint path);
+
+    // JSON strings require paired surrogates. Only ill-formed names use arrays.
+    internal static JsonNode FileKey(string text)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (!char.IsSurrogate(text[i])) continue;
+            if (char.IsSurrogatePair(text, i)) { i++; continue; }
+            var units = new JsonArray();
+            foreach (char c in text) units.Add(JsonValue.Create((int)c));
+            return units;
+        }
+        return JsonValue.Create(text)!;
+    }
+
+    internal static string FileName(JsonElement value)
+    {
+        if (value.ValueKind == JsonValueKind.String) return value.GetString()!;
+        var units = new char[value.GetArrayLength()];
+        int index = 0;
+        foreach (var unit in value.EnumerateArray()) units[index++] = (char)unit.GetUInt16();
+        return new string(units);
+    }
+
+    // The native path is a sequence of Windows characters, including any
+    // unpaired surrogate. A Unicode decoder would replace that character.
+    internal static string FilePath(ReadOnlySpan<byte> bytes)
+    {
+        if ((bytes.Length & 1) != 0) throw new ArgumentException(nameof(bytes));
+        return new string(MemoryMarshal.Cast<byte, char>(bytes));
+    }
+
+    internal static int FileSelectionEnd(JsonElement field)
+    {
+        var text = field.GetProperty("text").GetString()!;
+        int end = field.GetProperty("selectionEnd").GetInt32();
+        var utf8 = System.Text.Encoding.UTF8.GetBytes(text);
+        return System.Text.Encoding.UTF8.GetCharCount(utf8.AsSpan(0, end));
+    }
+
     [LibraryImport(Dll)] internal static partial int moke_poll(nint host, byte* buffer, nuint capacity, out nuint size);
     [LibraryImport(Dll)] internal static partial void moke_session_ending(int ending);
     [LibraryImport(Dll)] internal static partial uint moke_shutdown_budget_ms();

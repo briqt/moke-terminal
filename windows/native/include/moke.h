@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define MOKE_ABI 7u
+#define MOKE_ABI 8u
 #define MOKE_PREVIEW UINT64_C(0x7fffffffffffffff)
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
 // pairs: [{name,dark,light}], more: [{name,id}].
@@ -110,6 +110,9 @@ int32_t moke_text(Moke *, uint64_t view, const uint16_t *text, size_t units);
 int32_t moke_pointer(Moke *, uint64_t view, const MokePointer *);
 int32_t moke_command(Moke *, uint64_t id, const uint8_t *json, size_t bytes);
 int32_t moke_cancel(Moke *, uint64_t id);
+// A nonzero path flag means the bytes are a UTF-16LE copy path.
+int32_t moke_file_bytes(Moke *, uint64_t view, uint64_t id, uint32_t launch,
+                       uint8_t *buffer, size_t capacity, size_t *bytes, uint32_t *path);
 int32_t moke_poll(Moke *, uint8_t *buffer, size_t capacity, size_t *bytes);
 void moke_session_ending(int32_t ending);
 uint32_t moke_shutdown_budget_ms(void);

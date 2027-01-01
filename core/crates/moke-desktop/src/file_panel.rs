@@ -5,10 +5,8 @@
 //! snapshots and encoding their rows off the terminal's input loop.
 mod changes;
 mod command;
-#[cfg(unix)]
 mod downloads;
 mod events;
-#[cfg(unix)]
 pub mod host;
 mod preview;
 mod remote;

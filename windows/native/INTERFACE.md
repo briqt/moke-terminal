@@ -1,4 +1,4 @@
-# Terminal host ABI 7
+# Terminal host ABI 8
 
 Use the C calling convention and natural alignment from [moke.h](include/moke.h).
 Create one host per process. All windows share one UI thread. Pass the ABI constant
@@ -222,7 +222,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info","tmuxClose":1}` | `{"abi":7,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1}` |
+| `{"op":"info","tmuxClose":1}` | `{"abi":8,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1,"files":false}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"restoreWindow"}` | Load the complete session list once after settings, before opening any view. |
@@ -436,6 +436,58 @@ subsequent wakes. The result is BUSY until a picture has been presented,
 except that an end notice can use the empty panel once its view
 confirms it has no picture. A saved picture still awaiting presentation
 does not count as an empty panel.
+
+## File panel
+
+When `info.files` is true, use `{"op":"files","view":2,"action":"visible","visible":true}`
+for the current pane. Hide the panel when covered. The host follows the current
+surface and the session that owns it. Each command completes on admission.
+Results arrive as `{"event":"files","view":2,"value":{"kind":"…"}}`.
+
+Apply `location`, `reset`, `rows` and `end` in order for the current revision.
+Pass that revision with commands on the list. Use the original `key` for
+`enter`, `rename`, `preview` or `open` and `keys` for selection or deletion.
+Names and local paths are JSON strings or arrays of unsigned UTF-16 units
+for unpaired surrogates. Preserve drive and share roots. Never use a display
+label as the key. Convert the UTF-8 byte offset in `edit.field.selectionEnd`
+with `Native.FileSelectionEnd` before selecting UTF-16 text. A null field ends editing.
+
+A `preview` without a new content number preserves the current image or text
+until closed. Call `moke_file_bytes` with the view, latest content number and
+launch 0, or with the launch token and launch 1. EMPTY means expired or missing.
+MORE gives the byte count without copying. On OK a nonzero path flag denotes
+a UTF-16LE path with no terminator. Use `Native.FilePath` for the path and the
+preview type and encoding for other content. Recheck the result on retry.
+The copy is read-only and lives until the viewer or originating session releases it.
+
+Send the revision of the rows that received the gesture. A refresh keeps
+that revision until the replacement rows arrive. After navigation wait for
+the destination location and the matching end event on that pane.
+End an interaction with
+`active:false` on its original pane, even after a folder change. A stale
+directory or changed entry fails with `files.stale` or `files.itemChanged`.
+
+For `kind:native`, reply once on the original view with `action:nativeReply`,
+`request` and `result`. Cancellation uses `status:cancelled`. A refusal uses
+`status:refused` and a file error code. Success depends on the operation.
+
+| Operation | Result |
+| --- | --- |
+| `trash` | Report `moved` after a move. Use `unavailable` only when recycling is impossible and nothing moved. The host verifies the outcome. |
+| `chooseSources` | `sources` with absolute `paths` |
+| `saveAs` | `destination` with the selected absolute `path` |
+| `open`, `reveal`, `launch`, `copy`, `insert` | `ok`. Resolve launch tokens with `moke_file_bytes`. Insert into the original input target without a return. |
+
+Honor `cancelNative` where possible. Report a completed move even after
+cancellation. For a drop, start a drag interaction before sending `drop`
+with the original revision, paths and optional `into` directory key.
+Use `path` on a finished download to reveal it. Use `retryStorage` and
+`clearRecords` for the transfer history.
+
+Before closing, send `prepareClose` with `views` and `exit`. Include the
+returned note in the confirmation. Use its request number in `confirmClose`
+and then `closeState` while waiting. Proceed only when ready. For `unsaved`,
+ask before sending `exitAnyway:true`. Send `reopen` when cancelled.
 
 ## Files for a remote terminal
 

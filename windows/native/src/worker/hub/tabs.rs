@@ -85,6 +85,10 @@ impl Hub {
         }
         self.change(Change::Reopen(v.id), &Value::Null)?;
         self.views[i].reopen();
+        let view = self.views[i].id;
+        if let Some(bridge) = self.file_bridge() {
+            bridge.reopen(view)
+        }
         Ok(())
     }
 

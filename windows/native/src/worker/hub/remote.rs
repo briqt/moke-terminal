@@ -446,6 +446,14 @@ impl Hub {
             if !member.changed && v.item["source"] == "saved" && v.item["name"] != member.name {
                 v.item["name"] = member.name.clone().into();
             }
+            // Use only the session projection's verified pane sample.
+            if let Some(f) = self.files.as_mut() {
+                if let Some(path) = pane.and_then(|p| p.path.as_ref()) {
+                    f.paths.insert(v.id, path.clone());
+                } else {
+                    f.paths.remove(&v.id);
+                }
+            }
             let text = v.row_text(pane);
             if v.stage == "selecting" {
                 if v.expires.is_none() {

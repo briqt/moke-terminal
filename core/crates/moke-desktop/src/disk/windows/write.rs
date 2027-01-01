@@ -342,10 +342,37 @@ impl Drop for Staging<'_> {
 }
 
 fn replace(stage: &mut Staging<'_>, original: &Item, work: &Work) -> Result<()> {
-    let mut base = match handles::location(stage.root) {
+    let root = parent(&original.directory, work)?;
+    let staged = stage.reopen(0)?;
+    let old = handles::checked_version(&root, original, DELETE, FILE_SHARE_READ, work)?;
+    replace_files(
+        &root,
+        &original.directory.path,
+        &original.name,
+        &stage.name,
+        old,
+        staged,
+        Some(work),
+    )?;
+    stage.keep = true;
+    Ok(())
+}
+
+/// The callers verify both entries and pin their directory. The backup
+/// must survive a failed restore even for a completed download.
+pub(super) fn replace_files(
+    root: &File,
+    directory: &Path,
+    name: &OsStr,
+    stage_name: &OsStr,
+    old: File,
+    staged: File,
+    work: Option<&Work>,
+) -> Result<()> {
+    let mut base = match handles::location(root) {
         Ok(path) => path,
         Err(_) => {
-            let mut path = names::path(&original.directory.path)?;
+            let mut path = names::path(directory)?;
             path.pop();
             path
         }
@@ -359,23 +386,24 @@ fn replace(stage: &mut Staging<'_>, original: &Item, work: &Work) -> Result<()> 
         full.push(0);
         Ok(full)
     };
-    let backup = backup_name(&original.name)?;
-    let from = path(&stage.name)?;
-    let to = path(&original.name)?;
+    let backup = backup_name(name)?;
+    let from = path(stage_name)?;
+    let to = path(name)?;
     let saved = path(&backup)?;
-    let root = parent(&original.directory, work)?;
-    let staged = stage.reopen(0)?;
-    let old = handles::checked_version(&root, original, DELETE, FILE_SHARE_READ, work)?;
     let previous = Snapshot::read(&old)?;
-    let result = work.publish(|| {
+    let publish = || {
         // ReplaceFile needs to reopen the completed writer exclusively.
         // Keep both names pinned until the last moment. Windows provides
         // no conditional replace by file ID, so verify the backup before
         // removing it even when publication reports success.
-        work.backup(Some(original.directory.path.join(&backup)));
+        if let Some(work) = work {
+            work.backup(Some(directory.join(&backup)));
+        }
         drop(staged);
         drop(old);
-        work.check()?;
+        if let Some(work) = work {
+            work.check()?;
+        }
         // SAFETY: all three names are terminated siblings of the pinned
         // directory. Without a backup a failed replacement can lose the
         // original (ERROR_UNABLE_TO_MOVE_REPLACEMENT).
@@ -392,12 +420,15 @@ fn replace(stage: &mut Staging<'_>, original: &Item, work: &Work) -> Result<()> 
         {
             return Err(last());
         }
-        stage.keep = true;
         Ok(())
-    });
+    };
+    let result = match work {
+        Some(w) => w.publish(publish),
+        None => publish(),
+    };
     // Never overwrite a later arrival or remove an unverified backup.
     // Keep its path available to the caller if cleanup or recovery fails.
-    let recovered = match previous.reopen(&root, &backup) {
+    let recovered = match previous.reopen(root, &backup) {
         Ok(file) if result.is_ok() => {
             #[cfg(test)]
             if tests::at("backup_cleanup").is_err() {
@@ -405,11 +436,13 @@ fn replace(stage: &mut Staging<'_>, original: &Item, work: &Work) -> Result<()> 
             }
             retry(|| handles::delete(&file))
         }
-        Ok(file) => handles::rename(&file, &root, &leaf(&original.name)?, false),
+        Ok(file) => handles::rename(&file, root, &leaf(name)?, false),
         Err(Error::Missing) => Ok(()),
         Err(e) => Err(e),
     };
-    if recovered.is_ok() {
+    if recovered.is_ok()
+        && let Some(work) = work
+    {
         work.backup(None);
     }
     result

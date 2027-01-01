@@ -16,6 +16,8 @@ use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
 
 #[path = "windows/entries.rs"]
 mod entries;
+#[path = "windows/grant.rs"]
+pub(crate) mod grant;
 #[path = "windows/handles.rs"]
 mod handles;
 #[path = "windows/metadata.rs"]
@@ -37,7 +39,7 @@ use names::leaf;
 const SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
 /// Keep all 100 ns ticks, separately from the display timestamp.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Version {
     size: u64,
     modified: i64,

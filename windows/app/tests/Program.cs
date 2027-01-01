@@ -987,6 +987,15 @@ internal static unsafe class Program
 
     public static void Main(string[] args)
     {
+        foreach (var path in new[] { @"C:\", @"\\server\share\", "x\ud800y", "\udc00", "a🧭" })
+        {
+            using var key = JsonDocument.Parse(Native.FileKey(path).ToJsonString());
+            if (Native.FileName(key.RootElement) != path) throw new Exception("File key changed");
+            var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(path.AsSpan());
+            if (Native.FilePath(bytes) != path) throw new Exception("Copy path changed");
+        }
+        using (var edit = JsonDocument.Parse("""{"text":"报🧭.txt","selectionEnd":7}"""))
+            Expect(Native.FileSelectionEnd(edit.RootElement), 3);
         foreach (string path in new[] { @"C:\", @"\\server\share", @"\\wsl$\D\home", @"\\?\C:\src", @"\\?\UNC\server\share" })
             if (!FolderPath.Accepts(path)) throw new Exception($"Folder rejected: {path}");
         foreach (string path in new[] { "", "relative", @"\\.\device", @"\\?\GLOBALROOT\Device", "//?/globalroot/path", @"\??\C:\", @"\??\GLOBALROOT\Device", "D:\\a\0b" })

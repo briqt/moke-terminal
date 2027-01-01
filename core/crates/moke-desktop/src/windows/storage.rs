@@ -5,6 +5,7 @@
 //! Desktop preferences have no representation in the kernel's backup blocks.
 #[path = "../blocks.rs"]
 mod blocks;
+pub mod copies;
 pub mod crashes;
 mod dpapi;
 pub mod images;
