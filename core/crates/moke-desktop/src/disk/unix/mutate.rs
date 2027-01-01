@@ -30,10 +30,19 @@ pub(super) fn create(work: &Work, folder: Directory, name: &OsStr, directory: bo
     work.publish(|| {
         if directory {
             // SAFETY: the live descriptor and single leaf name span the call.
-            status(unsafe { libc::mkdirat(file.as_raw_fd(), name.as_ptr(), 0o700) })
+            status(unsafe { libc::mkdirat(file.as_raw_fd(), name.as_ptr(), 0o777) })
         } else {
-            at(&file, &name, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
-            Ok(())
+            use std::os::fd::FromRawFd;
+            let flags =
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+            // SAFETY: the name is a single leaf of the verified parent.
+            // User-created files use the normal creation mask.
+            let fd = unsafe {
+                libc::openat(file.as_raw_fd(), name.as_ptr(), flags, 0o666 as libc::c_int)
+            };
+            status(fd)?;
+            // SAFETY: openat returned a new descriptor that we own.
+            close(unsafe { File::from_raw_fd(fd) })
         }
     })
 }
@@ -167,7 +176,7 @@ pub(super) fn copy(
     copy_with(work, source, dir, name, replace, |file| flush(file), close)
 }
 
-fn unsupported(error: &io::Error) -> bool {
+pub(super) fn unsupported(error: &io::Error) -> bool {
     matches!(error.raw_os_error(),Some(code) if code==libc::EINVAL || code==libc::ENOTSUP || code==libc::EOPNOTSUPP)
 }
 
@@ -255,6 +264,16 @@ fn copy_with(
     };
     let out = staging.file.as_ref().unwrap();
     let bytes = work.stage(&input, info.id.volume, out, dir.id.volume, sync)?;
+    let existing = if let Some(old) = &replace {
+        old.checked(&dest)?;
+        let original = at(&dest, &target, libc::O_RDONLY)?;
+        stat(&original, None)?.verify(old.id)?;
+        Some(original)
+    } else {
+        None
+    };
+    work.check()?;
+    attributes::apply(&input, &info, out, existing.as_ref())?;
     let staged = stat(out, None)?;
     if staged.size != bytes || bytes != info.size {
         return Err(Error::Changed);

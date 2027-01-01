@@ -680,3 +680,105 @@ async fn a_removed_folder_is_not_an_ordinary_change() {
         }
     ));
 }
+
+#[tokio::test]
+async fn creation_obeys_the_same_mask_as_native_creation() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    fs::create_dir(root.join("folder")).unwrap();
+    File::create_new(root.join("file")).unwrap();
+    let (directory, _, _) = listing(root).await;
+    for (folder, reference, name) in [(false, "file", "new"), (true, "folder", "new-folder")] {
+        let create = Operation::Create {
+            directory: directory.clone(),
+            name: name.into(),
+            folder,
+        };
+        assert_eq!(run(create).await.0, Ok(()));
+        let mode = |n: &str| root.join(n).metadata().unwrap().mode() & 0o777;
+        assert_eq!(mode(name), mode(reference));
+    }
+}
+
+#[tokio::test]
+async fn a_copy_carries_data_permissions_and_time_but_not_privileged_bits() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let source = root.join("source");
+    fs::write(&source, "script").unwrap();
+    let time = std::time::UNIX_EPOCH + Duration::new(1_700_000_000, 123_000_000);
+    File::open(&source).unwrap().set_modified(time).unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o7751)).unwrap();
+    let target = root.join("target");
+    fs::write(&target, "old").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+    let (directory, items, _) = listing(root).await;
+    let old = items.into_iter().find(|i| i.name() == "target").unwrap();
+    for (name, replace, mode) in [("new", None, 0o751), ("target", Some(old), 0o640)] {
+        let op = Operation::Copy {
+            source: source.clone(),
+            directory: directory.clone(),
+            name: name.into(),
+            replace,
+        };
+        assert_eq!(run(op).await.0, Ok(()));
+        let meta = root.join(name).metadata().unwrap();
+        assert_eq!(meta.mode() & 0o7777, mode);
+        assert_eq!(meta.modified().unwrap(), time);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn quarantine_follows_the_source_and_access_rules_follow_the_target() {
+    use std::process::Command;
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let source = root.join("source");
+    let target = root.join("target");
+    fs::write(&source, "new").unwrap();
+    fs::write(&target, "old").unwrap();
+    let quarantine = "0083;6650abcd;Test;";
+    assert!(
+        Command::new("/usr/bin/xattr")
+            .args(["-w", "com.apple.quarantine", quarantine])
+            .arg(&source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new("/bin/chmod")
+            .args(["+a", "everyone allow readattr"])
+            .arg(&target)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (directory, items, _) = listing(root).await;
+    let replace = items.into_iter().find(|i| i.name() == "target");
+    let op = Operation::Copy {
+        source,
+        directory,
+        name: "target".into(),
+        replace,
+    };
+    assert_eq!(run(op).await.0, Ok(()));
+    let value = Command::new("/usr/bin/xattr")
+        .args(["-p", "com.apple.quarantine"])
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(value.status.success());
+    assert_eq!(String::from_utf8(value.stdout).unwrap().trim(), quarantine);
+    let access = Command::new("/bin/ls")
+        .arg("-le")
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8(access.stdout)
+            .unwrap()
+            .contains("everyone allow readattr")
+    );
+}
