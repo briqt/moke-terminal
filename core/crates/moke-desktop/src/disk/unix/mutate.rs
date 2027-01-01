@@ -99,14 +99,33 @@ fn remove_at(
         }
         let child = at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY)?;
         stat(&child, None)?.verify(id)?;
-        let mut entries = Entries::open(child.try_clone()?)?;
-        while let Some(next) = entries.next()? {
-            if matches!(next.to_bytes(), b"." | b"..") {
-                continue;
+        loop {
+            // Deletion invalidates directory offsets on some volumes. Open
+            // "." again: duplicating a descriptor shares its old offset.
+            let mut entries = Entries::open(at(&child, c".", libc::O_RDONLY | libc::O_DIRECTORY)?)?;
+            let mut batch = Vec::new();
+            while batch.len() < BLOCK {
+                let Some(next) = entries.next()? else { break };
+                if matches!(next.to_bytes(), b"." | b"..") {
+                    continue;
+                }
+                work.progress()?;
+                batch.push((next.to_owned(), stat(&child, Some(next))?));
             }
-            work.progress()?;
-            let entry = stat(&child, Some(next))?;
-            remove_at(work, &child, next, entry.id, volume, &here, depth + 1)?;
+            drop(entries);
+            if batch.is_empty() {
+                break;
+            }
+            // A nonempty pass must delete each entry or stop at the first
+            // failure. A replaced child never authorizes a new traversal.
+            for (next, seen) in batch {
+                let current = verify(&child, &next, seen.id)?;
+                if current.kind() != seen.kind() || current.version() != seen.version() {
+                    return Err(Error::Changed);
+                }
+                remove_at(work, &child, &next, seen.id, volume, &here, depth + 1)?;
+            }
+            here()?;
         }
     }
     here()?;
@@ -134,6 +153,9 @@ struct Staging<'a> {
     sealed: Option<Identity>,
     published: bool,
 }
+#[path = "clone.rs"]
+mod cloning;
+
 impl Drop for Staging<'_> {
     fn drop(&mut self) {
         if !self.published
@@ -239,18 +261,32 @@ fn copy_with(
     let random = u64::from_ne_bytes(nonce);
     let name = CString::new(format!(".moke-copy-{random:016x}")).unwrap();
     work.check()?;
-    let file = at(&dest, &name, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
     let mut staging = Staging {
         work,
         volume: dir.id.volume,
         published: false,
         parent: &dest,
         name,
-        file: Some(file),
+        file: None,
         sealed: None,
     };
+    let cloned = info.id.volume == dir.id.volume && work.commit(|| staging.clone_from(&input))?;
+    if staging.file.is_none() {
+        work.check()?;
+        staging.file = Some(at(
+            &dest,
+            &staging.name,
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+        )?);
+    }
     let out = staging.file.as_ref().unwrap();
-    let bytes = work.stage(&input, info.id.volume, out, dir.id.volume, sync)?;
+    let bytes = if cloned {
+        work.copied(info.size)?;
+        work.commit(|| sync(&mut &*out))?;
+        info.size
+    } else {
+        work.stage(&input, info.id.volume, out, dir.id.volume, sync)?
+    };
     let existing = if let Some(old) = &replace {
         old.checked(&dest)?;
         let original = at(&dest, &target, libc::O_RDONLY)?;

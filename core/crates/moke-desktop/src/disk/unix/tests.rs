@@ -813,3 +813,151 @@ async fn a_hard_link_is_not_a_spelling_change() {
     );
     assert_eq!(fs::read_dir(path).unwrap().count(), 2);
 }
+
+#[tokio::test]
+async fn remove_more_than_one_enumeration_batch() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let tree = root.join("tree");
+    fs::create_dir(&tree).unwrap();
+    for i in 0..10_000 {
+        File::create_new(tree.join(i.to_string())).unwrap();
+    }
+    let (_, mut entries, _) = listing(root).await;
+    let result = run(Operation::Remove(entries.pop().unwrap())).await;
+    assert_eq!(result, (Ok(()), 10_001));
+    assert!(!tree.exists());
+}
+
+#[tokio::test]
+async fn removal_reopens_after_a_nonempty_pass() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    fs::create_dir(root.join("tree")).unwrap();
+    fs::write(root.join("tree/a"), "a").unwrap();
+    let (dir, mut items, _) = listing(root).await;
+    let item = items.pop().unwrap();
+    let id = item.id;
+    let op = Operation::Remove(item);
+    let req = Disk::default().dispatch(op, BOUND, move |_, w| {
+        let checks = Cell::new(0);
+        let before = || {
+            checks.set(checks.get() + 1);
+            if checks.get() == 2 {
+                fs::write(dir.path.join("tree/b"), "b")?;
+            }
+            Ok(())
+        };
+        remove_at(w, &dir.checked()?, c"tree", id, dir.id.volume, &before, 0)
+    });
+    assert_eq!(finish(req).await, (Ok(()), 3));
+}
+
+#[tokio::test]
+async fn a_clone_needs_no_stream_of_writes() {
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let source = root.join("source");
+    let size = SYNC_BYTES * 2 + 1;
+    File::create_new(&source).unwrap().set_len(size).unwrap();
+    let (directory, _, _) = listing(root).await;
+    let folder = directory.checked().unwrap();
+    let file = File::open(&source).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let probe = at(
+            &folder,
+            c"probe",
+            libc::O_EXCL | libc::O_CREAT | libc::O_WRONLY,
+        )
+        .unwrap();
+        // SAFETY: both descriptors are live and the destination is new.
+        if unsafe { libc::ioctl(probe.as_raw_fd(), libc::FICLONE, file.as_raw_fd()) } != 0 {
+            return;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    // SAFETY: both descriptors are live and the test name is a single leaf.
+    if unsafe { libc::fclonefileat(file.as_raw_fd(), folder.as_raw_fd(), c"probe".as_ptr(), 2) }
+        != 0
+    {
+        return;
+    }
+    let op = Operation::Copy {
+        source,
+        directory,
+        name: "target".into(),
+        replace: None,
+    };
+    let req = Disk::default().dispatch(op, BOUND, move |op, w| {
+        let Operation::Copy {
+            source,
+            directory,
+            name,
+            replace,
+        } = op
+        else {
+            unreachable!()
+        };
+        let flushes = Cell::new(0);
+        let result = copy_with(
+            w,
+            &source,
+            directory,
+            &name,
+            replace,
+            |_| {
+                flushes.set(flushes.get() + 1);
+                Ok(())
+            },
+            close,
+        );
+        eprintln!("cloned {size} bytes with {} sync callback", flushes.get());
+        assert_eq!(flushes.get(), 1);
+        result
+    });
+    assert_eq!(finish(req).await.0, Ok(()));
+    assert_eq!(root.join("target").metadata().unwrap().len(), size);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_destination_of_a_locked_copy_is_not_locked() {
+    use std::os::macos::fs::MetadataExt as _;
+    let tmp = Scratch::new();
+    let root = tmp.path();
+    let source = root.join("locked");
+    fs::write(&source, b"data").unwrap();
+    let file = File::open(&source).unwrap();
+    struct Restore(File);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            // SAFETY: restore only the temporary file that we locked.
+            unsafe {
+                libc::fchflags(self.0.as_raw_fd(), 0);
+            }
+        }
+    }
+    // SAFETY: set a user flag on a newly created test file only.
+    if unsafe { libc::fchflags(file.as_raw_fd(), libc::UF_IMMUTABLE) } != 0 {
+        return;
+    }
+    let restore = Restore(file);
+    let (directory, _, _) = listing(root).await;
+    let result = run(Operation::Copy {
+        source,
+        directory,
+        name: "copied".into(),
+        replace: None,
+    })
+    .await
+    .0;
+    drop(restore);
+    assert_eq!(result, Ok(()));
+    let copied = root.join("copied");
+    assert_eq!(
+        copied.metadata().unwrap().st_flags() & (libc::UF_IMMUTABLE | libc::UF_APPEND),
+        0
+    );
+    fs::write(copied, "changed").unwrap();
+}
