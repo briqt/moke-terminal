@@ -2,7 +2,7 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Versions up to 0.3.1-rc.3 are described in [Chinese](CHANGELOG.zh-CN.md) only.
 
-## [0.3.1-rc.8] - 2027-01-02
+## [0.3.1-rc.8] - 2027-01-01
 
 ### Desktop
 
