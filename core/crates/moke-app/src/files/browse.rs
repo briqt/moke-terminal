@@ -28,6 +28,7 @@ pub enum Binding {
     Local(System),
     Remote { host: String, link: Link },
     Telnet,
+    LocalSsh,
 }
 impl Binding {
     pub fn system(&self) -> System {
@@ -39,6 +40,7 @@ impl Binding {
     pub(super) fn unavailable(&self) -> Option<&'static str> {
         match self {
             Self::Telnet => Some("files.telnet"),
+            Self::LocalSsh => Some("files.localSsh"),
             Self::Remote {
                 link: Link::Login, ..
             } => Some("files.signIn"),

@@ -37,10 +37,12 @@ internal static partial class Strings
         };
         return reason == "" ? message : $"{reason}  ·  {message}";
     }
+    internal static string LoadingHosts => Zh ? "正在读取…" : "Loading…";
     internal static string SearchHosts => Zh ? "搜索主机" : "Search hosts";
     internal static string NoHosts => Zh ? "暂无主机" : "No hosts yet";
     internal static string NoMatch => Zh ? "无匹配的主机" : "No matching hosts";
     internal static string AddHost => Zh ? "添加主机" : "Add host";
+    internal static string AllHosts => Zh ? "全部主机…" : "All hosts…";
     internal static string EditHost => Zh ? "编辑主机" : "Edit host";
     internal static string Refresh => Zh ? "刷新" : "Refresh";
     internal static string Delete => Zh ? "删除" : "Delete";

@@ -221,6 +221,7 @@ fn describe(preview: &SshConfigPreview, roots: &Roots, picked: bool) -> Value {
 
 fn outcome(done: &SshConfigImported, roots: &Roots) -> Value {
     json!({"added":done.added.len(),"updated":done.updated.len(),
+        "firstHost":done.first_host,
         "keys":done.keys.iter().map(|key| json!({"name":key.name,"path":local_key(roots, &key.path),
             "hosts":key.hosts,"names":key.names})).collect::<Vec<_>>()})
 }

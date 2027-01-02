@@ -159,11 +159,37 @@ impl Login {
 pub enum Retry {
     #[default]
     Usual,
+    Edited,
     Ssh,
     Shell,
 }
 
 impl Retry {
+    /// Only a disconnected view of the same saved host can take a new
+    /// reference. The catalog must still resolve its exact revision.
+    pub fn edited(
+        args: &Value,
+        previous: &Value,
+        attempt: u64,
+        disconnected: bool,
+    ) -> Result<Self> {
+        if !disconnected || args["attempt"].as_u64() != Some(attempt) {
+            return Err("stale");
+        }
+        let next = &args["host"];
+        if previous["source"] != "saved"
+            || next["source"] != "saved"
+            || next["id"].as_str().is_none_or(str::is_empty)
+            || next["id"] != previous["id"]
+            || next["revision"].as_str().is_none_or(str::is_empty)
+            || args["useShell"] == true
+            || args["useSsh"] == true
+        {
+            return Err("invalid");
+        }
+        Ok(Self::Edited)
+    }
+
     pub fn requested(
         args: &Value,
         login: Option<&Login>,

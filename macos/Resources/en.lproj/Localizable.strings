@@ -105,6 +105,9 @@
 "clearedPin" = "Fingerprint cleared. Reconnect to verify the host key.";
 "configuration" = "SSH Configuration";
 "configDetails" = "SSH Host Details";
+"configMatch" = "1 matches a saved host";
+"configMatches" = "%llu match saved hosts";
+"configOrigin" = "%@ in SSH Configuration";
 "configReadOnly" = "SSH configuration files are read-only. The list updates when a file changes.";
 "importReadingKeys" = "Reading key %d of %d…";
 "localOnly" = "Local ssh required";

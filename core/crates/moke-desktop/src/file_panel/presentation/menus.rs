@@ -21,6 +21,7 @@ pub enum Source {
     Local,
     Remote,
     Telnet,
+    LocalSsh,
 }
 
 /// Facts about the items still on screen. No operation takes its file

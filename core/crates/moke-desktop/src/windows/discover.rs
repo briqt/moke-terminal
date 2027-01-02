@@ -57,6 +57,16 @@ fn resolve(name: &str, paths: &[PathBuf]) -> Option<PathBuf> {
     }
 }
 
+pub(crate) fn ssh(home: Option<&Path>) -> Option<PathBuf> {
+    if let Some(home) = home {
+        return resolve("ssh.exe", &[home.join("bin")]);
+    }
+    system_directory()
+        .ok()
+        .and_then(|dir| resolve("ssh.exe", &[dir.join("OpenSSH")]))
+        .or_else(|| resolve_program("ssh.exe"))
+}
+
 pub fn resolve_program(name: &str) -> Option<PathBuf> {
     let lookup = moke_pty::user_environment();
     resolve(name, &search_path(lookup("PATH")))

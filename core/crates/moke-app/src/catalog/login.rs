@@ -238,6 +238,9 @@ impl Login {
     }
 
     pub fn port(self: &Arc<Self>) -> Result<Port> {
+        if self.host.local_ssh() {
+            return Err("unsupported");
+        }
         let owner = Arc::downgrade(self);
         let base = self.base.clone().with_reports(Arc::new(
             move |op: OperationId, hop: Hop, report: Report<'_>| {
@@ -320,7 +323,7 @@ impl Login {
                 remember: hop.remember,
                 // Other orders and filters are left to the local client.
                 auth: ConfiguredAuth {
-                    text: config.login_text(self.catalog.chinese.load(Ordering::Relaxed)),
+                    text: config.login_text(self.catalog.chinese.load(Ordering::Relaxed))?,
                     public_key: true,
                     keyboard_interactive: true,
                     password: true,
@@ -343,12 +346,15 @@ impl Login {
                     return Err(SshError::Cancelled);
                 }
                 let jump = hop == Hop::Jump;
-                let config = login.host.config.as_ref();
-                let settings = config.and_then(|c| c.hop(jump)).ok_or(SshError::Callback)?;
+                let config = login.host.config.as_ref().ok_or(SshError::Callback)?;
+                let settings = config.hop(jump).ok_or(SshError::Callback)?;
+                let mut identities = settings.identities.clone();
+                identities.login_notice =
+                    config.missing_key_notice(jump, login.catalog.chinese.load(Ordering::Relaxed));
                 let waiter = owner.clone();
                 Ok(Some(LocalSsh {
                     known_hosts: settings.known_hosts.clone(),
-                    identities: Some(settings.identities.clone()),
+                    identities: Some(identities),
                     report: Arc::new(move |event| {
                         if let LocalEvent::Host(found) = event
                             && let Some(login) = waiter.upgrade()
@@ -749,6 +755,9 @@ impl Login {
         ended: bool,
         publish: impl FnOnce(Value),
     ) {
+        if self.host.local_ssh() {
+            row["localSsh"] = true.into();
+        }
         let alternative = if ended {
             self.alternative(row["reason"].as_str().unwrap_or(""), link)
         } else {
