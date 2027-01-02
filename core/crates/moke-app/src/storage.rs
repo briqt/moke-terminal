@@ -42,12 +42,13 @@ impl Slot {
 
 const TRANSFERS: &str = "transfers.bin";
 
-pub const FILES: [(Block, &str); 5] = [
+pub const FILES: [(Block, &str); 6] = [
     (Block::Hosts, "hosts.bin"),
     (Block::Networks, "networks.bin"),
     (Block::Keys, "keys.bin"),
     (Block::Trust, "trust.bin"),
     (Block::Layout, "layout.bin"),
+    (Block::Sync, "sync.bin"),
 ];
 
 fn file(name: Block) -> Option<&'static str> {
@@ -79,6 +80,10 @@ pub trait Blocks {
         dependency: Option<(&str, u64)>,
         claim: Option<impl FnOnce() -> bool>,
     ) -> StoreReply;
+    /// Only clear settings if the version the user chose to remove is current.
+    fn remove_sync(&self, _name: &str, _expected: u64) -> StoreReply {
+        StoreReply::Refused
+    }
     /// Keeps other processes from the transfer records until the result is
     /// dropped. `Conflict` while another one has them.
     fn own(&self) -> Result<Box<dyn Send>, StoreReply>;
@@ -278,7 +283,15 @@ pub trait Blocks {
                     return reply;
                 }
                 let Some(bytes) = bytes else {
-                    return Refused;
+                    if block != Block::Sync {
+                        return Refused;
+                    }
+                    let reply = self.remove_sync(name, expected);
+                    if let Durable { version } = reply {
+                        slot.observed = Some(version);
+                    }
+                    slot.last = Some((commit, reply.clone()));
+                    return reply;
                 };
                 let next = sequence.map(|_| content(bytes.as_ref()));
                 if let Some(seq) = sequence

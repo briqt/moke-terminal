@@ -561,3 +561,31 @@ fn numbered(name: &OsStr, index: u32) -> Result<Vec<u16>> {
     key.extend(suffix.encode_utf16());
     Ok(key)
 }
+
+/// Create with an owner-only ACL and rename by handle within the selected
+/// folder. A replacement must not inherit the old file's access rights.
+pub(crate) fn save_backup(path: &Path, data: &[u8], overwrite: bool) -> Result<()> {
+    use std::io::Write;
+    let grant = Grant::capture(path, true)?;
+    if grant.selected.is_some() && !overwrite {
+        return Err(Error::Exists);
+    }
+    let root = grant.directory()?;
+    let tmp = grant
+        .parent()
+        .join(format!(".moke-{}", crate::new_id().map_err(|_| Error::Io)?));
+    let mut file = crate::windows::storage::recovery_file(&tmp)?;
+    let result = (|| {
+        file.write_all(data)?;
+        file.sync_all()?;
+        grant.directory()?;
+        if grant.selected.is_some() {
+            grant.checked(FILE_READ_ATTRIBUTES, SHARE)?;
+        }
+        handles::rename(&file, &root, &grant.name, grant.selected.is_some())
+    })();
+    if result.is_err() {
+        let _ = handles::delete(&file);
+    }
+    result
+}

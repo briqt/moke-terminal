@@ -130,6 +130,7 @@ struct Route {
 }
 
 enum Message {
+    Backup(Box<moke_desktop::backup::Command>),
     To(Route, Box<Message>),
     Current(Arc<AtomicBool>),
     Detach(u64),
@@ -198,6 +199,7 @@ const SHUTDOWN_MS: u32 = 5_000;
 const DRAIN_MARGIN_MS: u32 = 250;
 
 struct Shared {
+    backups: Arc<moke_desktop::backup::Backups>,
     files: std::sync::OnceLock<worker::FileData>,
     input_epoch: moke_desktop::transfer::InputEpoch,
     shutdown: tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
@@ -250,6 +252,7 @@ impl Shared {
     fn new(wake: Wake) -> Arc<Self> {
         Arc::new(Shared {
             files: Default::default(),
+            backups: Default::default(),
             input_epoch: Default::default(),
             shutdown: tokio::sync::watch::channel(None).0,
             events: Events::new(wake),
@@ -432,6 +435,7 @@ impl Host {
             key,
             password,
             network_password,
+            backup,
         }) = moke_desktop::protocol::Request::parse(data)
         else {
             return INVALID;
@@ -462,6 +466,21 @@ impl Host {
             Ok(f) => f,
             Err(e) => return e,
         };
+        if let Some(secrets) = backup {
+            if self
+                .tx
+                .send(Message::Backup(Box::new(moke_desktop::backup::Command {
+                    id,
+                    args,
+                    secrets,
+                    cancel: flag,
+                })))
+                .is_err()
+            {
+                self.shared.events.finish(id, Err("closed"));
+            }
+            return OK;
+        }
         // The picker and the resulting shell may share an attempt. A paste
         // issued before the ready snapshot was displayed must not cross it.
         if matches!(op, Op::Paste | Op::DropFiles)
@@ -1372,3 +1391,40 @@ pub unsafe extern "C" fn moke_destroy(h: *mut Host) -> i32 {
 
 #[cfg(test)]
 mod tests;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_backup_bytes(
+    app: *mut Host,
+    request: u64,
+    part: u32,
+    out: *mut u8,
+    cap: usize,
+    size: *mut usize,
+) -> i32 {
+    // SAFETY: the native caller owns the buffers for the duration of this call.
+    unsafe {
+        enter(app, |h| {
+            h.shared.backups.http.copy(request, part, out, cap, size)
+        })
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_backup_reply(
+    app: *mut Host,
+    request: u64,
+    meta: *const u8,
+    len: usize,
+    body: *const u8,
+    bytes: usize,
+) -> i32 {
+    // SAFETY: the native caller owns the buffers for the duration of this call.
+    unsafe {
+        enter(app, |h| {
+            h.shared
+                .backups
+                .http
+                .receive(request, meta, len, body, bytes)
+        })
+    }
+}

@@ -331,3 +331,48 @@ impl Grant {
         mutate::status(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) })
     }
 }
+
+/// Publish only a finished, private ciphertext. Unlike a download, this
+/// never adopts the permissions of the destination or chooses another name.
+pub(crate) fn save_backup(path: &Path, data: &[u8], overwrite: bool) -> Result<()> {
+    use std::io::Write;
+    let grant = Grant::capture(path, true)?;
+    if grant.selected.is_some() && !overwrite {
+        return Err(Error::Exists);
+    }
+    let dir = grant.checked()?;
+    let destination = grant.leaf()?;
+    let tmp = CString::new(format!(".moke-{}", crate::new_id().map_err(|_| Error::Io)?)).unwrap();
+    let mut file = at(&dir, &tmp, libc::O_CREAT | libc::O_EXCL | libc::O_WRONLY)?;
+    let id = stat(&file, None)?.id;
+    let check = || {
+        grant.checked()?;
+        let entry = verify(&dir, &tmp, id)?;
+        if entry.links != 1 || entry.size != data.len() as u64 {
+            return Err(Error::Changed);
+        }
+        Ok(())
+    };
+    let result = (|| {
+        crate::unix::storage::check(&file, false)?;
+        file.write_all(data)?;
+        mutate::sync_file(&file)?;
+        check()?;
+        if grant.selected.is_some() {
+            grant.check(&dir)?;
+            rename::replace(&dir, &tmp, &destination)
+        } else {
+            match rename::exclusive(&dir, &tmp, &destination) {
+                Err(Error::Unsupported) => rename::reserved(&dir, &tmp, &destination, check),
+                other => other,
+            }
+        }
+    })();
+    if result.is_err() && verify(&dir, &tmp, id).is_ok() {
+        // SAFETY: a verified temporary leaf in the retained directory.
+        unsafe {
+            libc::unlinkat(dir.as_raw_fd(), tmp.as_ptr(), 0);
+        }
+    }
+    result
+}

@@ -159,12 +159,14 @@ pub enum Op {
     UseKey,
     Layout,
     Files,
+    Backup,
 }
 /// Secret fields never enter the general JSON tree or a UI completion.
 pub struct Request {
     pub op: Op,
     pub view: u64,
     pub args: Value,
+    pub backup: Option<crate::remote::CommandSecrets>,
     pub prompt: Option<crate::remote::Prompt>,
     pub password: Option<crate::remote::InputText>,
     pub network_password: Option<crate::remote::InputText>,
@@ -175,6 +177,20 @@ impl Request {
         use crate::remote::{KeyInput, Prompt, split_secrets};
         let (header, mut secrets) = split_secrets(data)?;
         let (op, view, mut args) = Op::parse(&header)?;
+        let backup = if op == Op::Backup {
+            let action = args["action"].as_str()?;
+            if secrets.pem.is_some()
+                || args.get("value").is_some()
+                || (secrets.password.is_some() && action != "configure")
+                || (secrets.passphrase.is_some()
+                    && !matches!(action, "configure" | "export" | "unlock"))
+            {
+                return None;
+            }
+            Some(std::mem::take(&mut secrets))
+        } else {
+            None
+        };
         let key = if op == Op::SaveKey {
             Some(Box::new(KeyInput::from_command(
                 args.take(),
@@ -207,6 +223,7 @@ impl Request {
             op,
             view,
             args,
+            backup,
             prompt,
             password,
             network_password,
@@ -229,6 +246,7 @@ impl Op {
             None => 0,
         };
         let op = match v.get("op")?.as_str()? {
+            "backup" if view == 0 && v["action"].is_string() => Self::Backup,
             "info" if view == 0 => Self::Info,
             "restoreWindow" if view == 0 => Self::RestoreWindow,
             "networkOpen" if view == 0 => Self::NetworkOpen,

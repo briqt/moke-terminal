@@ -41,6 +41,26 @@ impl<T: Record> Stored<T> {
         Ok(Self { record, extra })
     }
 }
+/// Reserve exactly once so that growing the output cannot leave a copy of
+/// a private key in a previous allocation.
+pub fn encode_once(value: &Value) -> Vec<u8> {
+    struct Length(usize);
+    impl std::io::Write for Length {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut size = Length(0);
+    serde_json::to_writer(&mut size, value).expect("JSON value");
+    let mut out = Vec::with_capacity(size.0);
+    serde_json::to_writer(&mut out, value).expect("JSON value");
+    out
+}
+
 pub fn parse(raw: &[u8]) -> Result<Value, Error> {
     serde_json::from_slice(raw).map_err(|_| Error::Unreadable)
 }

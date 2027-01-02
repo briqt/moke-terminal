@@ -60,7 +60,11 @@ mod flows;
 mod login;
 mod registry;
 mod sync;
-pub use sync::{BackupCommand,SyncCall,SyncReply,DavOp};
+pub use moke_sync::{
+    backup_name, dav,
+    restore_apply::{RestoreOverall, RestoreStep, summarize_restore},
+};
+pub use sync::{BackupCommand, DavOp, SyncCall, SyncReply};
 mod types;
 pub use host::{Proof, TrustGates};
 pub use registry::Storage;

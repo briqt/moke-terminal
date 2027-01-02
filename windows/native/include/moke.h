@@ -109,6 +109,8 @@ int32_t moke_text(Moke *, uint64_t view, const uint16_t *text, size_t units);
 // Capture DOWN only on OK. PASS delegates to the UI. EMPTY ignores the press.
 int32_t moke_pointer(Moke *, uint64_t view, const MokePointer *);
 int32_t moke_command(Moke *, uint64_t id, const uint8_t *json, size_t bytes);
+int32_t moke_backup_bytes(Moke *, uint64_t request, uint32_t part, uint8_t *out, size_t capacity, size_t *size);
+int32_t moke_backup_reply(Moke *, uint64_t request, const uint8_t *json, size_t len, const uint8_t *body, size_t bytes);
 int32_t moke_cancel(Moke *, uint64_t id);
 // A nonzero path flag means the bytes are a UTF-16LE copy path.
 int32_t moke_file_bytes(Moke *, uint64_t view, uint64_t id, uint32_t launch,

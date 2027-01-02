@@ -88,7 +88,7 @@ pub(super) fn canonical(name: Block, raw: &[u8], port: &Port) -> Result<Vec<u8>,
         Block::Hosts => host_document(raw, storage_id, random_id)?,
         Block::Networks => encode(&networks(raw, port)?),
         Block::Keys => encode(&credentials(raw)?),
-        Block::Sync => bytes(config(raw)?),
+        Block::Sync => super::sync::encode(Value::Object(config(raw)?)),
         Block::Layout => {
             let mut map = object(raw)?;
             check_layout(&map)?;
@@ -427,7 +427,7 @@ impl StoreEdit {
                     .transpose()?;
                 let next =
                     sync_edit(old, config(entry.as_ref())?, at).ok_or(StoreStatus::Unchanged)?;
-                bytes(next)
+                super::sync::encode(Value::Object(next))
             }
             LayoutSet { .. } | LayoutMerge { .. } => {
                 let mut map = object(raw)?;

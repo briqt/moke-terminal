@@ -112,6 +112,7 @@ struct Shared<W> {
     activity: Mutex<clipboard::Activity>,
     board_version: std::sync::OnceLock<extern "C" fn() -> u64>,
     reads: Mutex<HashMap<u64, oneshot::Sender<Result<ClipboardData>>>>,
+    backups: Arc<crate::backup::Backups>,
     files: std::sync::OnceLock<files::Data>,
     input_epoch: crate::transfer::InputEpoch,
     sending: Mutex<Vec<(Focus, Weak<AtomicBool>)>>,
@@ -127,6 +128,7 @@ impl<W: Wake> Shared<W> {
             sending: Mutex::default(),
             reads: Mutex::default(),
             files: Default::default(),
+            backups: Default::default(),
             activity: Mutex::default(),
             board_version: Default::default(),
             until: watch::channel(None).0,
@@ -193,6 +195,7 @@ struct Command {
 }
 enum Work {
     Command(Command),
+    Backup(Box<crate::backup::Command>),
     Appearance(bool, bool),
     Sampled(u64, u64, crate::session::status::Foreground),
     Surface(Focus, Size),
@@ -390,6 +393,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             key,
             password,
             network_password,
+            backup,
         }) = Request::parse(json)
         else {
             return INVALID;
@@ -403,6 +407,15 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             Ok(v) => v,
             Err(e) => return e,
         };
+        if let Some(secrets) = backup {
+            permit.send(Work::Backup(Box::new(crate::backup::Command {
+                id,
+                args,
+                secrets,
+                cancel,
+            })));
+            return OK;
+        }
         permit.send(Work::Command(Command {
             id,
             op,
@@ -414,6 +427,15 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             cancel,
         }));
         OK
+    }
+    pub(crate) fn backup_http(&self) -> &crate::backup::Http {
+        &self.shared.backups.http
+    }
+    pub fn backup_bytes(&self, request: u64, part: u32) -> Option<Vec<u8>> {
+        self.backup_http().bytes(request, part)
+    }
+    pub fn backup_reply(&self, request: u64, metadata: &[u8], body: &[u8]) -> i32 {
+        self.backup_http().reply(request, metadata, body)
     }
     pub fn cancel(&self, id: u64) -> i32 {
         let status = self.shared.events.cancel(id);
@@ -543,6 +565,17 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         options: profile::Options,
         data: Access,
     ) -> Self {
+        let prefs = options.files.prefs.clone();
+        let target = Arc::downgrade(shared);
+        desktop.install_backups(
+            shared.backups.clone(),
+            move |change| prefs.as_ref().ok_or("read")?.backup(change),
+            move |event, data| {
+                if let Some(shared) = target.upgrade() {
+                    shared.events.notify(0, event, data)
+                }
+            },
+        );
         Self {
             directory: work::Line::new(desktop.handle()),
             network_jobs: network::Jobs::new(desktop.handle()),
@@ -751,6 +784,26 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     async fn handle(&mut self, work: Work) {
         let events = &self.shared.events;
         match work {
+            Work::Backup(cmd) => {
+                let shared = self.shared.clone();
+                let catalog = self.desktop.catalog.clone();
+                let networks = self.desktop.networks.clone();
+                let data = self.data.clone();
+                tokio::spawn(async move {
+                    let id = cmd.id;
+                    let result = shared
+                        .backups
+                        .run(
+                            catalog,
+                            networks,
+                            *cmd,
+                            move || data.options(),
+                            |data| shared.events.notify(0, "backupRefresh", data),
+                        )
+                        .await;
+                    shared.events.complete(id, result);
+                });
+            }
             Work::Check | Work::Refused(..) => {}
             Work::Files(message) => self.file_message(*message),
             Work::Appearance(dark, system_high) => {
@@ -909,6 +962,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 json!({"files":self.files.as_ref().is_some_and(|f| f.available())}),
             ))),
             Op::Files => self.file_command(c),
+            Op::Backup => Err("invalid"),
             Op::TelnetCoding => self.telnet_coding(&c),
             Op::ControlLogin => self.login_control(c),
             Op::TransportEvent => self.transport_event(&c).await,

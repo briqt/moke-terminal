@@ -2,7 +2,7 @@
 
 **English** · [简体中文](windows.zh-CN.md)
 
-See the [desktop guide](desktop.md) for connections, remote sessions, uploads and keyboard shortcuts.
+See the [desktop guide](desktop.md) for connections, remote sessions, uploads, configuration backups and keyboard shortcuts.
 
 ## Install and update
 

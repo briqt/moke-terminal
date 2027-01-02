@@ -20,7 +20,7 @@ mod files;
 
 pub struct Desktop {
     transfers: Option<Arc<moke_kernel::files::transfer::Transfers>>,
-    control: Control,
+    pub(crate) control: Control,
     pub kernel: Kernel,
     pub networks: Arc<Networks>,
     pub catalog: Arc<Catalog>,

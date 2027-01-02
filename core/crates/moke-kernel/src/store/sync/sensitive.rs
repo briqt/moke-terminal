@@ -53,3 +53,33 @@ impl Zeroize for Preview {
         self.changes.zeroize();
     }
 }
+
+/// Settings can be held over an HTTP exchange, including its cancellation.
+pub(super) struct Credentials(pub(super) moke_domain::store::Object);
+impl std::ops::Deref for Credentials {
+    type Target = moke_domain::store::Object;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Credentials {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+impl Drop for Credentials {
+    fn drop(&mut self) {
+        self.0.values_mut().for_each(strings);
+    }
+}
+impl Credentials {
+    pub(super) fn take(mut self) -> Value {
+        Value::Object(std::mem::take(&mut self.0))
+    }
+}
+
+pub(crate) fn encode(mut value: Value) -> Vec<u8> {
+    let out = moke_domain::store::encode_once(&value);
+    strings(&mut value);
+    out
+}

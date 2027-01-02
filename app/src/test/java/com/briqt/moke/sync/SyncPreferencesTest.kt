@@ -49,6 +49,36 @@ class SyncPreferencesTest {
         return SyncHost(app, SettingsStore(app, store)).answer(request, TailscaleSshAuth.Owner()) as SyncReply.Imported
     }
 
+    @Test fun desktopBackupsUseThePhoneTypesAndIgnoreUnknownFields(): Unit = runBlocking {
+        val json = checkNotNull(javaClass.getResourceAsStream("/backup-preferences.json"))
+            .bufferedReader().use { it.readText() }
+        val old = LocaleManager.currentTag(app)
+        try {
+            LocaleManager.setTag(app, Language.JAPANESE.tag)
+            val reply = restore(json, null)
+            assertEquals(StoreStatus.SAVED, reply.preferences)
+            assertEquals(StoreStatus.UNCHANGED, reply.language)
+            assertEquals(Language.JAPANESE.tag, LocaleManager.currentTag(app))
+            val expected = org.json.JSONObject(json)
+            val actual = SettingsStore(app, store).exportChecked()
+            for (key in expected.keys()) {
+                if (key.substringBefore('_') in setOf("desktop", "windows", "macos", "linux")) {
+                    assertFalse(key, actual.containsKey(key))
+                    continue
+                }
+                val field = expected.getJSONObject(key)
+                val value = when (field.getString("t")) {
+                    "b" -> PrefValue.B(field.getBoolean("v"))
+                    "s" -> PrefValue.S(field.getString("v"))
+                    else -> error(key)
+                }
+                assertEquals(key, value, actual[key])
+            }
+        } finally {
+            LocaleManager.setTag(app, old)
+        }
+    }
+
     @Test fun laterUserEditDoesNotCountAsAnImportedChange(): Unit = runBlocking {
         withTimeout(5000) {
             assertEquals(StoreStatus.UNCHANGED, restore("{}", null).preferences)

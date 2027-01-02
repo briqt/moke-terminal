@@ -50,6 +50,16 @@ pub fn run(
         .name("image cleanup".into())
         .spawn(moke_desktop::windows::storage::images::cleanup);
     let mut kernel = Kernel::new();
+    let target = Arc::downgrade(&shared);
+    kernel.windows_backups(
+        shared.backups.clone(),
+        preferences::test_home(),
+        move |event, data| {
+            if let Some(shared) = target.upgrade() {
+                shared.events.notify(0, event, data);
+            }
+        },
+    );
     let runtime = kernel.handle().clone();
     let renderer = shared.clone();
     let (failed, fault) = tokio::sync::oneshot::channel();
@@ -866,7 +876,8 @@ impl View {
                 self.sync_visibility().await?;
                 self.paint();
             }
-            Message::NetworkSave(..)
+            Message::Backup(..)
+            | Message::NetworkSave(..)
             | Message::SaveKey(..)
             | Message::Link { .. }
             | Message::SaveHost(..)

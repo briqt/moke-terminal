@@ -39,6 +39,8 @@ pub use moke_domain::{
 mod color_abi;
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub mod backup;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod device;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod diagnostics;

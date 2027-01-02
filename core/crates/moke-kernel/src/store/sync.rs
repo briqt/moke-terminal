@@ -19,7 +19,8 @@ use std::collections::{HashMap, HashSet};
 use zeroize::Zeroizing;
 
 mod sensitive;
-use sensitive::Opened;
+pub(super) use sensitive::encode;
+use sensitive::{Credentials, Opened};
 
 const LIMIT: usize = 32 * 1024 * 1024;
 const ALL: &[Block] = &[
@@ -163,7 +164,7 @@ struct Preview {
     language: String,
 }
 fn bytes(v: Value) -> StoreBytes {
-    v.to_string().into_bytes().into()
+    encode(v).into()
 }
 fn value(data: StoreBytes) -> StoreResult {
     StoreResult {
@@ -262,9 +263,11 @@ impl<B: Blobs> Flow<B> {
         }
         Ok((prefs, language))
     }
-    async fn settings(&self) -> Result<Object> {
+    async fn settings(&self) -> Result<Credentials> {
         let v = self.read_backup(&[Block::Sync], false).await?;
-        config(v.raw(Block::Sync)).map_err(|_| StoreStatus::Missing)
+        config(v.raw(Block::Sync))
+            .map(Credentials)
+            .map_err(|_| StoreStatus::Missing)
     }
     pub(super) async fn backup(
         &self,
@@ -397,9 +400,11 @@ impl<B: Blobs> Flow<B> {
                 settings,
                 reuse_password,
             } => {
-                let mut cfg = config(settings.as_ref()).map_err(|_| StoreStatus::Invalid)?;
+                let mut cfg = config(settings.as_ref())
+                    .map(Credentials)
+                    .map_err(|_| StoreStatus::Invalid)?;
                 if reuse_password {
-                    let password = text(&mut self.settings().await?, "syncPassword");
+                    let password = text(&mut *self.settings().await?, "syncPassword");
                     cfg.insert("syncPassword".into(), password.into());
                 }
                 let reply = self.dav(&cfg, DavOp::Ensure).await?;
@@ -410,7 +415,7 @@ impl<B: Blobs> Flow<B> {
                     &empty_view(),
                     None,
                     Some(StoreEdit::SyncPut {
-                        entry: bytes(Value::Object(cfg)),
+                        entry: bytes(cfg.take()),
                     }),
                 )
                 .await
@@ -431,7 +436,7 @@ impl<B: Blobs> Flow<B> {
                         secret
                     }
                     None => {
-                        let saved = text(&mut self.settings().await?, "syncPassword");
+                        let saved = text(&mut *self.settings().await?, "syncPassword");
                         if saved.is_empty() {
                             return Err(StoreStatus::Missing);
                         }
@@ -556,7 +561,7 @@ impl<B: Blobs> Flow<B> {
     }
 
     /// Only an upload has a destination and records its completion in the settings.
-    async fn pack(&self, password: StoreBytes, dav: Option<Object>) -> Result<StoreResult> {
+    async fn pack(&self, password: StoreBytes, dav: Option<Credentials>) -> Result<StoreResult> {
         // Keep the snapshot guarded across both host calls, even when no
         // complete backup can be assembled.
         let mut bundle = Opened::protect(Bundle {
@@ -567,7 +572,7 @@ impl<B: Blobs> Flow<B> {
         });
         let (settings, language) = self.preferences().await?;
         bundle.settings = settings;
-        bundle.language = Some(language);
+
         let SyncReply::Device {
             version,
             platform,
@@ -577,6 +582,9 @@ impl<B: Blobs> Flow<B> {
         else {
             return Err(StoreStatus::Io);
         };
+        // An empty Android tag explicitly selects the system language.
+        // Desktops have no language preference, so omit the field entirely.
+        bundle.language = exported_language(&platform, language);
         let stamp = local_stamp(&created_at).ok_or(StoreStatus::Invalid)?;
         bundle.meta = json!({"app":"moke-terminal","version":version,"platform":platform,"device":device,"createdAt":created_at});
         let blob = self
@@ -588,9 +596,8 @@ impl<B: Blobs> Flow<B> {
                 if password.is_empty() {
                     return Err(StoreStatus::Invalid);
                 }
-                let plain = Zeroizing::new(bundle.encode().to_string());
-                crypto::encrypt(plain.as_bytes(), password, Default::default())
-                    .map_err(|_| StoreStatus::Io)
+                let plain = Zeroizing::new(encode(bundle.encode()));
+                crypto::encrypt(&plain, password, Default::default()).map_err(|_| StoreStatus::Io)
             })
             .await
             .map_err(|_| StoreStatus::Io)??;
@@ -606,7 +613,7 @@ impl<B: Blobs> Flow<B> {
 
     async fn create(
         &self,
-        dav: Option<Object>,
+        dav: Option<Credentials>,
         blob: StoreBytes,
         [y, m, d, h, min, s]: [i32; 6],
         device: &str,
@@ -655,7 +662,7 @@ impl<B: Blobs> Flow<B> {
                     &empty_view(),
                     None,
                     Some(StoreEdit::SyncRecord {
-                        entry: bytes(Value::Object(cfg)),
+                        entry: bytes(cfg.take()),
                         at,
                     }),
                 )
@@ -666,16 +673,16 @@ impl<B: Blobs> Flow<B> {
     }
 }
 /// Where the default directory was up to 0.3.0-rc.1, if `cfg` uses the default.
-fn earlier_directory(cfg: &Object) -> Option<Object> {
-    (cfg["directory"] == BACKUP_DIRECTORY).then(|| in_earlier_directory(cfg.clone()))
+fn earlier_directory(cfg: &Object) -> Option<Credentials> {
+    (cfg["directory"] == BACKUP_DIRECTORY).then(|| in_earlier_directory(Credentials(cfg.clone())))
 }
-fn in_earlier_directory(mut cfg: Object) -> Object {
+fn in_earlier_directory(mut cfg: Credentials) -> Credentials {
     cfg.insert("directory".into(), EARLIER_BACKUP_DIRECTORY.into());
     cfg
 }
 /// The directory and the name there of a file as [Flow::list_backups] names it.
 /// Two files with one name are told apart, also when one of them goes.
-fn located(cfg: Object, listed: &str) -> (Object, String) {
+fn located(cfg: Credentials, listed: &str) -> (Credentials, String) {
     match listed.strip_prefix(EARLIER_BACKUP_DIRECTORY) {
         Some(name) => (in_earlier_directory(cfg), name.to_owned()),
         None => (cfg, listed.to_owned()),
@@ -710,6 +717,13 @@ fn empty_view() -> StoreView {
         epochs: HashMap::new(),
         lineage: 0,
     }
+}
+
+fn exported_language(platform: &str, language: String) -> Option<String> {
+    (!["windows", "macos", "linux"]
+        .iter()
+        .any(|p| platform.eq_ignore_ascii_case(p)))
+    .then_some(language)
 }
 
 fn known_platform(platform: &str) -> bool {

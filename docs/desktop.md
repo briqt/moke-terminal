@@ -88,6 +88,14 @@ Inserting a path doesn’t send Enter. If you type, switch sessions or change pa
 
 When you paste a response to an SSH login prompt in the terminal, the first line break submits the answer and discards the rest.
 
+## Configuration backup (in development)
+
+Under **Settings → Config backup**, export an encrypted `.mokesync` file or restore one saved on another device. File backups work offline. Keep the backup password safe. Without it you cannot restore the file.
+
+For WebDAV, enter an HTTPS address and your account details. Set a separate backup password. Uploads are manual. The server can see the filename, including the device name, platform, version and time. Removing WebDAV settings also removes the saved backup password from this device. Files on the server remain.
+
+Choose hosts, SSH keys, networks, host fingerprints or preferences and check the preview before restoring. **Merge** keeps entries found only on this device. **Replace** removes them in the selected categories. Both modes restore preferences from the backup. When restoring from a different platform, missing preferences stay unchanged. Sign in to Tailscale separately on each device.
+
 ## Keyboard shortcuts
 
 | Action | Windows | macOS | Linux |

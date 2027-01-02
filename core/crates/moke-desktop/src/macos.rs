@@ -760,3 +760,33 @@ fn layout_members_need_no_window_or_measurements() {
         );
     }
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn moke_backup_bytes(
+    app: *const App,
+    request: u64,
+    part: u32,
+    out: *mut u8,
+    cap: usize,
+    size: *mut usize,
+) -> i32 {
+    // SAFETY: the native caller owns the buffers for the duration of this call.
+    enter(app, |h| unsafe {
+        h.backup_http().copy(request, part, out, cap, size)
+    })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn moke_backup_reply(
+    app: *const App,
+    request: u64,
+    meta: *const u8,
+    len: usize,
+    body: *const u8,
+    bytes: usize,
+) -> i32 {
+    // SAFETY: the native caller owns the buffers for the duration of this call.
+    enter(app, |h| unsafe {
+        h.backup_http().receive(request, meta, len, body, bytes)
+    })
+}

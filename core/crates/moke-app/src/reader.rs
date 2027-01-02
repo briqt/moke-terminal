@@ -26,6 +26,7 @@ struct Routes {
     pending: HashMap<OperationId, Arc<Login>>,
     mail: HashMap<u64, VecDeque<Notice>>,
     file_host: Option<Arc<FileHost>>,
+    sync_host: Option<Arc<FileHost>>,
     interrupts: HashMap<OperationId, tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -146,6 +147,20 @@ impl Control {
     {
         self.routes.lock().unwrap().file_host = Some(Arc::new(move |source, request, deadline| {
             Box::pin(answer(source, request, deadline))
+        }));
+    }
+
+    pub fn sync_host<F>(
+        &self,
+        answer: impl Fn(moke_kernel::store::SyncCall) -> F + Send + Sync + 'static,
+    ) where
+        F: Future<Output = HostAnswer> + Send + 'static,
+    {
+        self.routes.lock().unwrap().sync_host = Some(Arc::new(move |_, request, _| {
+            let HostRequest::Sync { call } = request else {
+                unreachable!()
+            };
+            Box::pin(answer(call))
         }));
     }
 
@@ -319,14 +334,22 @@ async fn respond(
             HostAnswer::Storage { reply }
         }
         Ok(Some((
-            request @ (HostRequest::FileOpen { .. }
+            request @ (HostRequest::Sync { .. }
+            | HostRequest::FileOpen { .. }
             | HostRequest::FileCreate { .. }
             | HostRequest::FileStat { .. }
             | HostRequest::FileFinish { .. }
             | HostRequest::Transfer { .. }),
             deadline,
         ))) => {
-            let host = routes.lock().unwrap().file_host.clone();
+            let host = {
+                let routes = routes.lock().unwrap();
+                if matches!(request, HostRequest::Sync { .. }) {
+                    routes.sync_host.clone()
+                } else {
+                    routes.file_host.clone()
+                }
+            };
             match (host, interrupt) {
                 (Some(answer), _) if request.outlasts_close() => {
                     answer(source, request, deadline).await
@@ -386,7 +409,7 @@ async fn drain(
                     let (login, interrupt) = {
                         let mut table = routes.lock().unwrap();
                         let login = table.logins.get(&source).cloned();
-                        let interrupt = if table.file_host.is_some() {
+                        let interrupt = if table.file_host.is_some() || table.sync_host.is_some() {
                             let (tx, rx) = tokio::sync::oneshot::channel();
                             table.interrupts.insert(id.owner, tx);
                             Some(rx)

@@ -3,6 +3,7 @@
 
 //! The desktop settings contract. Validate the whole change before taking
 //! the write lock. Apply only the requested keys to the latest document.
+pub(crate) mod backup;
 pub(crate) mod document;
 mod recent;
 use crate::colors;
