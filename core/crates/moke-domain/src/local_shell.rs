@@ -373,20 +373,16 @@ impl Catalog {
     }
 }
 
-/// The current default stays accessible even if it isn't among the last three.
-pub fn host_menu(selected: &Target, recent: &[Target]) -> Vec<Target> {
-    let mut items = Vec::new();
-    let recent: Vec<_> = recent
-        .iter()
+pub const HOST_MENU_LIMIT: usize = 8;
+
+/// Pin the default before filling the remaining slots in the caller's order.
+pub fn host_menu(selected: &Target, ordered: &[Target]) -> Vec<Target> {
+    std::iter::once(selected)
+        .chain(ordered.iter().filter(|t| *t != selected))
         .filter(|t| matches!(t, Target::Host(_) | Target::SshConfig(_)))
-        .take(3)
+        .take(HOST_MENU_LIMIT)
         .cloned()
-        .collect();
-    if matches!(selected, Target::Host(_) | Target::SshConfig(_)) && !recent.contains(selected) {
-        items.push(selected.clone());
-    }
-    items.extend(recent);
-    items
+        .collect()
 }
 
 #[cfg(test)]

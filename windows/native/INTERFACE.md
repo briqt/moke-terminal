@@ -702,10 +702,15 @@ hosts by source, id and revision, never by their display names.
 | `{"op":"answer","view":4,"attempt":5,"ask":8,"accept":true}` | Trust the displayed fingerprint. False rejects it. |
 | `{"op":"answer","view":4,"attempt":5,"ask":9,"value":"…"}` | Supply a password or passphrase for this question only. Never store this command or log its contents. |
 
-The hosts reply also contains `menu`, a list of remote targets in the same
-format as `defaultShell`. It includes the last three successful connections
-across both sources, preceded by the default host when otherwise absent.
+The hosts reply includes `menu`, an array of up to eight visible,
+connectable remote targets in the same format as `defaultShell`. A visible
+default host always comes first. The remaining entries are ordered by the
+later of their last connection and import times, then by listing order.
 Configuration timestamps are local to the app. Never write them to SSH files.
+
+End the menu with an action to search all hosts. When `menuAdd` is true,
+offer to add a host instead. For cards with `menuShowAddress: true`,
+include the endpoint beside the name.
 
 With `transports:1`, saved cards and `saveHost` carry `protocol` (`ssh`,
 `mosh` or `telnet`), `loginCommand` and, for SSH and mosh, `forwardPorts`.

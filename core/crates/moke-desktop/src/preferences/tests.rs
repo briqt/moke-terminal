@@ -332,55 +332,112 @@ fn remote_default_roundtrip_and_reset_do_not_require_a_shell() {
 }
 
 #[test]
-fn new_menu_combines_source_timestamps_and_pins_only_an_absent_default() {
+fn host_menu_starts_with_every_visible_launchable_host() {
     let mut settings = Settings::default();
-    settings.shells.default = Target::SshConfig("forge".into());
+    let mut list = json!({"hosts":[],"config":[
+        {"id":"h","name":"hidden","mode":"native","hidden":true},
+        {"id":"l","name":"local","mode":"local"},
+        {"id":"b","name":"blocked","mode":"blocked"}
+    ]});
+    settings.touch_config("h", 100);
+    settings.shells.default = Target::SshConfig("hidden".into());
+    settings.host_menu(&mut list);
+    assert_eq!(list["menuAdd"], true);
+    assert_eq!(list["menu"], json!([]));
+
+    list["config"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"c","name":"build","mode":"native"}));
+    settings.host_menu(&mut list);
+    assert_eq!(list["menu"], json!([{"sshConfig":"build"}]));
+    assert_eq!(list["menuAdd"], false);
+    list["hosts"] = json!([{"id":"a","name":"build","address":"a.invalid"},
+                           {"id":"b","name":"","address":"b.invalid"}]);
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"a"},{"host":"b"},{"sshConfig":"build"}])
+    );
+    assert_eq!(list["hosts"][0]["menuShowAddress"], true);
+    assert_eq!(list["config"][3]["menuShowAddress"], true);
+    assert_ne!(list["hosts"][1]["menuShowAddress"], true);
+    list["config"][3]["hidden"] = true.into();
+    settings.host_menu(&mut list);
+    assert_ne!(list["hosts"][0]["menuShowAddress"], true);
+}
+
+#[test]
+fn host_menu_orders_imports_and_connections_without_changing_last_connection() {
+    let mut settings = Settings::default();
     settings.touch_config("alias-id", 90);
     settings.touch_config("gone", 120);
     settings.touch_config("alias-id", 70);
     let mut list = json!({
-        "hosts":[{"id":"one","last":40},{"id":"two","last":80},{"id":"three","last":100},{"id":"never","last":0}],
-        "config":[{"id":"alias-id","name":"alias","mode":"native"},{"id":"default-id","name":"forge","mode":"native"}]
+        "hosts":[{"id":"one","last":40,"importedAt":110},{"id":"two","last":100,"importedAt":60},{"id":"never","last":0}],
+        "config":[{"id":"alias-id","name":"alias","mode":"native","aliases":["other"]}]
     });
+    settings.shells.default = Target::Host("never".into());
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"never"},{"host":"one"},{"host":"two"},{"sshConfig":"alias"}])
+    );
+    settings.shells.default = Target::SshConfig("other".into());
     settings.host_menu(&mut list);
     assert_eq!(list["config"][0]["last"], 90);
+    assert_eq!(list["hosts"][0]["last"], 40);
+    assert_eq!(list["default"], json!({"sshConfig":"alias"}));
     assert_eq!(
         list["menu"],
-        json!([{"sshConfig":"forge"},{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
-    );
-    settings.shells.default = Target::Host("two".into());
-    settings.host_menu(&mut list);
-    assert_eq!(
-        list["menu"],
-        json!([{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
-    );
-    // The default is listed once under each of its names, and as the saved host in its place.
-    settings.shells.default = Target::SshConfig("other".into());
-    list["config"][0]["aliases"] = json!(["other"]);
-    settings.host_menu(&mut list);
-    assert_eq!(
-        list["menu"],
-        json!([{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
+        json!([{"sshConfig":"alias"},{"host":"one"},{"host":"two"},{"host":"never"}])
     );
     list["config"][0]["aliases"] = json!([]);
     list["hosts"][1]["aliases"] = json!(["other"]);
     settings.host_menu(&mut list);
-    assert_eq!(
-        list["menu"],
-        json!([{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
-    );
-    list["hosts"][1]["last"] = 0.into();
+    assert_eq!(list["default"], json!({"host":"two"}));
+    assert_eq!(list["menu"].as_array().unwrap().len(), 4);
+}
+
+#[test]
+fn host_menu_limits_the_list_and_keeps_unvisited_hosts_in_listing_order() {
+    let mut settings = Settings::default();
+    let saved: Vec<_> = (1..=6).map(|i| json!({"id":i.to_string()})).collect();
+    let mut list = json!({"hosts":saved,"config":[
+        {"id":"a","name":"first","mode":"native"},
+        {"id":"b","name":"second","mode":"native"}
+    ]});
+    settings.host_menu(&mut list);
+    let eight = json!([{"host":"1"},{"host":"2"},{"host":"3"},{"host":"4"},
+        {"host":"5"},{"host":"6"},{"sshConfig":"first"},{"sshConfig":"second"}]);
+    assert_eq!(list["menu"], eight);
+    list["config"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"c","name":"third","mode":"native"}));
+    settings.host_menu(&mut list);
+    assert_eq!(list["menu"], eight);
+    assert_eq!(list["menuAdd"], false);
+    assert!(list.get("menuSaved").is_none() && list.get("menuConfig").is_none());
+
+    list["config"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"d","name":"fourth","mode":"native"}));
+    settings.touch_config("c", 30);
+    list["hosts"][4]["importedAt"] = 60.into();
+    settings.shells.default = Target::SshConfig("fourth".into());
     settings.host_menu(&mut list);
     assert_eq!(
         list["menu"],
-        json!([{"host":"two"},{"host":"three"},{"sshConfig":"alias"},{"host":"one"}])
+        json!([{"sshConfig":"fourth"},{"host":"5"},{"sshConfig":"third"},
+        {"host":"1"},{"host":"2"},{"host":"3"},{"host":"4"},{"host":"6"}])
     );
-    list["hosts"][1]["last"] = 80.into();
-    list["config"][0]["mode"] = "blocked".into();
-    settings.shells.default = Target::Host("two".into());
+    settings.shells.default = Target::SshConfig("third".into());
     settings.host_menu(&mut list);
     assert_eq!(
         list["menu"],
-        json!([{"host":"three"},{"host":"two"},{"host":"one"}])
+        json!([{"sshConfig":"third"},{"host":"5"},{"host":"1"},
+        {"host":"2"},{"host":"3"},{"host":"4"},{"host":"6"},{"sshConfig":"first"}])
     );
 }

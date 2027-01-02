@@ -166,6 +166,9 @@ pub(super) fn card(row: &Row, rows: &[Row]) -> Value {
 pub(super) fn listed(row: &Row, rows: &[Row], networks: &[RouteNetwork]) -> Value {
     let mut fields = card(row, rows);
     let h = &row.record;
+    if let Some(origin) = &h.ssh_config {
+        fields["importedAt"] = origin.imported_at.into();
+    }
     fields["connectCommand"] = moke_domain::host_connect_command(
         &h.host,
         &h.username,
@@ -651,7 +654,9 @@ fn restored_hosts_use_saved_routes_without_following_import_paths() {
         )
         .unwrap();
         assert!(row.record.ssh_config.is_some());
-        let fields = card(&row, &[]);
+        let fields = listed(&row, &[], &[]);
+        assert_eq!(fields["importedAt"], 1);
+        assert_eq!(fields["revision"], card(&row, &[])["revision"]);
         assert_eq!(fields["auth"], mode);
         assert!(!fields.to_string().contains("old-key-path"));
         let entry = selected(std::slice::from_ref(&row), &fields).unwrap();
