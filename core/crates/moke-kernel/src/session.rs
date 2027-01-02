@@ -1029,7 +1029,7 @@ async fn serve(
             .chain(d.prediction_due())
             .chain(d.status.deadline())
             // Unless it waits for the link or for a size, which end by themselves.
-            .chain(d.focus.deadline().filter(|_| !broken && !defer && writing.is_none()))
+            .chain(d.focus_deadline().filter(|_| !broken && !defer && writing.is_none()))
             .min()
             .map(|v| v.saturating_sub(d.now()));
         let read = reading.get_or_insert_with(|| live.link.clone().read());

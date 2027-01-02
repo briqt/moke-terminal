@@ -4232,3 +4232,82 @@ async fn a_return_beyond_the_first_part_still_has_to_be_agreed_to() {
     })
     .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_focus_is_not_reported_inside_a_bracketed_paste() {
+    const AWAY: Duration = Duration::from_secs(2);
+    const LEFT: &str = "\x1b[O";
+    const BACK: &str = "\x1b[I";
+    bounded(async {
+        let port = port();
+        let visible = Context {
+            visible: true,
+            epoch: 1,
+            ..Default::default()
+        };
+        // Whether the user is there before the paste, after its first part and after its second.
+        for (serial, (there, told_before, told_after)) in [
+            ([true, false, false], "", LEFT),
+            ([true, false, true], "", ""),
+            ([false, true, true], LEFT, BACK),
+            ([false, true, false], LEFT, ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let serial = serial as u64 + 1;
+            let (fake, session) = held(&port, serial).await;
+            let context = session.turn(move |d| d.context(visible, 1)).await;
+            context.unwrap().unwrap();
+            let activate = async |there| {
+                let seen = session.turn(move |d| d.window_activation(there)).await;
+                seen.unwrap().unwrap();
+                tokio::time::sleep(AWAY).await;
+            };
+            fake.hold(false);
+            fake.output(b"\x1b[?1004h\x1b[?2004h");
+            fake.consumed(1).await;
+            activate(there[0]).await;
+            let before = 1 + usize::from(!told_before.is_empty());
+            assert_eq!(fake.writes().len(), before);
+            // Every part stays in the link until it is let go.
+            let blocked = Arc::downgrade(&fake);
+            let hold = move |n| {
+                if n >= 2048 {
+                    blocked.upgrade().unwrap().hold(true);
+                }
+            };
+            fake.taking.set(Box::new(hold)).ok().unwrap();
+            let text = "x".repeat(4 * 2048);
+            let paste = session.prepare_paste(text.clone(), visible).await;
+            let (stop, open) = (Arc::default(), Arc::default());
+            let paste = paste.ok().unwrap();
+            let sending =
+                tokio::spawn(paste.send(Arc::clone(&stop), Arc::default(), Arc::clone(&open)));
+            for (n, there) in there[1..].iter().enumerate() {
+                fake.wait_writes(before + n + 1).await;
+                activate(*there).await;
+                fake.hold(false);
+            }
+            while !sending.is_finished() {
+                fake.hold(false);
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            assert_eq!(sent(sending.await.unwrap()), InputResult::Accepted);
+            assert_eq!(session.end_paste(stop, open).await, InputResult::Accepted);
+            tokio::time::sleep(AWAY).await;
+            let count = before + 4 + usize::from(!told_after.is_empty());
+            let writes = release(&port, serial, &fake, &session, count).await;
+            let heard = writes.into_iter().map(|write| match write {
+                Write::Data(bytes, _) => String::from_utf8(bytes).unwrap(),
+                other => panic!("{other:?}"),
+            });
+            assert_eq!(
+                heard.collect::<String>(),
+                format!("{told_before}\x1b[200~{text}\x1b[201~{told_after}"),
+                "{there:?}"
+            );
+        }
+    })
+    .await;
+}

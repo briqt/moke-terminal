@@ -426,7 +426,13 @@ impl Display {
             visibility_epoch: self.clipboard_epoch.unwrap_or(self.context.epoch),
         })
     }
+    /// When to report the focus. Inside a bracketed paste the program would take that as text, so
+    /// what holds at the end of the paste is reported then.
+    pub(super) fn focus_deadline(&self) -> Option<Duration> {
+        self.focus.deadline().filter(|_| !self.queue.paste_open())
+    }
     pub(super) fn report_focus(&mut self) -> Option<Write> {
+        self.focus_deadline()?;
         let report = self.focus.due(self.now())?;
         Some(Write::Data(report.to_vec(), Source::Focus))
     }
