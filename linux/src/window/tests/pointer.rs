@@ -133,6 +133,19 @@ fn full(ui: &Window) {
     until("the whole screen", || ui.window.width() == 1600);
 }
 
+fn reveal_header(ui: &Window, mouse: &mut Mouse) {
+    mouse.go(ui, (500, 0));
+    let main = ui
+        .split
+        .content()
+        .unwrap()
+        .downcast::<adw::ToolbarView>()
+        .unwrap();
+    until("show the top bar", || {
+        main.reveals_top_bars() && main.top_bar_height() > 20
+    });
+}
+
 /// Once it is under the pointer, everything before that has been taken in.
 fn arrive(ui: &Window, mouse: &mut Mouse, widget: &impl IsA<gtk::Widget>) {
     let mut step = 0;
@@ -253,6 +266,7 @@ fn a_menu_opens_where_the_click_ends() {
         );
     }
     // The shells beside the button for a new session.
+    reveal_header(&ui, &mut mouse);
     let mut add = None;
     walk(ui.window.upcast_ref(), &mut |w| {
         let arrow = w
@@ -328,6 +342,7 @@ fn nothing_covers_an_open_menu() {
         });
         until("closed", || above(&ui).0 == 0);
     };
+    reveal_header(&ui, &mut mouse);
     let hosts = told(tr("Hosts", "主机"));
     let beside = |mouse: &mut Mouse| {
         let (x, y) = middle(&hosts);
@@ -355,8 +370,10 @@ fn nothing_covers_an_open_menu() {
         ui.pane().screen.upcast_ref(),
         "of the terminal",
     );
+    reveal_header(&ui, &mut mouse);
     let main = told(tr("Main menu", "主菜单"));
     clear(&mut mouse, LEFT, &main, "of the window");
+    reveal_header(&ui, &mut mouse);
     let more = told(tr("Choose a shell or host", "选择 Shell 或主机"));
     clear(&mut mouse, LEFT, &more, "of shells and hosts");
 
@@ -497,6 +514,10 @@ fn split_terminals() {
     let ui = sidebar::window(&dir);
     let first = sidebar::shell(&ui, true, "");
     let d = ui.deck.as_ref().expect("split workspace");
+    let initial = ui.pane().size.get().unwrap();
+    if ui.window.scale_factor() == 1 {
+        assert_eq!((initial.cols, initial.rows), (120, 30));
+    }
     until("first tab", || {
         ui.tab(first).is_some() && d.area.width() > 0
     });
@@ -547,13 +568,38 @@ fn split_terminals() {
             .clone()
     };
     let actions = |id| title(id).iter().map(|b| b.is_visible()).collect::<Vec<_>>();
+    let focus_title = |id| {
+        let bar = d
+            .titles
+            .borrow()
+            .iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .bar
+            .clone();
+        assert!(bar.grab_focus());
+        until("focus in the title", || {
+            bar.has_focus()
+                && d.titles
+                    .borrow()
+                    .iter()
+                    .find(|t| t.id == id)
+                    .unwrap()
+                    .shown
+                    .get()
+        });
+    };
+    focus_title(right);
     capture(&ui, &dir, "pair.png");
-    assert_eq!(actions(first), [false; 4]);
     assert_eq!(actions(right), [true; 4]);
     for button in title(right) {
         let image = button.child().and_downcast::<gtk::Image>().unwrap();
         assert!(image.is_mapped() && image.width() > 1 && image.height() > 1);
     }
+    second.focus_terminal();
+    until("focus back from title", || {
+        second.screen.context().is_some()
+    });
     assert!(second.screen.context().is_some() && left.screen.context().is_none());
     cursor_edges(&ui, &left, &dir, false);
     cursor_edges(&ui, &second, &dir, true);
@@ -638,12 +684,130 @@ fn split_terminals() {
         full(&ui);
         ready(2);
         let mut mouse = Mouse::new();
+        let toolbar = ui
+            .split
+            .content()
+            .unwrap()
+            .downcast::<adw::ToolbarView>()
+            .unwrap();
+        until("titles inside fullscreen", || {
+            d.slot(right).y() == 0
+                && !toolbar.reveals_top_bars()
+                && d.area.width() > 1200
+                && d.slot(right).width() > 600
+                && views.iter().all(|p| {
+                    p.screen.width() == d.slot(p.focus.get().view).width()
+                        && p.screen.fitted()
+                        && p.size.get()
+                            == d.layout
+                                .borrow()
+                                .as_ref()
+                                .unwrap()
+                                .size(&p.screen.grid(), p.focus.get().view)
+                })
+        });
+        let sizes = views.each_ref().map(|p| p.size.get());
+        mouse.go(&ui, (1000, 0));
+        until("top edge reveals toolbar", || {
+            toolbar.reveals_top_bars() && toolbar.top_bar_height() > 0
+        });
+        capture(&ui, &dir, "fullscreen-revealed.png");
+        mouse.go(&ui, middle(&second.screen));
+        until("fullscreen toolbar hides", || {
+            !toolbar.reveals_top_bars()
+                && toolbar.top_bar_height() == 0
+                && actions(right) == [true; 4]
+        });
+        capture(&ui, &dir, "fullscreen-hidden.png");
+        assert_eq!(views.each_ref().map(|p| p.size.get()), sizes);
+        let draws = || views.each_ref().map(|p| p.screen.draws());
+        let before = draws();
+        let resizes = views.each_ref().map(|p| p.resizes.get());
+        for _ in 0..6 {
+            for (pane, id, other) in [(&left, first, right), (&second, right, first)] {
+                mouse.go(&ui, middle(&pane.screen));
+                until("actions follow the pointer", || {
+                    actions(id) == [true; 4] && actions(other) == [false; 4]
+                });
+                let frame = ui.window.frame_clock().unwrap();
+                let start = frame.frame_counter();
+                until("paint title", || {
+                    ui.window.queue_draw();
+                    frame.frame_counter() > start
+                });
+                assert!(second.current() && second.screen.has_focus());
+            }
+        }
+        assert_eq!(draws(), before, "revealing actions redrew a terminal");
+        assert_eq!(views.each_ref().map(|p| p.resizes.get()), resizes);
+        eprintln!(
+            "hover 12 moves: terminal draws {before:?} -> {:?}, resizes {resizes:?} -> {:?}",
+            draws(),
+            views.each_ref().map(|p| p.resizes.get())
+        );
+        mouse.go(&ui, middle(&left.screen));
+        let more = title(first)[2].clone();
+        until("inactive menu button", || {
+            more.is_mapped() && more.width() > 0
+        });
+        arrive(&ui, &mut mouse, &more);
+        mouse.button(LEFT, true);
+        mouse.button(LEFT, false);
+        until("inactive pane menu", || {
+            menus(&ui)
+                .iter()
+                .any(|pop| pop.is_mapped() && pop.width() > 0)
+        });
+        mouse.go(&ui, middle(&second.screen));
+        assert!(second.current() && more.is_visible());
+        send_key("Escape");
+        until("menu dismissed", || {
+            menus(&ui).is_empty() && second.screen.has_focus()
+        });
+        mouse.go(&ui, middle(&left.screen));
+        let close = title(first)[3].clone();
+        until("background close", || {
+            close.is_mapped() && close.width() > 0
+        });
+        arrive(&ui, &mut mouse, &close);
+        mouse.button(LEFT, true);
+        mouse.button(LEFT, false);
+        let dialog = || {
+            ui.window
+                .visible_dialog()
+                .and_downcast::<adw::AlertDialog>()
+        };
+        until("ask about running command", || dialog().is_some());
+        assert!(second.current());
+        respond(&ui, &dialog().unwrap(), "cancel");
+        until("keep both sessions", || {
+            dialog().is_none() && second.screen.has_focus()
+        });
+        assert_eq!(ui.views().len(), 2);
         arrive(&ui, &mut mouse, &left.screen);
         mouse.button(LEFT, true);
         until("press selects the pane", || {
             left.current() && left.screen.has_focus()
         });
+        let drag_motion = gtk::EventControllerMotion::new();
+        drag_motion.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let crossed = Rc::new(Cell::new(false));
+        let signal = crossed.clone();
+        drag_motion.connect_motion(move |_, x, _| {
+            if x > 1000. {
+                signal.set(true)
+            }
+        });
+        ui.window.add_controller(drag_motion.clone());
+        mouse.go(&ui, middle(&second.screen));
+        until("drag across panes", || crossed.get());
+        ui.window.remove_controller(&drag_motion);
+        assert_eq!(actions(first), [true; 4]);
         mouse.button(LEFT, false);
+        until("release updates actions", || {
+            actions(right) == [true; 4] && actions(first) == [false; 4]
+        });
+        arrive(&ui, &mut mouse, &left.screen);
         mouse.button(RIGHT, true);
         mouse.button(RIGHT, false);
         until("context menu", || !menus(&ui).is_empty());
@@ -718,7 +882,9 @@ fn split_terminals() {
         let previous = d.slot(right).width();
         resize(previous - width);
         assert!((d.slot(right).width() - width).abs() <= 1);
+        focus_title(right);
         assert_eq!(actions(right), actions_wanted);
+        second.focus_terminal();
         capture(&ui, &dir, &format!("compact-{width}.png"));
         check_compact_pane(&ui, &dir, width);
         ready(2);

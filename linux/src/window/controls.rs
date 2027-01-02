@@ -503,6 +503,7 @@ impl Window {
         main.set_content(Some(&self.with_toasts(&content)));
         self.split.set_content(Some(&main));
         self.window.set_content(Some(&self.split));
+        self.install_header_tracking(side, main);
         context::keep_menus_clear(&self.window);
         self.window.connect_move_focus(glib::clone!(
             #[weak(rename_to=ui)]

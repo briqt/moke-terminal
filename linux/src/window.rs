@@ -11,6 +11,7 @@ mod defaults;
 mod dividers;
 mod editor;
 mod find;
+mod header;
 mod hint;
 mod hosts;
 mod import;

@@ -164,7 +164,8 @@ impl Window {
             }
             let y = if top { 0 } else { r.y() };
             if self.pane().focus.get().view == t.id {
-                color(1.);
+                let ink = t.bar.color();
+                cr.set_source_rgb(ink.red().into(), ink.green().into(), ink.blue().into());
                 rect(r.x(), y, r.width(), 2);
             }
             if t.attention.get() {

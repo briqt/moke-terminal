@@ -16,6 +16,12 @@ pub(super) struct Deck {
     pub header: gtk::Overlay,
     pub lines: gtk::DrawingArea,
     pub edges: gtk::DrawingArea,
+    pub paper: gtk::DrawingArea,
+    pub pointer: Cell<Option<(f64, f64)>>,
+    pub menu: Cell<Option<u64>>,
+    pub touch: Cell<bool>,
+    pub reader: Cell<bool>,
+    pub reader_settings: std::cell::OnceCell<gio::Settings>,
     pub titles: RefCell<Vec<Title>>,
     pub layout: RefCell<Option<Layout>>,
     pub drag: RefCell<Option<dividers::Drag>>,
@@ -24,7 +30,7 @@ pub(super) struct Deck {
     pub restore: RefCell<Option<(u64, Vec<u64>)>>,
     navigation: Cell<u64>,
     pending: Cell<Option<(u64, u64, u64)>>,
-    measures: Cell<[i32; 6]>,
+    measures: Cell<[i32; 7]>,
     space: Cell<(i32, i32)>,
 }
 
@@ -46,6 +52,12 @@ impl Deck {
             header: gtk::Overlay::new(),
             lines: layer(),
             edges: layer(),
+            paper: layer(),
+            pointer: Cell::default(),
+            menu: Cell::default(),
+            touch: Cell::default(),
+            reader: Cell::default(),
+            reader_settings: Default::default(),
             titles: Default::default(),
             layout: Default::default(),
             drag: Default::default(),
@@ -95,8 +107,7 @@ impl Window {
     pub(super) fn install_deck(self: &Rc<Self>, deck: &Deck, bar: &adw::HeaderBar) {
         deck.header.set_child(Some(bar));
         deck.header.add_overlay(&deck.edges);
-        deck.area
-            .set_child(Some(&gtk::Box::new(gtk::Orientation::Vertical, 0)));
+        deck.area.set_child(Some(&deck.paper));
         deck.area.add_overlay(&self.pane().body);
         deck.area.set_clip_overlay(&self.pane().body, true);
         deck.area.add_overlay(&deck.lines);
@@ -139,7 +150,7 @@ impl Window {
         pane.body.add_controller(click);
     }
 
-    fn metrics(&self, d: &Deck) -> [i32; 6] {
+    fn metrics(&self, d: &Deck) -> [i32; 7] {
         let grid = self.pane().screen.grid();
         [
             d.area.width(),
@@ -148,6 +159,7 @@ impl Window {
             grid.width,
             grid.height,
             d.header.width(),
+            self.window.is_fullscreen().into(),
         ]
     }
 

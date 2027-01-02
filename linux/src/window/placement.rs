@@ -25,6 +25,13 @@ impl Window {
             if frame["maximized"] == true {
                 self.window.maximize();
             }
+        } else if !self.split.display().is_composited() {
+            // Without a compositor the fallback frame is inside the default
+            // size. Saved sizes already include it.
+            let (x, y) = self.window.surface_transform();
+            let (width, height) = self.window.default_size();
+            self.window
+                .set_default_size(width + 2 * x as i32, height + 2 * y as i32);
         }
         self.sidebar_width(data["sidebarWidth"].as_f64().unwrap_or(248.));
         let show = data["collapsed"] != true;

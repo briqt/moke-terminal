@@ -225,7 +225,7 @@ impl Grid {
             let [_, r, g, b] = argb.to_be_bytes();
             [r, g, b]
         };
-        let paper = frame.colors[if frame.modes.reverse { 256 } else { 257 }];
+        let paper = paper(frame);
         let rect = |color, x: i32, y: i32, w: i32, h: i32| {
             out.append_color(&color, &Rect::new(x as f32, y as f32, w as f32, h as f32))
         };
@@ -431,6 +431,10 @@ impl Grid {
 
 fn plain(c: &moke_vt::Cell) -> bool {
     c.width == Width::Single && c.text.len() == 1 && c.text.is_ascii()
+}
+
+pub(crate) fn paper(frame: &Frame) -> [u8; 3] {
+    frame.colors[if frame.modes.reverse { 256 } else { 257 }]
 }
 
 fn rgb([r, g, b]: [u8; 3]) -> RGBA {

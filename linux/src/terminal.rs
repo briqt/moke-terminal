@@ -25,6 +25,8 @@ mod imp {
         pub(super) presented: Cell<Option<(Focus, u64)>>,
         pub(super) selection: Cell<Option<(u64, u64)>>,
         pub(super) crop: Cell<f64>,
+        #[cfg(test)]
+        pub(super) draws: Cell<u64>,
     }
 
     #[glib::object_subclass]
@@ -40,6 +42,8 @@ mod imp {
     }
     impl WidgetImpl for Terminal {
         fn snapshot(&self, out: &gtk::Snapshot) {
+            #[cfg(test)]
+            self.draws.set(self.draws.get() + 1);
             let widget = self.obj();
             let (w, h) = (widget.width(), widget.height());
             let slot = self.image.borrow();
@@ -188,6 +192,19 @@ impl Terminal {
         self.imp().image.take();
         self.queue_draw();
     }
+    #[cfg(test)]
+    pub fn draws(&self) -> u64 {
+        self.imp().draws.get()
+    }
+
+    pub(crate) fn paper(&self) -> Option<[u8; 3]> {
+        self.imp()
+            .image
+            .borrow()
+            .as_ref()
+            .map(|image| crate::paint::paper(&image.frame))
+    }
+
     pub fn set_image(&self, image: Image) {
         self.imp().image.replace(Some(image));
         self.cursor();

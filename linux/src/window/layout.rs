@@ -21,9 +21,14 @@ impl Layout {
         let area = &ui.deck.as_ref()?.area;
         let scale = area.scale_factor();
         let grid = ui.pane().screen.grid();
+        let strip = if ui.window.is_fullscreen() {
+            0
+        } else {
+            STRIP * scale
+        };
         let input = json!({"tree":tab.tree,"ask":"geometry","bounds":[0,0,area.width()*scale,area.height()*scale],
             "scale":scale,"cell":[grid.width*scale,grid.height*scale],
-            "chrome":[2*PAD*scale,(2*PAD+STRIP)*scale],"strip":STRIP*scale,"includeCovered":covered});
+            "chrome":[2*PAD*scale,(2*PAD+STRIP)*scale],"strip":strip,"includeCovered":covered});
         let answer = query(&input);
         Self::read(input, answer, scale)
     }

@@ -45,6 +45,10 @@ impl Menu {
     }
 
     pub fn show(&self, anchor: &impl IsA<gtk::Widget>, x: f64, y: f64) {
+        self.popup(anchor, x, y);
+    }
+
+    pub fn popup(&self, anchor: &impl IsA<gtk::Widget>, x: f64, y: f64) -> gtk::PopoverMenu {
         let pop = self.popover();
         pop.set_parent(anchor);
         pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
@@ -69,6 +73,7 @@ impl Menu {
             });
         });
         pop.popup();
+        pop
     }
 }
 

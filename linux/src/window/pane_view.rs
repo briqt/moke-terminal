@@ -409,7 +409,18 @@ impl PaneView {
         }
         let f = self.focus.get();
         if (image.view, image.binding, image.attempt) == (f.view, f.binding, f.attempt) {
+            let paper = crate::paint::paper(&image.frame);
+            let changed = self.screen.paper() != Some(paper);
             self.screen.set_image(image);
+            if changed
+                && let Some(ui) = self.owner.upgrade()
+                && let Some(d) = &ui.deck
+                && let Some(t) = d.titles.borrow().iter().find(|t| t.id == f.view)
+                && t.set_paper(d.slot(f.view).y() >= 0, Some(paper))
+            {
+                d.paper.queue_draw();
+                d.lines.queue_draw();
+            }
             self.place_hint();
         }
     }

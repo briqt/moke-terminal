@@ -15,6 +15,8 @@ pub(super) struct Title {
     icon: gtk::Image,
     path: gtk::Label,
     pub attention: Cell<bool>,
+    pub(super) shown: Cell<bool>,
+    pub(super) background: Cell<Option<[u8; 3]>>,
     pub accessible: RefCell<String>,
 }
 
@@ -22,7 +24,6 @@ impl Title {
     fn new(ui: &Rc<Window>, id: u64) -> Self {
         let bar = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
-            .spacing(2)
             .overflow(gtk::Overflow::Hidden)
             .focusable(true)
             .focus_on_click(false)
@@ -49,9 +50,21 @@ impl Title {
         caption.append(&icon);
         caption.append(&name);
         caption.append(&path);
-        bar.append(&caption);
+        // Allocate the label across the whole title. Only its clipping
+        // rectangle shrinks when the buttons cover the end of the line.
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        line.append(&caption);
         let space = gtk::WindowHandle::builder().hexpand(true).build();
-        bar.append(&space);
+        line.append(&space);
+        let clip = gtk::Overlay::builder()
+            .hexpand(true)
+            .overflow(gtk::Overflow::Hidden)
+            .build();
+        clip.add_overlay(&line);
+        clip.connect_get_child_position(|clip, _| {
+            Some(Rectangle::new(0, 0, clip.parent()?.width(), clip.height()))
+        });
+        bar.append(&clip);
 
         // Claim pane presses before the window manager sees them. Only
         // blank space in the system title bar belongs to the window.
@@ -111,6 +124,17 @@ impl Title {
                 ui.title_menu(id, &bar, 16., bar.height() as f64);
             }
         });
+        let focus = gtk::EventControllerFocus::new();
+        let weak = Rc::downgrade(ui);
+        focus.connect_contains_focus_notify(move |_| {
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.refresh_actions();
+                }
+            });
+        });
+        bar.add_controller(focus);
         let mut buttons = vec![];
         for (i, (symbol, text)) in [
             ("view-dual-symbolic", tr("Split Right", "向右拆分")),
@@ -125,13 +149,17 @@ impl Title {
                 .icon_name(symbol)
                 .css_classes(["flat"])
                 .tooltip_text(text)
+                .margin_start(2)
                 .valign(gtk::Align::Center)
                 .focus_on_click(false)
                 .build();
             button.update_property(&[gtk::accessible::Property::Label(text)]);
             let weak = Rc::downgrade(ui);
             button.connect_clicked(move |b| {
-                let Some(ui) = weak.upgrade().filter(|u| u.pane().focus.get().view == id) else {
+                let Some(ui) = weak
+                    .upgrade()
+                    .filter(|u| u.can_edit() && u.pane_for(id).is_some())
+                else {
                     return;
                 };
                 match i {
@@ -139,7 +167,13 @@ impl Title {
                     1 => {
                         ui.zoom(id);
                     }
-                    2 => ui.title_menu(id, b, b.width() as f64 / 2., b.height() as f64),
+                    2 => {
+                        if let Some(bar) = b.parent()
+                            && let Some(rect) = b.compute_bounds(&bar)
+                        {
+                            ui.title_menu(id, &bar, rect.center().x().into(), bar.height() as f64)
+                        }
+                    }
                     _ => ui.request_close(id),
                 }
             });
@@ -154,29 +188,31 @@ impl Title {
             space,
             path,
             icon,
+            shown: Cell::default(),
+            background: Cell::default(),
             accessible: RefCell::default(),
             rect: Cell::new(Rectangle::new(0, 0, 0, 0)),
             attention: Cell::default(),
         }
     }
 
-    fn update(&self, ui: &Window, row: &Pane, slot: Rectangle, rect: Rectangle) {
-        self.rect.set(rect);
-        let active = ui.pane().focus.get().view == self.id;
-        let tab = ui.tab(self.id);
-        let zoom = tab.as_ref().is_some_and(|t| t.zoom == Some(self.id));
-        let multiple = tab.as_ref().is_some_and(|t| t.views.len() > 1);
-        let mut args = ui.caption(row);
-        args.as_object_mut().unwrap().append(
-            json!({"ask":"paneTitle","width":slot.width(),
-            "available":rect.width(),"active":active,"multiple":multiple,"zoom":zoom})
-            .as_object_mut()
-            .unwrap(),
-        );
-        let answer = query(&args);
+    pub(super) fn set_paper(&self, lower: bool, paper: Option<[u8; 3]>) -> bool {
+        let next = if lower { paper } else { None };
+        if self.background.replace(next) == next {
+            return false;
+        }
+        self.bar.remove_css_class("light-paper");
+        self.bar.remove_css_class("dark-paper");
+        if let Some([r, g, b]) = next {
+            let dark = 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) < 128000;
+            self.bar
+                .add_css_class(if dark { "dark-paper" } else { "light-paper" });
+        }
+        true
+    }
+
+    fn actions(&self, ui: &Window, answer: &Value, zoom: bool) {
         let actions = answer["buttons"].as_array().map_or(&[][..], Vec::as_slice);
-        // Icon, its margins, then room for label spacing and glyph overhang.
-        let mut room = rect.width() - (PAD + 16 + 8 + 15);
         for (i, k) in ["split", "zoom", "more", "close"].iter().enumerate() {
             let b = &self.buttons[i];
             let visible = actions.iter().any(|x| x == k);
@@ -201,8 +237,31 @@ impl Title {
                 b.set_tooltip_text(Some(text));
                 b.update_property(&[gtk::accessible::Property::Label(text)]);
             }
-            room -= b.measure(gtk::Orientation::Horizontal, -1).1 + 2;
         }
+    }
+
+    fn update(&self, ui: &Window, row: &Pane, slot: Rectangle, rect: Rectangle) {
+        self.rect.set(rect);
+        self.set_paper(
+            slot.y() >= 0,
+            ui.pane_for(self.id).and_then(|p| p.screen.paper()),
+        );
+        let active = ui.pane().focus.get().view == self.id;
+        let tab = ui.tab(self.id);
+        let zoom = tab.as_ref().is_some_and(|t| t.zoom == Some(self.id));
+        let multiple = tab.as_ref().is_some_and(|t| t.views.len() > 1);
+        let mut args = ui.caption(row);
+        args.as_object_mut().unwrap().append(
+            json!({"ask":"paneTitle","width":slot.width(),
+            "available":rect.width(),"active":active,"multiple":multiple,"zoom":zoom,
+            "showButtons":self.shown.get()})
+            .as_object_mut()
+            .unwrap(),
+        );
+        let answer = query(&args);
+        self.actions(ui, &answer, zoom);
+        // Icon, its margins, then room for label spacing and glyph overhang.
+        let room = rect.width() - (PAD + 16 + 8 + 15);
         let title = fit(&self.name, &answer["captions"], room);
         let full = answer["captions"][0].as_str().unwrap_or_default();
         let dir = answer["directory"].as_str().unwrap_or_default();
@@ -264,12 +323,26 @@ impl Window {
     fn title_menu(self: &Rc<Self>, id: u64, anchor: &impl IsA<gtk::Widget>, x: f64, y: f64) {
         let menu = context::Menu::new();
         self.session_actions(&menu, id, anchor.upcast_ref(), None);
-        menu.show(anchor, x, y);
+        let Some(d) = &self.deck else { return };
+        d.menu.set(Some(id));
+        self.refresh_actions();
+        let pop = menu.popup(anchor, x, y);
+        let weak = Rc::downgrade(self);
+        pop.connect_closed(move |_| {
+            if let Some(ui) = weak.upgrade()
+                && let Some(d) = &ui.deck
+                && d.menu.get() == Some(id)
+            {
+                d.menu.set(None);
+                glib::idle_add_local_once(move || ui.refresh_actions());
+            }
+        });
     }
 
     pub(super) fn install_headers(self: &Rc<Self>, d: &deck::Deck) {
         let style = gtk::CssProvider::new();
-        style.load_from_string(".pane-head { padding:0; min-height:0; } .pane-head button { min-height:22px; min-width:24px; padding:0; margin:0; } .pane-head button label { padding:0 5px; } .tab-fold { min-width:18px; min-height:22px; padding:0; } .tab-member { border-left:1px solid alpha(@window_fg_color, 0.30); margin:0 8px; }");
+        style.load_from_string(".pane-head.light-paper, .pane-head.light-paper button {color:#202020;} .pane-head.dark-paper, .pane-head.dark-paper button {color:#fafafa;}
+        .pane-head { padding:0; min-height:0; } .pane-head button { min-height:22px; min-width:24px; padding:0; margin:0; } .pane-head button label { padding:0 5px; } .tab-fold { min-width:18px; min-height:22px; padding:0; } .tab-member { border-left:1px solid alpha(@window_fg_color, 0.30); margin:0 8px; }");
         gtk::style_context_add_provider_for_display(
             &d.area.display(),
             &style,
@@ -280,6 +353,50 @@ impl Window {
                 &gtk::prelude::WidgetExt::display(w),
                 &style,
             );
+        });
+        let weak = Rc::downgrade(self);
+        d.paper.set_draw_func(move |_, cr, _, _| {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(d) = &ui.deck else { return };
+            for title in d.titles.borrow().iter() {
+                let r = d.slot(title.id);
+                if r.y() < 0 {
+                    continue;
+                }
+                let fill = || {
+                    cr.rectangle(
+                        r.x().into(),
+                        r.y().into(),
+                        r.width().into(),
+                        layout::STRIP.into(),
+                    );
+                    let _ = cr.fill();
+                };
+                if let Some([red, green, blue]) = title.background.get() {
+                    cr.set_source_rgb(red as f64 / 255., green as f64 / 255., blue as f64 / 255.);
+                    fill();
+                }
+                let ink = title.bar.color();
+                if title.shown.get() {
+                    cr.set_source_rgba(
+                        ink.red().into(),
+                        ink.green().into(),
+                        ink.blue().into(),
+                        0.07,
+                    );
+                    fill();
+                }
+                if adw::StyleManager::default().is_high_contrast() {
+                    cr.set_source_rgb(ink.red().into(), ink.green().into(), ink.blue().into());
+                    cr.rectangle(
+                        r.x().into(),
+                        (r.y() + layout::STRIP - 1).into(),
+                        r.width().into(),
+                        1.,
+                    );
+                    let _ = cr.fill();
+                }
+            }
         });
         d.header.set_overflow(gtk::Overflow::Hidden);
     }
@@ -363,11 +480,59 @@ impl Window {
                 t.update(self, row, slot, rect);
             }
         }
+        drop(titles);
+        self.refresh_actions();
+        d.paper.queue_draw();
         self.title.set_visible(!top);
         d.header.queue_allocate();
         d.area.queue_allocate();
         d.edges.queue_draw();
         d.lines.queue_draw();
+    }
+
+    pub(super) fn refresh_actions(&self) {
+        let Some(d) = &self.deck else { return };
+        let titles = d.titles.borrow();
+        let active = self.pane().focus.get().view;
+        let focused = self.window.is_active() && self.window.visible_dialog().is_none();
+        let hit = d.pointer.get().and_then(|(x, y)| {
+            let bounds = d.area.compute_bounds(&self.window)?;
+            let x = x - bounds.x() as f64;
+            let y = y - bounds.y() as f64;
+            titles
+                .iter()
+                .find(|t| {
+                    let r = d.slot(t.id);
+                    let top = if r.y() < 0 { -d.header.height() } else { r.y() };
+                    x >= r.x() as f64
+                        && x < (r.x() + r.width()) as f64
+                        && y >= top as f64
+                        && y < (r.y() + r.height()) as f64
+                })
+                .map(|t| t.id)
+        });
+        for t in titles.iter() {
+            let show = focused
+                && (if let Some(menu) = d.menu.get() {
+                    menu == t.id
+                } else if d.touch.get() {
+                    t.id == active
+                } else {
+                    hit == Some(t.id)
+                } || t.bar.has_focus()
+                    || t.bar.focus_child().is_some()
+                    || d.reader.get());
+            if t.shown.replace(show) == show {
+                continue;
+            }
+            let slot = d.slot(t.id);
+            if let Some(row) = self.panes.borrow().iter().find(|p| p.view == t.id) {
+                t.update(self, row, slot, t.rect.get());
+            }
+            if slot.y() >= 0 {
+                d.paper.queue_draw();
+            }
+        }
     }
 
     pub(super) fn header_space(&self) -> (i32, i32) {
