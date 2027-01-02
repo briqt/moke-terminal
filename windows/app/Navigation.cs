@@ -172,7 +172,7 @@ public sealed partial class MainWindow
         bool before = compact;
         compact = narrow ? !expandOnce : collapsed;
         bool docked = !narrow && !compact;
-        view.SetEdge(docked);
+        if (layout == null) view.SetEdge(docked);
         var mode = narrow ? SplitViewDisplayMode.Overlay : SplitViewDisplayMode.Inline;
         if (Workspace.DisplayMode != mode)
         {

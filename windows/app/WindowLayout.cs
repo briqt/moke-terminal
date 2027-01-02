@@ -9,25 +9,39 @@ namespace MokeTerminal;
 // Presentation of the last accepted snapshot. The native host owns the trees.
 internal sealed class TabList
 {
-    private ulong? revision;
-    private Dictionary<ulong, (ulong First, ulong Zoom)> members = [];
+    internal sealed record Tab(JsonElement Tree, ulong[] Views, ulong Zoom, int Index)
+    {
+        internal ulong First => Views[0];
+    }
 
-    internal void Receive(JsonElement snapshot)
+    internal ulong? Revision { get; private set; }
+    internal bool CanUndo { get; private set; }
+    private Dictionary<ulong, Tab> members = [];
+    internal Tab? Get(ulong id) => members.GetValueOrDefault(id);
+
+    internal bool Receive(JsonElement snapshot)
     {
         if (snapshot.Field("revision") is not { ValueKind: JsonValueKind.Number } rev ||
-            !rev.TryGetUInt64(out var number) || number <= revision ||
-            snapshot.Field("tabs") is not { ValueKind: JsonValueKind.Array } trees) return;
+            !rev.TryGetUInt64(out var number) || number < Revision ||
+            snapshot.Field("tabs") is not { ValueKind: JsonValueKind.Array } trees) return false;
+        // The event with the undo state may follow a reply at the same revision.
+        if (snapshot.Field("undo").ValueKind != JsonValueKind.Undefined)
+            CanUndo = snapshot.Field("undo").ValueKind == JsonValueKind.Object;
+        if (number == Revision) return false;
         var answer = Native.Layout(new JsonObject { ["ask"] = "members", ["tabs"] = JsonNode.Parse(trees.GetRawText()) });
-        if (answer.Field("tabs") is not { ValueKind: JsonValueKind.Array } tabs) return;
-        var next = new Dictionary<ulong, (ulong, ulong)>();
+        if (answer.Field("tabs") is not { ValueKind: JsonValueKind.Array } tabs || tabs.GetArrayLength() != trees.GetArrayLength()) return false;
+        var next = new Dictionary<ulong, Tab>();
+        int index = 0;
         foreach (var tab in tabs.EnumerateArray())
         {
-            var views = tab.Field("views");
-            ulong first = views[0].GetUInt64(), zoom = tab.Number("zoom");
-            foreach (var view in views.EnumerateArray()) next.Add(view.GetUInt64(), (first, zoom));
+            var views = tab.Field("views").EnumerateArray().Select(x => x.GetUInt64()).ToArray();
+            var group = new Tab(trees[index].Clone(), views, tab.Number("zoom"), index);
+            foreach (ulong view in views) next.Add(view, group);
+            ++index;
         }
         members = next;
-        revision = number;
+        Revision = number;
+        return true;
     }
 
     internal ulong First(ulong view) => members.TryGetValue(view, out var tab) ? tab.First : view;

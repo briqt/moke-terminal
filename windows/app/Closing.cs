@@ -215,6 +215,8 @@ public sealed partial class MainWindow
             host.Phase = ClosePhase.Ready;
             closeTarget = null;
         }
+        if (waitingForPane?.Row == row) waitingForPane = null;
+        if (revealing?.Row == row) revealing = null;
         bool activeRow = row == current;
         row.Hidden = true;
         row.Visibility = Visibility.Collapsed;
@@ -287,7 +289,11 @@ public sealed partial class MainWindow
             restoring = null;
             if (result.Ok() && sessions.Contains(row))
             {
-                if (!settings && !browsing) Switch(row);
+                if (!settings && !browsing)
+                {
+                    if (Splits && tabs.Get(row.Id) == null) waitingForPane = (row, navigationEpoch);
+                    else Switch(row);
+                }
             }
             else if (row.Hidden)
             {

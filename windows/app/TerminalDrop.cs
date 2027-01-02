@@ -45,6 +45,8 @@ public sealed partial class PaneView
     {
         e.Handled = true;
         if (!DropTarget || !e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+        ActivatePane();
+        if (!window.OwnsKeyboard(this)) return;
         var wait = e.GetDeferral();
         try { await ReceiveFiles(e.DataView); }
         catch (Exception) { } // The source can disappear during a drag.

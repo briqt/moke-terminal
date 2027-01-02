@@ -36,6 +36,8 @@ public sealed partial class PaneView
     private void Pressed(object sender, PointerRoutedEventArgs e)
     {
         if (!attached || host.Closing || button != 0) return;
+        ActivatePane();
+        if (!window.OwnsKeyboard(this)) return;
         var p = e.GetCurrentPoint(Panel);
         button = p.Properties.IsLeftButtonPressed ? 1u : p.Properties.IsMiddleButtonPressed ? 2u :
             p.Properties.IsRightButtonPressed ? 3u : 0u;

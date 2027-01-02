@@ -63,6 +63,7 @@ public sealed partial class MainWindow : Window
         view = new(this, host, hwnd);
         panes.Add(view);
         PageContent.Children.Add(view);
+        if (Splits) PageContent.SizeChanged += (_, _) => ResizePanes();
         previewSurface = new(this, host, hwnd, preview, previewPlane);
         SessionsLabel.Text = Strings.Sessions;
         SettingsLabel.Text = Strings.Settings;
@@ -105,7 +106,7 @@ public sealed partial class MainWindow : Window
                 if (browsing) ConfigurationChanged();
             }
             else view.SetFocus(false);
-            view.ActivationChanged(active);
+            foreach (var pane in panes) pane.ActivationChanged(active);
             previewSurface.ActivationChanged(active);
         };
         Root.ActualThemeChanged += (_, _) => ShowAppearance();
@@ -208,7 +209,7 @@ public sealed partial class MainWindow : Window
             }
             return;
         }
-        if (kind == "tabs") { tabs.Receive(value); return; }
+        if (kind == "tabs") { ReceiveTabs(value); return; }
         if (kind == "sections") { Sections(value); return; }
         if (kind == "storage") { StorageNotice(value.GetString() ?? "read"); return; }
         if (kind == "error") { TerminalNotice(msg.Number("view"), msg.Str("code")); return; }
@@ -337,7 +338,8 @@ public sealed partial class MainWindow : Window
     }
 
     // defaultGone opens the automatic shell in place of a default host that no longer exists.
-    private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null, bool defaultGone = false, string? directory = null)
+    private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null, bool defaultGone = false,
+        string? directory = null, SessionRow? splitAt = null, string side = "right")
     {
         if (host.Phase != ClosePhase.Ready || keys == null || target?.CanConnect == false) return;
         if (DeferHostLeave(() => Open(shell, duplicate, target, defaultGone, directory))) return;
@@ -349,7 +351,7 @@ public sealed partial class MainWindow : Window
             var origin = navigationEpoch;
             EnsureNetwork(ok =>
             {
-                if (ok && navigationEpoch == origin && !host.Closing) Open(target: target);
+                if (ok && navigationEpoch == origin && !host.Closing) Open(target: target, splitAt: splitAt, side: side);
             });
             return;
         }
@@ -366,15 +368,22 @@ public sealed partial class MainWindow : Window
         if (defaultGone) args["defaultGone"] = true;
         if (duplicate != null) args["duplicate"] = duplicate.Id;
         if (target != null) args["host"] = target.Reference();
+        if (splitAt != null)
+        {
+            var placement = SplitPlacement(splitAt, side);
+            if (placement == null) return;
+            args["split"] = placement;
+        }
         var row = InsertRow(target);
-        if (!Switch(row, true) || !(target == null
+        if (splitAt != null) waitingForPane = (row, navigationEpoch);
+        if ((splitAt == null && !Switch(row, true)) || !(target == null
             ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null, () => Open(shell, directory: directory)))
             : StartConnection(row, args)))
         {
             Remove(row, false);
             return;
         }
-        FocusTerminal();
+        if (splitAt == null) FocusTerminal();
     }
 
     private SessionRow InsertRow(RemoteHost? target, ulong restoredId = 0)
@@ -428,7 +437,7 @@ public sealed partial class MainWindow : Window
     private bool Switch(SessionRow row, bool opening = false)
     {
         if (row.Hidden || host.Closing || modal || !sessions.Contains(row)) return false;
-        if (FindSession(tabs.Visible(row.Id)) is { Hidden: false } visible) row = visible;
+        if (!Splits && FindSession(tabs.Visible(row.Id)) is { Hidden: false } visible) row = visible;
         if (DeferHostLeave(() => Switch(row, opening))) return false;
         DismissSidebar();
         if (offTerminal)
@@ -439,8 +448,19 @@ public sealed partial class MainWindow : Window
             if (settings) SetSettingsVisible(false);
             Root.UpdateLayout();
         }
-        if (!Bind(row)) return false;
-        current = row;
+        if (Splits)
+        {
+            ++navigationEpoch;
+            revealing = null;
+            if (tabs.Visible(row.Id) != row.Id && FindSession(tabs.Visible(row.Id)) is { Hidden: false })
+                return Reveal(row);
+            if (!previewSurface.Detach() || !ShowPanes(row)) return false;
+        }
+        else
+        {
+            if (!Bind(row)) return false;
+            current = row;
+        }
         if (!opening && row.Remote is { Deferred: true }) StartConnection(row);
         folded.Remove(SectionOf(row));
         UpdateHeader();
@@ -473,6 +493,18 @@ public sealed partial class MainWindow : Window
     private bool Bind(SessionRow? row, bool sample = false, bool pause = false)
     {
         ulong previous = view.Bound != 0 ? view.Bound : previewSurface.Bound;
+        if (Splits)
+        {
+            if (row != null) return previewSurface.Detach() && ShowPanes(row);
+            ++navigationEpoch;
+            revealing = null;
+            foreach (var pane in panes)
+            {
+                if (!(pause ? pane.Pause() : pane.Detach())) return false;
+                pane.Visibility = Visibility.Collapsed;
+            }
+            return sample ? previewSurface.Bind(Native.Preview) : previewSurface.Detach();
+        }
         if (sample)
         {
             if (!view.Pause() || !previewSurface.Bind(Native.Preview)) return false;
@@ -504,14 +536,14 @@ public sealed partial class MainWindow : Window
         if (sessions.Any(s => !s.Hidden && s.Ticking)) elapsed.Start();
         else elapsed.Stop();
         UpdateBadge();
-        view.Refresh();
+        foreach (var pane in panes.ToArray()) pane.Refresh();
         UpdateFind();
         UpdateStrip();
     }
 
     private void UpdateFind()
     {
-        view.UpdateFind();
+        foreach (var pane in panes) pane.UpdateFind();
         var visible = view.CanFind ? Visibility.Visible : Visibility.Collapsed;
         if (FindButton.Visibility != visible)
         {
@@ -538,7 +570,8 @@ public sealed partial class MainWindow : Window
 
     private void Resize(bool moved = false)
     {
-        view.Resize(moved);
+        if (Splits) ResizePanes();
+        else view.Resize(moved);
         previewSurface.Resize(moved);
     }
 

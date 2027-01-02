@@ -24,7 +24,7 @@ public sealed partial class PaneView
 
     internal bool HandleKey(Native.Key key, bool down, uint mods)
     {
-        if (window.SidebarOpen || !focus || !active || !CanType || offTerminal || window.ShellMenuOpen || menu.IsOpen) return false;
+        if (!window.OwnsKeyboard(this) || window.SidebarOpen || !focus || !active || !CanType || offTerminal || window.ShellMenuOpen || menu.IsOpen) return false;
         if (pendingPaste is { } prompt && down && !(key.Vk == 115 && mods == 16))
         {
             int allowed = Native.moke_shortcut(host.Handle, key);
@@ -58,7 +58,7 @@ public sealed partial class PaneView
     internal void SetFocus(bool on)
     {
         if (!on) CancelDrop();
-        if (!attached || host.Closing || (on && (window.SidebarOpen || offTerminal || modal || !CanType))) return;
+        if (!window.OwnsKeyboard(this) || host.Closing || (on && (window.SidebarOpen || offTerminal || modal || !CanType))) return;
         var input = Native.GetFocus();
         if (on && input == 0 && Native.IsChild(hwnd, lastInput) != 0) input = lastInput;
         if (on && (input == 0 || (input != hwnd && Native.IsChild(hwnd, input) == 0))) return;
@@ -66,7 +66,11 @@ public sealed partial class PaneView
         int status = Native.moke_focus(host.Handle, bound, on ? input : 0);
         if (status == Native.Busy)
         {
-            DispatcherQueue.TryEnqueue(() => SetFocus(active && Terminal.FocusState != FocusState.Unfocused));
+            long epoch = inputEpoch;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (epoch == inputEpoch && window.OwnsKeyboard(this)) SetFocus(active && Terminal.FocusState != FocusState.Unfocused);
+            });
             return;
         }
         if (!host.Check(status)) return;
@@ -82,13 +86,13 @@ public sealed partial class PaneView
 
     private void GotTerminal(object sender, RoutedEventArgs args)
     {
-        if (active) SetFocus(true);
+        if (active) { ActivatePane(); SetFocus(true); }
     }
     private void LostTerminal(object sender, RoutedEventArgs args) => SetFocus(false);
 
     private void Character(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
-        if (!focus || host.Closing || !CanType || !active || modal || offTerminal) return;
+        if (!window.OwnsKeyboard(this) || !focus || host.Closing || !CanType || !active || modal || offTerminal) return;
         if (pendingPaste != null || keyboard.AwaitingTextKey) { e.Handled = true; return; }
         CancelDrop();
         var value = keyboard.Character(e.Character);

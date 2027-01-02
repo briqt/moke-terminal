@@ -112,7 +112,7 @@ public sealed partial class MainWindow
     private void RetryMaterial()
     {
         previewSurface.RetryMaterial();
-        view.RetryMaterial();
+        foreach (var pane in panes) pane.RetryMaterial();
     }
 
     internal bool MaterialEnabled => materialAvailable && terminalTransparent.IsOn &&

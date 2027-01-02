@@ -43,6 +43,8 @@ public sealed partial class PaneView : UserControl
         Terminal.LosingFocus += (_, _) => SetFocus(false);
         Panel.SizeChanged += (_, _) => { Resize(); PositionPaste(); };
         edge.Tick += (_, _) => { if (attached && !host.Closing) Native.moke_pointer(host.Handle, bound, drag); };
+        if (MainWindow.Splits)
+            AddHandler(PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => ActivatePane()), true);
         SetupMenu();
         SetupLogin();
         strip = new(window, PlaceStrip);
@@ -50,6 +52,11 @@ public sealed partial class PaneView : UserControl
         SizeChanged += (_, _) => PlaceStrip();
         ActualThemeChanged += (_, _) => InvertStrip();
         InvertStrip();
+    }
+
+    private void ActivatePane()
+    {
+        if (attached && current is { } row) window.ActivatePane(this, row);
     }
 
     internal bool Bind(SessionRow row)
@@ -93,7 +100,7 @@ public sealed partial class PaneView : UserControl
         ShowNotice(null, null);
     }
 
-    private void Leave()
+    internal void YieldInput()
     {
         SetFocus(false);
         CancelDrop();
@@ -103,13 +110,24 @@ public sealed partial class PaneView : UserControl
             Terminal.ReleasePointerCaptures();
         }
         ClearPaste();
-        CloseFind(false, notify: !host.Closing);
         ++inputEpoch;
         if (menu.IsOpen) menu.Hide();
         keyboard.Leave(current?.Remote != null);
         focus = false;
         clicks = 0;
         overPanel = null;
+    }
+
+    private void Leave()
+    {
+        YieldInput();
+        CloseFind(false, notify: !host.Closing);
+    }
+
+    internal void SetSplitEdge()
+    {
+        TerminalPaper.CornerRadius = TerminalEdge.CornerRadius = LoginPane.CornerRadius = ChoosePane.CornerRadius = default;
+        TerminalEdge.BorderThickness = LoginPane.BorderThickness = ChoosePane.BorderThickness = default;
     }
 
     internal void Resize(bool moved = false) => surface.Resize(moved);
