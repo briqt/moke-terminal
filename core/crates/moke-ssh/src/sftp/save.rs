@@ -316,13 +316,15 @@ impl Save<'_> {
                 reason: SaveReason::InvalidTarget,
             };
         };
-        if let Err(reason) = regular(attrs) {
-            return CommittedNeedsRefresh { reason };
-        }
-        if snapshot.link != self.expected.link
+        let mode = match regular(attrs) {
+            Ok(mode) => mode,
+            Err(reason) => return CommittedNeedsRefresh { reason },
+        };
+        if self.expected.mask() != Ok(mode)
+            || snapshot.link != self.expected.link
             || !self.expected.stays(&snapshot)
             || attrs.size != Some(self.bytes.len() as u64)
-            || !same(attrs, written)
+            || !attrs.matches_handle(written)
         {
             return CommittedNeedsRefresh {
                 reason: SaveReason::InvalidTarget,
@@ -356,79 +358,105 @@ impl Save<'_> {
             let handle = file.stat().await.map_err(failed(Verify))?;
             self.verify(false).await.map_err(|e| *e)?;
             regular(&handle).map_err(|r| stopped(Verify, r))?;
-            if !same(&handle, expected) {
+            if !expected.matches_handle(&handle) {
                 return Err(stopped(Verify, SaveReason::InvalidTarget));
             }
-            let mut started = false;
-            if let Err(error) = file.set_len_tracked(0, &mut started).await {
-                return Err(if !started || refused(&error) {
-                    failed(Truncate)(error)
-                } else {
-                    Unknown {
-                        stage: Truncate,
-                        temporary_left: false,
-                    }
-                });
-            }
+            // Never empty a file just to write it. Leave the old tail until
+            // every byte of the draft has been acknowledged on this handle.
             self.write(&file)
                 .await
                 .map_err(|_| PossiblyPartial { stage: Write })?;
+            let length = self.bytes.len() as u64;
+            if length < handle.size.unwrap() {
+                let mut started = false;
+                if let Err(error) = file.set_len_tracked(length, &mut started).await {
+                    return Err(if length != 0 {
+                        PossiblyPartial { stage: Truncate }
+                    } else if !started || refused(&error) {
+                        failed(Truncate)(error)
+                    } else {
+                        Unknown {
+                            stage: Truncate,
+                            temporary_left: false,
+                        }
+                    });
+                }
+            }
             // Whoever writes after the close must not become the baseline.
-            Ok(file.stat().await)
+            Ok((handle, file.stat().await))
         }
         .await;
         let close = file.close().await;
         match result {
             Err(result) => result,
             Ok(_) if close.is_err() => PossiblyPartial { stage: Close },
-            Ok(Err(error)) => CommittedNeedsRefresh {
+            Ok((_, Err(error))) => CommittedNeedsRefresh {
                 reason: reason(error),
             },
-            Ok(Ok(written))
-                if written.mode != expected.mode || owner(&written) != owner(expected) =>
+            Ok((handle, Ok(written)))
+                if written.mode != handle.mode || owner(&written) != owner(&handle) =>
             {
                 CommittedNeedsRefresh {
                     reason: SaveReason::InvalidTarget,
                 }
             }
-            Ok(Ok(written)) => self.refresh(&written).await,
+            Ok((_, Ok(written))) => self.refresh(&written).await,
         }
     }
 
-    /// Whether the new `file` can take the place of the old one, which is
-    /// safest, as that stays whole until then. But if its owner and group
-    /// cannot be passed on, only the old one itself keeps them, and with them
-    /// everybody's access. Where that cannot be written, though its directory
-    /// lets it be replaced, the new one has to give the same access.
-    async fn way(&self, file: &SftpFile, mask: u32) -> Step<Way> {
-        let Some(original) = &self.expected.attrs else {
-            let created = file.stat().await.map_err(failed(Verify))?;
+    /// Before writing, check the permissions of the empty temporary. An
+    /// existing file can keep its own access rules through an in-place save.
+    async fn way(&self, temp: &str, file: &SftpFile, mask: u32) -> Step<Way> {
+        let (ownership, created) = match &self.expected.attrs {
+            Some(original) => {
+                let (owner, attrs) = file.adopt_owner(original).await.map_err(failed(Verify))?;
+                (Some(owner), attrs)
+            }
+            None => (None, file.stat().await.map_err(failed(Verify))?),
+        };
+        let by_handle = regular(&created).map_err(|r| stopped(Verify, r))?;
+        let entry = self.client.lstat(temp).await.map_err(failed(Verify))?;
+        let by_name = regular(&entry).map_err(|r| stopped(Verify, r))?;
+        if created.size != Some(0) || !entry.matches_handle(&created) {
+            return Err(Box::new(stopped(Verify, SaveReason::InvalidTarget)));
+        }
+        let private = mask & 0o600;
+        let Some(ownership) = ownership else {
+            // Explicit recreation follows the path permissions. On Windows a
+            // file may inherit read access for the Users group even when SFTP
+            // v3 reports 0600, indistinguishable from a private file.
+            if by_name & !private != 0 {
+                return Err(Box::new(stopped(Permissions, SaveReason::InvalidTarget)));
+            }
             return Ok(Way::Replaced(created));
         };
-        let (ownership, created) = file.adopt_owner(original).await.map_err(failed(Verify))?;
-        if ownership.kept() {
+        let wide = (by_name | by_handle) & !private != 0;
+        if !wide && ownership.kept() {
             return Ok(Way::Replaced(created));
         }
         let path = &self.expected.path;
         match self.client.open(path, OpenFlags::WRITE.bits(), None).await {
             Ok(old) => Ok(Way::InPlace(old)),
-            Err(error) if !refused(&error) => Err(Box::new(failed(Open)(error))),
+            Err(error) if wide || !refused(&error) => Err(Box::new(failed(Open)(error))),
             Err(_) if ownership.allows(mask) => Ok(Way::Replaced(created)),
             Err(_) => Err(Box::new(stopped(Permissions, SaveReason::Ownership))),
         }
     }
 
     async fn prepare(&self, file: &SftpFile, mask: u32, created: SftpAttrs) -> Step<SftpAttrs> {
-        let actual = regular(&created).map_err(|r| stopped(Verify, r))?;
-        if actual & !(mask & 0o600) != 0 || created.size != Some(0) {
-            return Err(Box::new(stopped(Permissions, SaveReason::InvalidTarget)));
-        }
         self.write(file).await.map_err(failed(Write))?;
         self.verify(false).await?;
-        let final_attrs = file
-            .sync_permissions(mask)
-            .await
-            .map_err(failed(Permissions))?;
+        let final_attrs = if self.expected.attrs.is_some() {
+            file.sync_permissions(mask)
+                .await
+                .map_err(failed(Permissions))?
+        } else {
+            // The full mask is checked by name after closing, before rename.
+            file.set_permissions(mask)
+                .await
+                .map_err(failed(Permissions))?;
+            file.stat().await.map_err(failed(Verify))?
+        };
         regular(&final_attrs).map_err(|r| stopped(Verify, r))?;
         if final_attrs.size != Some(self.bytes.len() as u64)
             || owner(&created) != owner(&final_attrs)
@@ -450,7 +478,7 @@ impl Save<'_> {
                 if owner(attrs).is_none() && attrs.size == Some(0) {
                     (current.uid, current.gid) = (attrs.uid, attrs.gid);
                 }
-                same(attrs, &current) && self.client.remove(temp).await.is_ok()
+                current.matches_handle(attrs) && self.client.remove(temp).await.is_ok()
             }
             _ => false,
         }
@@ -486,7 +514,7 @@ impl Save<'_> {
             Err(error) => return residue(failed(Create)(error)),
         };
 
-        let prepared = match self.way(&file, mask).await {
+        let prepared = match self.way(&temp, &file, mask).await {
             Ok(Way::Replaced(created)) => self.prepare(&file, mask, created).await,
             Ok(Way::InPlace(old)) => {
                 let witness = file.stat().await.ok();
@@ -507,7 +535,7 @@ impl Save<'_> {
             let attrs = prepared.map_err(|e| *e)?;
             close.map_err(failed(Close))?;
             let current = self.client.lstat(&temp).await.map_err(failed(Verify))?;
-            if !same(&attrs, &current) {
+            if regular(&current) != Ok(mask) || !current.matches_handle(&attrs) {
                 return Err(stopped(Verify, SaveReason::InvalidTarget));
             }
             self.verify(false).await.map_err(|e| *e)?;

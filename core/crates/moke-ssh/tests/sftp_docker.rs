@@ -426,9 +426,13 @@ fn editor_save_preserves_modes_links_and_the_original_on_disconnect() {
             .await
             .unwrap();
         client.chmod(&path, 0o640).await.unwrap();
+        let original = client.open(&path, READ, None).await.unwrap();
         let bytes = vec![0x41; 2_100_000];
         let result = save(&client, &path, bytes.clone()).await;
         assert!(matches!(result, SaveResult::Committed { .. }), "{result:?}");
+        // A regular save replaces the entry, leaving the old file intact.
+        assert_eq!(original.stat().await.unwrap().size, Some(0));
+        original.close().await.unwrap();
         assert_eq!(client.stat(&path).await.unwrap().mode, Some(0o100640));
         let read = client.open(&path, READ, None).await.unwrap();
         for (i, chunk) in bytes.chunks(1_000_000).enumerate() {
@@ -452,6 +456,13 @@ fn editor_save_preserves_modes_links_and_the_original_on_disconnect() {
                 ..
             }
         ));
+        assert!(matches!(
+            save(&client, &link, b"short".to_vec()).await,
+            SaveResult::Committed { .. }
+        ));
+        let read = client.open(&path, READ, None).await.unwrap();
+        assert_eq!(read.read_at(0, 10).await.unwrap(), b"short");
+        read.close().await.unwrap();
         assert!(matches!(
             save(&client, &link, vec![]).await,
             SaveResult::Committed { .. }

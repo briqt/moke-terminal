@@ -1865,6 +1865,7 @@ mod tests {
             assert_eq!(fs.calls("read"), 1);
             let wrong = image("b.png").await.unwrap();
             assert!(matches!(wrong, PageImage::Unavailable { .. }));
+            fs.handle_permissions(0o666);
             let PageImage::Ready { bytes, mime } = image("d/a.gif").await.unwrap() else {
                 panic!()
             };

@@ -97,19 +97,6 @@ fn compatible_source(a: &SftpAttrs, b: &SftpAttrs, resume: bool) -> bool {
         && agree(a.uid.zip(a.gid), b.uid.zip(b.gid))
 }
 
-impl SftpAttrs {
-    /// A write requires complete regular-file evidence and matching ownership,
-    /// even when a download could proceed with missing attributes.
-    pub fn same_upload_target(&self, other: &Self) -> bool {
-        save::regular(self).is_ok()
-            && save::regular(other).is_ok()
-            && self.size == other.size
-            && self.mtime == other.mtime
-            && self.uid == other.uid
-            && self.gid == other.gid
-    }
-}
-
 impl SftpClient {
     /// A missing expectation authorizes only exclusive creation. Existing files
     /// must match both the path and the handle before a write or a tail repair.

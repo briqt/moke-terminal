@@ -154,7 +154,7 @@ pub(super) async fn read(
         }
     };
     let read = async {
-        if file.stat().await.map_err(operation)? != attrs
+        if !attrs.matches_handle(&file.stat().await.map_err(operation)?)
             || remote.canonicalize(&path).await.map_err(operation)? != path
         {
             return Ok(PageImage::Blocked);

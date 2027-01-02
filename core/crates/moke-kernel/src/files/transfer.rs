@@ -1148,7 +1148,6 @@ struct Temporary {
     path: String,
     before_close: SftpAttrs,
     digest: [u8; 32],
-    chmod: Option<u32>,
 }
 
 impl Temporary {
@@ -1158,7 +1157,7 @@ impl Temporary {
     }
 
     async fn discard(self, remote: &impl Remote, deadline: Instant) -> ResultOf<()> {
-        let mut expected = self.before_close;
+        let expected = self.before_close;
         let Some(size) = expected.size else {
             return Ok(());
         };
@@ -1168,20 +1167,17 @@ impl Temporary {
         let Some(current) = inspect(remote, &self.path).await? else {
             return Ok(());
         };
-        // A cancelled chmod may have succeeded without returning its reply.
-        if let Some(mode) = self.chmod
-            && current.mode == Some(0o100000 | mode)
-        {
-            expected.mode = current.mode;
-        }
-        if current != expected {
+        // A chmod may have taken effect. Compare like with like below:
+        // recheck the name against this lookup and the read handle against itself.
+        if !expected.same_upload_target(&current) {
             return Ok(());
         }
 
         // Equal attributes alone do not identify the temporary. Read the
         // entire file through one handle and recheck both the handle and name.
         let file = remote.open(&self.path, 1, None).await?;
-        if file.stat().await? != expected {
+        let opened = file.stat().await?;
+        if !current.same_upload_target(&opened) {
             return Ok(());
         }
         let mut digest = TransferDigest::default();
@@ -1198,12 +1194,12 @@ impl Temporary {
         }
         if !file.read_at(pos, 1).await?.is_empty()
             || digest.finish() != self.digest
-            || file.stat().await? != expected
+            || file.stat().await? != opened
         {
             return Ok(());
         }
         file.close().await?;
-        if remote.lstat(&self.path).await? == expected {
+        if remote.lstat(&self.path).await? == current {
             // The final reply and the timer can become ready in the same poll.
             if Instant::now() >= deadline {
                 return Ok(());
@@ -1512,15 +1508,11 @@ impl Attempt<'_> {
                     path: tmp.clone(),
                     before_close,
                     digest: sent.digest(),
-                    chmod: None,
                 });
             }
             let n = self.check_upload(remote, &tmp, &source, &plan, pos).await?;
             if let Some(mode) = mode {
                 self.destination().await?;
-                if let Some(temp) = staged {
-                    temp.chmod = Some(mode);
-                }
                 remote.chmod(&tmp, mode).await?;
             }
             self.commit(remote, &tmp, path, expected).await?;

@@ -69,6 +69,7 @@ struct State {
     keeps_owners: bool,
     /// Whether an open file is described without its owner.
     hides_owners: bool,
+    handle_permissions: Option<u32>,
     /// The keys the address shows to new connections.
     host_keys: Option<HostKeys>,
     /// Whether a terminal is on every connection.
@@ -114,6 +115,9 @@ impl Fs {
         fs.dir("/home");
         fs.dir(HOME);
         fs
+    }
+    pub(crate) fn handle_permissions(&self, mode: u32) {
+        self.state.lock().unwrap().handle_permissions = Some(mode);
     }
     pub(crate) fn dir(&self, path: &str) {
         self.put(path, Node::Dir { mode: 0o755 });
@@ -538,11 +542,11 @@ impl Remote for FakeRemote {
         let Some(expected) = expected else {
             return self.open(path, 2 | 8 | 32, None).await.map(Some);
         };
-        if &self.lstat(path).await? != expected {
+        if !expected.same_upload_target(&self.lstat(path).await?) {
             return Ok(None);
         }
         let file = self.open(path, 3, None).await?;
-        if &file.stat().await? != expected
+        if !expected.same_upload_target(&file.stat().await?)
             || (!sample.is_empty()
                 && file
                     .read_at(offset - sample.len() as u64, sample.len() as u32)
@@ -572,8 +576,8 @@ impl Remote for FakeRemote {
         offset: u64,
         sample: &[u8],
     ) -> Result<bool, SshError> {
-        Ok(&file.stat().await? == expected
-            && &self.stat(path).await? == expected
+        Ok(expected.matches_handle(&file.stat().await?)
+            && expected.matches_handle(&self.stat(path).await?)
             && (sample.is_empty()
                 || file
                     .read_at(offset - sample.len() as u64, sample.len() as u32)
@@ -817,7 +821,11 @@ impl RemoteFile for FakeFile {
     async fn stat(&self) -> Result<SftpAttrs, SshError> {
         self.step("fstat").await?;
         self.fs.carry(0).await;
-        self.fs.attrs_of(&self.path).ok_or(status(NO_SUCH_FILE))
+        let mut attrs = self.fs.attrs_of(&self.path).ok_or(status(NO_SUCH_FILE))?;
+        if let Some(mode) = self.fs.state.lock().unwrap().handle_permissions {
+            attrs.mode = attrs.mode.map(|kind| (kind & 0o170000) | mode);
+        }
+        Ok(attrs)
     }
     async fn adopt_owner(&self, original: &SftpAttrs) -> Result<Ownership, SshError> {
         self.step("chown").await?;

@@ -168,6 +168,9 @@ async fn run(case: &str, mut expected: SaveEvidence, bytes: &[u8]) -> (save::Sav
                     if case == "direct-overtaken" && committed {
                         a.mtime = Some(1);
                     }
+                    if case == "direct-path-mode" && committed {
+                        a.mode = Some(0o100600);
+                    }
                     metadata(&mut peer, id, &a).await;
                     continue;
                 }
@@ -177,11 +180,14 @@ async fn run(case: &str, mut expected: SaveEvidence, bytes: &[u8]) -> (save::Sav
                 if case == "denied" {
                     2
                 } else {
-                    let a = if matches!(case, "collision" | "swap-temp") {
+                    let mut a = if matches!(case, "collision" | "swap-temp") {
                         attrs(3, 0o120777)
                     } else {
                         temp_attrs()
                     };
+                    if case.contains("path-wide") || (case == "swapped-mode" && trace.writes > 0) {
+                        a.mode = Some(0o100605);
+                    }
                     metadata(&mut peer, id, &a).await;
                     continue;
                 }
@@ -272,7 +278,12 @@ async fn run(case: &str, mut expected: SaveEvidence, bytes: &[u8]) -> (save::Sav
                 } else {
                     temp_attrs()
                 };
-                if case.starts_with("untold") {
+                if case.contains("handle-wide")
+                    || (case == "direct-handle-mode" && trace.writes > 0)
+                {
+                    a.mode = Some(0o100666);
+                }
+                if case.starts_with("untold") || (case == "lost-owner" && trace.writes > 0) {
                     (a.uid, a.gid) = (None, None);
                 }
                 metadata(&mut peer, id, &a).await;
@@ -297,13 +308,16 @@ async fn run(case: &str, mut expected: SaveEvidence, bytes: &[u8]) -> (save::Sav
                 }
             }
             Packet::FSetStat(p) if direct => {
-                assert_eq!(p.attrs.size, Some(0));
+                let length = p.attrs.size.unwrap() as usize;
+                assert_eq!(length, bytes.len());
+                assert!(length < trace.live.len());
+                assert_eq!(&trace.live[..length], bytes);
                 assert!(p.attrs.permissions.is_none());
                 trace.truncations += 1;
                 if case == "direct-rejected" {
                     3
                 } else {
-                    trace.live.clear();
+                    trace.live.truncate(length);
                     if case == "direct-lost" {
                         client.abort();
                         return (save.await, trace);
@@ -334,8 +348,11 @@ async fn run(case: &str, mut expected: SaveEvidence, bytes: &[u8]) -> (save::Sav
                     } else {
                         trace.temp.as_mut().unwrap()
                     };
-                    assert_eq!(p.offset, dest.len() as u64);
-                    dest.extend(p.data);
+                    let start = p.offset as usize;
+                    assert!(start <= dest.len());
+                    let end = start + p.data.len();
+                    dest.resize(dest.len().max(end), 0);
+                    dest[start..end].copy_from_slice(&p.data);
                     0
                 }
             }
@@ -410,11 +427,12 @@ fn preparation_errors_never_touch_the_target() {
             "link-dangling",
             "collision",
             "open-failed",
-            "wide",
+            "handle-wide-readonly",
             "write",
             "chmod",
             "close",
             "swap-temp",
+            "swapped-mode",
             "stat-failed",
             "rename",
             "rename-denied",
@@ -445,7 +463,7 @@ fn preparation_errors_never_touch_the_target() {
             if matches!(case, "collision" | "swap-temp" | "stat-failed") {
                 assert_eq!(trace.removes, 0);
             }
-            if case == "wide" {
+            if case == "handle-wide-readonly" {
                 assert_eq!(trace.writes, 0);
             }
         }
@@ -471,9 +489,22 @@ fn evidence_is_bound_to_each_confirmation() {
         assert_eq!(t.live, b"old");
         assert_eq!(t.removes, 1);
         assert_eq!(t.truncations, 0);
-        let (result, t) = run("missing", expected, b"new").await;
-        assert!(matches!(result, Committed { .. }));
-        assert_eq!(t.masks, [0o400]);
+        for case in ["missing", "missing-handle-wide"] {
+            let (result, t) = run(case, expected.clone(), b"new").await;
+            assert!(matches!(result, Committed { .. }), "{case}: {result:?}");
+            assert_eq!(t.masks, [0o400]);
+            assert_eq!(t.renames, 1);
+        }
+        let (result, t) = run("missing-path-wide", expected, b"new").await;
+        assert!(matches!(
+            result,
+            NotWritten {
+                stage: Permissions,
+                temporary_left: false,
+                ..
+            }
+        ));
+        assert_eq!((t.writes, t.renames, t.removes), (0, 0, 1));
         for case in ["switch", "link-changed", "review"] {
             let (result, t) = run(case, original(), b"new").await;
             assert!(matches!(result, Conflict { .. }), "{case}: {result:?}");
@@ -507,7 +538,7 @@ fn evidence_is_bound_to_each_confirmation() {
 fn a_draft_stays_with_the_directory_it_came_from() {
     block_on(async {
         // Before anything is written, right before the new file takes its
-        // place, and before the old one is emptied.
+        // place, and before the old one is written.
         for case in ["turned", "turned-while-writing", "direct-turned"] {
             let (result, t) = run(case, original(), b"new").await;
             let Conflict {
@@ -583,16 +614,30 @@ fn a_draft_stays_with_the_directory_it_came_from() {
 }
 
 #[test]
-fn only_authorized_fallbacks_truncate_and_only_once() {
+fn direct_saves_only_shorten_the_file_after_writing() {
     block_on(async {
         for case in ["direct", "denied", "unsupported", "link"] {
             let (result, t) = run(case, original(), b"new text").await;
             assert!(matches!(result, Committed { .. }), "{case}: {result:?}");
             assert_eq!(t.live, b"new text");
-            assert_eq!(t.truncations, 1);
+            assert_eq!(t.truncations, 0);
             assert_eq!(t.removes, usize::from(case == "unsupported"));
             assert_eq!(t.renames, t.removes);
             assert_eq!(t.closes, t.removes + 1);
+        }
+        for case in ["wide", "path-wide", "handle-wide", "link-handle-wide"] {
+            for draft in [&b"ab"[..], b"", b"abc", b"abcdef"] {
+                let (result, t) = run(case, original(), draft).await;
+                let Committed { snapshot } = result else {
+                    panic!("{case}: {result:?}")
+                };
+                assert_eq!(snapshot.attrs.unwrap().mode, Some(0o100640));
+                assert_eq!(t.live, draft);
+                assert_eq!(t.truncations, usize::from(draft.len() < 3));
+                assert_eq!(t.removes, usize::from(!case.starts_with("link")));
+                assert_eq!(t.renames, 0);
+                assert!(t.temp.is_none() && t.masks.is_empty());
+            }
         }
         let (result, t) = run("zero", original(), b"").await;
         assert!(matches!(result, Committed { .. }));
@@ -627,7 +672,7 @@ fn a_save_lets_nobody_in_and_shuts_nobody_out() {
         for case in ["group", "group-ignored", "group-public", "owner"] {
             let (result, t) = run(case, original(), b"new text").await;
             assert!(matches!(result, Committed { .. }), "{case}: {result:?}");
-            assert_eq!((t.renames, t.truncations, t.removes), (0, 1, 1), "{case}");
+            assert_eq!((t.renames, t.truncations, t.removes), (0, 0, 1), "{case}");
             assert!(t.masks.is_empty() && t.temp.is_none(), "{case}");
             assert_eq!(t.live, b"new text", "{case}");
         }
@@ -645,14 +690,11 @@ fn a_save_lets_nobody_in_and_shuts_nobody_out() {
         }
         // The owner is told of a path and not of a handle. Nothing shows then
         // whose the new file is, so nobody is let in on the way to refusing.
-        for (case, stage, reason) in [
-            ("untold", Verify, SaveReason::InvalidTarget),
-            ("untold-readonly", Permissions, SaveReason::Ownership),
-        ] {
+        for case in ["untold", "untold-readonly", "untold-readonly-public"] {
             let (result, t) = run(case, original(), b"new text").await;
             let refusal = NotWritten {
-                stage,
-                reason,
+                stage: Verify,
+                reason: SaveReason::InvalidTarget,
                 temporary_left: false,
             };
             assert_eq!(result, refusal, "{case}");
@@ -662,7 +704,7 @@ fn a_save_lets_nobody_in_and_shuts_nobody_out() {
             assert_eq!(t.live, b"old", "{case}");
         }
         // Once it holds the text, a file that cannot be told apart is left.
-        let (result, t) = run("untold-readonly-public", original(), b"new text").await;
+        let (result, t) = run("lost-owner", original(), b"new text").await;
         let left = NotWritten {
             stage: Verify,
             reason: SaveReason::InvalidTarget,
@@ -676,6 +718,18 @@ fn a_save_lets_nobody_in_and_shuts_nobody_out() {
 #[test]
 fn lost_replies_and_post_commit_failures_keep_their_stage() {
     block_on(async {
+        for case in ["direct-rejected", "direct-lost"] {
+            let (result, t) = run(case, original(), b"x").await;
+            assert_eq!(result, PossiblyPartial { stage: Truncate });
+            assert_eq!(
+                t.live,
+                if case == "direct-rejected" {
+                    &b"xld"[..]
+                } else {
+                    b"x"
+                }
+            );
+        }
         for case in [
             "lost",
             "direct-lost",
@@ -683,13 +737,19 @@ fn lost_replies_and_post_commit_failures_keep_their_stage() {
             "direct-write",
             "direct-close",
             "direct-overtaken",
+            "direct-path-mode",
+            "direct-handle-mode",
             "direct-unwitnessed",
             "refresh",
             "refresh-mismatch",
             "cancel-after",
         ] {
-            let (result, t) = run(case, original(), b"edit").await;
-            assert_eq!(t.truncations + t.renames, 1);
+            let draft = match case {
+                "direct-lost" | "direct-rejected" => &b""[..],
+                _ => b"edit",
+            };
+            let (result, t) = run(case, original(), draft).await;
+            assert_eq!(t.truncations, usize::from(draft.is_empty()));
             assert_eq!(t.removes, 0);
             match case {
                 "lost" => assert_eq!(
@@ -723,8 +783,8 @@ fn lost_replies_and_post_commit_failures_keep_their_stage() {
             assert_eq!(
                 t.live,
                 match case {
-                    "direct-rejected" => &b"old"[..],
-                    "direct-lost" | "direct-write" => b"",
+                    "direct-rejected" | "direct-write" => &b"old"[..],
+                    "direct-lost" => b"",
                     _ => b"edit",
                 }
             );

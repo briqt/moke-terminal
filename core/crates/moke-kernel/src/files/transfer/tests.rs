@@ -881,6 +881,7 @@ async fn resume_verifies_and_writes_through_the_same_descriptor() {
     bounded(async {
         for resume in [false, true] {
             let f = Fixture::new();
+            f.fs.handle_permissions(0o666);
             let mut row = f.task(false);
             f.fs.file("/item", b"abcd");
             if resume {
@@ -1143,6 +1144,7 @@ async fn an_upload_goes_on_once_its_source_can_be_read_again() {
                 let cut = f.upload_once(Change::None).await;
                 assert_eq!((cut.done, cut.restart), (done, None), "{case}");
                 let (left, log) = (f.fs.node("/item"), f.fs.log());
+                f.fs.handle_permissions(0o666);
 
                 f.files.retry(1, "id", None, None);
                 f.trouble.set(trouble);
@@ -1725,6 +1727,7 @@ async fn first_replay_uses_one_read_write_handle_for_a_matching_prefix() {
         let f = Fixture::new();
         f.lose_first_reply().await;
         f.fs.file("/item", b"aa");
+        f.fs.handle_permissions(0o666);
         // Only permissions change between inspecting the name and reopening it.
         f.meanwhile.set(Some(|fs| {
             let mut item = fs.node("/item").unwrap();
@@ -1904,11 +1907,23 @@ async fn a_replacement_lets_no_other_group_in() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn cancelling_a_replacement_cleans_only_an_uncommitted_temporary() {
+async fn a_failed_or_cancelled_replacement_cleans_only_an_uncommitted_temporary() {
     bounded(async {
+        let f = Fixture::new();
+        f.approve_new_source().await;
+        f.fs.handle_permissions(0o666);
+        let before = f.fs.paths();
+        f.fs.fail("rename", SshError::Sftp { status: 3 });
+        let failed = f.upload_once(Change::NewSource).await;
+        assert_eq!(failed.state, moke_domain::CheckpointState::Failed);
+        assert_eq!(f.fs.calls("rename"), 1);
+        assert_eq!(f.fs.calls("remove"), 1);
+        assert_eq!(f.fs.paths(), before);
+
         for op in ["write", "chmod", "rename"] {
             let f = Fixture::new();
             f.approve_new_source().await;
+            f.fs.handle_permissions(0o666);
             let (job, tmp, _) = f.cancel_replacement_at(op, None).await;
             if op == "rename" {
                 let mut b = f.files.book.lock().unwrap();
@@ -2137,6 +2152,7 @@ async fn cancellation_preserves_replacements_even_with_matching_attributes() {
         let mut removals = Vec::new();
         for (bytes, mode, mtime) in [
             (b"another file".as_slice(), 0o644, 100),
+            (b"bbbb", 0o600, 201),
             (b"cccc", 0o600, 200),
             (b"cccc", 0o644, 200),
         ] {
@@ -2152,7 +2168,7 @@ async fn cancellation_preserves_replacements_even_with_matching_attributes() {
                 .await;
             removals.push((f.fs.calls("remove"), f.fs.node(&tmp) == Some(replacement)));
         }
-        assert_eq!(removals, [(0, true); 3]);
+        assert_eq!(removals, [(0, true); 4]);
     })
     .await;
 }
@@ -2193,7 +2209,6 @@ async fn a_late_final_lstat_cannot_start_temporary_removal() {
                 path: path.into(),
                 before_close: conn.stat(path).await.unwrap(),
                 digest: digest.finish(),
-                chmod: None,
             };
             fs.stall("close", {
                 let fs = fs.clone();

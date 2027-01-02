@@ -43,6 +43,28 @@ pub struct SftpAttrs {
     pub mode: Option<u32>,
 }
 
+impl SftpAttrs {
+    /// Compare the attributes of a regular file by name and by handle. Servers
+    /// may give different permissions for the two. A missing time must match
+    /// another missing time and is sufficient only for a read.
+    pub fn matches_handle(&self, other: &Self) -> bool {
+        [self, other]
+            .iter()
+            .all(|a| a.mode.is_some_and(|m| m & 0o170000 == 0o100000))
+            && self.size == other.size
+            && self.mtime == other.mtime
+            && self.uid == other.uid
+            && self.gid == other.gid
+    }
+
+    /// Writes also require a known length and modification time.
+    pub fn same_upload_target(&self, other: &Self) -> bool {
+        self.size.is_some_and(|n| n <= i64::MAX as u64)
+            && self.mtime.is_some()
+            && self.matches_handle(other)
+    }
+}
+
 impl From<FileAttributes> for SftpAttrs {
     fn from(attrs: FileAttributes) -> Self {
         Self {
@@ -482,8 +504,7 @@ impl SftpFile {
             .await
     }
 
-    /// Change only the open file, then verify the server applied the entire mask.
-    async fn sync_permissions(&self, mask: u32) -> Result<SftpAttrs, SshError> {
+    async fn set_permissions(&self, mask: u32) -> Result<(), SshError> {
         self.state
             .run(async {
                 let file = self.handle.lock().await;
@@ -494,7 +515,12 @@ impl SftpFile {
                     .await?;
                 Ok(())
             })
-            .await?;
+            .await
+    }
+
+    /// Change only the open file, then verify the server applied the entire mask.
+    async fn sync_permissions(&self, mask: u32) -> Result<SftpAttrs, SshError> {
+        self.set_permissions(mask).await?;
         let attrs = self.stat().await?;
         if attrs.mode.map(|mode| mode & 0o177777) != Some(0o100000 | mask) {
             return Err(SshError::protocol("file permissions not applied"));
