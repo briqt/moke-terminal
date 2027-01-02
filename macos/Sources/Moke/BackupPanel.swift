@@ -473,7 +473,7 @@ extension BackupPanel {
         credentialRows.forEach { $0.isHidden = existing }
         if existing { clearSecrets() }
         passwordNote.stringValue = backupLabel(existing ? "sync_file_reuse_hint" :
-            openForm ? "sync_password_note" : "sync_file_password_hint")
+            openForm && status["connected"] as? Bool == true ? "sync_password_note" : "sync_file_password_hint")
         fit()
     }
 
@@ -486,6 +486,9 @@ extension BackupPanel {
                 }
             }
         }
+        let line = NSBox()
+        line.boxType = .separator
+        body.add(line)
         body.actions(remove)
     }
 
@@ -493,7 +496,10 @@ extension BackupPanel {
         guard let message = fieldIssues[key] else { report(reason); return }
         message.stringValue = reason
         message.superview?.isHidden = false
-        window?.makeFirstResponder(fields[key])
+        if let input = fields[key] {
+            window?.makeFirstResponder(input)
+            if input is NSSecureTextField { input.selectText(nil) }
+        }
         fit()
         message.scrollToVisible(message.bounds)
         NSAccessibility.post(element: message, notification: .valueChanged)
@@ -521,7 +527,6 @@ extension BackupPanel {
             if !pass.utf8.elementsEqual(value("confirm").utf8) { problem("confirm","sync_password_mismatch"); return }
             args["passphrase"] = pass
         }
-        clearSecrets()
         body.note("")
         setEditing(false)
         if openForm {
@@ -546,6 +551,7 @@ extension BackupPanel {
                 guard let self else { return }
                 setEditing(true)
                 if data["error"] != nil { report(data.string("message")); return }
+                clearSecrets()
                 #if DEBUG
                 if let target = testTarget { save(to:target,name:data.string("name"),replace:false); return }
                 #endif
@@ -587,11 +593,14 @@ extension BackupPanel {
             fieldProblem("passphrase",backupLabel("webdav_required"))
             return
         }
-        clearSecrets()
         setEditing(false)
         issue("unlock",["token":token,"passphrase":pass],button:button,progress:backupLabel("sync_file_loading")) { [weak self] data in
-            self?.setEditing(true)
-            self?.opened(data)
+            guard let self else { return }
+            setEditing(true)
+            if data["error"] != nil {
+                if data.number("token") != 0 { current = data }
+                fieldProblem("passphrase",data.string("message"))
+            } else { opened(data) }
         }
     }
 

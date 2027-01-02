@@ -58,6 +58,10 @@ extension Check {
                 try key("\r",code:36)
                 try settled("wrong password")
                 try require(panel.current.string("error") == "WRONG_PASSWORD","unlock error")
+                try focused("passphrase")
+                let input = panel.fields["passphrase"]
+                try require(input?.stringValue == "incorrect" && input?.currentEditor()?.selectedRange == NSRange(location:0,length:9),
+                            "wrong password retained and selected")
                 try capture("04-wrong")
             }
             try fill("passphrase",pass)
@@ -98,7 +102,17 @@ extension Check {
         try key("\r",code:36)
         try require(!panel.fields.isEmpty && panel.action.isEmpty,"invalid connection stays in place")
         try capture("02-required")
+        let credentials = ["url":"invalid", "username":"sample","password":"secret",
+                           "passphrase":"test password","confirm":"test password"]
+        for (name,value) in credentials { try fill(name,value) }
+        try key("\r",code:36)
+        try settled("invalid URL")
+        for (name,value) in credentials {
+            try require(panel.fields[name]?.stringValue == value,"connection details retained")
+        }
+        let secrets = panel.fields.values.compactMap { $0 as? NSSecureTextField }
         try key("\u{1b}",code:53)
+        try require(secrets.count == 3 && secrets.allSatisfy { $0.stringValue.isEmpty },"clear credentials on exit")
         try settled("leave connection")
         panel.form(connection:false)
         try focused("passphrase")
