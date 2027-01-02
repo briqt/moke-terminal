@@ -467,7 +467,7 @@ class RemoteListTest {
                 return app.legacyBlobs.answer(request, authorize)
             }
         }
-        val refused = try {
+        try {
             tap(text(R.string.reconnect))
             opened(listOf(ts)).also {
                 assertTrue(it.transport is RefusedTransport)
@@ -476,13 +476,15 @@ class RemoteListTest {
                 assertTrue(it.destination.value is Destination.Remote)
                 assertEquals(ts.destination.value, it.destination.value)
                 it.controller.onSessionFinished(-1)
-                see(text(R.string.session_connect_failed))
+                assertTrue(sessions.single() === ts)
+                see(text(R.string.session_disconnected))
+                see(text(R.string.hosts_unreadable_title))
             }
         } finally {
             app.kernelHost.storeRequests = null
         }
         tap(text(R.string.reconnect))
-        val again = opened(listOf(refused))
+        val again = opened(listOf(ts))
         assertEquals(ts.id, again.id)
         assertEquals(TmuxIntent.Open(target), again.tmuxIntent)
         connect(again, "agent")

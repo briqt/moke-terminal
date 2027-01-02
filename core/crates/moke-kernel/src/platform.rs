@@ -132,6 +132,11 @@ pub enum HostAnswer {
     Password {
         value: String,
     },
+    /// Localized question for this account. No secret crosses the host interface.
+    PromptPassword {
+        prompt: String,
+        denied: String,
+    },
     Key {
         pem: String,
         passphrase: Option<String>,
@@ -217,7 +222,8 @@ impl HostRequest {
                 | (Self::Verify { .. }, A::Verified { .. })
                 | (
                     Self::Authenticate { .. },
-                    A::Key { .. } | A::Password { .. } | A::Approval | A::AuthInput
+                    A::Key { .. } | A::Password { .. } | A::PromptPassword { .. }
+                        | A::Approval | A::AuthInput
                 )
                 | (Self::Banner { .. } | Self::Authenticated { .. }, A::Done)
                 | (Self::Authenticated { .. }, A::FormAnswered)
@@ -422,7 +428,8 @@ pub enum Progress {
 /// A question of a server and where its answer goes. Never log either.
 pub struct Asked {
     /// The account and the server that wants to know, as `user@host` with the
-    /// port if it is not the usual one.
+    /// port if it is not the usual one. Empty for an application question
+    /// which already names the account.
     pub from: String,
     pub lead: String,
     pub prompt: String,
@@ -461,9 +468,9 @@ pub struct Platform {
     /// prompt its authentication ends.
     pub approval: Arc<DialApproval>,
     pub(crate) dial: Arc<NetworkDial>,
-    /// The terminal that connects was on show at least once, so that a server
-    /// can ask the user in it. Stays false for a dial without a terminal.
-    pub(crate) seen: Arc<AtomicBool>,
+    /// Only a terminal dial can ask. Server questions wait for a terminal
+    /// that has been shown or explicitly asked to collect the password.
+    pub(crate) terminal_input: Option<Arc<AtomicBool>>,
 }
 impl Platform {
     /// The request whose answer showed the prompt on show for this dial.
@@ -824,6 +831,32 @@ impl Platform {
     }
 }
 
+impl Platform {
+    fn terminal_question(&self, from: String, question: Question) -> Hook<Zeroizing<String>> {
+        if !self.asks() {
+            return Box::pin(async { Err(SshError::AuthInput) });
+        }
+        let (answer, entered) = oneshot::channel();
+        let asked = Progress::Ask(Asked {
+            from,
+            lead: question.lead,
+            prompt: question.prompt,
+            echo: question.echo,
+            answer,
+        });
+        let notices = self.notices.clone();
+        let dial = self.approval.clone();
+        Box::pin(async move {
+            let sent = notices.send(asked).await;
+            sent.map_err(|_| SshError::Cancelled)?;
+            let entered = entered.await.map_err(|_| SshError::AuthInput)?;
+            let answer = entered.ok_or(SshError::Cancelled)?;
+            dial.terminal_answered.store(true, Ordering::Release);
+            Ok(answer)
+        })
+    }
+}
+
 impl AsyncHooks for Platform {
     fn configured_auth(&self, hop: Hop) -> Option<moke_ssh::local::ConfiguredAuth> {
         let source = self.port.configured_ssh.as_ref()?;
@@ -1010,6 +1043,23 @@ impl AsyncHooks for Platform {
             }
             match answer {
                 HostAnswer::Password { value } => Ok(Credential::Password(value)),
+                HostAnswer::PromptPassword { prompt, denied } => {
+                    // Reconnect may complete key exchange before the replacement
+                    // screen is mounted. Never infer a terminal from a route.
+                    if let Some(input) = &this.terminal_input {
+                        input.store(true, Ordering::Release);
+                    }
+                    Ok(Credential::PromptPassword(Box::new(move |again| {
+                        this.terminal_question(
+                            String::new(),
+                            Question {
+                                lead: if again { denied.clone() } else { String::new() },
+                                prompt: prompt.clone(),
+                                echo: false,
+                            },
+                        )
+                    })))
+                }
                 HostAnswer::Key { pem, passphrase } => Ok(Credential::Key { pem, passphrase }),
                 HostAnswer::Approval => Ok(Credential::None),
                 HostAnswer::AuthInput => Err(SshError::AuthInput),
@@ -1036,12 +1086,9 @@ impl AsyncHooks for Platform {
         })
     }
     fn asks(&self) -> bool {
-        self.seen.load(Ordering::Acquire)
+        self.terminal_input.as_ref().is_some_and(|ready| ready.load(Ordering::Acquire))
     }
     fn ask_user(&self, hop: Hop, question: Question) -> Hook<Zeroizing<String>> {
-        if !self.asks() {
-            return Box::pin(async { Err(SshError::AuthInput) });
-        }
         let host = match hop {
             Hop::Jump => self.target.jump.as_ref(),
             Hop::Target => Some(&self.target.host),
@@ -1053,24 +1100,7 @@ impl AsyncHooks for Platform {
                 port => format!("{at}:{port}"),
             }
         });
-        let (answer, entered) = oneshot::channel();
-        let asked = Progress::Ask(Asked {
-            from: from.unwrap_or_default(),
-            lead: question.lead,
-            prompt: question.prompt,
-            echo: question.echo,
-            answer,
-        });
-        let notices = self.notices.clone();
-        let dial = self.approval.clone();
-        Box::pin(async move {
-            let sent = notices.send(asked).await;
-            sent.map_err(|_| SshError::Cancelled)?;
-            let entered = entered.await.map_err(|_| SshError::AuthInput)?;
-            let answer = entered.ok_or(SshError::Cancelled)?;
-            dial.terminal_answered.store(true, Ordering::Release);
-            Ok(answer)
-        })
+        self.terminal_question(from.unwrap_or_default(), question)
     }
 }
 
@@ -1095,10 +1125,75 @@ mod handoff_tests {
             epoch: SessionNetworkEpoch(0),
             notices: tokio::sync::mpsc::channel(1).0,
             approval: DialApproval::new(&port),
-            seen: Default::default(),
+            terminal_input: None,
             dial: NetworkDial::session(&port, op(1), op(1)),
             port,
         }
+    }
+
+    #[tokio::test]
+    async fn only_a_terminal_may_collect_a_missing_password_before_its_first_frame() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            for terminal in [false, true] {
+                let mut client = platform(Default::default());
+                client.terminal_input = terminal.then(Arc::default);
+                let (notices, mut messages) = tokio::sync::mpsc::channel(1);
+                client.notices = notices;
+                assert!(!client.asks());
+                let pending = tokio::spawn(client.credentials(Hop::Jump, Box::new(|| false)));
+                let port = &client.port;
+                let batch = port.next_control().await.unwrap();
+                let id = batch
+                    .items
+                    .iter()
+                    .find_map(|item| match item {
+                        Notice::Request { id, .. } => Some(*id),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(port.ack(batch.instance, batch.sequence).await.unwrap());
+                assert!(matches!(
+                    port.host_request(id).await.unwrap(),
+                    Some((HostRequest::Authenticate { jump: true }, _))
+                ));
+                let answer = HostAnswer::PromptPassword {
+                    prompt: "Password for user@jump:".into(),
+                    denied: "Try again.".into(),
+                };
+                assert_eq!(
+                    port.host_answer(id, answer).await.unwrap(),
+                    Decision::Accepted
+                );
+                let credential = pending.await.unwrap();
+                assert!(matches!(
+                    messages.try_recv(),
+                    Ok(Progress::Stage(crate::rules::Stage::Authenticating))
+                ));
+                let Ok(Credential::PromptPassword(read)) = credential else {
+                    panic!()
+                };
+                if !terminal {
+                    assert!(!client.asks());
+                    assert!(matches!(read(false).await, Err(SshError::AuthInput)));
+                    assert!(messages.try_recv().is_err());
+                    continue;
+                }
+                assert!(client.asks());
+                for again in [false, true] {
+                    let request = tokio::spawn(read(again));
+                    let Some(Progress::Ask(asked)) = messages.recv().await else {
+                        panic!()
+                    };
+                    assert!(!asked.echo && asked.from.is_empty());
+                    assert_eq!(asked.prompt, "Password for user@jump:");
+                    assert_eq!(asked.lead, if again { "Try again." } else { "" });
+                    assert!(asked.answer.send(None).is_ok());
+                    assert!(matches!(request.await.unwrap(), Err(SshError::Cancelled)));
+                }
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

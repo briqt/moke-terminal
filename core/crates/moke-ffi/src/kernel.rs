@@ -174,6 +174,7 @@ pub enum HostAnswer {
     Destination { target: EffectiveTarget, epoch: u64, binding: OperationId },
     Localized { messages: Vec<String> },
     Explained { text: String },
+    PromptPassword { prompt: String, denied: String },
 }
 
 impl HostAnswer {
@@ -207,6 +208,7 @@ impl HostAnswer {
                 notice,
             },
             Self::Password { value } => K::Password { value },
+            Self::PromptPassword { prompt, denied } => K::PromptPassword { prompt, denied },
             Self::Key { pem, passphrase } => K::Key { pem, passphrase },
             Self::Approval => K::Approval,
             Self::File {

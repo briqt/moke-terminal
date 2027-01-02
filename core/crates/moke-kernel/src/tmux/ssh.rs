@@ -195,7 +195,7 @@ impl Native {
             epoch: SessionNetworkEpoch(self.scope.network_epoch as u64),
             notices,
             approval: DialApproval::new(&self.port),
-            seen: Arc::default(),
+            terminal_input: None,
             dial: crate::platform::NetworkDial::new(crate::network::Holder {
                 root,
                 kind: crate::network::HolderKind::TmuxWrite,

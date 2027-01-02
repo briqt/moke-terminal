@@ -8,6 +8,7 @@ import com.briqt.moke.data.NetworkSummary
 import com.briqt.moke.data.Route
 import com.briqt.moke.data.routeSpec
 import com.briqt.moke.net.NetworkRecovery
+import com.briqt.moke.net.connectFailureText
 import com.briqt.moke.net.networkRecovery
 import android.widget.Toast
 import com.briqt.moke.R
@@ -82,6 +83,13 @@ internal abstract class KernelTransport(
         attempt.failure ?: runCatching { terminal.failure() }.exceptionOrNull()?.let(::translate)
 
     override fun ended(snapshot: TerminalProjection, failure: Throwable?) {
+        if (!snapshot.established) {
+            failureReason = when (snapshot.failureKey) {
+                "OtherServer" -> app.localized(R.string.session_other_server)
+                "RemoteUnsupported" -> app.localized(R.string.tmux_detection_unsupported)
+                else -> failure?.connectFailureText(app)
+            }
+        }
         recovery(snapshot, failure)?.let(onRecovery)
     }
 

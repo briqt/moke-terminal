@@ -177,6 +177,7 @@
     <string name="session_connect_failed">Connessione non riuscita</string>
     <string name="session_ended">Sessione terminata</string>
     <string name="session_disconnected">Connessione persa</string>
+    <string name="session_reconnect_cancelled">Riconnessione annullata</string>
     <string name="session_restrained">Il sistema potrebbe aver limitato l’accesso alla rete in background. Attiva «Ignora ottimizzazione batteria» per ridurre le disconnessioni.</string>
     <string name="session_tmux_hint">tmux non è attivo per questo host. Quando è attivo, i programmi continuano a funzionare in caso di disconnessione.</string>
     <string name="reconnect">Riconnetti</string>
@@ -339,7 +340,9 @@
     <string name="files_recovery_pending">La connessione file precedente non è ancora chiusa. Riprova.</string>
     <string name="sftp_operation_failed">Operazione sul file remoto non riuscita.</string>
     <string name="ssh_auth_failed">Autenticazione SSH non riuscita. Verifica le credenziali.</string>
-    <string name="ssh_auth_input">Questo server richiede un codice o un’approvazione per accedere, possibile solo nel terminale.</string>
+    <string name="ssh_auth_input">È necessaria una risposta per accedere. Accedi dal terminale.</string>
+    <string name="ssh_password_prompt">Password per %1$s:</string>
+    <string name="ssh_password_rejected">Password errata. Riprova.</string>
     <string name="ssh_unknown_host">Impossibile risolvere il nome dell’host.</string>
     <string name="ssh_connection_reset">La connessione SSH è stata chiusa.</string>
     <string name="ssh_protocol_error">Errore di protocollo SSH.</string>

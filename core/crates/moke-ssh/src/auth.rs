@@ -64,6 +64,9 @@ struct Turn {
     /// The methods for another password, once the server refused one and
     /// nothing else can have been wrong.
     again: MethodSet,
+    prompt: Option<crate::hooks::PasswordPrompt>,
+    // A method change must not reset the budget for rejected answers.
+    retries_left: u32,
 }
 
 impl Turn {
@@ -72,7 +75,17 @@ impl Turn {
             left,
             retry: "",
             again: MethodSet::empty(),
+            prompt: None,
+            retries_left: LOGIN_PROMPTS - 1,
         }
+    }
+
+    fn retry_prompt(&mut self) -> bool {
+        if self.prompt.is_none() || self.retries_left == 0 {
+            return false;
+        }
+        self.retries_left -= 1;
+        true
     }
 
     fn done(&mut self, reply: AuthResult) -> Result<(), SshError> {
@@ -287,6 +300,39 @@ impl Authentication {
                     conversation = !turn.again.contains(&MethodKind::Password);
                 }
             }
+            Credential::PromptPassword(prompt) => {
+                // An unattended connection can still succeed without a
+                // password. Ask the server before looking for a terminal.
+                // OpenSSH can require a conversation before any password.
+                let methods = match within(&mut left, handle.authenticate_none(user)).await? {
+                    AuthResult::Success => return Ok(()),
+                    AuthResult::Failure {
+                        remaining_methods, ..
+                    } => remaining_methods,
+                };
+                if !peer.hooks.asks() {
+                    return Err(SshError::AuthInput);
+                }
+                let mut turn = Turn::new(left);
+                turn.prompt = Some(prompt);
+                let login = async {
+                    let password = methods.contains(&MethodKind::Password);
+                    if methods.contains(&MethodKind::KeyboardInteractive)
+                        && (!password || peer.server.starts_with(b"SSH-2.0-OpenSSH"))
+                    {
+                        talk(handle, peer, None, true, &mut turn).await
+                    } else if password {
+                        give_password(handle, peer, None, &mut turn).await
+                    } else {
+                        Err(SshError::AuthFailed)
+                    }
+                };
+                tokio::select! {
+                    biased;
+                    _ = self.disconnected.cancelled() => Err(SshError::Io { kind: IoKind::Reset }),
+                    result = login => result,
+                }
+            }
             Credential::Key { pem, passphrase } => {
                 // Bounded local key derivation must not consume the peer's response time.
                 let key = self.load(peer.hop, pem, passphrase).await?;
@@ -433,12 +479,16 @@ async fn give_password<H: Handler>(
         let password = if let Some(password) = saved {
             password
         } else {
-            let question = Question {
-                lead: lead.into(),
-                prompt: text.password.into(),
-                echo: false,
+            typed = if let Some(prompt) = &turn.prompt {
+                timeout(ANSWER_TIMEOUT, prompt(attempts != 0)).await??
+            } else {
+                let question = Question {
+                    lead: lead.into(),
+                    prompt: text.password.into(),
+                    echo: false,
+                };
+                ask(peer, question).await?
             };
-            typed = ask(peer, question).await?;
             attempts += 1;
             turn.left = ANSWERED_TIMEOUT;
             &typed
@@ -451,12 +501,19 @@ async fn give_password<H: Handler>(
             peer.hooks.report(peer.hop, Report::PasswordAccepted);
         }
         let result = turn.done(reply);
-        let again = saved.is_none() && turn.again.contains(&MethodKind::Password);
-        if result != Err(SshError::AuthFailed) || !again || !peer.hooks.retries() {
+        if result != Err(SshError::AuthFailed)
+            || saved.is_some()
+            || !turn.again.contains(&MethodKind::Password)
+        {
             return result;
         }
-        if config.is_some() && attempts >= LOGIN_PROMPTS {
-            return Err(SshError::AuthFailed);
+        let retry = if turn.prompt.is_some() {
+            turn.retry_prompt()
+        } else {
+            peer.hooks.retries() && (config.is_none() || attempts < LOGIN_PROMPTS)
+        };
+        if !retry {
+            return result;
         }
         lead = text.denied;
     }
@@ -473,38 +530,48 @@ async fn talk<H: Handler>(
 ) -> Result<(), SshError> {
     let mut answered = false;
     let signed_in = async {
-        match converse(
-            handle,
-            peer,
-            password,
-            &mut answered,
-            &mut turn.left,
-            turn.retry,
-        )
-        .await?
-        {
-            Talk::Accepted => Ok(()),
-            Talk::Refused {
-                methods,
-                partial,
-                asked,
-            } if methods.contains(&MethodKind::Password) && (partial || untried && !asked) => {
-                if partial {
-                    turn.retry = "";
+        loop {
+            match converse(
+                handle,
+                peer,
+                password,
+                &mut answered,
+                &mut turn.left,
+                turn.retry,
+            )
+            .await?
+            {
+                Talk::Accepted => return Ok(()),
+                Talk::Refused {
+                    methods,
+                    partial: false,
+                    asked: true,
+                } if methods.contains(&MethodKind::KeyboardInteractive) && turn.retry_prompt() => {
+                    // Let the server supply the next prompt and instructions.
+                    continue;
                 }
-                give_password(handle, peer, password, turn).await
-            }
-            Talk::Refused {
-                methods,
-                partial,
-                asked,
-            } => {
-                // An answer of the user may have been wrong instead of the
-                // password. Without one there is nothing to enter again.
-                if !partial && asked == password.is_none() {
-                    turn.again = methods;
+                Talk::Refused {
+                    methods,
+                    partial,
+                    asked,
+                } if methods.contains(&MethodKind::Password) && (partial || untried && !asked) => {
+                    if partial {
+                        turn.retry = "";
+                    }
+                    return give_password(handle, peer, password, turn).await;
                 }
-                Err(SshError::AuthFailed)
+                Talk::Refused {
+                    methods,
+                    partial,
+                    asked,
+                } => {
+                    // An answer of the user may have been wrong instead of the
+                    // password. Without one there is nothing to enter again.
+                    if !partial && asked == password.is_none() {
+                        turn.again = methods;
+                    }
+                    return Err(SshError::AuthFailed);
+                }
             }
         }
     };

@@ -88,7 +88,10 @@ impl Display {
         for line in lead.lines().filter(|line| !line.trim().is_empty()) {
             text = text + line + "\r\n";
         }
-        text = text + "(" + &plain(&question.from) + ") " + &plain(&question.prompt);
+        if !question.from.is_empty() {
+            text = text + "(" + &plain(&question.from) + ") ";
+        }
+        text.push_str(&plain(&question.prompt));
         self.questions += 1;
         self.asking = Some(Asking {
             number: self.questions,

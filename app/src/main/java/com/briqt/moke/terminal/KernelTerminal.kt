@@ -78,6 +78,9 @@ internal abstract class KernelTerminal(context: Context) {
     /** Whether the screen has [value] already, so that nobody has to go to the main thread for it. */
     internal fun sampleTaken(value: ULong) = ::engine.isInitialized && engine.sample >= value
     var onEstablished: (() -> Unit)? = null
+    /** Localized explanation for a reconnect that ends without a new screen to keep. */
+    var failureReason: String? = null
+        protected set
     private lateinit var engine: KernelScreen
     protected val screen: KernelScreen get() = engine
     private val commands = Channel<TerminalCommand>(COMMAND_CAPACITY)

@@ -10,6 +10,7 @@ import com.briqt.moke.core.uniffi.tmuxListingKey
 import kotlinx.coroutines.async
 import android.os.SystemClock
 import com.briqt.moke.MokeApplication
+import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.HostKeys
 import com.briqt.moke.core.uniffi.OperationId
 import com.briqt.moke.core.uniffi.ProgramStatus
@@ -116,6 +117,10 @@ class TermSession internal constructor(
     internal var published = false
     internal val connectionId get() = scopeKey.connectionId
     internal var previousCatalog: TmuxUiState? = null
+    // The last disconnected terminal is still readable while a replacement
+    // signs in. Only one screen is retained, even across failed retries.
+    internal var priorTerminal: TermSession? = null
+    internal fun takePriorTerminal() = priorTerminal.also { priorTerminal = null }
     internal var lastDirectory: SessionDirectory? = null
     private var retainingTitle = false
 
@@ -175,6 +180,8 @@ class TermSession internal constructor(
     val dataReady = MutableStateFlow(false)
     @Volatile internal var dataReadyAtElapsedMs: Long = -1L
     val connectFailed = MutableStateFlow(false)
+    // A failed retry belongs to the end bar, never to the old terminal's scrollback.
+    internal val reconnectNotice = MutableStateFlow<String?>(null)
     /** The connection was lost after it had come up, unlike when the remote shell exits. */
     val disconnected = MutableStateFlow(false)
     /** Whether or not notifications are on. [SessionManager.seen] and the end of the session clear it. */
@@ -420,6 +427,7 @@ class SessionManager internal constructor(
                 session?.attention?.value = null
                 session?.endMetadata()
                 session?.tmux?.dataEnded()
+                if (session != null) restoreTerminal(session)
             },
             // An empty OSC clears the dynamic title; it must not freeze an obsolete fallback name.
             onTitle = { if (alive.value) title.value = it.orEmpty() },
@@ -472,6 +480,7 @@ class SessionManager internal constructor(
             if (inPlaceOf.alive.value) ts.previousCatalog = inPlaceOf.tmuxShown.value.takeIf { it.snapshot?.verified == true }
         }
         val onUp: () -> Unit = {
+            ts.takePriorTerminal()?.let { dispose(it, true) }
             ts.dataReadyAtElapsedMs = SystemClock.elapsedRealtime()
             ts.dataReady.value = true
             tmux.ready(ts)
@@ -506,7 +515,17 @@ class SessionManager internal constructor(
         }
         tmux.registered(ts)
         tmux.orderChanged(_sessions.value.map { it.connectionId })
-        old?.let { dispose(it, true) }
+        if (old != null) {
+            if (!old.alive.value && old.dataReady.value && !ts.dataReady.value) {
+                ts.priorTerminal = old
+                old.published = false
+                attachmentUploads.forget(old.id)
+                TerminalAlerts.cancel(appContext, old.id)
+            } else {
+                if (!ts.dataReady.value) ts.priorTerminal = old.takePriorTerminal()
+                dispose(old, true)
+            }
+        }
         consume?.takeUnless { it === old }?.let { dispose(it, true) }
         if (ts.keepAliveEligible) MokeSessionService.ensureRunning(appContext)
         val titleChanges = combine(ts.title, ts.customTitle, ts.customPrefix, ts.tmuxShown, ts.alive, ts.directory,
@@ -515,6 +534,8 @@ class SessionManager internal constructor(
         val reports = ts.transport.program.distinctUntilChangedBy { it?.copy(app = "", title = "") }.onEach { reported(ts, it) }
         sessionJobs[ts.connectionId] = scope.launch { titleChanges.launchIn(this); reports.launchIn(this) }
         refreshDisplayTitles()
+        // Measuring the terminal can fail synchronously, even before publication.
+        if (!ts.alive.value) restoreTerminal(ts)
     }
 
     internal fun settle(ts: TermSession, current: TmuxSessionRef? = null, owner: Handoff? = null): Boolean {
@@ -720,6 +741,36 @@ class SessionManager internal constructor(
         TerminalAlerts.cancel(appContext, id)
     }
 
+    /** Cancel only the login still shown for this attempt. Return true
+     * when the old, disconnected session was put back in its list slot. */
+    internal fun cancelLogin(attempt: TermSession): Boolean {
+        if (get(attempt.id) !== attempt || !attempt.transport.asking.value || attempt.dataReady.value) return false
+        if (restoreTerminal(attempt, cancelled = true)) return true
+        close(attempt)
+        return false
+    }
+
+    /** Keep the original session and its trackers until a replacement really connects. */
+    private fun restoreTerminal(attempt: TermSession, cancelled: Boolean = false): Boolean {
+        if (get(attempt.id) !== attempt) return false
+        val prior = attempt.takePriorTerminal() ?: return false
+        prior.draft.value = attempt.draft.value
+        prior.setTitleOverrides(attempt.customPrefix.value, attempt.customTitle.value)
+        prior.recovery.value = attempt.recovery.value.takeUnless { cancelled }
+        prior.loginNetwork.value = attempt.loginNetwork.value.takeUnless { cancelled }
+        prior.reconnectNotice.value = when {
+            cancelled -> appContext.localized(R.string.session_reconnect_cancelled)
+            attempt.controller.engineFailed.value -> appContext.localized(R.string.terminal_engine_error)
+            else -> attempt.transport.failureReason ?: appContext.localized(R.string.session_connect_failed)
+        }
+        prior.published = true
+        _sessions.update { list -> list.map { if (it === attempt) prior else it } }
+        dispose(attempt, true)
+        tmux.orderChanged(_sessions.value.map { it.connectionId })
+        refreshDisplayTitles()
+        return true
+    }
+
     fun close(id: String) {
         val session = get(id) ?: return
         dispose(session, notifyBackend = true)
@@ -732,6 +783,7 @@ class SessionManager internal constructor(
 
     internal fun dispose(session: TermSession, notifyBackend: Boolean = false) {
         if (!session.markUserClosed()) return
+        session.takePriorTerminal()?.let { dispose(it, true) }
         val id = session.id
         session.endMetadata()
         if (notifyBackend) tmux.close(session)

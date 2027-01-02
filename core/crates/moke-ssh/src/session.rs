@@ -51,6 +51,8 @@ pub struct Target {
 /// Read once per hop, after key exchange. Deliberately not printable.
 pub enum Credential {
     Password(String),
+    /// No password is stored. Ask only if this server accepts passwords.
+    PromptPassword(crate::hooks::PasswordPrompt),
     Key {
         pem: String,
         passphrase: Option<String>,

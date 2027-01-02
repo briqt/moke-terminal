@@ -191,6 +191,7 @@
     <string name="session_connect_failed">Connection failed</string>
     <string name="session_ended">Session ended</string>
     <string name="session_disconnected">Connection lost</string>
+    <string name="session_reconnect_cancelled">Reconnection cancelled</string>
     <string name="session_restrained">The system may have restricted network access in the background. Turn on “Ignore battery optimizations” to reduce disconnections.</string>
     <string name="session_tmux_hint">tmux is not enabled for this host. When enabled, programs stay running if the connection drops.</string>
     <string name="reconnect">Reconnect</string>
@@ -373,7 +374,9 @@
     <string name="files_recovery_pending">The previous file connection hasn\'t closed yet. Try again.</string>
     <string name="sftp_operation_failed">The remote file operation failed.</string>
     <string name="ssh_auth_failed">SSH authentication failed. Check your credentials.</string>
-    <string name="ssh_auth_input">This server asks for a code or an approval to log in, which is only possible in a terminal.</string>
+    <string name="ssh_auth_input">This sign-in requires a response. Sign in from a terminal.</string>
+    <string name="ssh_password_prompt">Password for %1$s:</string>
+    <string name="ssh_password_rejected">Incorrect password. Try again.</string>
     <string name="ssh_unknown_host">Couldn\'t resolve the host name.</string>
     <string name="ssh_connection_reset">The SSH connection was closed.</string>
     <string name="ssh_protocol_error">SSH protocol error.</string>

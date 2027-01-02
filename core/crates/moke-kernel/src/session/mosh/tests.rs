@@ -1471,7 +1471,7 @@ mod approval {
             notices: notices.clone(),
             approval: DialApproval::new(port),
             dial: crate::platform::NetworkDial::session(port, op(1), op(1)),
-            seen: Arc::default(),
+            terminal_input: None,
         })
     }
 

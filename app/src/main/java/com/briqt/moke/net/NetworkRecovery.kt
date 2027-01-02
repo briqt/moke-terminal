@@ -1,5 +1,6 @@
 package com.briqt.moke.net
 
+import com.briqt.moke.core.uniffi.HostKeys
 import com.briqt.moke.core.uniffi.networkFailureRecovery
 import com.briqt.moke.data.NetworkSummary
 import com.briqt.moke.data.Route
@@ -18,6 +19,8 @@ data class NetworkRecovery(
     val kind: RecoveryKind,
     val network: NetworkSummary? = null,
     val targetHostId: String? = null,
+    /** A plain shell must reach the server verified by the failed probe. */
+    val shellServer: HostKeys? = null,
 )
 
 /** Which recovery a failure offers is the kernel's to say. */

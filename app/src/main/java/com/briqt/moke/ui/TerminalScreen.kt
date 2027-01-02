@@ -744,8 +744,12 @@ fun TerminalScreen(
             }
         }
     }
+    // Only an outstanding question belongs to this screen. Back must
+    // never send an interrupt to a program that has since started.
+    val asking by ts.transport.asking.collectAsState()
     // 返回键先收起浮在终端上的东西，再离开终端页。
-    BackHandler(enabled = selectingText || entityMenu != null || keysOpen || searchOpen || showComposer) {
+    BackHandler(enabled = selectingText || entityMenu != null || keysOpen || searchOpen || showComposer ||
+        (asking && !dialogOpen)) {
         when {
             selectingText -> {
                 view.dismissTextSelectionMode()
@@ -755,6 +759,10 @@ fun TerminalScreen(
             keysOpen -> keysOpen = false
             searchOpen -> closeSearch()
             showComposer -> closeComposer()
+            asking && ts.transport.asking.value -> {
+                keyboard?.hide()
+                onBack()
+            }
         }
     }
 
@@ -1072,6 +1080,7 @@ fun TerminalScreen(
             }
 
             if (endNotice != null) {
+                val reconnectNotice by ts.reconnectNotice.collectAsState()
                 val action = recovery?.takeIf { it.kind != RecoveryKind.RETRY }
                     ?: loginNetwork?.let { NetworkRecovery(RecoveryKind.LOGIN_NETWORK, it) }
                     ?: if (connectFailed) NetworkRecovery(RecoveryKind.EDIT_HOST) else null
@@ -1080,7 +1089,8 @@ fun TerminalScreen(
                     endNotice = endNotice,
                     ground = ground,
                     horizontalCutout = horizontalCutout,
-                    connectFailed = connectFailed,
+                    connectFailed = connectFailed || reconnectNotice != null,
+                    reconnectNotice = reconnectNotice,
                     endedInBackground = endedInBackground,
                     endedByRestraint = endedByRestraint,
                     ignoringBatteryOptimizations = ignoringBatteryOptimizations,
@@ -1231,13 +1241,14 @@ internal fun TerminalEndBar(
     onRecover: (NetworkRecovery) -> Unit,
     onAllowBackground: () -> Unit,
     onReconnect: () -> Unit,
+    reconnectNotice: String? = null,
 ) {
     val restraintEligible = endedByRestraint && !ignoringBatteryOptimizations && canReconnectFromNotice(endNotice)
     val restraintShowing = if (restraintEligible) rememberOneTimeShowing(RestraintSlot, sessionKey) else null
     val tmuxHintEligible = shouldOfferTmuxHint(endNotice, endedInBackground, hostEligibleForTmuxHint)
     val tmuxHintShowing = if (tmuxHintEligible) rememberOneTimeShowing(TmuxHintSlot, sessionKey) else null
     val showTmuxHint = tmuxHintShowing?.held == true
-    val hasNote = restraintShowing?.held == true || showTmuxHint
+    val hasNote = reconnectNotice != null || restraintShowing?.held == true || showTmuxHint
     Surface(Modifier.fillMaxWidth(), color = ground, contentColor = MaterialTheme.colorScheme.onSurface) { Column {
         HorizontalDivider()
         CenteredItem(
@@ -1260,6 +1271,7 @@ internal fun TerminalEndBar(
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
                     )
+                    reconnectNotice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     restraintShowing?.let { OneTimeNoteText(R.string.session_restrained, it) }
                     tmuxHintShowing?.let { OneTimeNoteText(R.string.session_tmux_hint, it) }
                 },

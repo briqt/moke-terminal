@@ -54,6 +54,10 @@ impl Drop for GatewayLease {
     }
 }
 
+/// Reads one password from the terminal for a verified hop. The argument
+/// says whether the server rejected the preceding answer.
+pub type PasswordPrompt = Box<dyn Fn(bool) -> Hook<Zeroizing<String>> + Send + Sync>;
+
 /// What a server wants to know to let the user in, as it words it. The text
 /// is not fit to be shown before control characters are taken out.
 pub struct Question {

@@ -398,7 +398,7 @@ impl<H: Handshake> Dialer<H> {
             epoch: SessionNetworkEpoch(self.epoch),
             notices,
             approval: approval.clone(),
-            seen: Arc::default(),
+            terminal_input: None,
             dial: crate::platform::NetworkDial::new(crate::network::Holder {
                 root: self.root,
                 kind: crate::network::HolderKind::Files,

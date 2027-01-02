@@ -752,7 +752,7 @@ async fn establish(
         notices,
         approval: DialApproval::new(port),
             dial: crate::platform::NetworkDial::session(port, op, op),
-        seen: d.seen.clone(),
+        terminal_input: Some(d.seen.clone()),
     });
     let mut opening = connector(Opening {
         outgoing: inbox.outgoing.clone(),

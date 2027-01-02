@@ -5,6 +5,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.briqt.moke.MokeApplication
+import com.briqt.moke.R
+import com.briqt.moke.localized
 import com.briqt.moke.core.uniffi.*
 import com.briqt.moke.data.*
 import com.briqt.moke.net.NetworkCuts
@@ -1026,7 +1028,16 @@ internal class HostAttempt(
                     check(live())
                     when (material) {
                         is AuthenticationMaterial.Key -> HostAnswer.Key(material.pem, material.passphrase)
-                        is AuthenticationMaterial.Password -> HostAnswer.Password(material.value)
+                        is AuthenticationMaterial.Password -> if (material.value.isNotEmpty()) {
+                            HostAnswer.Password(material.value)
+                        } else {
+                            val hop = host(request.jump)
+                            val account = "${hop.username}@${hop.host}"
+                            HostAnswer.PromptPassword(
+                                app.localized(R.string.ssh_password_prompt, account),
+                                app.localized(R.string.ssh_password_rejected),
+                            )
+                        }
                         AuthenticationMaterial.None -> {
                             if (prompt(resource, host(request.jump).displayName, dismissed) == null) HostAnswer.Failed else {
                                 if (!live()) withdraw(resource)

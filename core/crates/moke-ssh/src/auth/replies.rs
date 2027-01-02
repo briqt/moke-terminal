@@ -374,6 +374,8 @@ pub(super) struct User {
     slow: Duration,
     /// Entered one after another for a password that was refused.
     passwords: Option<&'static [&'static str]>,
+    input: Option<&'static [&'static str]>,
+    prompted: Arc<Mutex<Vec<bool>>>,
     /// The request for a password that is answered only after a report.
     waits: Option<usize>,
     told: Arc<Mutex<Vec<String>>>,
@@ -429,7 +431,21 @@ impl AsyncHooks for User {
     }
     fn credentials(&self, _: Hop, _: Box<dyn Fn() -> bool + Send>) -> Hook<Credential> {
         let pem = include_str!("../../tests/fixtures/keys/corpus/ossh-ed25519-plain");
-        let credential = if self.key {
+        let credential = if let Some(values) = self.input {
+            let prompted = self.prompted.clone();
+            let wait = self.slow;
+            Credential::PromptPassword(Box::new(move |again| {
+                let mut calls = prompted.lock().unwrap();
+                let value = values.get(calls.len()).copied();
+                calls.push(again);
+                Box::pin(async move {
+                    clock::AHEAD.with(|ahead| *ahead.lock().unwrap() += wait);
+                    value
+                        .map(|v| Zeroizing::new(v.to_owned()))
+                        .ok_or(SshError::Cancelled)
+                })
+            }))
+        } else if self.key {
             Credential::Key {
                 pem: pem.into(),
                 passphrase: None,
@@ -771,6 +787,167 @@ fn with_retries(
     });
     let (result, sent) = block_on(play(script, Some(&person)));
     (result, sent, person.given.load(Ordering::Relaxed))
+}
+
+#[test]
+fn a_terminal_password_is_requested_only_for_an_offered_method() {
+    let none = Sent::None("u".into());
+    let password = |value: &str| Sent::Password("u".into(), value.into());
+    let only = Verdict::Refuse {
+        password: true,
+        interactive: false,
+        partial: false,
+    };
+    let server = Script {
+        none: only,
+        password: only,
+        right: Some("right"),
+        ..script(vec![])
+    };
+    let login = |script: Script, input: &'static [&'static str], terminal, slow| {
+        let person = Arc::new(User {
+            terminal,
+            input: Some(input),
+            slow,
+            ..user(Some(&["server answer"]))
+        });
+        let outcome = block_on(play(script, Some(&person)));
+        let calls = person.prompted.lock().unwrap().clone();
+        (outcome, calls)
+    };
+    for name in [OPENSSH, "SSH-2.0-dropbear_2024.86"] {
+        let script = Script {
+            name,
+            ..server.clone()
+        };
+        let result = login(script.clone(), &["typo", "right"], true, Duration::ZERO);
+        assert_eq!(
+            result,
+            (
+                (
+                    Ok(()),
+                    vec![none.clone(), password("typo"), password("right")]
+                ),
+                vec![false, true]
+            )
+        );
+        let result = login(script, &["a", "b", "c", "right"], true, Duration::ZERO);
+        assert_eq!(
+            result,
+            (
+                (
+                    Err(SshError::AuthFailed),
+                    vec![none.clone(), password("a"), password("b"), password("c")]
+                ),
+                vec![false, true, true]
+            )
+        );
+    }
+    let refused = Script {
+        password: NOT_TAKEN,
+        ..server.clone()
+    };
+    assert_eq!(
+        login(refused, &["a", "right"], true, Duration::ZERO),
+        (
+            (Err(SshError::AuthFailed), vec![none.clone(), password("a")]),
+            vec![false]
+        )
+    );
+    assert_eq!(
+        login(server.clone(), &[], true, Duration::ZERO),
+        ((Err(SshError::Cancelled), vec![none.clone()]), vec![false])
+    );
+    assert_eq!(
+        login(server.clone(), &["unused"], false, Duration::ZERO),
+        ((Err(SshError::AuthInput), vec![none.clone()]), vec![])
+    );
+    assert_eq!(
+        login(server.clone(), &["late"], true, Duration::from_secs(301)),
+        (
+            (
+                Err(SshError::Io {
+                    kind: IoKind::Timeout
+                }),
+                vec![none.clone()]
+            ),
+            vec![false]
+        )
+    );
+    let accepted = Script {
+        none: Verdict::Accept,
+        ..server.clone()
+    };
+    assert_eq!(
+        login(accepted, &[], false, Duration::ZERO),
+        ((Ok(()), vec![none.clone()]), vec![])
+    );
+    let no_method = Script {
+        none: Verdict::Refuse {
+            password: false,
+            interactive: false,
+            partial: false,
+        },
+        ..server.clone()
+    };
+    assert_eq!(
+        login(no_method, &[], true, Duration::ZERO),
+        ((Err(SshError::AuthFailed), vec![none.clone()]), vec![])
+    );
+    for offered in [NOT_TAKEN, REFUSED] {
+        let interactive = Script {
+            none: offered,
+            ..script(vec![vec![hidden("Code: ", "server answer")]])
+        };
+        assert_eq!(
+            login(interactive, &[], true, Duration::ZERO),
+            (
+                (
+                    Ok(()),
+                    vec![
+                        none.clone(),
+                        Sent::Start("u".into(), String::new()),
+                        sent_answers(&["server answer"])
+                    ]
+                ),
+                vec![]
+            )
+        );
+    }
+}
+
+#[test]
+fn an_unsaved_interactive_login_retries_on_the_same_connection() {
+    let script = Script {
+        none: NOT_TAKEN,
+        ..script(vec![vec![hidden("Enter secret: ", "right")]])
+    };
+    for (last, expected) in [("right", Ok(())), ("bad", Err(SshError::AuthFailed))] {
+        let answers: &'static [&'static str] = if last == "right" {
+            &["one", "two", "right"]
+        } else {
+            &["one", "two", "bad", "right"]
+        };
+        let person = Arc::new(User {
+            terminal: true,
+            input: Some(&[]),
+            ..user(Some(answers))
+        });
+        let (result, sent) = block_on(play(script.clone(), Some(&person)));
+        assert_eq!(result, expected);
+        let mut steps = vec![Sent::None("u".into())];
+        for answer in ["one", "two", last] {
+            steps.push(Sent::Start("u".into(), String::new()));
+            steps.push(sent_answers(&[answer]));
+        }
+        assert_eq!(sent, steps);
+        assert!(person.prompted.lock().unwrap().is_empty());
+        let questions = asked(&person);
+        assert_eq!(questions.len(), 3);
+        assert!(questions.iter().all(|(lead, prompt, echo)| !echo
+            && prompt == "Enter secret: "
+            && lead == "Sign in\nTwo steps"));
+    }
 }
 
 #[test]

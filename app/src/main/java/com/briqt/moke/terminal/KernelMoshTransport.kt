@@ -114,6 +114,11 @@ internal class KernelMoshTransport(
         // The terminal only says that mosh did not start. The key adds the kernel's own word for why.
         if (snapshot.failureKey.startsWith(CLIENT_FAILED)) Log.w("moke-terminal", "mosh did not start: ${snapshot.failureKey}")
         super.ended(snapshot, failure)
+        when (snapshot.failureKey) {
+            "MoshServerMissing" -> failureReason = app.localized(R.string.mosh_server_missing)
+            "MoshTimeout" -> failureReason = app.localized(R.string.mosh_bootstrap_timeout, BOOTSTRAP_TIMEOUT_SECONDS)
+            "MoshUnparsed" -> failureReason = app.localized(R.string.mosh_bootstrap_unparsed)
+        }
     }
 
     override suspend fun forwardSession(): TerminalHandle? = awaitForwardSession()

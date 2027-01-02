@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
+import com.briqt.moke.core.uniffi.HostKeys
 import com.briqt.moke.core.uniffi.ProgramNeed
 import com.briqt.moke.core.uniffi.ProgramState
 import com.briqt.moke.core.uniffi.ProgramStatus
@@ -18,6 +19,8 @@ import com.briqt.moke.core.uniffi.VtEngineUpdate
 import com.briqt.moke.data.Host
 import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.data.summary
+import com.briqt.moke.net.NetworkRecovery
+import com.briqt.moke.net.RecoveryKind
 import com.briqt.moke.ui.finishTerminalApplication
 import com.briqt.moke.ui.freezeSessionCloseTarget
 import com.briqt.moke.ui.observesCurrentTmux
@@ -48,6 +51,76 @@ class SessionAttentionTest {
     private val notifications get() = shownNotifications.size
     private fun open() = app.sessions.open(Host(label = "Box", host = "box.example", username = "u").summary(),
         refusal = "unavailable", networkEpoch = 0, ephemeral = true)
+
+    private fun disconnected() = open().also {
+        it.transport.onEstablished?.invoke()
+        it.session.onProjectedEnd(1)
+        assertTrue(it.disconnected.value)
+    }
+
+    private fun retry(old: TermSession, reason: String = "unavailable") =
+        app.sessions.open(old.host, networkEpoch = 0, refusal = reason, ephemeral = true, inPlaceOf = old)
+
+    @Test fun failedAndTimedOutLoginsReturnToTheSameDisconnectedTerminal() {
+        val old = disconnected()
+        for (error in listOf(R.string.ssh_auth_failed, R.string.net_err_timeout)) {
+            val failed = retry(old, app.getString(error))
+            failed.session.onProjectedEnd(-1)
+            assertTrue(app.sessions.get(old.id) === old)
+            assertTrue(old.disconnected.value)
+            assertEquals(app.getString(error), old.reconnectNotice.value)
+            assertFalse(old.connectFailed.value)
+            assertFalse(old.isClosedByUser)
+            assertTrue(failed.isClosedByUser)
+        }
+    }
+
+    @Test fun cancellingLoginRestoresOnlyTheDisconnectedTerminalBeingReplaced() {
+        val sessions = app.sessions
+        val old = disconnected()
+        val probe = retry(old)
+        val shell = NetworkRecovery(RecoveryKind.USE_SHELL, shellServer = HostKeys("SHA256:peer", null))
+        probe.recovery.value = shell
+        probe.session.onProjectedEnd(-1)
+        assertEquals(shell, old.recovery.value)
+        val next = retry(old)
+        next.transport.asking.value = true
+        assertTrue(sessions.cancelLogin(next))
+        assertTrue(sessions.get(old.id) === old)
+        assertTrue(old.disconnected.value)
+        assertFalse(old.isClosedByUser)
+        assertTrue(next.isClosedByUser)
+        assertNull(old.recovery.value)
+        assertEquals(app.getString(R.string.session_reconnect_cancelled), old.reconnectNotice.value)
+        val current = retry(old)
+        assertFalse(sessions.cancelLogin(next))
+        assertTrue(sessions.get(old.id) === current)
+        sessions.close(current)
+        assertTrue(old.isClosedByUser)
+
+        val first = open()
+        first.transport.asking.value = true
+        assertFalse(sessions.cancelLogin(first))
+        assertNull(sessions.get(first.id))
+    }
+
+    @Test fun onlyAnEstablishedReplacementReleasesTheOldTerminal() {
+        val old = open()
+        old.session.updateSize(80, 24, 8, 16)
+        old.transport.onEstablished?.invoke()
+        old.session.onProjectedEnd(1)
+        val screen = checkNotNull(old.session.emulator)
+        val ready = retry(old)
+        assertTrue(old.session.emulator === screen)
+        assertFalse(old.isClosedByUser)
+        ready.transport.onEstablished?.invoke()
+        assertTrue(old.isClosedByUser)
+        assertNull(old.session.emulator)
+        assertNull(ready.priorTerminal)
+        assertFalse(app.sessions.cancelLogin(ready))
+        ready.session.onProjectedEnd(1)
+        assertTrue(app.sessions.get(ready.id) === ready)
+    }
 
     @Test fun rowNumbersSurviveReorderingClosingAndPreviewAndReachNotifications() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)

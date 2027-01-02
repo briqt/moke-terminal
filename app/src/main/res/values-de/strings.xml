@@ -170,6 +170,7 @@
     <string name="session_connect_failed">Verbindung fehlgeschlagen</string>
     <string name="session_ended">Sitzung beendet</string>
     <string name="session_disconnected">Verbindung getrennt</string>
+    <string name="session_reconnect_cancelled">Erneute Verbindung abgebrochen</string>
     <string name="session_restrained">Das System hat den Netzwerkzugriff im Hintergrund möglicherweise eingeschränkt. „Akkuoptimierung ignorieren“ aktivieren, um Verbindungsabbrüche zu reduzieren.</string>
     <string name="session_tmux_hint">tmux ist für diesen Host nicht aktiviert. Wenn es aktiviert ist, laufen Programme bei Verbindungsabbruch weiter.</string>
     <string name="reconnect">Neu verbinden</string>
@@ -332,7 +333,9 @@
     <string name="files_recovery_pending">Die vorherige Dateiverbindung wurde noch nicht geschlossen. Erneut versuchen.</string>
     <string name="sftp_operation_failed">Entfernte Dateioperation fehlgeschlagen.</string>
     <string name="ssh_auth_failed">SSH-Authentifizierung fehlgeschlagen. Anmeldedaten prüfen.</string>
-    <string name="ssh_auth_input">Dieser Server erfordert einen Code oder eine Bestätigung zur Anmeldung, was nur im Terminal möglich ist.</string>
+    <string name="ssh_auth_input">Diese Anmeldung erfordert eine Eingabe. Melden Sie sich im Terminal an.</string>
+    <string name="ssh_password_prompt">Passwort für %1$s:</string>
+    <string name="ssh_password_rejected">Falsches Passwort. Bitte erneut versuchen.</string>
     <string name="ssh_unknown_host">Hostname konnte nicht aufgelöst werden.</string>
     <string name="ssh_connection_reset">Die SSH-Verbindung wurde geschlossen.</string>
     <string name="ssh_protocol_error">SSH-Protokollfehler.</string>

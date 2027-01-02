@@ -840,7 +840,7 @@ mod bridge_tests {
             notices,
             approval: dial.clone(),
             dial: crate::platform::NetworkDial::session(&port, root, root),
-            seen: Arc::default(),
+            terminal_input: None,
         };
         let asking = tokio::spawn(async move {
             platform
@@ -1003,7 +1003,7 @@ mod bridge_tests {
             notices,
             approval: DialApproval::new(&port),
             dial: NetworkDial::session(&port, root, root),
-            seen: Arc::new(false.into()),
+            terminal_input: None,
         };
         assert!(platform.local_ssh(Hop::Target).unwrap().is_none());
         platform.port = port.clone().with_local_ssh(Arc::new(move |op, _, hop| {
@@ -1062,7 +1062,7 @@ mod bridge_tests {
                     notices,
                     approval: DialApproval::new(&port),
                     dial: NetworkDial::session(&port, root, root),
-                    seen: Arc::new(AtomicBool::new(visible)),
+                    terminal_input: Some(Arc::new(AtomicBool::new(visible))),
                 };
                 let retries = platform.retries();
                 let task = tokio::spawn(async move {

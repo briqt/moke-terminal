@@ -60,11 +60,13 @@ internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession,
             vm.reconnectSession(ts, useSsh, plain = plain)
         }
     }
-    // 连接失败 → 改配置：失败的会话只有一行报错，关掉它，编辑的是主机的**最新**配置（ts.host 是打开那一刻的快照）。
+    // A failed first login has no scrollback. A failed reconnect still has the old terminal.
     val edit = { host: com.briqt.moke.data.HostSummary ->
         if (nav.screen === page) app.change(context) {
-            vm.closeSession(ts)
-            nav.change { retain(vm.sessions.sessions.value.map { it.id }, nav.room) }
+            if (!ts.dataReady.value) {
+                vm.closeSession(ts)
+                nav.change { retain(vm.sessions.sessions.value.map { it.id }, nav.room) }
+            }
             app.editHost(host)
         }
     }
@@ -124,7 +126,13 @@ internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession,
         othersWant = sessions.filter { it !== ts }.wantAttention(),
         keyboardAway = app.keyboardAway === page.visit,
         onKeyboardAway = { app.keyboardAway = if (it) page.visit else null },
-        onBack = onBack,
+        onBack = {
+            if (!ts.transport.asking.value) {
+                onBack()
+            } else if (vm.sessions.cancelLogin(ts)) {
+                nav.change { select(HomeTab.Sessions, nav.room).go(Screen.Home) }
+            }
+        },
         onReconnect = { reconnectWith(false) },
         onClose = { vm.closeSession(ts) },
         onEditHost = { edit(ts.host) },

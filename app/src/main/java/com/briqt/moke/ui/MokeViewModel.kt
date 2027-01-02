@@ -795,15 +795,15 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun reconnectSession(
         source: TermSession, useSsh: Boolean = false, missing: Boolean = false, plain: Boolean = false,
     ): String {
-        // Even a one-time trust decision binds this retry to both original SSH hops.
-        val plainServer = if (plain) source.transport.server() ?: return "" else null
         val epoch = sessions.nextTmuxChoice(source.host.id)
         return storeMutex.withLock {
             val saved = sessions.storedRouteOf(source.host.id)
             val route = saved.route
             val ok = route as? Route.Ok
             if (sessions.get(source.id) !== source) return@withLock ""
-            if (plain && source.recovery.value?.kind != RecoveryKind.USE_SHELL) return@withLock ""
+            val plainServer = if (plain) {
+                source.recovery.value?.takeIf { it.kind == RecoveryKind.USE_SHELL }?.shellServer ?: return@withLock ""
+            } else null
             if (missing && (ok == null || !sessions.routeMatches(source, saved))) return@withLock ""
             if (ok != null && !sessions.routeMatches(source, saved)) return@withLock openSessionLocked(ok.host, epoch)
             touchHost(source.host)

@@ -67,9 +67,17 @@ internal class KernelSshTransport(
                 .replace("%1\$s", "{command}").replace("%2\$d", "{code}"))
     }
 
+    private var probeServer: HostKeys? = null
+
+    override suspend fun failureOf(snapshot: TerminalProjection, terminal: TerminalHandle): Throwable? {
+        // A reconnect can return to an older terminal. Capture the peer before releasing this one.
+        if (snapshot.failureKey == "RemoteUnsupported") probeServer = server()
+        return super.failureOf(snapshot, terminal)
+    }
+
     override fun recovery(snapshot: TerminalProjection, failure: Throwable?): NetworkRecovery? =
-        if (snapshot.failureKey == "RemoteUnsupported") NetworkRecovery(RecoveryKind.USE_SHELL)
-        else super.recovery(snapshot, failure)
+        probeServer?.let { NetworkRecovery(RecoveryKind.USE_SHELL, shellServer = it) }
+            ?: super.recovery(snapshot, failure)
 
     override fun onReady(snapshot: TerminalProjection) {
         tmuxNonce = snapshot.nonce

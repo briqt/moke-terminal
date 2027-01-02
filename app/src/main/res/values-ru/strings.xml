@@ -184,6 +184,7 @@
     <string name="session_connect_failed">Сбой подключения</string>
     <string name="session_ended">Сессия завершена</string>
     <string name="session_disconnected">Соединение прервано</string>
+    <string name="session_reconnect_cancelled">Повторное подключение отменено</string>
     <string name="session_restrained">Возможно, система ограничила доступ к сети в фоновом режиме. Чтобы сократить число разрывов подключения, включите «Без оптимизации батареи».</string>
     <string name="session_tmux_hint">Для этого хоста tmux не включён. Когда он включён, программы продолжают работу при обрыве соединения.</string>
     <string name="reconnect">Переподключить</string>
@@ -346,7 +347,9 @@
     <string name="files_recovery_pending">Предыдущее файловое подключение ещё не закрыто. Повторите попытку.</string>
     <string name="sftp_operation_failed">Ошибка удалённой файловой операции.</string>
     <string name="ssh_auth_failed">Ошибка аутентификации SSH. Проверьте учётные данные.</string>
-    <string name="ssh_auth_input">Этот сервер запрашивает код или подтверждение для входа, что возможно только в терминале.</string>
+    <string name="ssh_auth_input">Для входа требуется ответ. Войдите через терминал.</string>
+    <string name="ssh_password_prompt">Пароль для %1$s:</string>
+    <string name="ssh_password_rejected">Неверный пароль. Повторите попытку.</string>
     <string name="ssh_unknown_host">Не удалось определить имя хоста.</string>
     <string name="ssh_connection_reset">Подключение SSH закрыто.</string>
     <string name="ssh_protocol_error">Ошибка протокола SSH.</string>

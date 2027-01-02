@@ -163,6 +163,7 @@
     <string name="session_connect_failed">Koneksi gagal</string>
     <string name="session_ended">Sesi berakhir</string>
     <string name="session_disconnected">Koneksi terputus</string>
+    <string name="session_reconnect_cancelled">Penyambungan ulang dibatalkan</string>
     <string name="session_restrained">Sistem mungkin membatasi akses jaringan di latar belakang. Aktifkan “Abaikan pengoptimalan baterai” untuk mengurangi gangguan koneksi.</string>
     <string name="session_tmux_hint">tmux tidak diaktifkan untuk host ini. Jika diaktifkan, program tetap berjalan saat koneksi terputus.</string>
     <string name="reconnect">Hubungkan ulang</string>
@@ -325,7 +326,9 @@
     <string name="files_recovery_pending">Koneksi file sebelumnya belum tertutup. Coba lagi.</string>
     <string name="sftp_operation_failed">Operasi file jarak jauh gagal.</string>
     <string name="ssh_auth_failed">Autentikasi SSH gagal. Periksa kredensial Anda.</string>
-    <string name="ssh_auth_input">Server ini memerlukan kode atau persetujuan untuk login. Proses ini hanya dapat dilakukan di terminal.</string>
+    <string name="ssh_auth_input">Login ini memerlukan respons. Login melalui terminal.</string>
+    <string name="ssh_password_prompt">Kata sandi untuk %1$s:</string>
+    <string name="ssh_password_rejected">Kata sandi salah. Coba lagi.</string>
     <string name="ssh_unknown_host">Tidak dapat menemukan nama host.</string>
     <string name="ssh_connection_reset">Koneksi SSH ditutup.</string>
     <string name="ssh_protocol_error">Kesalahan protokol SSH.</string>

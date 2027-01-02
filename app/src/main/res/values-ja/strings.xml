@@ -163,6 +163,7 @@
     <string name="session_connect_failed">接続に失敗しました</string>
     <string name="session_ended">セッションが終了しました</string>
     <string name="session_disconnected">接続が切断されました</string>
+    <string name="session_reconnect_cancelled">再接続をキャンセルしました</string>
     <string name="session_restrained">システムがバックグラウンド通信を制限している可能性があります。「バッテリーの最適化を無視」を有効にすると、切断を減らせます。</string>
     <string name="session_tmux_hint">このホストでは tmux が有効になっていません。有効にすると、切断後もプログラムは停止しません。</string>
     <string name="reconnect">再接続</string>
@@ -325,7 +326,9 @@
     <string name="files_recovery_pending">前回のファイル接続がまだ閉じていません。再試行してください。</string>
     <string name="sftp_operation_failed">リモートファイル操作に失敗しました。</string>
     <string name="ssh_auth_failed">SSH 認証に失敗しました。認証情報を確認してください。</string>
-    <string name="ssh_auth_input">このサーバーへのログインにはコード入力や承認が必要で、ターミナル上でのみ行えます。</string>
+    <string name="ssh_auth_input">ログインには応答が必要です。ターミナルでログインしてください。</string>
+    <string name="ssh_password_prompt">%1$s のパスワード：</string>
+    <string name="ssh_password_rejected">パスワードが正しくありません。もう一度入力してください。</string>
     <string name="ssh_unknown_host">ホスト名を解決できませんでした。</string>
     <string name="ssh_connection_reset">SSH 接続が閉じられました。</string>
     <string name="ssh_protocol_error">SSH プロトコルエラーです。</string>
