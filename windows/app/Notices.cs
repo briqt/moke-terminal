@@ -110,12 +110,19 @@ public sealed partial class MainWindow
     internal void UpdateStrip()
     {
         notices.RemoveAll(n => n.Row is { } row && !Alive(row));
-        var next = notices.Where(n => !expandOnce && (n.Row == null || (n.Row == current && !offTerminal)))
+        Notice? Next(SessionRow? row, bool includeWindow) => notices
+            .Where(n => !expandOnce && (n.Row == null ? includeWindow : n.Row == row))
             .Where(n => n.Key != "upload.failed" || n.Row?.Remote?.Stage == "ready")
             .Where(n => n.Kind != NoticeKind.Undo || !settings)
             .Reverse().MinBy(n => n.Kind);
-        pageStrip.Show(offTerminal ? next : null);
-        view.ShowNotice(offTerminal ? null : next, notices.Find(n => n.Row == current && n.Key == "upload.failed"));
+        bool separate = offTerminal || panes.Count > 1;
+        pageStrip.Show(separate ? Next(null, true) : null);
+        foreach (var pane in panes)
+        {
+            var row = pane.Session;
+            pane.ShowNotice(offTerminal || row == null ? null : Next(row, !separate),
+                row == null ? null : notices.Find(n => n.Row == row && n.Key == "upload.failed"));
+        }
     }
 
     internal void ClearSessionNotices(SessionRow? row)

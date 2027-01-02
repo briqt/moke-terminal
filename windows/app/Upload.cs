@@ -9,47 +9,56 @@ using static MokeTerminal.MainWindow;
 
 namespace MokeTerminal;
 
-public sealed partial class PaneView
+public sealed partial class MainWindow
 {
-    private bool DecideUpload(ulong view, ulong token, string action) =>
+    internal bool DecideUpload(ulong view, ulong token, string action) =>
         host.Send("upload", view, new() { ["token"] = token, ["action"] = action },
-            result => window.Report("upload", result.Str("code"), window.FindSession(view)));
+            result => Report("upload", result.Str("code"), FindSession(view)));
 
     // Each event is the whole state of the one batch a session can have.
-    private void UploadEvent(SessionRow row, JsonElement value)
+    private void UploadEvent(SessionRow row, PaneView? owner, JsonElement value)
     {
         ulong token = value.Number("token");
         string state = value.Str("state");
-        if (pendingPaste is { Upload: true } open && open.View == row.Id)
-        {
-            pendingPaste = null;
-            HidePaste();
-        }
-        if (state != "failed") window.Withdraw("upload.failed", row);
-        if (state is "closed" or "asking" or "failed") window.Withdraw("upload", row);
+        owner?.WithdrawUpload(row);
+        if (state != "failed") Withdraw("upload.failed", row);
+        if (state is "closed" or "asking" or "failed") Withdraw("upload", row);
         var files = value.Field("files").ValueKind == JsonValueKind.Array ? value.Field("files").EnumerateArray().ToArray() : [];
         int count = value.Int("count", files.Length);
         void Decide(string action) => DecideUpload(row.Id, token, action);
         switch (state)
         {
             case "reading":
-                window.Notify(NoticeKind.Offer, "upload", Strings.PreparingUpload, row, actions: (Strings.Cancel, () => Decide("close")));
+                Notify(NoticeKind.Offer, "upload", Strings.PreparingUpload, row, actions: (Strings.Cancel, () => Decide("close")));
                 break;
-            case "asking": AskUpload(row, value, files, count); break;
+            case "asking":
+                if (owner != null && OwnsKeyboard(owner) && row.Remote != null) owner.AskUpload(row, value, files, count);
+                else Decide("close");
+                break;
             case "sending":
                 long total = (long)value.Number("total");
-                window.Notify(NoticeKind.Offer, "upload", Strings.Uploading(count, files.Length > 0 ? files[0].Str("name") : "",
+                Notify(NoticeKind.Offer, "upload", Strings.Uploading(count, files.Length > 0 ? files[0].Str("name") : "",
                     total > 0 ? (int)((long)value.Number("sent") * 100 / total) : 0), row, actions: (Strings.Cancel, () => Decide("close")));
                 break;
             case "sent":
-                window.Notify(NoticeKind.Offer, "upload", Strings.Uploaded(count), row,
+                Notify(NoticeKind.Offer, "upload", Strings.Uploaded(count), row,
                     close: () => Decide("close"), actions: (Strings.InsertPath(count), () => Decide("insert")));
                 break;
             case "failed":
-                window.Notify(NoticeKind.Offer, "upload.failed", Strings.Notice("upload", value.Str("code")), row,
+                Notify(NoticeKind.Offer, "upload.failed", Strings.Notice("upload", value.Str("code")), row,
                     close: () => Decide("close"), actions: (Strings.Retry, () => Decide("confirm")));
                 break;
         }
+    }
+}
+
+public sealed partial class PaneView
+{
+    internal void WithdrawUpload(SessionRow row)
+    {
+        if (pendingPaste is not { Upload: true } open || open.View != row.Id) return;
+        pendingPaste = null;
+        HidePaste();
     }
 
     // The reconnect notice owns the strip while the connection is down.
@@ -72,7 +81,7 @@ public sealed partial class PaneView
         InterruptedUpload.Children.Add(close);
     }
 
-    private void AskUpload(SessionRow row, JsonElement value, JsonElement[] files, int count)
+    internal void AskUpload(SessionRow row, JsonElement value, JsonElement[] files, int count)
     {
         ulong token = value.Number("token");
         var remote = row.Remote!;
@@ -80,9 +89,9 @@ public sealed partial class PaneView
         bool low = attached && Native.moke_strip(host.Handle, bound,
             (uint)Math.Ceiling(251 * XamlRoot.RasterizationScale), -1, 0) == 1;
         var prompt = new PastePrompt(row.Id, token, remote.Attempt, remote.PaneSample, inputEpoch, low ? int.MaxValue : 10, true);
-        if (row != current || !CurrentPaste(prompt))
+        if (!CurrentPaste(prompt))
         {
-            DecideUpload(row.Id, token, "close");
+            window.DecideUpload(row.Id, token, "close");
             return;
         }
         ClearPaste();

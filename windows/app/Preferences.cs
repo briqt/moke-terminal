@@ -375,7 +375,7 @@ public sealed partial class MainWindow
         if (page == about) ShowAbout(reportId);
         UpdateHeader();
         Root.UpdateLayout();
-        Bind(null, sample: page == appearance);
+        Bind(null, sample: page == appearance, pause: true);
         if (entering) EnterPage(navigation);
         (entering ? SettingsBack : CurrentSettingsButton).Focus(FocusState.Programmatic);
     }

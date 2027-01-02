@@ -25,7 +25,13 @@ public sealed partial class MainWindow : Window
     private TerminalKeys? keys;
     private bool active;
     private ulong next;
-    private readonly PaneView view;
+    private readonly List<PaneView> panes = [];
+    private PaneView view;
+
+    internal bool OwnsKeyboard(PaneView pane) => pane == view && pane.Bound != 0 && current?.Id == pane.Bound;
+    private PaneView? Owner(ulong id) => id == 0 ? null : panes.Find(p => p.Bound == id);
+    private readonly Dictionary<ulong, TerminalSurface> papers = [];
+    internal void TrackPaper(ulong token, TerminalSurface surface) => papers.Add(token, surface);
     internal bool SettingsVisible => settings;
     internal uint TerminalFont => (uint)font;
     internal bool Active => active;
@@ -55,6 +61,7 @@ public sealed partial class MainWindow : Window
         hwnd = WindowNative.GetWindowHandle(this);
         host = processHost;
         view = new(this, host, hwnd);
+        panes.Add(view);
         PageContent.Children.Add(view);
         previewSurface = new(this, host, hwnd, preview, previewPlane);
         SessionsLabel.Text = Strings.Sessions;
@@ -193,8 +200,11 @@ public sealed partial class MainWindow : Window
         {
             if (value.ValueKind == JsonValueKind.Number && value.TryGetUInt64(out ulong token))
             {
-                view.PaperEvent(kind, token);
-                previewSurface.PaperEvent(kind, token);
+                if (papers.TryGetValue(token, out var surface))
+                {
+                    surface.PaperEvent(kind, token);
+                    if (kind == "surfaceReleased") papers.Remove(token);
+                }
             }
             return;
         }
@@ -211,7 +221,16 @@ public sealed partial class MainWindow : Window
         if (msg.Field("view") is not { ValueKind: JsonValueKind.Number } number || !number.TryGetUInt64(out ulong id)) return;
         var row = FindSession(id);
         if (row == null) return;
-        if (view.Receive(row, kind, value)) return;
+        var owner = Owner(id);
+        if (kind == "upload") { UploadEvent(row, owner, value); return; }
+        if (kind == "pasteConfirm" && (owner == null || !OwnsKeyboard(owner)))
+        {
+            var token = value.Number("token");
+            if (!value.Flag("closed") && token != 0)
+                host.Send("pasteDecision", id, new() { ["token"] = token, ["accept"] = false });
+            return;
+        }
+        if (owner?.Receive(row, kind, value) == true) return;
         switch (kind)
         {
             case "controlRequired":
@@ -253,7 +272,7 @@ public sealed partial class MainWindow : Window
                 {
                     ulong sample = remote.PaneSample;
                     if (!remote.Snapshot(value)) return;
-                    if (row == current && sample != remote.PaneSample) view.ResetTerminalInput();
+                    if (sample != remote.PaneSample) owner?.ResetTerminalInput();
                 }
                 row.Update(value);
                 UpdateHeader();
@@ -451,17 +470,21 @@ public sealed partial class MainWindow : Window
         Location.Text = current?.Remote?.Target.Target ?? current?.State.Str("directory") ?? "";
     }
 
-    private bool Bind(SessionRow? row, bool sample = false)
+    private bool Bind(SessionRow? row, bool sample = false, bool pause = false)
     {
         ulong previous = view.Bound != 0 ? view.Bound : previewSurface.Bound;
         if (sample)
         {
-            if (!view.Detach() || !previewSurface.Bind(Native.Preview)) return false;
+            if (!view.Pause() || !previewSurface.Bind(Native.Preview)) return false;
         }
         else
         {
             if (!previewSurface.Detach()) return false;
-            if (row == null ? !view.Detach() : !view.Bind(row)) return false;
+            if (row == null)
+            {
+                if (!(pause ? view.Pause() : view.Detach())) return false;
+            }
+            else if (!view.Bind(row) || !view.SelectInput()) return false;
         }
         if (previous != (sample ? Native.Preview : row?.Id ?? 0)) ++navigationEpoch;
         return true;
@@ -519,10 +542,15 @@ public sealed partial class MainWindow : Window
         previewSurface.Resize(moved);
     }
 
-    private ulong PrepareShutdown(bool flush)
+    private void PrepareShutdown(bool flush, Queue<ulong> detach)
     {
-        var terminal = view.Stop();
-        var sample = previewSurface.Stop();
+        foreach (var pane in panes)
+        {
+            ulong terminal = pane.Stop();
+            if (terminal != 0) detach.Enqueue(terminal);
+        }
+        ulong sample = previewSurface.Stop();
+        if (sample != 0) detach.Enqueue(sample);
         pageStrip.Stop();
         elapsed.Stop();
         placement.Stop();
@@ -545,7 +573,6 @@ public sealed partial class MainWindow : Window
             SaveBounds();
         }
         else fontDelay.Stop();
-        return terminal != 0 ? terminal : sample;
     }
 
     private void Finish()
@@ -554,8 +581,10 @@ public sealed partial class MainWindow : Window
         {
             if (host.Destroyed)
             {
-                view.Finish();
-                previewSurface.Finish();
+                // A removed pane can still be waiting for the last native
+                // reference to its material. Destruction ends every lease.
+                foreach (var surface in papers.Values.Distinct()) surface.Finish();
+                papers.Clear();
             }
             mica?.Dispose();
         }

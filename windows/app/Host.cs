@@ -31,13 +31,13 @@ internal sealed class Host
     private readonly DispatcherQueueTimer shutdownTimer;
     private readonly uint shutdownBudget = Native.moke_shutdown_budget_ms();
     private long started;
-    private ulong detachView;
+    private readonly Queue<ulong> detach = new();
     private int writes;
     internal nint Handle => handle;
     internal bool Destroyed { get; private set; }
     internal ClosePhase Phase { get; set; }
     internal bool Closing => Phase >= ClosePhase.Preparing;
-    internal Func<bool, ulong>? PrepareShutdown { get; set; }
+    internal Action<bool, Queue<ulong>>? PrepareShutdown { get; set; }
     internal event Action<JsonElement>? Received;
     internal event Action? Stopped;
     // The terminal may have been drawn since, without any message.
@@ -328,7 +328,7 @@ internal sealed class Host
         started = Environment.TickCount64;
         fallback.Stop();
         shutdownTimer.Start();
-        try { detachView = PrepareShutdown?.Invoke(flush) ?? 0; }
+        try { PrepareShutdown?.Invoke(flush, detach); }
         catch (Exception ex) { Native.OutputDebugString($"Shutdown preparation {ex.HResult}\n"); }
         Phase = flush && writes > 0 ? ClosePhase.Saving : ClosePhase.Detaching;
         AdvanceShutdown();
@@ -345,10 +345,11 @@ internal sealed class Host
         }
         if (Phase == ClosePhase.Detaching)
         {
-            if (detachView != 0)
+            while (detach.TryPeek(out var detachView))
             {
                 int status = Native.moke_surface(handle, detachView, 0, 0);
                 if (status == Native.Busy && elapsed < 1000) return;
+                detach.Dequeue();
                 if (status is not (0 or Native.Closed))
                     Native.OutputDebugString($"Surface detach failed ({status})\n");
             }

@@ -43,9 +43,10 @@ internal sealed class NoticeStrip
     {
         if (Element.Parent is not FrameworkElement layer || layer.XamlRoot == null ||
             page.XamlRoot != layer.XamlRoot || page.ActualWidth <= 0) return;
-        double left = page.TransformToVisual(layer).TransformPoint(new Point(0, 0)).X;
-        double right = Math.Max(0, layer.ActualWidth - left - page.ActualWidth);
-        var margin = new Thickness(left + 12, low ? 0 : top, right + 12, low ? 12 : 0);
+        var origin = page.TransformToVisual(layer).TransformPoint(new Point(0, 0));
+        double right = Math.Max(0, layer.ActualWidth - origin.X - page.ActualWidth);
+        double below = Math.Max(0, layer.ActualHeight - origin.Y - page.ActualHeight);
+        var margin = new Thickness(origin.X + 12, origin.Y + (low ? 0 : top), right + 12, below + (low ? 12 : 0));
         if (Element.Margin != margin) Element.Margin = margin;
         Element.VerticalAlignment = low ? VerticalAlignment.Bottom : VerticalAlignment.Top;
     }

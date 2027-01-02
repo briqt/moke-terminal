@@ -16,7 +16,7 @@ public sealed partial class PaneView
     private PastePrompt? pendingPaste;
 
     private bool CurrentPaste(PastePrompt prompt) =>
-        !offTerminal && !modal && !host.Closing && CanType &&
+        !offTerminal && !modal && !host.Closing && window.OwnsKeyboard(this) && CanType &&
         prompt.Epoch == inputEpoch && prompt.View == bound &&
         (current?.Remote is { } remote
             ? remote.Stage == "ready" && remote.Attempt == prompt.Attempt && remote.PaneSample == prompt.Sample
@@ -102,7 +102,7 @@ public sealed partial class PaneView
     }
 
     private bool ReplyPaste(PastePrompt prompt, bool accept) => prompt.Upload
-        ? DecideUpload(prompt.View, prompt.Token, accept ? "confirm" : "close")
+        ? window.DecideUpload(prompt.View, prompt.Token, accept ? "confirm" : "close")
         : host.Send("pasteDecision", prompt.View, new() { ["token"] = prompt.Token, ["accept"] = accept },
             result => window.Report("paste", result.Str("code"), attached: accept && CurrentPaste(prompt) && pendingPaste == null));
 
@@ -119,7 +119,7 @@ public sealed partial class PaneView
         pendingPaste = null;
         HidePaste();
         // The terminal withdraws its text by itself. Files wait for an answer.
-        if (prompt.Upload) DecideUpload(prompt.View, prompt.Token, "close");
+        if (prompt.Upload) window.DecideUpload(prompt.View, prompt.Token, "close");
     }
 
     private void HidePaste()

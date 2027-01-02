@@ -196,7 +196,11 @@ internal sealed class TerminalSurface(MainWindow window, Host host, nint hwnd,
                 GC.KeepAlive(paperSurface);
                 // A closing host need not deliver another event. Keep its
                 // references until native destruction confirms the thread exit.
-                if (result is 0 or Native.Closed) paperSurface.Submitted = true;
+                if ((result is 0 or Native.Closed) && !paperSurface.Submitted)
+                {
+                    window.TrackPaper(paperSurface.Token, this);
+                    paperSurface.Submitted = true;
+                }
                 if (result is 0 or Native.Closed or Native.Busy) return result;
                 materialFailed = true;
             }

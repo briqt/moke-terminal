@@ -23,6 +23,7 @@ public sealed partial class PaneView : UserControl
     private bool active => window.Active;
     private bool modal => window.Modal;
     private bool offTerminal => window.OffTerminal;
+    internal SessionRow? Session => current;
     internal ulong Bound => bound;
     internal bool MenuOpen => menu.IsOpen;
     internal bool ConfirmingPaste => pendingPaste != null;
@@ -55,30 +56,56 @@ public sealed partial class PaneView : UserControl
     {
         if (host.Closing) return false;
         if (bound == row.Id) return true;
-        Leave();
+        if (current != null && current != row) Unbind();
         if (!surface.Bind(row.Id)) return false;
         current = row;
-        // The session is current even while its prompt holds the keyboard.
-        return host.Check(Native.moke_focus(host.Handle, bound, 0));
+        return true;
     }
 
-    internal bool Detach()
+    // Even a null input handle selects the view. Attaching a sibling
+    // must never take ownership of the keyboard or clipboard.
+    internal bool SelectInput() => focus || (attached && host.Check(Native.moke_focus(host.Handle, bound, 0)));
+
+    internal bool Pause()
     {
         Leave();
         return surface.Detach();
     }
 
+    internal bool Detach()
+    {
+        Unbind();
+        return surface.Detach();
+    }
+
+    private void Unbind()
+    {
+        Leave();
+        ClearLogin();
+        Terminal.IsTabStop = Terminal.IsHitTestVisible = true;
+        window.ClearSessionNotices(pane.Row);
+        pane = default;
+        dismissedControl = default;
+        window.ClearSessionNotices(noticeSource);
+        noticeSource = null;
+        noticeKey = default;
+        current = null;
+        ShowNotice(null, null);
+    }
+
     private void Leave()
     {
         SetFocus(false);
+        CancelDrop();
         if (button != 0)
         {
             CancelDrag();
             Terminal.ReleasePointerCaptures();
         }
         ClearPaste();
-        CloseFind(false);
+        CloseFind(false, notify: !host.Closing);
         ++inputEpoch;
+        if (menu.IsOpen) menu.Hide();
         keyboard.Leave(current?.Remote != null);
         focus = false;
         clicks = 0;
@@ -88,21 +115,16 @@ public sealed partial class PaneView : UserControl
     internal void Resize(bool moved = false) => surface.Resize(moved);
     internal void RetryMaterial() => surface.RetryMaterial();
     internal void ActivationChanged(bool on) => surface.ActivationChanged(on);
-    internal void PaperEvent(string kind, ulong token) => surface.PaperEvent(kind, token);
 
     internal ulong Stop()
     {
-        focus = false;
+        Unbind();
         edge.Stop();
-        CancelDrop();
-        ClearLogin();
-        ClearPaste();
         host.Drained -= PlaceStrip;
         strip.Stop();
         return surface.Stop();
     }
 
-    internal void Finish() => surface.Finish();
 
     internal void SetEdge(bool docked)
     {
@@ -128,7 +150,6 @@ public sealed partial class PaneView : UserControl
             case "find": FindEvent(row.Id, value); break;
             case "openLink": OpenLink(row.Id, value.GetString()); break;
             case "pasteConfirm": PasteEvent(row.Id, value); break;
-            case "upload": UploadEvent(row, value); break;
             default: return false;
         }
         return true;
@@ -138,7 +159,7 @@ public sealed partial class PaneView : UserControl
 
     internal void FocusTerminal()
     {
-        if (!attached || offTerminal || modal || host.Closing || window.SidebarOpen) return;
+        if (!window.OwnsKeyboard(this) || offTerminal || modal || host.Closing || window.SidebarOpen) return;
         if (!CanType)
         {
             if (chooser != null) { chooser.FocusList(); return; }
