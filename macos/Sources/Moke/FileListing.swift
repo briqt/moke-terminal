@@ -20,13 +20,25 @@ struct FileKey: Hashable, Sendable {
     var display: String { String(decoding: bytes, as: UTF8.self) }
 }
 
+struct FileSegment: Sendable {
+    let title:String
+    let path:FileKey
+    init?(_ item:Payload) {
+        guard let key = FileKey(raw:item["path"]) else { return nil }
+        path = key
+        title = item.string("title")
+    }
+}
+
 struct FileLocation: Sendable {
     let revision: UInt64
     let source: String
     let host: String
-    var home: String
+    let home: String
     let path: FileKey?
-    let following, atTerminal, writable: Bool
+    let following, atTerminal, writable, hasParent, showFollow, insertable: Bool
+    let segments:[FileSegment]
+    let short:String
     let hidden: Bool
     let sort: String
     let reverse: Bool
@@ -40,18 +52,22 @@ struct FileLocation: Sendable {
         following = body["following"] as? Bool == true
         atTerminal = body["atTerminal"] as? Bool == true
         writable = body["writable"] as? Bool == true
+        segments = (body["segments"] as? [Payload] ?? []).compactMap(FileSegment.init)
+        short = body.string("short")
+        hasParent = body["parent"] as? Bool == true
+        showFollow = body["showFollow"] as? Bool == true
+        insertable = body["insertable"] as? Bool == true
         hidden = body["hidden"] as? Bool == true
         sort = body.string("sort")
         reverse = body["reverse"] as? Bool == true
         filter = body.string("filter")
     }
-    var hasParent: Bool { path != nil && path != FileKey("/") }
 }
 
 final class FileEntry: Sendable {
     let key: FileKey
     let name: String
-    let folder, image, hidden, link, offline: Bool
+    let folder, image, hidden, link, offline, insertable: Bool
     let size: String
     let modified: Date?
     let mode: String?
@@ -61,6 +77,7 @@ final class FileEntry: Sendable {
         name = raw.string("name")
         let detail = raw["detail"] as? Payload
         folder = raw["directory"] as? Bool == true
+        insertable = raw["insertable"] as? Bool == true
         image = raw.string("icon") == "image"
         hidden = raw["hidden"] as? Bool == true
         link = raw.string("type") == "link"
@@ -215,7 +232,7 @@ final class FileFeed: @unchecked Sendable {
         }
         if kind == "notice", let reason = FileStatus(body["reason"]) { return .notice(reason) }
         switch kind {
-        case "location","reset","rows","end","status","home","navigationError": break
+        case "location","reset","rows","end","status","navigationError": break
         default: return .action(FileMessage(body))
         }
         guard view != 0 else { return nil }
@@ -238,7 +255,6 @@ final class FileFeed: @unchecked Sendable {
             }
         }
         switch kind {
-        case "home": model.location?.home = body.string("path")
         case "location":
             let next = FileLocation(body)
             if model.location?.path != next.path { model.error = nil; model.status = nil }

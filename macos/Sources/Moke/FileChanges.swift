@@ -159,7 +159,8 @@ import AppKit
         let id = value.number("request")
         guard pane == panel.current, panel.visible, id != 0, shown?.request != id,
               !waiting.contains(where:{ $0.request == id }),
-              let buttons = value["buttons"] as? [Payload], buttons.first?.string("choice") == "cancel" else { return }
+              let buttons = value["buttons"] as? [Payload],
+              let initial = buttons.firstIndex(where:{ $0["default"] as? Bool == true }) else { return }
         self.panel = panel
         let alert = NSAlert()
         alert.messageText = value.string("title")
@@ -167,10 +168,10 @@ import AppKit
         let choices = buttons.map { $0.string("choice") }
         for button in buttons {
             let item = alert.addButton(withTitle:button.string("label"))
-            item.keyEquivalent = button.string("choice") == "cancel" ? "\r" : ""
-            item.hasDestructiveAction = ["delete","overwrite","restartUpload"].contains(button.string("choice"))
+            item.keyEquivalent = button["default"] as? Bool == true ? "\r" : ""
+            item.hasDestructiveAction = button["destructive"] as? Bool == true
         }
-        alert.window.initialFirstResponder = alert.buttons.first
+        alert.window.initialFirstResponder = alert.buttons[initial]
         waiting.append(Question(pane:pane,request:id,alert:alert,choices:choices))
         next()
     }

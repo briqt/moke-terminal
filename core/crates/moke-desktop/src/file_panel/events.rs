@@ -54,6 +54,14 @@ pub(super) fn message(code: &str, zh: bool) -> Value {
             Recovery::ClearFilter => "clearFilter",
             Recovery::Parent => "parent",
             Recovery::Home => "home",
+            Recovery::Retry
+                if matches!(
+                    code,
+                    "files.recordsUnreadable" | "files.recordsElsewhere" | "files.recordsLocked"
+                ) =>
+            {
+                "retryStorage"
+            }
             Recovery::Retry => "retry",
             Recovery::Refresh => "refresh",
             Recovery::Reconnect => "reconnect",
@@ -65,7 +73,7 @@ pub(super) fn message(code: &str, zh: bool) -> Value {
     json!({"code":code,"text":value,"button":action})
 }
 
-fn row(row: &Row, zh: bool) -> Value {
+fn row(row: &Row, zh: bool, insertable: bool) -> Value {
     let kind = match row.kind {
         EntryKind::Directory => "folder",
         EntryKind::Regular => "file",
@@ -84,18 +92,19 @@ fn row(row: &Row, zh: bool) -> Value {
         }),
         Err(code) => json!({"error":message(code,zh)}),
     });
-    json!({"key": key(&row.key),"name":row.display.as_ref(),"type":kind,"icon":icon,
+    json!({"key": key(&row.key),"name":row.display.as_ref(),"insertable":insertable,"type":kind,"icon":icon,
         "directory":row.directory(),"hidden":row.hidden,"detail":detail})
 }
 
-fn block(block: Block, zh: bool) -> Value {
+fn block(block: Block, window: &Window, scope: Scope) -> Value {
+    let entry = |r: &Row| row(r, window.zh, window.can_insert_row(scope, &r.key));
     let keys = |names: Vec<Key>| names.iter().map(|name| key(name)).collect::<Vec<_>>();
     match block {
         Block::Insert(items) => {
-            json!({"insert": items.into_iter().map(|(at,r)|(at,row(&r,zh))).collect::<Vec<_>>()})
+            json!({"insert": items.into_iter().map(|(at,r)|(at,entry(&r))).collect::<Vec<_>>()})
         }
         Block::Update(items) => {
-            json!({"update":items.iter().map(|r|row(r,zh)).collect::<Vec<_>>()})
+            json!({"update":items.iter().map(|r|entry(r)).collect::<Vec<_>>()})
         }
         Block::Remove(names) => json!({"remove":keys(names)}),
         Block::Order { start, names } => json!({"start":start,"order":keys(names)}),
@@ -151,6 +160,13 @@ impl Window {
                         Binding::Remote { .. } => "remote",
                         Binding::Telnet => "telnet",
                     };
+                    let trail =
+                        presentation::Trail::new(&path, self.home(scope.pane), binding.system());
+                    let segments: Vec<_> = trail
+                        .segments
+                        .iter()
+                        .map(presentation::Segment::value)
+                        .collect();
                     let sort = match view.sort {
                         Sort::Name => "name",
                         Sort::Time => "time",
@@ -159,12 +175,16 @@ impl Window {
                     (
                         scope,
                         json!({"kind":"location","source":source,"host":display_name(self.label(scope.pane)),"home":self.home(scope.pane),
+                        "segments":segments,"short":trail.short,"parent":trail.parent,
+                        "insertable":self.insertable(scope),"showFollow":!following && !at_terminal,
                         "location":path_value(&path),"following":following,"atTerminal":at_terminal,"writable":writable,
                         "sort":sort,"reverse":view.reverse,"hidden":view.hidden,"filter":view.filter}),
                     )
                 }
                 Event::Reset(scope) => (scope, json!({"kind":"reset"})),
-                Event::Rows(scope, b) => (scope, json!({"kind":"rows","block":block(b,self.zh)})),
+                Event::Rows(scope, b) => {
+                    (scope, json!({"kind":"rows","block":block(b,self,scope)}))
+                }
                 Event::End(scope, anchor) => (
                     scope,
                     json!({"kind":"end","anchor":anchor.map(|a|json!({"key":key(&a.name),"offset":a.offset}))}),
@@ -189,7 +209,7 @@ impl Window {
         let buttons = prompt
             .choices
             .iter()
-            .map(|&(choice, label)| json!({"choice":command::word(choice),"label":label}))
+            .map(|&(choice, label)| presentation::choice(command::word(choice), label))
             .collect::<Vec<_>>();
         self.emit(pane,json!({"kind":"ask","request":id,"title":prompt.title,"message":prompt.message,"buttons":buttons}));
     }

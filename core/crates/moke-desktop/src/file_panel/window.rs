@@ -69,6 +69,28 @@ impl Window {
     pub(super) fn home(&self, pane: PaneId) -> Option<&str> {
         self.sessions.get(&pane)?.home.as_deref()
     }
+    pub(super) fn insertable(&self, scope: Scope) -> bool {
+        self.sessions
+            .get(&scope.pane)
+            .and_then(|s| s.shell.as_ref())
+            .is_some_and(|shell| {
+                self.browser
+                    .path_text(scope, &[], Some(shell), true)
+                    .is_ok()
+            })
+    }
+    pub(super) fn can_insert_row(&self, scope: Scope, key: &Key) -> bool {
+        // Check the same quoting rules as the action. If a pane temporarily
+        // has no input target its header disables insertion for every row.
+        let shell = self
+            .sessions
+            .get(&scope.pane)
+            .and_then(|s| s.shell.as_ref())
+            .unwrap_or(&PasteShell::Posix);
+        self.browser
+            .path_text(scope, std::slice::from_ref(key), Some(shell), true)
+            .is_ok()
+    }
     pub(super) fn label(&self, pane: PaneId) -> &str {
         self.sessions.get(&pane).map_or("", |v| &v.label)
     }
@@ -109,7 +131,15 @@ impl Window {
                     .is_some_and(|old| *old != binding);
                 let same_host = matches!((self.browser.binding(pane),&binding),
                     (Some(Binding::Remote{host:a,..}),Binding::Remote{host:b,..}) if a==b);
-                let events = self.browser.session(pane, binding, now);
+                let mut events = self.browser.session(pane, binding, now);
+                if !changed
+                    && self
+                        .sessions
+                        .get(&pane)
+                        .is_some_and(|s| s.home != home || s.shell != shell || s.label != label)
+                {
+                    events.extend(self.browser.location(pane));
+                }
                 if changed {
                     self.detach(pane, !same_host);
                 }
@@ -122,6 +152,9 @@ impl Window {
                 }
                 self.sessions.insert(pane, Session { label, home, shell });
                 self.display(events);
+                if changed && self.browser.visible().is_some_and(|s| s.pane == pane) {
+                    self.show_transfers();
+                }
             }
             Input::Drop {
                 scope,
@@ -448,6 +481,23 @@ impl Window {
                     {
                         use std::os::unix::ffi::OsStringExt;
                         Path::Local(std::ffi::OsString::from_vec(bytes).into())
+                    }
+                    #[cfg(windows)]
+                    Name::Raw(units)
+                        if matches!(binding, Binding::Local(_))
+                            && !typed
+                            && !units.contains(&0) =>
+                    {
+                        use std::os::windows::ffi::OsStringExt;
+                        use std::path::{Component, Prefix};
+                        let path = PathBuf::from(std::ffi::OsString::from_wide(&units));
+                        if !path.is_absolute()
+                            || !matches!(path.components().next(),
+                            Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_) | Prefix::UNC(..)))
+                        {
+                            return Err("files.invalidPath");
+                        }
+                        Path::Local(path)
                     }
                     _ => return Err("files.invalidPath"),
                 };

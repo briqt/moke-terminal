@@ -90,7 +90,8 @@ impl Window {
             PreviewAction::ConfirmImage(id) => {
                 self.pending.insert(id, (pane, Pending::ConfirmImage));
                 let (title, cancel, open) = text::confirm_image(viewer.size.unwrap_or(0), self.zh);
-                value["confirm"] = json!({"request":id,"title":title,"buttons":[{"choice":"cancel","label":cancel},{"choice":"preview","label":open}]});
+                value["confirm"] = json!({"request":id,"title":title,"buttons":[
+                    presentation::choice("cancel",cancel), presentation::choice("preview",open)]});
             }
             PreviewAction::Display(content) => {
                 value["note"] = json!(text::preview_note(&content, self.zh));
@@ -121,6 +122,7 @@ impl Window {
             };
             value["change"] = events::message(code, self.zh);
         }
+        value["line"] = presentation::preview_line(&value, self.zh);
         self.emit(pane, value);
     }
 

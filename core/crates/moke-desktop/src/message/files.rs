@@ -44,6 +44,16 @@ pub(super) const TEXTS: &[Entry] = &[
     Entry(&["files.ui.hidden"], "显示隐藏文件", "Show Hidden Files"),
     Entry(&["files.ui.copyFolder"], "复制当前路径", "Copy Folder Path"),
     Entry(&["files.ui.finder"], "在访达中显示", "Show in Finder"),
+    Entry(
+        &["files.ui.manager"],
+        "在文件管理器中显示",
+        "Show in File Manager",
+    ),
+    Entry(
+        &["files.ui.explorer"],
+        "在资源管理器中显示",
+        "Show in File Explorer",
+    ),
     Entry(&["files.ui.open"], "打开", "Open"),
     Entry(&["files.ui.preview"], "预览", "Preview"),
     Entry(&["files.ui.external"], "用其他应用打开", "Open With"),
@@ -72,7 +82,7 @@ pub(super) const TEXTS: &[Entry] = &[
         "Couldn’t confirm that transfers have stopped. You may not be able to resume after quitting.",
     ),
     Entry(
-        &["files.ui.tooMany"],
+        &["files.ui.tooMany", "commandTooLarge"],
         "所选项目过多，请分批操作。",
         "Too many items selected. Try a smaller group.",
     ),

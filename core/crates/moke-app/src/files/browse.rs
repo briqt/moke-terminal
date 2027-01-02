@@ -361,6 +361,10 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
     pub fn visible(&self) -> Option<Scope> {
         self.scope(self.visible?)
     }
+    pub fn location(&self, pane: PaneId) -> Option<Event> {
+        let scope = self.visible().filter(|s| s.pane == pane)?;
+        Some(self.pages.get(&pane)?.header(scope))
+    }
     pub fn listing(&self, scope: Scope) -> Option<&Listing<I>> {
         self.pages
             .get(&scope.pane)
@@ -647,7 +651,15 @@ impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
             {
                 return path.parent().map(|p| Path::Local(p.to_owned()));
             }
-            Directory::Local { path, .. } => (System::Windows, path.to_str()?),
+            Directory::Local { path, .. } => {
+                if let Some(text) = path.to_str() {
+                    (System::Windows, text)
+                } else {
+                    // An unpaired UTF-16 unit in an existing component is
+                    // part of the path. Never round-trip it through a label.
+                    return path.parent().map(|p| Path::Local(p.to_owned()));
+                }
+            }
             Directory::Remote { directory, .. } => (System::Linux, directory.path.as_str()),
         };
         match files::split_path(system, path)?.parent() {

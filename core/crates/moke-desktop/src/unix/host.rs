@@ -374,9 +374,13 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             Err(mpsc::error::TrySendError::Full(_)) => BUSY,
         }
     }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn oversized(&self, id: u64) -> i32 {
+        self.shared.events.oversized(id)
+    }
     pub fn command(&self, id: u64, json: &[u8]) -> i32 {
-        if json.len() > 1024 * 1024 {
-            return INVALID;
+        if json.len() > crate::protocol::COMMAND_LIMIT {
+            return self.shared.events.oversized(id);
         }
         let Some(Request {
             op,

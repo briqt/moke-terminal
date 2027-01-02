@@ -452,6 +452,26 @@ for unpaired surrogates. Preserve drive and share roots. Never use a display
 label as the key. Convert the UTF-8 byte offset in `edit.field.selectionEnd`
 with `Native.FileSelectionEnd` before selecting UTF-16 text. A null field ends editing.
 
+The `location` event carries `segments` with a `title` and the original absolute
+`path` for each segment. Use `short` for the folded path, `parent` for the parent
+row and `showFollow` for the return button. A new home or input target can
+update the header without replacing the list. Use `insertable` from both the
+header and each selected row. The host rechecks the input target on delivery.
+Use `buttons` on a question for each `choice`, `label`, `default` and `destructive`
+flag. The same applies to a preview confirmation.
+
+Use `moke_layout` with `ask` set to `files` and `zh` set to the current language
+choice. These queries have no file system access and do not authorize actions.
+
+| `kind` | Inputs and result |
+| --- | --- |
+| `places` | Pass the current drives or volumes as `volumes`, each with `path` and an optional `title`. Use `items` in order. The home item has an `action` instead of a path. |
+| `menu` | Pass `menu` (`rows`, `more`, `preview` or `transfers`), `source`, `writable`, `disconnected`, `editing`, `hasPath`, `sort`, `reverse`, `hidden`, `retryStorage` and the current selection (`count`, `folders`, `insertable`). For a preview include `text`, `wrapped` and `changed`. Render `items` by `id` and `title`, using `enabled`, optional `checked`, `direction` and nested `items`. |
+| `drop` | Pass `remote`, `host`, `short` and an optional hovered `folder` label. Show the returned `title`. Keep the original drop key separately. |
+| `fixture` | Debug builds return a listing event sequence and its expected final rows, selection and anchor. |
+
+A `preview` event includes `line.parts` in display order. Format `date` (Unix
+seconds) locally and join it with `text` fields using `line.separator`.
 A `preview` without a new content number preserves the current image or text
 until closed. Call `moke_file_bytes` with the view, latest content number and
 launch 0, or with the launch token and launch 1. EMPTY means expired or missing.
@@ -484,10 +504,24 @@ with the original revision, paths and optional `into` directory key.
 Use `path` on a finished download to reveal it. Use `retryStorage` and
 `clearRecords` for the transfer history.
 
-Before closing, send `prepareClose` with `views` and `exit`. Include the
-returned note in the confirmation. Use its request number in `confirmClose`
-and then `closeState` while waiting. Proceed only when ready. For `unsaved`,
-ask before sending `exitAnyway:true`. Send `reopen` when cancelled.
+Each `transfer` carries `name`, `detail` and `buttons` with `action`, `title` and
+`enabled`. Use `transfers.foldable` and `transfers.showSidebar` with the native
+expanded and visible states. Preserve button identity on progress updates.
+Oversize commands receive `commandTooLarge` on the original request ID.
+
+For close decisions use the same query with `kind` set to `close`. Start with
+`event` set to `start`, a monotonic millisecond `now` and `state` containing
+`views`, `tab` (closing a single tab), `exit` (ending the app), `guarded`
+(require undo), the ordinary `note` and `button`, and `zh`. Pass the returned
+`state` unchanged on the next call for that decision. Check the original
+tab and attempt before acting. Ignore late replies to expired requests.
+
+| `effect` | Native action |
+| --- | --- |
+| `send` | After `afterMs` send `command` with the original view and `op` set to `files`. Report `event` set to `reply` with the complete `reply`, or `timeout` after `timeoutMs`. |
+| `ask` | Show `detail` and `button`. Report `accept` or `reject`. |
+| `cancel` | Send `reopen` if a `request` is present. Resume the original window and show a nonempty `code`. |
+| `close` | Use the normal close path with the returned `guarded` value. Reopen the request if closing fails. |
 
 ## Files for a remote terminal
 

@@ -57,6 +57,8 @@ pub unsafe fn json_answer(
 }
 
 pub use moke_app::workspace::PREVIEW;
+/// Maximum serialized command size, checked before parsing or dispatch.
+pub const COMMAND_LIMIT: usize = 1 << 20;
 pub const OK: i32 = 0;
 pub const EMPTY: i32 = 1;
 pub const MORE: i32 = 2;
@@ -419,6 +421,16 @@ impl<W: Wake> Events<W> {
             closing: AtomicBool::new(false),
         }
     }
+    /// Retain the normal request/reply contract even when the caller
+    /// supplied too much data. No bytes have to be read in this case.
+    pub fn oversized(&self, id: u64) -> i32 {
+        if let Err(status) = self.accept(id) {
+            return status;
+        }
+        self.finish(id, Err("commandTooLarge"));
+        OK
+    }
+
     pub fn accept(&self, id: u64) -> Result<Arc<AtomicBool>, i32> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.stopped || self.closing.load(Ordering::Acquire) {
@@ -659,6 +671,22 @@ mod tests {
         fn session_delivered(&self) {
             self.deliveries.set(self.deliveries.get() + 1);
         }
+    }
+
+    #[test]
+    fn an_oversized_command_has_one_identifiable_error_and_never_runs() {
+        let events = Events::new(Probe::default());
+        assert_eq!(events.oversized(12), OK);
+        assert_eq!(events.oversized(12), INVALID);
+        let mut buffer = [0; 256];
+        let mut n = 0;
+        assert_eq!(events.poll(&mut buffer, &mut n), OK);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&buffer[..n]).unwrap(),
+            json!({"id":12,"status":"error","code":"commandTooLarge"})
+        );
+        assert_eq!(events.poll(&mut buffer, &mut n), EMPTY);
+        assert!(events.accept(13).is_ok());
     }
 
     #[test]

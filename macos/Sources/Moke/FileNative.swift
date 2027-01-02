@@ -28,19 +28,19 @@ extension FileInspector {
         var body = fields
         body["op"] = "files"
         body["view"] = view
-        if owner.host.send(body) == nil {
-            if let data = try? JSONSerialization.data(withJSONObject:body), data.count > 1_048_576 {
-                if fields.string("action") == "nativeReply" {
-                    native.complete(fields.number("request"),view:view,["status":"cancelled"])
-                }
-                owner.feedback.show(fileLabel("tooMany"))
-                return
+        let sent = owner.host.send(body) { [weak self] result in
+            guard let self, result.string("code") == "commandTooLarge" else { return }
+            if fields.string("action") == "nativeReply" {
+                native.complete(fields.number("request"),view:view,["status":"cancelled"])
             }
+            self.owner?.feedback.show(fileLabel("tooMany"))
+        }
+        if sent == nil {
             DispatchQueue.main.asyncAfter(deadline:.now()+0.03) { [weak self] in self?.reply(fields,view:view) }
         }
     }
     func showNotice(_ status:FileStatus) {
-        let retry = status.action == "retry" && status.code.hasPrefix("files.records")
+        let retry = status.action == "retryStorage"
         if retry { transfers.canRetry = true }
         let button = retry ? StripButton(status.button) { [weak self] in self?.send("retryStorage") } : nil
         owner?.feedback.show(status.text,action:button)
@@ -137,8 +137,7 @@ private enum TrashResult: Sendable {
             let p = owner.pane
             let text = value.string("text")
             let allowed = panel.canInsert && p.focus.view == view &&
-                panel.inputBinding == p.binding && panel.inputAttempt == p.focus.attempt &&
-                !text.contains("\n") && !text.contains("\r")
+                panel.inputBinding == p.binding && panel.inputAttempt == p.focus.attempt
             let ok = allowed && owner.host.text(p.focus,text,paste:false)
             if ok { p.focusTerminal() }
             complete(id,view:view,["status":ok ? "ok" : "cancelled"])

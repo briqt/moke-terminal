@@ -25,14 +25,11 @@ extension Workspace {
     private let view: UInt64
     private let target: SessionRow?
     private let attempt: UInt64?
-    private let title, note, button:String
-    private let guarded:Bool
+    private let title:String
     private let commit:(Bool,UInt64?)->Void
     private let reject:()->Void
-    private var request:UInt64?
+    private var state:Payload
     private var pending:UUID?
-    private var deadline:ContinuousClock.Instant?
-    private var waitingForUser = false
 
     init(_ panel:FileInspector,view:UInt64,row:SessionRow?,title:String,note:String,button:String,
          guarded:Bool,commit:@escaping (Bool,UInt64?)->Void,reject:@escaping ()->Void) {
@@ -41,116 +38,79 @@ extension Workspace {
         target = row
         attempt = row?.attempt
         self.title = title
-        self.note = note
-        self.button = button
-        self.guarded = guarded
         self.commit = commit
         self.reject = reject
+        let rows = panel.owner?.rows ?? []
+        // Closing the last tab or window terminates the Mac application.
+        state = ["views":row.map { [$0.id] } ?? rows.map(\.id),"tab":row != nil,
+                 "exit":row == nil || rows.count == 1,"guarded":guarded,"note":note,"button":button,
+                 "zh":Bundle.moke.preferredLocalizations.first?.hasPrefix("zh") == true]
     }
 
-    var valid: Bool {
+    private var valid: Bool {
         guard let owner = panel?.owner, owner.checking, !owner.closing, panel?.closeDecision === self else { return false }
         if let target { return owner.rows.contains(target) && target.attempt == attempt }
         return true
     }
 
-    func start() {
-        guard let owner = panel?.owner else { return }
-        let ids = target.map { [$0.id] } ?? owner.rows.map(\.id)
-        // The last window terminates this app, including when its last tab closes.
-        send("prepareClose",["views":ids,"exit":target == nil || owner.rows.count == 1])
-    }
-    func abandon() {
-        pending = nil
-        if let request { panel?.reply(["action":"reopen","request":request],view:view) }
-        panel?.closeDecision = nil
-    }
-    private func cancel() {
-        guard panel?.closeDecision === self else { return }
-        abandon()
-        reject()
-    }
+    func start() { advance("start") }
+    func abandon() { advance("reject",abandoning:true) }
 
-    private func send(_ action:String,_ extras:Payload = [:]) {
-        guard valid, let owner = panel?.owner else { cancel(); return }
-        var command = extras
-        command["op"] = "files"
-        command["view"] = view
-        command["action"] = action
-        if let request { command["request"] = request }
+    private func advance(_ event:String,reply:Payload = [:],abandoning:Bool = false) {
+        guard let panel, panel.closeDecision === self else { return }
+        let result = filePresentation("close",["state":state,"event":valid ? event : "reject","reply":reply,
+            "now":UInt64(ProcessInfo.processInfo.systemUptime * 1000)])
         let ticket = UUID()
         pending = ticket
-        let receive: (Payload)->Void = { [weak self] reply in
-            guard let self, pending == ticket else { return }
-            pending = nil
-            guard valid else { cancel(); return }
-            if reply.ok { received(reply.data) }
-            else { failed(reply.string("code")) }
+        state = result["state"] as? Payload ?? state
+        let request = (result["request"] as? NSNumber)?.uint64Value
+        switch result.string("effect") {
+        case "send":
+            let delay = Int(result.number("afterMs"))
+            if delay == 0 { send(result,ticket:ticket) }
+            else {
+                DispatchQueue.main.asyncAfter(deadline:.now() + .milliseconds(delay)) { [weak self] in
+                    self?.send(result,ticket:ticket)
+                }
+            }
+        case "ask":
+            panel.owner?.confirm(title,detail:result.string("detail"),confirm:result.string("button"),
+                accept:{ [weak self] in self?.resume(ticket,"accept") },
+                reject:{ [weak self] in self?.resume(ticket,"reject") })
+        case "close":
+            panel.closeDecision = nil
+            commit(result["guarded"] as? Bool == true,request)
+        default:
+            panel.closeDecision = nil
+            if let request { panel.reply(["action":"reopen","request":request],view:view) }
+            let code = result.string("code")
+            if !code.isEmpty { panel.owner?.feedback.show(sharedText(code) ?? hostError("busy")) }
+            if !abandoning { reject() }
         }
-        DispatchQueue.main.asyncAfter(deadline:.now()+2) { receive([:]) }
+    }
+
+    private func resume(_ ticket:UUID,_ event:String,reply:Payload = [:]) {
+        guard pending == ticket else { return }
+        pending = nil
+        advance(event,reply:reply)
+    }
+
+    private func send(_ result:Payload,ticket:UUID) {
+        guard pending == ticket else { return }
+        guard valid, let owner = panel?.owner, var command = result["command"] as? Payload else {
+            resume(ticket,"reject")
+            return
+        }
+        command["op"] = "files"
+        command["view"] = view
+        let receive: (Payload)->Void = { [weak self] reply in self?.resume(ticket,"reply",reply:reply) }
+        let timeout = Int(result.number("timeoutMs"))
+        DispatchQueue.main.asyncAfter(deadline:.now() + .milliseconds(timeout)) { [weak self] in
+            self?.resume(ticket,"timeout")
+        }
         #if DEBUG
         if let intercept = panel?.isolatedClose { intercept(command,receive); return }
         #endif
         if owner.host.send(command,completion:receive) == nil { receive([:]) }
-    }
-
-    private func ask(_ detail:String,button:String,action:@escaping ()->Void) {
-        waitingForUser = true
-        panel?.owner?.confirm(title,detail:detail,confirm:button,accept:{ [weak self] in
-            guard let self, waitingForUser else { return }
-            guard valid else { cancel(); return }
-            waitingForUser = false
-            action()
-        },reject:{ [weak self] in self?.cancel() })
-    }
-
-    private func received(_ data:Payload) {
-        if request == nil {
-            guard data.number("request") != 0 else { failed("files.stale"); return }
-            request = data.number("request")
-            let combined = [note,data.string("note")].filter { !$0.isEmpty }.joined(separator:"\n\n")
-            let accept = { [weak self] in
-                guard let self else { return }
-                deadline = .now + .seconds(6)
-                send("confirmClose")
-            }
-            if combined.isEmpty { accept() } else { ask(combined,button:button,action:accept) }
-        } else if data["waiting"] as? Bool == true {
-            guard let deadline, .now < deadline else { failed("files.stopping"); return }
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.1) { [weak self] in self?.send("closeState") }
-        } else if data["unsaved"] as? Bool == true {
-            ask(data.string("note"),button:data.string("button")) { [weak self] in
-                self?.send("closeState",["exitAnyway":true])
-            }
-        } else if data["ready"] as? Bool == true {
-            panel?.closeDecision = nil
-            commit(guarded && note.isEmpty,request)
-        } else { failed("files.stale") }
-    }
-
-    private func failed(_ code:String) {
-        if target != nil && request == nil {
-            // Fall back to the terminal's normal confirmation. The host
-            // checks transfers again when it receives the close command.
-            let close = { [weak self] in
-                guard let self else { return }
-                panel?.closeDecision = nil
-                commit(guarded && note.isEmpty,nil)
-            }
-            if note.isEmpty { close() } else { ask(note,button:button,action:close) }
-            return
-        }
-        guard target == nil else {
-            panel?.owner?.feedback.show(sharedText(code) ?? hostError("busy"))
-            cancel()
-            return
-        }
-        // A failed worker must not make the app impossible to quit.
-        let detail = [note,fileLabel("quitUnverified")].filter { !$0.isEmpty }.joined(separator:"\n\n")
-        ask(detail,button:fileLabel("quitAnyway")) { [weak self] in
-            guard let self else { return }
-            panel?.closeDecision = nil
-            commit(false,nil)
-        }
     }
 }

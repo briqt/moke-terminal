@@ -107,22 +107,15 @@ import AppKit
 }
 
 private struct TransferLine {
-    let task, name, target, state: String
-    let status: FileStatus?
+    let task, name, detail: String
+    let buttons:[Payload]
     let path: FileKey?
-    let resume, current: Bool
-    var draining: Bool
-    var running: Bool { state == "running" || state == "queued" }
     init(_ value:Payload) {
         task = value.string("task")
         name = value.string("name")
-        target = value.string("target")
-        state = value.string("state")
-        status = FileStatus(value["error"])
+        detail = value.string("detail")
+        buttons = value["buttons"] as? [Payload] ?? []
         path = FileKey(raw:value["path"])
-        resume = value["resume"] as? Bool == true
-        current = value["current"] as? Bool == true
-        draining = value["draining"] as? Bool == true
     }
 }
 
@@ -132,7 +125,7 @@ private struct TransferLine {
     private var first = HostButton("")
     private var second = HostButton("")
     private var task: String?
-    private var running = false
+    private var previousActions = [String]()
     override init(frame:NSRect) {
         super.init(frame:frame)
         for item in [name,detail] {
@@ -156,15 +149,12 @@ private struct TransferLine {
     func show(_ row:TransferLine, in panel:FileInspector) {
         name.stringValue = row.name
         name.toolTip = row.name
-        var status = row.status?.text
-        if row.draining { status = sharedText("files.stopping") }
-        else if row.state == "cancelled" { status = sharedText("files.cancelled") }
-        else if row.state == "queued" { status = fileLabel("queued") }
-        let description = [status,row.target].compactMap { $0 }.joined(separator:" · ")
-        detail.stringValue = description
-        detail.toolTip = description
-        // A release over an old Stop must never turn into a Remove.
-        if task != nil && (task != row.task || running != row.running) {
+        detail.stringValue = row.detail
+        detail.toolTip = row.detail
+        let actions = row.buttons.map { $0.string("action") }
+        // Keep a tracking button alive across progress updates. A release
+        // over an old Stop must never turn into a Remove.
+        if task != nil && (task != row.task || actions != previousActions) {
             for item in [first,second] {
                 item.invoke = {}
                 item.removeFromSuperview()
@@ -174,15 +164,21 @@ private struct TransferLine {
             installButtons()
         }
         task = row.task
-        running = row.running
-        func button(_ item:HostButton,_ key:String,_ icon:String,_ operation:String,enabled:Bool = true) {
-            let available = enabled && !row.draining
+        previousActions = actions
+        let controls = [first,second]
+        for (index,item) in controls.reversed().enumerated() {
+            if index >= row.buttons.count { item.isHidden = true; continue }
+            let button = row.buttons[row.buttons.count-index-1]
+            let operation = button.string("action")
+            let available = button["enabled"] as? Bool == true
             if item.isEnabled != available { item.isEnabled = available }
             let identifier = NSUserInterfaceItemIdentifier(operation)
-            guard item.identifier != identifier else { return }
+            guard item.identifier != identifier else { continue }
             item.identifier = identifier
-            let label = fileLabel(key)
-            item.image = NSImage(systemSymbolName:icon,accessibilityDescription:label)
+            let label = button.string("title")
+            let icons = ["cancel":"stop.circle","reveal":"magnifyingglass","resume":"play.circle",
+                         "retry":"arrow.clockwise","remove":"xmark"]
+            item.image = NSImage(systemSymbolName:icons[operation] ?? "ellipsis",accessibilityDescription:label)
             item.toolTip = label
             item.setAccessibilityLabel(label)
             item.isHidden = false
@@ -199,19 +195,6 @@ private struct TransferLine {
                     panel.send("transfer",["operation":operation,"task":row.task])
                 }
             }
-        }
-        let hideFirst = row.running || (row.state == "done" && row.path == nil)
-        if first.isHidden != hideFirst { first.isHidden = hideFirst }
-        if row.running {
-            button(second,"stop","stop.circle","cancel")
-        } else {
-            if row.state == "done" {
-                if row.path != nil { button(first,"finder","magnifyingglass","reveal") }
-            } else {
-                let key = row.resume ? "resume" : "retry"
-                button(first,key,row.resume ? "play.circle" : "arrow.clockwise",key,enabled:row.current && !panel.list.disconnected)
-            }
-            button(second,"remove","xmark","remove")
         }
         needsLayout = true
     }
@@ -243,7 +226,8 @@ private struct TransferLine {
     #endif
     private var expanded = false
     private var count = 0
-    private var active = 0
+    private var foldable = false
+    private var showSidebar = false
     var canRetry = false
     private(set) var height:CGFloat = 0
 
@@ -295,11 +279,11 @@ private struct TransferLine {
             if rows[task] == nil { order.append(task) }
             rows[task] = TransferLine(value)
         case "removeTransfer": rows.removeValue(forKey:task); order.removeAll { $0 == task }
-        case "drained": rows[task]?.draining = false
         case "transfers":
             count = order.count
-            active = Int(value.number("active"))
-            if count <= 2 { expanded = false }
+            showSidebar = value["showSidebar"] as? Bool == true
+            foldable = value["foldable"] as? Bool == true
+            if !foldable { expanded = false }
             header.title = value.string("summary")
             sidebar.title = value.string("sidebar")
             syncSidebar()
@@ -318,7 +302,7 @@ private struct TransferLine {
         default: break
         }
     }
-    func syncSidebar() { sidebar.isHidden = active == 0 || panel?.visible != false }
+    func syncSidebar() { sidebar.isHidden = !showSidebar || panel?.visible != false }
     func numberOfRows(in tableView:NSTableView)->Int { order.count }
     func tableView(_ tableView:NSTableView,shouldSelectRow row:Int)->Bool { false }
     func tableView(_ tableView:NSTableView,viewFor column:NSTableColumn?,row:Int)->NSView? {
@@ -330,7 +314,7 @@ private struct TransferLine {
         return cell
     }
     func layout(width:CGFloat,height h:CGFloat)->CGFloat {
-        let folded = count > 2
+        let folded = foldable
         let headerHeight:CGFloat = folded ? 28 : 0
         let body:CGFloat = folded && !expanded ? 0 : min(max(0,h*0.4-headerHeight-8),CGFloat(count)*44)
         height = count == 0 ? 0 : body+headerHeight+8
@@ -344,16 +328,5 @@ private struct TransferLine {
         scroll.isHidden = body == 0
         scroll.frame = NSRect(x:8,y:h-body-4,width:width-16,height:body)
         return height
-    }
-    func menu()->NSMenu {
-        let menu = NSMenu()
-        if canRetry {
-            menu.addItem(SessionAction(fileLabel("retry")) { [weak self] in
-                self?.canRetry = false
-                self?.panel?.send("retryStorage")
-            })
-        }
-        menu.addItem(SessionAction(fileLabel("clear")) { [weak self] in self?.panel?.send("clearRecords") })
-        return menu
     }
 }

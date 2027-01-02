@@ -324,8 +324,7 @@ import AppKit
             if ticket != nil { clearSubmission() }
             if action == "drop" { scroll.endInteraction(view:id) }
             if action == "submit" || action == "cancelEdit" { editor.refused() }
-            let tooLarge = ((try? JSONSerialization.data(withJSONObject:message))?.count ?? 0) > 1_048_576
-            owner.feedback.show(tooLarge ? fileLabel("tooMany") : hostError("busy"))
+            owner.feedback.show(hostError("busy"))
         }
     }
     func receive(_ view:UInt64,_ event: FileUpdate) {
@@ -352,7 +351,7 @@ import AppKit
             defer { applied?(kind, ContinuousClock.now-start) }
             #endif
             render(kind,next)
-            if kind == "location" || kind == "home" {
+            if kind == "location" {
                 if let location = next.location {
                     crumbs.update(location,fallback:fileLabel("local"))
                     if location.path != receivedPath {
@@ -498,7 +497,7 @@ import AppKit
         var right = w-8
         edge.isHidden = !overlaid
         edge.frame = NSRect(x:0,y:0,width:1,height:h)
-        follow.isHidden = list.location?.following != false || list.location?.atTerminal == true || !path.isHidden
+        follow.isHidden = list.location?.showFollow != true || !path.isHidden
         for button in [follow,search,reload] {
             button.isEnabled = !list.disconnected
             button.contentTintColor = list.disconnected ? .disabledControlTextColor : .secondaryLabelColor

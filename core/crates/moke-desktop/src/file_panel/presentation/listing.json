@@ -1,0 +1,27 @@
+{
+  "events": [
+    {"kind":"reset","revision":10},
+    {"kind":"location","revision":10,"source":"remote","location":{"path":"/sample"},"parent":true},
+    {"kind":"rows","revision":10,"block":{"insert":[[0,{"key":"log","name":"log"}],[1,{"key":"old","name":"old"}]]}},
+    {"kind":"rows","revision":10,"block":{"insert":[[0,{"key":"folder","name":"folder","directory":true}],[2,{"key":"e\u0301","name":"e\u0301"}],[4,{"key":"\u00e9","name":"\u00e9"}]]}},
+    {"kind":"rows","revision":10,"block":{"update":[{"key":"log","name":"log","detail":{"size":70,"sizeLabel":"70 B"}}]}},
+    {"kind":"rows","revision":10,"block":{"keys":["log","old","e\u0301"],"selected":true}},
+    {"kind":"rows","revision":10,"block":{"remove":["old"]}},
+    {"kind":"rows","revision":10,"block":{"start":0,"order":["folder","\u00e9"]}},
+    {"kind":"rows","revision":10,"block":{"start":2,"order":["e\u0301","log"]}},
+    {"kind":"end","revision":10},
+    {"kind":"location","revision":11,"source":"remote","location":{"path":"/sample"},"parent":true},
+    {"kind":"rows","revision":10,"block":{"remove":["log"]}},
+    {"kind":"rows","revision":11,"block":{"keys":["log"],"selected":false}},
+    {"kind":"end","revision":11,"anchor":{"key":"e\u0301","offset":7}}
+  ],
+  "expected": {
+    "keys":["folder","\u00e9","e\u0301","log"],
+    "selected":["e\u0301"],
+    "folder":"folder",
+    "sizeKey":"log",
+    "sizeLabel":"70 B",
+    "revision":11,
+    "anchor":{"key":"e\u0301","offset":7}
+  }
+}

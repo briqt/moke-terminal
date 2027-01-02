@@ -649,6 +649,48 @@ fn an_upload_answer_cannot_target_a_later_connection_or_approve_another_operatio
 }
 
 #[test]
+fn late_home_and_input_changes_reissue_the_current_header_without_a_read() {
+    let mut w = remote();
+    let scope = w.browser.displayed(7).unwrap();
+    let binding = w.browser.binding(7).unwrap().clone();
+    let mut next = session(7, binding.clone());
+    let Input::Session { home, shell, .. } = &mut next else {
+        unreachable!()
+    };
+    *home = Some("/dir".into());
+    *shell = None;
+    let d = w.apply(next, NOW);
+    assert!(d.work.is_empty());
+    let header = last(&d, "location");
+    assert_eq!(header["revision"], scope.revision);
+    assert_eq!(header["segments"], json!([{"title":"~","path":"/dir"}]));
+    assert_eq!(header["insertable"], false);
+    let changed = w.apply(session(7, binding), NOW);
+    assert_eq!(last(&changed, "location")["insertable"], true);
+    assert!(changed.work.is_empty());
+}
+
+#[test]
+fn row_insertion_uses_the_shells_path_rules() {
+    let mut w = remote();
+    command(&mut w, json!({"action":"refresh"}));
+    let mut listing = remote_listing();
+    listing.entries[0].name = "a\nb".into();
+    listing.entries[0].path = "/dir/a\nb".into();
+    let scope = w.browser.visible().unwrap();
+    let d = w.apply(Input::Remote(scope, Ok(listing)), NOW);
+    let row = d
+        .events
+        .iter()
+        .find_map(|(_, v)| v["block"]["insert"].as_array())
+        .unwrap();
+    assert_eq!(row[0][1]["insertable"], false);
+    assert_eq!(last(&d, "location")["insertable"], true);
+    let tried = command(&mut w, json!({"action":"insertPath","keys":["a\nb"]}));
+    assert_eq!(tried.completed, Some((1, Err("files.pathNotInsertable"))));
+}
+
+#[test]
 fn inserts_are_quoted_and_only_the_host_can_supply_the_target_shell() {
     let mut w = local();
     let d = command(

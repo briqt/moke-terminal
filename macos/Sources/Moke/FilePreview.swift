@@ -150,16 +150,13 @@ private enum PreviewBody: Sendable {
         let failed = FileStatus(value["error"])
         title.stringValue = value.string("name")
         title.toolTip = title.stringValue
-        var parts = [change?.text ?? "",value.string("type") == "info" ? "" : value.string("note"),value.string("sizeLabel")]
-        if let raw = value["modified"] as? NSNumber {
-            let date = Date(timeIntervalSince1970:raw.doubleValue)
-            parts.append(DateFormatter.localizedString(from:date,dateStyle:.short,timeStyle:.short))
+        if let line = value["line"] as? Payload, let parts = line["parts"] as? [Payload] {
+            details.stringValue = parts.map { part in
+                guard let raw = part["date"] as? NSNumber else { return part.string("text") }
+                let date = Date(timeIntervalSince1970:raw.doubleValue)
+                return DateFormatter.localizedString(from:date,dateStyle:.short,timeStyle:.short)
+            }.joined(separator:line.string("separator"))
         }
-        parts.append(value.string("encoding"))
-        if value.string("type") == "info", let mode = value["mode"] as? NSNumber {
-            parts.append(fileLabel("permissions") + " " + String(format:"%04o",mode.intValue & 0o7777))
-        }
-        details.stringValue = parts.filter { !$0.isEmpty }.joined(separator:" · ")
         details.toolTip = details.stringValue
         reload.isHidden = change == nil && failed == nil
         reload.isEnabled = !panel.list.disconnected
@@ -278,25 +275,15 @@ private enum PreviewBody: Sendable {
     }
     private func options() {
         guard let panel else { return }
-        let menu = panel.menu()
-        if text != nil {
-            let wrap = SessionAction(fileLabel("wrap")) { [weak self] in
-                self?.wrapped.toggle()
-                self?.applyWrap()
-            }
-            wrap.state = wrapped ? .on : .off
-            menu.addItem(wrap)
-            menu.addItem(SessionAction(fileLabel("find")) { [weak self] in self?.find() })
-            menu.addItem(.separator())
-        }
-        let item = SessionAction(fileLabel("reload")) { [weak self] in self?.panel?.send("reload") }
-        item.isEnabled = !panel.list.disconnected
-        menu.addItem(item)
-        if panel.list.location?.source == "remote" {
-            for (key,choose) in [("download",false),("save",true)] {
-                let item = SessionAction(fileLabel(key)) { [weak self] in self?.save(choose) }
-                item.isEnabled = download.isEnabled
-                menu.addItem(item)
+        let menu = panel.presentedMenu("preview",["text":text != nil,"wrapped":wrapped,
+                                                    "changed":!external.isEnabled]) { [weak self] id in
+            guard let self else { return }
+            switch id {
+            case "wrap": wrapped.toggle(); applyWrap()
+            case "find": find()
+            case "reload": self.panel?.send("reload")
+            case "download","save": save(id == "save")
+            default: break
             }
         }
         menu.popUp(positioning:nil,at:.zero,in:more)

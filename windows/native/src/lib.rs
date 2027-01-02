@@ -1225,8 +1225,11 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
 pub unsafe extern "C" fn moke_command(h: *mut Host, id: u64, data: *const u8, bytes: usize) -> i32 {
     unsafe {
         enter(h, |h| {
-            if data.is_null() || bytes > 1 << 20 {
+            if data.is_null() {
                 return INVALID;
+            }
+            if bytes > moke_desktop::protocol::COMMAND_LIMIT {
+                return h.shared.events.oversized(id);
             }
             h.command(id, slice::from_raw_parts(data, bytes))
         })

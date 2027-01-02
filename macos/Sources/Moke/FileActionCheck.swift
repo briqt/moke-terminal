@@ -44,6 +44,14 @@ extension Check {
             panel.native.isolated = nil
             panel.isolatedClose = nil
         }
+        // An oversize command is refused as a command, not a transient
+        // queue failure. It must complete with the original request ID.
+        var rejection:Payload?
+        let oversized = w.host.send(["op":"files","view":view,"action":"draft",
+                                     "text":String(repeating:"x",count:1_100_000)]) { rejection = $0 }
+        try wait("oversize command") { rejection != nil }
+        try require(rejection?.number("id") == oversized && rejection?.string("code") == "commandTooLarge",
+                    "host reports an oversize command")
         try select("README.md")
         try run(panel.moreMenu(),"newFolder")
         try wait("create field") { panel.editor.focused }
@@ -257,13 +265,15 @@ extension Check {
                                              picture:(String)throws->Void) throws {
         func send(_ value:Payload) { panel.changed(value,view:0) }
         func summary(_ count:Int) {
-            send(["kind":"transfers","active":1,"count":count,"summary":"Transfers · \(count)","sidebar":"Transferring 1 file"])
+            send(["kind":"transfers","active":1,"count":count,"showSidebar":true,"foldable":count == 5,"summary":"Transfers · \(count)","sidebar":"Transferring 1 file"])
             panel.body.layoutSubtreeIfNeeded()
         }
+        let stopAction:Payload = ["action":"cancel","title":fileLabel("stop"),"enabled":true]
         send(["kind":"resetTransfers"])
         for n in 1...5 {
             send(["kind":"transfer","task":String(n),"state":n == 1 ? "running" : "queued",
-                  "name":"atlas-\(n).txt","target":"~/Studio/Atlas · 42.0 MB / 96.4 MB"])
+                  "name":"atlas-\(n).txt","buttons":[stopAction],
+                  "detail":(n == 1 ? "" : fileLabel("queued")+" · ")+"~/Studio/Atlas · 42.0 MB / 96.4 MB"])
             if n == 2 {
                 summary(2)
                 try picture("16-transfers")
@@ -271,7 +281,7 @@ extension Check {
                     throw Failure.failed("visible stop button")
                 }
                 try require(w.window.makeFirstResponder(stop),"keyboard on stop")
-                send(["kind":"transfer","task":"1","name":"atlas-1.txt","state":"running","target":"51 MB"])
+                send(["kind":"transfer","task":"1","name":"atlas-1.txt","buttons":[stopAction],"detail":"51 MB"])
                 summary(2)
                 try require(stop.window === w.window && w.window.firstResponder === stop,
                             "a progress update keeps the focused button")
@@ -286,7 +296,7 @@ extension Check {
                     "bounded transfer list")
         try picture("17-expanded")
         panel.setShown(false)
-        send(["kind":"transfer","task":"1","state":"running","name":"atlas-1.txt"])
+        send(["kind":"transfer","task":"1","state":"running","name":"atlas-1.txt","buttons":[stopAction]])
         summary(5)
         try require(panel.transfers.sidebarVisible,"transfer link while the inspector is closed")
         panel.setShown(true)

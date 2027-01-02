@@ -26,7 +26,7 @@ import AppKit
     func update(_ point:NSPoint)->NSDragOperation {
         guard let panel, let view = panel.current, panel.visible, panel.owner?.canOperate == true,
               !panel.preview.isOpen, !panel.editor.active, !panel.list.disconnected,
-              let location = panel.list.location, location.writable, let path = location.path else {
+              let location = panel.list.location, location.writable, location.path != nil else {
             leave()
             return []
         }
@@ -50,15 +50,9 @@ import AppKit
         outline.lineWidth = 2
         CATransaction.commit()
 
-        var name = path.display
-        let home = Data(location.home.utf8)
-        if home.count > 1 && (path.bytes == home || path.bytes.starts(with:home + [47])) {
-            name = "~" + String(decoding:path.bytes.dropFirst(home.count),as:UTF8.self)
-        }
-        if let folder { name += (name == "/" ? "" : "/") + folder.name }
-        panel.activity.drag(location.source == "remote"
-            ? fileLabel("uploadTo") + " " + location.host + ":" + name
-            : fileLabel("copyTo") + " " + name)
+        var target:Payload = ["remote":location.source == "remote","host":location.host,"short":location.short]
+        target["folder"] = folder?.name
+        panel.activity.drag(filePresentation("drop",target).string("title"))
         return .copy
     }
 

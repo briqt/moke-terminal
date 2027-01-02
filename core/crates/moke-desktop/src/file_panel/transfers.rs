@@ -691,7 +691,28 @@ impl Window {
         } else {
             error
         };
-        let event = json!({"kind":"transfer","task":task.id,"name":name,"target":target,"upload":task.upload,
+        let connected = matches!(
+            self.browser
+                .visible()
+                .and_then(|s| self.browser.binding(s.pane)),
+            Some(Binding::Remote {
+                link: Link::Ready(_),
+                ..
+            })
+        );
+        let buttons =
+            presentation::transfer_buttons(task, current && connected, path.is_some(), self.zh);
+        let status = if task.draining {
+            message::text("files.stopping", self.zh)
+        } else if task.state == State::Cancelled {
+            message::text("files.cancelled", self.zh)
+        } else if task.state == State::Queued {
+            message::text("files.ui.queued", self.zh)
+        } else {
+            error.as_ref().and_then(|e| e["text"].as_str())
+        };
+        let detail = status.map_or_else(|| target.clone(), |s| format!("{s} · {target}"));
+        let event = json!({"kind":"transfer","task":task.id,"detail":detail,"buttons":buttons,"name":name,"target":target,"upload":task.upload,
             "done":task.done,"total":task.total,"state":state,"error":error,"draining":task.draining,
             "resume":task.done > 0 && task.restart.is_none(),"current":current});
         let event = if let Some(path) = path
@@ -726,6 +747,7 @@ impl Window {
             .filter(|t| matches!(t.state, State::Running | State::Queued))
             .count();
         self.emit(0,json!({"kind":"transfers","count":rows.len(),"active":active,
+            "foldable":rows.len()>2,"showSidebar":active>0,
             "summary":text::summary(rows.len(),false,self.zh),"sidebar":text::summary(active,true,self.zh)}));
     }
     pub(super) fn transfers(&mut self, events: &[TransferEvent]) {
@@ -736,7 +758,11 @@ impl Window {
                     self.app.downloads.forget(task);
                     self.emit(0,json!({"kind":"removeTransfer","task":task}));
                 }
-                TransferEvent::Drained(task)=>self.emit(0,json!({"kind":"drained","task":task})),
+                TransferEvent::Drained(task)=>{
+                    self.emit(0,json!({"kind":"drained","task":task}));
+                    let latest=self.app.jobs.lock().unwrap().show().find(|row|row.id==*task).cloned();
+                    if let Some(row)=latest { self.row(&row); }
+                },
                 TransferEvent::Refresh{pane,directory}=>{
                     if self.browser.scope(*pane).and_then(|s|self.browser.directory(s)).is_some_and(|dir|matches!(dir,files::Directory::Remote{directory:d,..} if &d.path==directory)){self.refresh(*pane);}
                 }

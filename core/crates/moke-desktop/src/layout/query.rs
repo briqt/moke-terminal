@@ -157,6 +157,10 @@ impl Titles {
 fn answer(value: &Value) -> Result<Value> {
     match value["ask"].as_str() {
         Some("paneButtons") => return titles::buttons(value),
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        Some("files") => {
+            return crate::file_panel::presentation::query(value).ok_or(Error::Invalid);
+        }
         Some("paneTitle") => return titles::header(value),
         Some("tabRows") => return titles::rows(value),
         _ => {}

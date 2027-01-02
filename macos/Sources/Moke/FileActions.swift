@@ -2,6 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AppKit
+import CMoke
+
+@MainActor func filePresentation(_ kind:String,_ args:Payload = [:])->Payload {
+    var q = args
+    q["ask"] = "files"
+    q["kind"] = kind
+    q["zh"] = Bundle.moke.preferredLocalizations.first?.hasPrefix("zh") == true
+    return nativeAnswer(q,moke_layout)
+}
 
 @MainActor final class FileCrumbs: NSView {
     weak var panel: FileInspector?
@@ -16,7 +25,7 @@ import AppKit
     private var middle = [Int]()
     private let overflow = HostButton("…")
     private var local = true
-    private var volumes = [String]()
+    private var volumes = [FileKey]()
     private var last: (String,FileKey?,String)?
 
     override init(frame:NSRect) {
@@ -33,7 +42,7 @@ import AppKit
         Task { [weak self] in
             let names = await Task.detached(priority:.utility) {
                 let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys:nil,options:[.skipHiddenVolumes]) ?? []
-                return urls.map(\.path).filter { $0.hasPrefix("/Volumes/") }
+                return urls.compactMap(FileKey.init(url:))
             }.value
             self?.volumes = names
         }
@@ -50,18 +59,7 @@ import AppKit
         segments.removeAll()
         separators.removeAll()
         append(title,nil)
-        if let directory = location?.path {
-            let bytes = directory.bytes
-            let prefix = Data(home.utf8)
-            let atHome = prefix.count > 1 && (bytes == prefix || bytes.starts(with:prefix + [47]))
-            var parent = atHome ? prefix : Data()
-            append(atHome ? "~" : "/",atHome ? FileKey(home) : FileKey("/"))
-            for name in bytes.dropFirst(parent.count).split(separator:47) {
-                parent.append(47)
-                parent.append(contentsOf:name)
-                append(String(decoding:name,as:UTF8.self), FileKey(raw:Array(parent)))
-            }
-        }
+        for part in location?.segments ?? [] { append(part.title,part.path) }
         needsLayout = true
     }
     private func append(_ title:String,_ path:FileKey?) {
@@ -142,10 +140,12 @@ import AppKit
             panel.send("navigate",["path":"/"])
         } else {
             let menu = panel.menu()
-            menu.addItem(SessionAction(fileLabel("home")) { [weak panel] in panel?.send("home") })
-            menu.addItem(SessionAction("/") { [weak panel] in panel?.send("navigate",["path":"/"]) })
-            for path in volumes {
-                menu.addItem(SessionAction(path) { [weak panel] in panel?.send("navigate",["path":path]) })
+            let answer = filePresentation("places",["volumes":volumes.map { ["path":$0.value] }])
+            for item in answer["items"] as? [Payload] ?? [] {
+                menu.addItem(SessionAction(item.string("title")) { [weak panel] in
+                    if let path = item["path"] { panel?.send("navigate",["path":path]) }
+                    else { panel?.send(item.string("action")) }
+                })
             }
             menu.popUp(positioning:nil,at:NSPoint(x:0,y:0),in:self)
         }
@@ -182,93 +182,94 @@ extension FileInspector: NSMenuDelegate {
     }
     var canInsert: Bool {
         guard let owner else { return false }
-        return visible && owner.canOperate && !owner.composing && owner.card == nil &&
+        return list.location?.insertable == true && visible && owner.canOperate && !owner.composing && owner.card == nil &&
             owner.pane.terminal.acceptsInput && owner.current?.stage == "ready" &&
             current == owner.pane.session?.id && owner.window.attachedSheet == nil
     }
 
-    private func command(_ key:String,_ action:String,_ args:Payload = [:],enabled:Bool = true)->NSMenuItem {
-        let view = current, revision = list.revision
-        let item = SessionAction(fileLabel(key)) { [weak self] in
-            guard let self, let view, current == view else { return }
-            send(action,args,pane:view,revision:revision)
+    var selectedEntries:[FileEntry] { table.selectedRowIndexes.compactMap { list.entry($0) } }
+
+    func presentedMenu(_ kind:String,_ state:Payload = [:],perform:@escaping (String)->Void)->NSMenu {
+        let location = list.location
+        var args = state
+        args["menu"] = kind
+        args["source"] = location?.source
+        args["disconnected"] = list.disconnected
+        args["writable"] = location?.writable == true
+        args["editing"] = editor.active
+        args["hasPath"] = location?.path != nil
+        args["sort"] = location?.sort ?? ""
+        args["reverse"] = location?.reverse == true
+        args["hidden"] = location?.hidden == true
+        args["retryStorage"] = transfers.canRetry
+        let answer = filePresentation("menu",args)
+        func add(_ entries:[Payload],to menu:NSMenu) {
+            menu.autoenablesItems = false
+            for entry in entries {
+                let id = entry.string("id")
+                if id == "separator" { menu.addItem(.separator()); continue }
+                let item = SessionAction(entry.string("title")) { perform(id) }
+                item.isEnabled = entry["enabled"] as? Bool == true
+                if let checked = entry["checked"] as? Bool { item.state = checked ? .on : .off }
+                if let direction = entry["direction"] as? String {
+                    item.image = NSImage(systemSymbolName:"arrow."+direction,accessibilityDescription:nil)
+                }
+                if id == "copy" {
+                    item.keyEquivalent = "c"
+                    item.keyEquivalentModifierMask = [.command,.option]
+                }
+                if let children = entry["items"] as? [Payload] {
+                    let submenu = NSMenu()
+                    add(children,to:submenu)
+                    item.submenu = submenu
+                }
+                menu.addItem(item)
+            }
         }
-        item.isEnabled = enabled && !editor.active && !list.disconnected
-        return item
+        let result = menu()
+        add(answer["items"] as? [Payload] ?? [],to:result)
+        return result
     }
 
     func moreMenu() -> NSMenu {
-        let menu = menu()
-        let writable = list.location?.writable == true
-        menu.addItem(command("newFolder","create",["folder":true],enabled:writable))
-        menu.addItem(command("newFile","create",["folder":false],enabled:writable))
-        if list.location?.source == "remote" { menu.addItem(command("upload","import",enabled:writable)) }
-        menu.addItem(.separator())
-        let sort = NSMenu()
-        for key in ["name","time","size"] {
-            let item = SessionAction(fileLabel(key)) { [weak self] in self?.configureView(sort:key) }
-            if list.location?.sort == key {
-                item.state = .on
-                item.image = NSImage(systemSymbolName:list.location?.reverse == true ? "arrow.down" : "arrow.up",accessibilityDescription:nil)
+        let view = current, revision = list.revision, hidden = list.location?.hidden == true
+        return presentedMenu("more") { [weak self] id in
+            guard let self, let view, current == view else { return }
+            switch id {
+            case "name","time","size": configureView(sort:id)
+            case "hidden": configureView(hidden:!hidden)
+            case "newFolder","newFile": send("create",["folder":id == "newFolder"],pane:view,revision:revision)
+            case "upload": send("import",pane:view,revision:revision)
+            case "reveal": send("reveal",pane:view,revision:revision)
+            case "copyFolder": send("copyPath",["keys":[]],pane:view,revision:revision)
+            case "retry": transfers.canRetry = false; send("retryStorage",pane:view,revision:revision)
+            case "clear": send("clearRecords",pane:view,revision:revision)
+            default: break
             }
-            sort.addItem(item)
         }
-        let sorts = NSMenuItem(title:fileLabel("sort"),action:nil,keyEquivalent:"")
-        sorts.isEnabled = !list.disconnected && !editor.active
-        sorts.submenu = sort
-        menu.addItem(sorts)
-        let hidden = list.location?.hidden == true
-        let reveal = SessionAction(fileLabel("hidden")) { [weak self] in self?.configureView(hidden:!hidden) }
-        reveal.state = hidden ? .on : .off
-        reveal.isEnabled = !list.disconnected && !editor.active
-        menu.addItem(reveal)
-        menu.addItem(.separator())
-        let known = list.location?.path != nil
-        menu.addItem(command("copyFolder","copyPath",["keys":[]],enabled:known))
-        if list.location?.source == "local" { menu.addItem(command("finder","reveal",enabled:known)) }
-        menu.addItem(.separator())
-        let jobs = NSMenuItem(title:fileLabel("transfers"),action:nil,keyEquivalent:"")
-        jobs.submenu = transfers.menu()
-        menu.addItem(jobs)
-        return menu
     }
 
-    var selectedEntries:[FileEntry] { table.selectedRowIndexes.compactMap { list.entry($0) } }
-
     func rowMenu() -> NSMenu {
-        let menu = menu()
         let selected = selectedEntries
         let revision = list.revision, view = current
-        let remote = list.location?.source == "remote"
-        let writable = list.location?.writable == true && !editor.active
-        let keys = selected.map(\.key.value)
-        if selected.count == 1, let entry = selected.first {
-            let one = ["key":entry.key.value]
-            menu.addItem(command(entry.folder ? "open" : "preview","enter",one))
-            if !entry.folder { menu.addItem(command("external","open",one)) }
-            if !remote { menu.addItem(command("finder","reveal",one)) }
-            menu.addItem(.separator())
+        let state:Payload = ["count":selected.count,"folders":selected.count(where:\.folder),
+                             "insertable":canInsert && selected.allSatisfy(\.insertable)]
+        return presentedMenu("rows",state) { [weak self] id in
+            guard let self, let view, current == view, let first = selected.first else { return }
+            @MainActor func act(_ action:String,_ args:Payload) { self.send(action,args,pane:view,revision:revision) }
+            let one = ["key":first.key.value]
+            switch id {
+            case "preview","open": act("enter",one)
+            case "external": act("open",one)
+            case "reveal": act("reveal",one)
+            case "rename": act("rename",one)
+            case "download","save": act("download",["keys":selected.map(\.key.value),"choose":id == "save"])
+            case "copy": copyPaths(selected.count,pane:view,revision:revision) { selected.map(\.key.value) }
+            case "insert": act("insertPath",["keys":selected.map(\.key.value)])
+            case "delete","deleteRemote": act("delete",["keys":selected.map(\.key.value)])
+            default: break
+            }
         }
-        if remote && !selected.contains(where:\.folder) {
-            menu.addItem(command("download","download",["keys":keys,"choose":false]))
-            if selected.count == 1 { menu.addItem(command("save","download",["keys":keys,"choose":true])) }
-            menu.addItem(.separator())
-        }
-        let copy = SessionAction(fileLabel("copy")) { [weak self] in
-            guard let self, current == view else { return }
-            copyPaths(selected.count,pane:view,revision:revision) { keys }
-        }
-        copy.keyEquivalent = "c"
-        copy.keyEquivalentModifierMask = [.command,.option]
-        menu.addItem(copy)
-        let safe = ([list.location?.path].compactMap { $0 } + selected.map(\.key)).allSatisfy {
-            !$0.bytes.contains(10) && !$0.bytes.contains(13) && String(data:$0.bytes,encoding:.utf8) != nil
-        }
-        menu.addItem(command("insert","insertPath",["keys":keys],enabled:canInsert && safe))
-        menu.addItem(.separator())
-        if keys.count == 1 { menu.addItem(command("rename","rename",["key":keys[0]],enabled:writable)) }
-        menu.addItem(command(remote ? "deleteRemote" : "delete","delete",["keys":keys],enabled:writable))
-        return menu
     }
 
     private func copyPaths(_ count:Int, pane:UInt64?, revision:UInt64, keys:()->[Any]) {

@@ -8,6 +8,7 @@ mod command;
 mod downloads;
 mod events;
 pub mod host;
+pub mod presentation;
 mod preview;
 mod remote;
 mod transfers;

@@ -44,6 +44,7 @@ extension Check {
         try wait("settings and file host") { settings != nil && w.files != nil }
         guard let files = w.files, var options = settings else { throw Failure.failed("inspector") }
         try checkFileRevisions()
+        try checkFileBlocks()
         var copied = ""
         files.isolatedCopy = { copied = $0 }
         options["theme"] = "light"
@@ -346,7 +347,11 @@ extension Check {
         w.arrangeFiles()
         var example = original
         let server = "Atlas"
-        let location:Payload = ["source":"remote","host":server,"home":"/home/demo","location":["path":"/srv/projects/preview/releases/atlas"],"following":false,"sort":"name","writable":true]
+        let segments = [("/","/"),("srv","/srv"),("projects","/srv/projects"),("preview","/srv/projects/preview"),
+                        ("releases","/srv/projects/preview/releases"),("atlas","/srv/projects/preview/releases/atlas")]
+        let location:Payload = ["source":"remote","host":server,"home":"/home/demo","location":["path":"/srv/projects/preview/releases/atlas"],
+                                "segments":segments.map { ["title":$0.0,"path":$0.1] },"parent":true,"showFollow":true,
+                                "insertable":true,"following":false,"sort":"name","writable":true]
         example.location = FileLocation(location)
         example.status = nil
         example.error = nil
@@ -450,6 +455,29 @@ extension Check {
 }
 
 extension Check {
+    private static func checkFileBlocks() throws {
+        let sample = filePresentation("fixture")
+        guard let events = sample["events"] as? [Payload], let expected = sample["expected"] as? Payload,
+              let keys = expected["keys"] as? [String], let selected = expected["selected"] as? [String],
+              let anchor = expected["anchor"] as? Payload else { throw Failure.failed("listing fixture") }
+        var result = FileListing()
+        let feed = FileFeed { _,event in
+            if case .listing(_,let value) = event { result = value }
+        }
+        for event in events {
+            feed.submit(try JSONSerialization.data(withJSONObject:["view":9,"value":event] as Payload))
+        }
+        var done = false
+        feed.afterPending { done = true }
+        try wait("listing fixture delivered") { done }
+        try require(result.revision == expected.number("revision") && result.rows.map(\.key) == keys.map(FileKey.init) &&
+                    result.selected == Set(selected.map(FileKey.init)) && result.anchor?.0 == FileKey(anchor.string("key")) &&
+                    result.anchor?.1 == Int(anchor.number("offset")),"directory blocks preserve order and identity")
+        try require(result.rows.first(where: { $0.folder })?.key == FileKey(expected.string("folder")) &&
+                    result.rows.first(where: { $0.key == FileKey(expected.string("sizeKey")) })?.size == expected.string("sizeLabel"),
+                    "directory block metadata")
+    }
+
     private static func checkFileRevisions() throws {
         var numbers = [UInt64]()
         let feed = FileFeed { view,update in

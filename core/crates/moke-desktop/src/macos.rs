@@ -149,8 +149,11 @@ fn enter(app: *const App, call: impl FnOnce(&App) -> i32) -> i32 {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn moke_command(app: *const App, id: u64, bytes: *const u8, len: usize) -> i32 {
     enter(app, |app| {
-        if bytes.is_null() || len > 1024 * 1024 {
+        if bytes.is_null() {
             return INVALID;
+        }
+        if len > crate::protocol::COMMAND_LIMIT {
+            return app.oversized(id);
         }
         app.command(id, unsafe { slice::from_raw_parts(bytes, len) })
     })
