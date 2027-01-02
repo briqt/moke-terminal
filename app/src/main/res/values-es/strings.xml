@@ -320,6 +320,7 @@
     <string name="files_transfer_cancel">Cancelar</string>
     <string name="files_transfer_remove">Quitar</string>
     <string name="files_transfer_clear">Limpiar completadas</string>
+    <string name="files_upload_copy">No se reemplazó «%1$s». El archivo se guardó como «%2$s».</string>
     <string name="files_transfer_done">Completada</string>
     <string name="files_transfer_cancelled">Cancelada</string>
     <string name="files_transfer_queued">En cola</string>

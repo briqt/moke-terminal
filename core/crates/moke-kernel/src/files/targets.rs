@@ -42,6 +42,7 @@ pub enum Operation {
     Destructive,
     Batch(u64),
     Commit(String),
+    PublishCopy(String),
     Isolate,
 }
 impl Operation {
@@ -155,6 +156,13 @@ impl Evidence {
             Operation::Isolate => {
                 if outcome == Outcome::Done {
                     self.rename = None
+                }
+            }
+            // A copy never settles an earlier write to the original.
+            // An unanswered rename still owns its temporary source.
+            Operation::PublishCopy(source) => {
+                if outcome == Outcome::Unknown {
+                    self.rename = Some(source);
                 }
             }
             Operation::Commit(source) => match outcome {

@@ -145,6 +145,9 @@ pub struct Reservation {
 /// let _fd = moke_kernel::files::local::HostFd::from(&file);
 /// ```
 pub struct HostFd {
+    /// A local FAT volume rounds the last write time up on close.
+    #[cfg(windows)]
+    pub rounds_time_up: bool,
     fd: RawFd,
     owned: bool,
 }
@@ -152,6 +155,8 @@ pub struct HostFd {
 impl From<OwnedFd> for HostFd {
     fn from(fd: OwnedFd) -> Self {
         Self {
+            #[cfg(windows)]
+            rounds_time_up: false,
             fd: native::into_raw(fd),
             owned: true,
         }
@@ -167,7 +172,12 @@ impl HostFd {
     /// once the offer of the answer `fd` comes with is released or the answer
     /// is refused. Converting that offer moves the descriptor to the kernel.
     pub unsafe fn detached(fd: RawFd) -> Self {
-        Self { fd, owned: false }
+        Self {
+            fd,
+            owned: false,
+            #[cfg(windows)]
+            rounds_time_up: false,
+        }
     }
 
     /// Takes the descriptor over.
@@ -229,10 +239,19 @@ impl Handoff {
         if !ledger.adopt_offer(self.op, self.resource) {
             return None;
         }
+        #[cfg(windows)]
+        let rounds_time_up = self.fd.rounds_time_up;
         // SAFETY: only `new` builds a handoff, binding this descriptor to the
         // delivered offer, which just converted.
         let fd = unsafe { self.fd.adopt() };
-        Some(Descriptor::adopt(fd, reservation, lane))
+        let descriptor = Descriptor::adopt(fd, reservation, lane);
+        #[cfg(windows)]
+        let descriptor = {
+            let mut descriptor = descriptor;
+            descriptor.rounds_time_up = rounds_time_up;
+            descriptor
+        };
+        Some(descriptor)
     }
 }
 
@@ -255,10 +274,31 @@ pub fn close(fd: OwnedFd) -> io::Result<()> {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn sync_with_fallback(file: &File, result: io::Result<()>) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let Err(error) = result else {
+        return Ok(());
+    };
+    if !matches!(error.raw_os_error(), Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP || code == libc::EINVAL)
+    {
+        return Err(error);
+    }
+    // Some network volumes only support the ordinary flush.
+    // SAFETY: the descriptor remains open throughout fsync.
+    if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// A local file the kernel owns. A dropped descriptor is closed exactly once
 /// on the reserved cleanup lane; a worker ends normal use with [Self::close].
 /// Its reservation is released only after the close.
 pub struct Descriptor {
+    #[cfg(windows)]
+    pub(super) rounds_time_up: bool,
     file: Option<File>,
     reservation: Option<Reservation>,
     lane: Lane,
@@ -266,6 +306,8 @@ pub struct Descriptor {
 impl Descriptor {
     pub(crate) fn adopt(fd: OwnedFd, reservation: Reservation, lane: Lane) -> Self {
         Self {
+            #[cfg(windows)]
+            rounds_time_up: false,
             file: Some(File::from(fd)),
             reservation: Some(reservation),
             lane,
@@ -279,6 +321,8 @@ impl Descriptor {
     pub fn close(mut self, sync: bool) -> io::Result<()> {
         let file = self.file.take().expect("descriptor already closed");
         let synced = if sync { file.sync_all() } else { Ok(()) };
+        #[cfg(target_os = "macos")]
+        let synced = sync_with_fallback(&file, synced);
         let closed = (self.lane.close)(OwnedFd::from(file));
         drop(self.reservation.take());
         synced.and(closed)
@@ -522,6 +566,20 @@ mod tests {
             }),
         );
         (lane, closes)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_an_unsupported_full_sync_falls_back_to_fsync() {
+        let path = std::env::temp_dir().join(format!("moke-sync-{}", std::process::id()));
+        let file = File::create_new(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let flush = |code| sync_with_fallback(&file, Err(io::Error::from_raw_os_error(code)));
+        flush(libc::ENOTSUP).unwrap();
+        assert_eq!(
+            flush(libc::EIO).unwrap_err().raw_os_error(),
+            Some(libc::EIO)
+        );
     }
 
     #[test]

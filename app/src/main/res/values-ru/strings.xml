@@ -327,6 +327,7 @@
     <string name="files_transfer_cancel">Отмена</string>
     <string name="files_transfer_remove">Убрать</string>
     <string name="files_transfer_clear">Очистить завершённые</string>
+    <string name="files_upload_copy">Файл «%1$s» не заменён. Новый файл сохранён как «%2$s».</string>
     <string name="files_transfer_done">Готово</string>
     <string name="files_transfer_cancelled">Отменено</string>
     <string name="files_transfer_queued">В очереди</string>

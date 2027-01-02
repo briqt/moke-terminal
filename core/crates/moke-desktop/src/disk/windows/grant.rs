@@ -102,6 +102,14 @@ fn single(file: &File) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn download_handle(file: File) -> moke_kernel::files::local::HostFd {
+    use moke_kernel::files::local::HostFd;
+    let fat = handles::fat(&file) && !metadata::remote(&file);
+    let mut fd = HostFd::from(OwnedHandle::from(file));
+    fd.rounds_time_up = fat;
+    fd
+}
+
 impl Grant {
     pub(crate) fn capture(path: &Path, save: bool) -> Result<Self> {
         let parent = path.parent().ok_or(Error::Invalid)?;

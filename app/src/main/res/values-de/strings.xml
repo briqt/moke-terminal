@@ -313,6 +313,7 @@
     <string name="files_transfer_cancel">Abbrechen</string>
     <string name="files_transfer_remove">Entfernen</string>
     <string name="files_transfer_clear">Fertige bereinigen</string>
+    <string name="files_upload_copy">„%1$s“ wurde nicht ersetzt. Die Datei wurde als „%2$s“ gespeichert.</string>
     <string name="files_transfer_done">Fertig</string>
     <string name="files_transfer_cancelled">Abgebrochen</string>
     <string name="files_transfer_queued">Wartend</string>

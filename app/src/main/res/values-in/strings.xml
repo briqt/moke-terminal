@@ -306,6 +306,7 @@
     <string name="files_transfer_cancel">Batal</string>
     <string name="files_transfer_remove">Hapus</string>
     <string name="files_transfer_clear">Bersihkan yang selesai</string>
+    <string name="files_upload_copy">“%1$s” tidak diganti. File disimpan sebagai “%2$s”.</string>
     <string name="files_transfer_done">Selesai</string>
     <string name="files_transfer_cancelled">Dibatalkan</string>
     <string name="files_transfer_queued">Dalam antrean</string>

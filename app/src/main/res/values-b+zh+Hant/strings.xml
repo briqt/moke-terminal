@@ -306,6 +306,7 @@
     <string name="files_transfer_cancel">取消</string>
     <string name="files_transfer_remove">移除</string>
     <string name="files_transfer_clear">清理已完成</string>
+    <string name="files_upload_copy">未取代「%1$s」，檔案已另存為「%2$s」。</string>
     <string name="files_transfer_done">已完成</string>
     <string name="files_transfer_cancelled">已取消</string>
     <string name="files_transfer_queued">佇列中</string>

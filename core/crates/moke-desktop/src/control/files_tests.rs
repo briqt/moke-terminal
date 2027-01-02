@@ -85,6 +85,7 @@ fn row() -> Row {
         }),
         folder: None,
         restart: None,
+        saved_as: None,
         left: None,
     }
 }

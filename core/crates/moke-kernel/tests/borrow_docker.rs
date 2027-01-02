@@ -440,6 +440,7 @@ impl Rig {
             folder: upload.then(|| "/tmp".into()),
             restart: None,
             left: None,
+            saved_as: None,
         };
         let queued = self
             .kernel

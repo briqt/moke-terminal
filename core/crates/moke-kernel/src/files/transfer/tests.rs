@@ -1911,6 +1911,28 @@ async fn a_replacement_lets_no_other_group_in() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_replacement_that_could_change_access_keeps_the_original_and_uses_a_free_name() {
+    bounded(async {
+        let f = Fixture::new();
+        f.approve_new_source().await;
+        f.fs.handle_permissions(0o666);
+        let original = f.fs.node("/item");
+        f.fs.file("/item-1", b"taken");
+        let other = f.fs.node("/item-1");
+        let before = f.fs.log().len();
+        let row = f.upload_once(Change::NewSource).await;
+        assert_eq!(row.state, moke_domain::CheckpointState::Done);
+        assert_eq!(row.saved_as.as_deref(), Some("/item-2"));
+        assert_eq!(f.fs.calls("rename"), 1);
+        assert_eq!(f.fs.node("/item"), original);
+        assert_eq!(f.fs.node("/item-1"), other);
+        assert!(matches!(f.fs.node("/item-2"),Some(Node::File{bytes,..}) if bytes==b"bbbb"));
+        assert!(!f.fs.log()[before..].iter().any(|s| s.starts_with("chmod ")));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_failed_or_cancelled_replacement_cleans_only_an_uncommitted_temporary() {
     bounded(async {
         let f = Fixture::new();
@@ -1927,7 +1949,9 @@ async fn a_failed_or_cancelled_replacement_cleans_only_an_uncommitted_temporary(
         for op in ["write", "chmod", "rename"] {
             let f = Fixture::new();
             f.approve_new_source().await;
-            f.fs.handle_permissions(0o666);
+            if op != "chmod" {
+                f.fs.handle_permissions(0o666);
+            }
             let (job, tmp, _) = f.cancel_replacement_at(op, None).await;
             if op == "rename" {
                 let mut b = f.files.book.lock().unwrap();
@@ -3364,6 +3388,8 @@ fn a_late_release_cannot_finish_a_newer_attempt_or_skip_its_last_checkpoint() {
         &files,
         &next,
         &Mutex::new(Written {
+            #[cfg(windows)]
+            rounds_time_up: false,
             uri: "local".into(),
             left: Some(version),
             changed: false,

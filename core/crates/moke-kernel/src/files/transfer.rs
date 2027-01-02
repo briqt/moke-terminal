@@ -556,7 +556,14 @@ fn settle(files: &Registry, t: &Ticket, result: Result<i64, Failure>, attrs: Opt
 fn leave(files: &Registry, t: &Ticket, written: &Mutex<Written>) {
     let w = std::mem::take(&mut *written.lock().unwrap());
     let mut b = files.book.lock().unwrap();
-    b.queue.leave(t, &w.uri, w.left, w.changed);
+    let left = w.left;
+    #[cfg(windows)]
+    let left = if w.rounds_time_up {
+        left.map(Version::after_fat_close)
+    } else {
+        left
+    };
+    b.queue.leave(t, &w.uri, left, w.changed);
     b.targets.exit(t);
     // Publish the final local version and release the target before making
     // this attempt disappear from the same locked snapshot.
@@ -782,6 +789,8 @@ struct Attempt<'a> {
 /// The local file of a download.
 #[derive(Default)]
 struct Written {
+    #[cfg(windows)]
+    rounds_time_up: bool,
     uri: String,
     /// What it was like after the last write, if every write to it so far was
     /// one of this task.
@@ -1504,8 +1513,22 @@ impl Attempt<'_> {
             let tmp = temporary(path)?;
             self.evidence(|e| Ok(e.guard(self.ticket(), purpose)?))?;
             let file = remote.open(&tmp, 2 | 8 | 32, Some(0o600)).await?;
-            // Whose it is decides who may read it, before anything is in it.
-            let mode = match expected {
+            // Some servers accept permission changes but give a replacement
+            // the directory's access rules. Inspect the empty file before
+            // changing its owner or sending the first byte.
+            let beside = if expected.is_some() {
+                let (handle, entry) = tokio::try_join!(file.stat(), remote.lstat(&tmp))?;
+                if handle.size != Some(0) || !entry.matches_handle(&handle) {
+                    return Err(unverified());
+                }
+                [handle.mode, entry.mode]
+                    .into_iter()
+                    .flatten()
+                    .any(|m| m & 0o7777 & !0o600 != 0)
+            } else {
+                false
+            };
+            let mode = match expected.filter(|_| !beside) {
                 Some(original) => file.adopt_owner(original).await?.permissions(original),
                 None => None,
             };
@@ -1532,7 +1555,11 @@ impl Attempt<'_> {
                 self.destination().await?;
                 remote.chmod(&tmp, mode).await?;
             }
-            self.commit(remote, &tmp, path, expected).await?;
+            if beside {
+                self.publish_copy(remote, &tmp, path).await?;
+            } else {
+                self.commit(remote, &tmp, path, expected).await?;
+            }
             return Ok(n);
         }
         let offset = plan.offset as u64;
@@ -1708,6 +1735,31 @@ impl Attempt<'_> {
         }
         self.end(outcome(&result));
         Err(confirm())
+    }
+    async fn publish_copy(&self, remote: &impl Remote, tmp: &str, path: &str) -> ResultOf<()> {
+        let (dir, name) = path.rsplit_once('/').ok_or_else(unverified)?;
+        for n in 1..=u32::MAX {
+            self.destination().await?;
+            self.folder(remote).await?;
+            let to = format!("{dir}/{}", moke_domain::files::candidate(name, n));
+            match remote.lstat(&to).await {
+                Ok(_) => continue,
+                Err(SshError::Sftp { status: 2 }) => (),
+                Err(error) => return Err(error.into()),
+            }
+            self.begin(Purpose::Replace, Operation::PublishCopy(tmp.into()))?;
+            let result = remote.rename(tmp, &to, false).await;
+            self.end(outcome(&result));
+            match result {
+                Ok(()) => return self.update(|e| e.alternate = Some(to)),
+                // v3 also uses generic FAILURE for a name collision.
+                Err(SshError::Sftp { status: 4 | 11 }) if remote.lstat(&to).await.is_ok() => {
+                    continue;
+                }
+                Err(_) => return Err(confirm()),
+            }
+        }
+        Err(unverified())
     }
     async fn commit(
         &self,
@@ -1957,6 +2009,8 @@ impl Attempt<'_> {
             let mut left = None;
             self.update(|e| left = e.row.left)?;
             *self.written.lock().unwrap() = Written {
+                #[cfg(windows)]
+                rounds_time_up: false,
                 uri: row.uri.clone(),
                 left,
                 changed: false,
@@ -2044,6 +2098,8 @@ impl Attempt<'_> {
                 .blocking(move || {
                     let left = version(output.descriptor.file()).filter(|v| v.length == 0);
                     *written.lock().unwrap() = Written {
+                        #[cfg(windows)]
+                        rounds_time_up: output.descriptor.rounds_time_up,
                         uri: created,
                         left,
                         changed: false,
@@ -2107,6 +2163,10 @@ impl Attempt<'_> {
                     }
                     if owner.phase() != Phase::Open {
                         return Err(interrupted());
+                    }
+                    #[cfg(windows)]
+                    {
+                        written.rounds_time_up = output.descriptor.rounds_time_up;
                     }
                     let result = fd.write_all(&data);
                     written.left = version(fd).filter(|_| known);

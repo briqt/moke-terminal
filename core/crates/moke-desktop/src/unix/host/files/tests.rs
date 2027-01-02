@@ -437,6 +437,7 @@ fn unfinished_downloads_go_with_their_records() {
             server: None,
             folder: None,
             restart: None,
+            saved_as: None,
             left: Some(Version { length, modified }),
         });
         // There is no connection to go on with.

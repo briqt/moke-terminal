@@ -49,12 +49,18 @@ impl TransportStatus {
 
     /// The decoder drops pending reply senders on both EOF and invalid packets.
     /// Only report the former as a connection reset if the stream confirms it.
-    pub(super) fn classify(&self, error: SshError) -> SshError {
+    pub(super) fn classify(&self, error: SshError, connection: &Stop) -> SshError {
         match error {
             SshError::Io {
                 kind: IoKind::Reset,
             } if !self.disconnected.load(Ordering::Acquire) => {
-                SshError::protocol("SFTP reader stopped without a transport failure")
+                // A local close can stop the decoder during the poll that
+                // receives its final result, after the cancellation check.
+                if self.closed.stopped() || connection.stopped() {
+                    SshError::Cancelled
+                } else {
+                    SshError::protocol("SFTP reader stopped without a transport failure")
+                }
             }
             other => other,
         }
@@ -230,7 +236,7 @@ mod tests {
                 kind: IoKind::Reset
             }
         );
-        status.classify(error)
+        status.classify(error, &Stop::new())
     }
 
     #[test]
@@ -259,7 +265,7 @@ mod tests {
             let reset = SshError::Io {
                 kind: IoKind::Reset,
             };
-            assert_eq!(status.classify(reset.clone()), reset);
+            assert_eq!(status.classify(reset.clone(), &Stop::new()), reset);
         });
     }
 

@@ -1241,6 +1241,34 @@ mod transfers {
         assert!(job.replace.is_none());
     }
     #[test]
+    fn a_separate_copy_stays_until_removed_even_if_the_upload_was_draining() {
+        let (b, scope) = remote();
+        let (reg, mut jobs) = queue();
+        jobs.upload(&reg, &b, plan(&b, scope, "a"), Decision::Skip, 0)
+            .unwrap();
+        let mut s = reg.transfer_status(1).unwrap();
+        s.snapshot.rows[0].state = State::Done;
+        s.snapshot.rows[0].saved_as = Some("/out/a-1".into());
+        s.draining.insert("a".into());
+        jobs.update(&reg, &s, Duration::ZERO);
+        assert_eq!(jobs.deadline(), None);
+        s.draining.clear();
+        let later = Duration::from_secs(30);
+        assert!(matches!(
+            &jobs.update(&reg, &s, later)[..],
+            [TransferEvent::Drained(_)]
+        ));
+        assert_eq!(
+            jobs.show().next().unwrap().saved_as.as_deref(),
+            Some("/out/a-1")
+        );
+        assert!(jobs.update(&reg, &s, later).is_empty());
+        s.snapshot.rows.clear();
+        assert!(matches!(&jobs.update(&reg,&s,later)[..],[TransferEvent::Remove(id)] if id=="a"));
+        assert_eq!(jobs.show().count(), 0);
+    }
+
+    #[test]
     fn upload_progress_is_coalesced_and_finishes_once() {
         let (b, scope) = remote();
         let (reg, mut jobs) = queue();

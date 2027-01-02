@@ -151,6 +151,31 @@ fn short_read_never_joins_noncontiguous_blocks() {
 }
 
 #[test]
+fn a_close_during_the_last_poll_does_not_look_like_a_broken_decoder() {
+    block_on(async {
+        for channel in [true, false] {
+            let (client, _file, _peer) = fixture().await;
+            let result: Result<(), _> = client
+                .0
+                .cancellable(async {
+                    // The select has already checked both stops. A decoder
+                    // dropping the pending reply now reports a reset.
+                    if channel {
+                        client.close()
+                    } else {
+                        client.0.connection.cancel()
+                    }
+                    Err(SshError::Io {
+                        kind: IoKind::Reset,
+                    })
+                })
+                .await;
+            assert_eq!(result, Err(SshError::Cancelled));
+        }
+    });
+}
+
+#[test]
 fn abort_wakes_an_unacknowledged_write() {
     block_on(async {
         let (client, file, mut peer) = fixture().await;

@@ -862,6 +862,24 @@ pub fn destination(upload: bool, host: Option<&str>, path: &str, zh: bool) -> St
 }
 
 pub fn transfer(task: &Task, current: bool, zh: bool) -> (String, String) {
+    if let Some(saved) = &task.saved_as {
+        let original = display_name(&moke_domain::join_remote_path(
+            &task.destination,
+            &task.name,
+        ));
+        let saved = display_name(saved);
+        let detail = if zh {
+            format!("未替换「{original}」，已另存为「{saved}」。")
+        } else {
+            format!("“{original}” was not replaced. The file was saved as “{saved}”.")
+        };
+        let detail = if current {
+            detail
+        } else {
+            format!("{} · {detail}", display_name(&task.label))
+        };
+        return (display_name(&task.name), detail);
+    }
     let target = destination(
         task.upload,
         (!current).then_some(&task.label),

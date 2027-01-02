@@ -1019,8 +1019,14 @@ fn a_row_tells_what_goes_on_while_nobody_looks() {
     assert_eq!(p.rows[&1]["mark"], "none", "still over");
 
     // A program tells what it does in its title. That of a shell at its prompt says less.
-    p.enter(first, "printf '\\033]0;Index tests\\007'; sleep 1");
+    // A separate foreground job owns the title. A read in the login
+    // shell itself would already count as being back at the prompt.
+    p.enter(
+        first,
+        r#"sh -c 'printf "\033]0;Index tests\007"; read -r x'"#,
+    );
     p.until("title", |p| p.rows[&1]["title"] == "Index tests");
+    p.enter(first, "");
     p.until("own words again", |p| p.rows[&1]["title"] != "Index tests");
     p.enter(first, "exit");
     p.until("over", shows("ended", "ended"));

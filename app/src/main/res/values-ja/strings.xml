@@ -306,6 +306,7 @@
     <string name="files_transfer_cancel">キャンセル</string>
     <string name="files_transfer_remove">削除</string>
     <string name="files_transfer_clear">完了済みをクリア</string>
+    <string name="files_upload_copy">「%1$s」は置き換えず、「%2$s」として保存しました。</string>
     <string name="files_transfer_done">完了</string>
     <string name="files_transfer_cancelled">キャンセル済み</string>
     <string name="files_transfer_queued">待機中</string>

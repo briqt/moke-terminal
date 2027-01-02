@@ -48,6 +48,7 @@ pub struct TransferRow {
     pub folder: Option<String>,
     pub restart: Option<u64>,
     pub left: Option<FileVersion>,
+    pub saved_as: Option<String>,
 }
 #[uniffi::remote(Record)]
 pub struct FileVersion {

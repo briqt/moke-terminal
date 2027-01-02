@@ -306,6 +306,7 @@
     <string name="files_transfer_cancel">취소</string>
     <string name="files_transfer_remove">제거</string>
     <string name="files_transfer_clear">완료 항목 정리</string>
+    <string name="files_upload_copy">‘%1$s’을(를) 대체하지 않고 ‘%2$s’(으)로 저장했습니다.</string>
     <string name="files_transfer_done">완료</string>
     <string name="files_transfer_cancelled">취소됨</string>
     <string name="files_transfer_queued">대기 중</string>

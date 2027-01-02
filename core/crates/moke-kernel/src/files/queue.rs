@@ -66,6 +66,9 @@ pub struct Row {
     /// The file of a download as the task itself left it. `None` once
     /// something else may have written to it, or where that is not known.
     pub left: Option<Version>,
+    /// Final remote path of an upload published beside its original.
+    /// Only present on success, never restored from a checkpoint.
+    pub saved_as: Option<String>,
 }
 /// The length of a file and the time of its last change, in nanoseconds. If
 /// either differs, something wrote to it. If both are the same, most likely
@@ -77,6 +80,17 @@ pub struct Version {
     pub modified: i64,
 }
 impl Version {
+    /// Local FAT volumes on Windows round up to two seconds. The
+    /// writing handle may still report the unrounded time on exFAT.
+    #[cfg(any(windows, test))]
+    pub(super) fn after_fat_close(self) -> Self {
+        const STEP: i64 = 2_000_000_000;
+        let delta = (STEP - self.modified.rem_euclid(STEP)) % STEP;
+        Self {
+            modified: self.modified.checked_add(delta).unwrap_or(self.modified),
+            ..self
+        }
+    }
     /// Whether the file is still as it was, by what is found now. Some file
     /// systems keep the time in steps of 10 ms, 1 s or 2 s, and round it down
     /// only once the file was closed.
@@ -293,6 +307,7 @@ pub struct Entry {
     pub root: Option<OperationId>,
     pub saved: Option<TransferSource>,
     pub sent: Sent,
+    pub(super) alternate: Option<String>,
     approval: Option<SftpAttrs>,
     restart: bool,
     confirmed: i64,
@@ -312,6 +327,7 @@ impl Entry {
             ticket: None,
             root: None,
             saved: None,
+            alternate: None,
             sent: Sent::default(),
             restart: false,
             last: None,
@@ -320,6 +336,10 @@ impl Entry {
         }
     }
     fn end(&mut self, state: State, error: Option<Failure>) {
+        let alternate = self.alternate.take();
+        if state == State::Done {
+            self.row.saved_as = alternate;
+        }
         self.row.state = state;
         self.row.error = error;
         self.row.done = self.confirmed;
@@ -441,6 +461,7 @@ impl Queue {
         {
             return;
         }
+        row.saved_as = None;
         row.state = State::Queued;
         row.error = None;
         row.restart = None;
@@ -1056,6 +1077,7 @@ pub(crate) fn row(id: &str) -> Row {
         folder: None,
         restart: None,
         left: None,
+        saved_as: None,
     }
 }
 
@@ -1635,6 +1657,29 @@ mod tests {
             r.retry(run, "a", None, None);
             assert_eq!(r.claim_task(run).unwrap().row.uri, row.uri);
         }
+    }
+
+    #[test]
+    fn fat_rounds_up_only_after_close_and_only_to_the_next_tick() {
+        let at = |modified| Version {
+            length: 9,
+            modified,
+        };
+        for (old, new) in [
+            (0, 0),
+            (1, 2_000_000_000),
+            (1_990_000_000, 2_000_000_000),
+            (2_000_000_000, 2_000_000_000),
+            (2_010_000_000, 4_000_000_000),
+            (i64::MAX, i64::MAX),
+        ] {
+            assert_eq!(at(old).after_fat_close(), at(new));
+        }
+        let exact = at(2_010_000_000).after_fat_close();
+        assert!(!at(2_010_000_000).holds(exact));
+        assert!(!exact.holds(at(3_999_999_999)));
+        assert!(!exact.holds(at(4_000_000_001)));
+        assert!(!exact.holds(Version { length: 8, ..exact }));
     }
 
     #[test]

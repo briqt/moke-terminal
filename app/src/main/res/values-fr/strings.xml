@@ -320,6 +320,7 @@
     <string name="files_transfer_cancel">Annuler</string>
     <string name="files_transfer_remove">Retirer</string>
     <string name="files_transfer_clear">Effacer les terminés</string>
+    <string name="files_upload_copy">« %1$s » n’a pas été remplacé. Le fichier a été enregistré sous « %2$s ».</string>
     <string name="files_transfer_done">Terminé</string>
     <string name="files_transfer_cancelled">Annulé</string>
     <string name="files_transfer_queued">En file</string>

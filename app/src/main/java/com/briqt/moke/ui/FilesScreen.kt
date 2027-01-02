@@ -1068,6 +1068,7 @@ private fun TransferBar(
                         }
                     }
                 }
+                UploadCopyNotice(task)
                 TransferProgress(task, Modifier.padding(top = 6.dp, bottom = 4.dp))
             }
         }
@@ -1141,6 +1142,7 @@ private fun TransferQueueSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 34.dp),
                         )
+                        UploadCopyNotice(t, Modifier.padding(start = 34.dp))
                         TransferProgress(t, Modifier.padding(start = 34.dp, top = 6.dp))
                         if (t.error.isNotBlank()) {
                             Text(
@@ -1172,6 +1174,17 @@ private fun TransferProgress(task: TransferTask, modifier: Modifier) {
     if (task.active || (task.state == TransferState.FAILED && fraction != null && fraction > 0f)) {
         MokeProgressBar(modifier, fraction, paused = !task.active)
     }
+}
+
+@Composable
+private fun UploadCopyNotice(task: TransferTask, modifier: Modifier = Modifier) {
+    val saved = task.savedAs ?: return
+    Text(
+        stringResource(R.string.files_upload_copy, task.remotePath, saved),
+        modifier = modifier,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

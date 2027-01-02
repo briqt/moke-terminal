@@ -327,6 +327,7 @@
     <string name="files_transfer_cancel">Anuluj</string>
     <string name="files_transfer_remove">Usuń z listy</string>
     <string name="files_transfer_clear">Wyczyść ukończone</string>
+    <string name="files_upload_copy">Nie zastąpiono pliku „%1$s”. Nowy plik zapisano jako „%2$s”.</string>
     <string name="files_transfer_done">Gotowe</string>
     <string name="files_transfer_cancelled">Anulowano</string>
     <string name="files_transfer_queued">W kolejce</string>

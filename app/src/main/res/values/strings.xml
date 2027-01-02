@@ -352,6 +352,7 @@
     <string name="files_transfer_cancel">Cancel</string>
     <string name="files_transfer_remove">Remove</string>
     <string name="files_transfer_clear">Clear finished</string>
+    <string name="files_upload_copy">“%1$s” was not replaced. The file was saved as “%2$s”.</string>
     <string name="files_transfer_done">Done</string>
     <string name="files_transfer_cancelled">Cancelled</string>
     <string name="files_transfer_queued">Queued</string>

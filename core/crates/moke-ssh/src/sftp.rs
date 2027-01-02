@@ -159,7 +159,7 @@ impl State {
             biased;
             _ = self.connection.cancelled() => Err(SshError::Cancelled),
             _ = self.transport.closed.cancelled() => Err(SshError::Cancelled),
-            result = operation => result.map_err(|error| self.transport.classify(error)),
+            result = operation => result.map_err(|error| self.transport.classify(error, &self.connection)),
         }
     }
 }
@@ -206,13 +206,13 @@ impl SftpClient {
         raw.set_timeout(TIMEOUT_SECS);
         // A login that shows a menu answers with its text, and one without the
         // program that serves files with nothing.
-        let version = raw
-            .init()
-            .await
-            .map_err(|e| match transport.classify(e.into()) {
-                SshError::Protocol { .. } => SshError::NoSftp,
-                error => error,
-            })?;
+        let version =
+            raw.init()
+                .await
+                .map_err(|e| match transport.classify(e.into(), &route.0) {
+                    SshError::Protocol { .. } => SshError::NoSftp,
+                    error => error,
+                })?;
         if version.version != VERSION {
             return Err(SshError::NoSftp);
         }
@@ -221,7 +221,7 @@ impl SftpClient {
             let limits = Limits::from(
                 raw.limits()
                     .await
-                    .map_err(|e| transport.classify(e.into()))?,
+                    .map_err(|e| transport.classify(e.into(), &route.0))?,
             );
             raw.set_limits(limits);
             limits

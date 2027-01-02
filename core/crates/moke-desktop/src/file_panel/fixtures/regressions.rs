@@ -401,6 +401,7 @@ fn removing_a_partial_file_requires_the_kernel_to_own_that_exact_entry() {
             server: None,
             folder: None,
             restart: None,
+            saved_as: None,
             left: Some(Version {
                 length: 30,
                 modified: 1,

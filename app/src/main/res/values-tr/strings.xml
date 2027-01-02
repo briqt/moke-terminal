@@ -313,6 +313,7 @@
     <string name="files_transfer_cancel">İptal</string>
     <string name="files_transfer_remove">Kaldır</string>
     <string name="files_transfer_clear">Bitenleri temizle</string>
+    <string name="files_upload_copy">“%1$s” değiştirilmedi. Dosya “%2$s” olarak kaydedildi.</string>
     <string name="files_transfer_done">Tamamlandı</string>
     <string name="files_transfer_cancelled">İptal edildi</string>
     <string name="files_transfer_queued">Sırada</string>

@@ -710,7 +710,7 @@ impl Window {
         );
         let buttons =
             presentation::transfer_buttons(task, current && connected, path.is_some(), self.zh);
-        let status = if task.draining {
+        let status = if task.draining && task.saved_as.is_none() {
             message::text("files.stopping", self.zh)
         } else if task.state == State::Cancelled {
             message::text("files.cancelled", self.zh)

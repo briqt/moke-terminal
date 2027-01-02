@@ -428,9 +428,17 @@ impl Provider {
             };
             *a.output.lock().unwrap() = Some(Arc::new(output));
         }
+        #[cfg(windows)]
+        let fd = if !a.upload {
+            crate::disk::grant::download_handle(file)
+        } else {
+            HostFd::from(OwnedFd::from(file))
+        };
+        #[cfg(unix)]
+        let fd = HostFd::from(OwnedFd::from(file));
         Ok(Answer::File {
             resource,
-            fd: HostFd::from(OwnedFd::from(file)),
+            fd,
             uri,
             token: 0,
             seekable: true,

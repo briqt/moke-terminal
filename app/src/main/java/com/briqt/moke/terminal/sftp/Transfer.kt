@@ -57,6 +57,7 @@ data class TransferTask(
     val actualTreeUri: String? = null,
     /** What removing this task does with its local file; null when there is none. Never persisted. */
     val leftover: TransferLeftover? = null,
+    val savedAs: String? = null,
 ) {
     val finished: Boolean get() = state == TransferState.DONE
     val active: Boolean get() = state == TransferState.QUEUED || state == TransferState.RUNNING

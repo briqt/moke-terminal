@@ -165,6 +165,7 @@ fn transfers_are_bound_to_their_host_and_never_act_while_draining() {
         host: "host".into(),
         label: "".into(),
         name: "file".into(),
+        saved_as: None,
         destination: "".into(),
         done: 3,
         total: Some(7),
@@ -210,6 +211,17 @@ fn transfers_are_bound_to_their_host_and_never_act_while_draining() {
     assert_eq!(
         line["parts"],
         json!([{"text":"32 B"},{"date":10},{"text":"Permissions 0644"}])
+    );
+    row.upload = true;
+    row.destination = "/out".into();
+    row.saved_as = Some("/out/file-1".into());
+    assert_eq!(
+        transfer_buttons(&row, true, false, true)[0].action,
+        "remove"
+    );
+    assert_eq!(
+        crate::message::files::transfer(&row, true, true).1,
+        "未替换「/out/file」，已另存为「/out/file-1」。"
     );
 }
 

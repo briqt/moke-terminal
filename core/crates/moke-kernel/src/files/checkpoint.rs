@@ -178,6 +178,7 @@ fn row(o: &Object, downloads: &str) -> Option<Row> {
             .and_then(|v| v.as_i64().or_else(|| quoted_number(v).map(|n| n as i64)))
             .unwrap_or_default(),
         restart: None,
+        saved_as: None,
         // Half of it is as good as nothing: the file is kept.
         left: o
             .get("localSize")

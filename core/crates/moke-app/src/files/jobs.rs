@@ -105,6 +105,7 @@ impl Connection {
             append: true,
             folder: None,
             restart: None,
+            saved_as: None,
             left: None,
         }
     }
@@ -237,6 +238,7 @@ pub struct Task {
     pub label: String,
     pub upload: bool,
     pub name: String,
+    pub saved_as: Option<String>,
     pub destination: String,
     pub done: i64,
     pub total: Option<i64>,
@@ -246,6 +248,10 @@ pub struct Task {
     pub restart: Option<u64>,
 }
 impl Task {
+    fn expires(&self) -> bool {
+        self.upload && self.state == State::Done && self.saved_as.is_none()
+    }
+
     pub fn question(&self) -> Option<Question> {
         self.restart?;
         Some(if self.upload && self.done == 0 {
@@ -710,9 +716,7 @@ impl Jobs {
         self.order
             .iter()
             .filter_map(|id| self.shown.get(id))
-            .filter(|item| {
-                !(item.row.upload && item.row.state == State::Done && item.hide_at.is_none())
-            })
+            .filter(|item| !item.row.expires() || item.hide_at.is_some())
             .map(|item| &item.row)
     }
 
@@ -756,7 +760,7 @@ impl Jobs {
             if live.contains(id) {
                 true
             } else {
-                if !item.row.upload || item.row.state != State::Done || item.hide_at.is_some() {
+                if !item.row.expires() || item.hide_at.is_some() {
                     result.push(TransferEvent::Remove(id.clone()));
                 }
                 false
@@ -780,6 +784,7 @@ impl Jobs {
                 label: row.label.clone(),
                 upload: row.upload,
                 name: row.name.clone(),
+                saved_as: row.saved_as.clone(),
                 destination: if row.upload {
                     remote_parent(&row.path)
                 } else {
@@ -801,7 +806,7 @@ impl Jobs {
                 {
                     last.row.draining = false;
                     result.push(TransferEvent::Drained(row.id.clone()));
-                    if done && last.hide_at.is_none() {
+                    if last.row.expires() && last.hide_at.is_none() {
                         registry.command(self.run, Command::Remove { id: row.id.clone() });
                     }
                 }
@@ -828,7 +833,7 @@ impl Jobs {
                     continue;
                 }
             }
-            let hide_at = done.then_some(now + Duration::from_secs(5));
+            let hide_at = item.expires().then_some(now + Duration::from_secs(5));
             if let Some(t) = hide_at {
                 self.deadline = Some(self.deadline.map_or(t, |d| d.min(t)));
             }
