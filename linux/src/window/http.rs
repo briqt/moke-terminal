@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! One HTTPS request via GIO with system proxies and certificate validation.
-// HTTP/1.0 and Connection: close avoid transfer codings and connection reuse.
+mod response;
+use response::Decoder;
 
 use super::*;
 use std::time::Duration;
@@ -11,6 +12,7 @@ use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, &'static str>;
 pub(super) type Bytes = Zeroizing<Vec<u8>>;
 
+#[derive(Default)]
 pub(super) struct Response {
     pub status: u16,
     pub location: Option<String>,
@@ -95,7 +97,7 @@ fn request(uri: &glib::Uri, method: &str, headers: &[(&str, &str)], size: usize)
     ));
     write!(
         &mut *bytes,
-        "{method} {path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n"
     )
     .unwrap();
     for &(key, value) in headers {
@@ -121,60 +123,9 @@ fn request(uri: &glib::Uri, method: &str, headers: &[(&str, &str)], size: usize)
     Ok(bytes)
 }
 
-fn response(data: &[u8], method: &str, limit: usize) -> Result<(Response, Option<usize>, bool)> {
-    let mut lines = std::str::from_utf8(data)
-        .map_err(|_| "invalid")?
-        .split("\r\n");
-    let mut line = lines.next().ok_or("invalid")?.split_ascii_whitespace();
-    if !matches!(line.next(), Some("HTTP/1.0" | "HTTP/1.1")) {
-        return Err("invalid");
-    }
-    let status = line
-        .next()
-        .and_then(|s| s.parse().ok())
-        .filter(|n| (100..=599).contains(n))
-        .ok_or("invalid")?;
-    let mut answer = Response {
-        status,
-        location: None,
-        etag: None,
-        body: Zeroizing::default(),
-    };
-    let read = matches!((method, status), ("GET", 200) | ("PROPFIND", 207));
-    let mut length = None;
-    for line in lines.take_while(|line| !line.is_empty()) {
-        let (key, value) = line.split_once(':').ok_or("invalid")?;
-        let value = value.trim();
-        match key.to_ascii_lowercase().as_str() {
-            "location" if (300..400).contains(&status) => {
-                if answer.location.replace(value.into()).is_some() {
-                    return Err("invalid");
-                }
-            }
-            _ if !read => (),
-            "etag" => {
-                if answer.etag.replace(value.into()).is_some() {
-                    return Err("invalid");
-                }
-            }
-            "content-length" if length.is_none() && value.bytes().all(|b| b.is_ascii_digit()) => {
-                let n = value.parse::<usize>().map_err(|_| "invalid")?;
-                if n > limit {
-                    return Err("large");
-                }
-                length = Some(n);
-            }
-            "transfer-encoding" | "content-length" => return Err("invalid"),
-            _ => (),
-        }
-    }
-    Ok((answer, length, read))
-}
-
 async fn read(input: gio::InputStream, method: &str, limit: usize) -> Result<Response> {
     let mut block = Zeroizing::new(vec![0u8; 32 * 1024]);
-    let mut header = Zeroizing::new(Vec::with_capacity(96 * 1024));
-    let mut received = None;
+    let mut decoder = Decoder::new(method, limit);
     loop {
         let (buffer, n) = glib::future_with_timeout(
             Duration::from_secs(60),
@@ -184,44 +135,11 @@ async fn read(input: gio::InputStream, method: &str, limit: usize) -> Result<Res
         .map_err(|_| "timeout")?
         .map_err(|(_, e)| reason(e))?;
         block = buffer;
-        let data = if received.is_none() {
-            if n == 0 {
-                return Err("network");
-            }
-            let start = header.len().saturating_sub(3);
-            header.extend_from_slice(&block[..n]);
-            let Some(boundary) = header[start..].windows(4).position(|b| b == b"\r\n\r\n") else {
-                if header.len() >= 65536 {
-                    return Err("invalid");
-                }
-                continue;
-            };
-            let end = start + boundary + 4;
-            if end > 65536 {
-                return Err("invalid");
-            }
-            let (mut answer, length, read) = response(&header[..end], method, limit)?;
-            if !read {
-                return Ok(answer);
-            }
-            // Reserve once, so expanding a plaintext listing leaves no old buffers.
-            answer.body.reserve_exact(length.unwrap_or(limit));
-            received = Some((answer, length));
-            &header[end..]
-        } else {
-            &block[..n]
-        };
-        let (answer, length) = received.as_mut().unwrap();
-        let count = answer.body.len() + data.len();
-        if count > limit {
-            return Err("large");
+        if n == 0 {
+            return decoder.eof();
         }
-        if length.is_some_and(|len| count > len || (n == 0 && len != count)) {
-            return Err("network");
-        }
-        answer.body.extend_from_slice(data);
-        if n == 0 || *length == Some(count) {
-            return Ok(received.unwrap().0);
+        if let Some(answer) = decoder.push(&block[..n])? {
+            return Ok(answer);
         }
     }
 }
@@ -266,7 +184,7 @@ mod tests {
             ("Content-Type", "application/octet-stream"),
         ];
         let head = request(&path, "PUT", &headers, 257).unwrap();
-        assert_eq!(&*head,b"PUT /a%23b?test=1 HTTP/1.0\r\nHost: [::1]:8443\r\nConnection: close\r\nIf-None-Match: *\r\nContent-Type: application/octet-stream\r\nContent-Length: 257\r\n\r\n");
+        assert_eq!(&*head,b"PUT /a%23b?test=1 HTTP/1.1\r\nHost: [::1]:8443\r\nConnection: close\r\nIf-None-Match: *\r\nContent-Type: application/octet-stream\r\nContent-Length: 257\r\n\r\n");
         assert!(request(&uri("http://example.com/"), "GET", &[], 0).is_err());
         assert!(request(&uri("https://user@example.com/"), "GET", &[], 0).is_err());
         assert!(request(&path, "DELETE", &[("If-Match", "x\r\nY: z")], 0).is_err());
@@ -306,7 +224,7 @@ mod tests {
             Some("network")
         );
         for bad in [
-            "Transfer-Encoding: chunked",
+            "Transfer-Encoding: gzip",
             "Content-Length: 2\r\nContent-Length: 3",
             "Content-Length: -1",
             "ETag: a\r\nETag: b",

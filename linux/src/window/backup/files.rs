@@ -14,12 +14,6 @@ pub(super) fn password() -> &'static str {
     tr("Backup password", "备份密码")
 }
 
-fn secret(entry: &adw::PasswordEntryRow) -> Zeroizing<String> {
-    let value = Zeroizing::new(entry.text().into());
-    entry.set_text("");
-    value
-}
-
 fn hint() -> &'static str {
     tr(
         "Use at least 8 characters. Without this password, backups can't be restored.",
@@ -27,34 +21,74 @@ fn hint() -> &'static str {
     )
 }
 
-pub(super) fn feedback(group: &adw::PreferencesGroup) -> gtk::Label {
-    let label = gtk::Label::builder()
-        .visible(false)
-        .xalign(0.)
-        .margin_top(4)
-        .wrap(true)
-        .css_classes(["error"])
-        .build();
-    group.add(&label);
-    label
+/// Keep the error attached to its field until that field is edited.
+#[derive(Clone)]
+pub(super) struct Field {
+    pub(super) row: adw::EntryRow,
+    message: gtk::Label,
+    detail: gtk::ListBoxRow,
 }
 
-pub(super) fn show_error(label: &gtk::Label, message: &str) {
-    label.set_label(message);
-    label.set_visible(true);
-    label.announce(message, gtk::AccessibleAnnouncementPriority::Medium);
+impl Field {
+    fn new(group: &adw::PreferencesGroup, row: impl IsA<adw::EntryRow>) -> Self {
+        let row = row.upcast::<adw::EntryRow>();
+        let message = gtk::Label::builder()
+            .xalign(0.)
+            .wrap(true)
+            .margin_start(12)
+            .margin_end(12)
+            .margin_top(6)
+            .margin_bottom(6)
+            .css_classes(["error"])
+            .build();
+        let detail = gtk::ListBoxRow::builder()
+            .visible(false)
+            .activatable(false)
+            .selectable(false)
+            .focusable(false)
+            .child(&message)
+            .build();
+        group.add(&detail);
+        row.connect_changed(glib::clone!(
+            #[weak]
+            detail,
+            move |field| {
+                field.remove_css_class("error");
+                detail.set_visible(false);
+            }
+        ));
+        Self {
+            row,
+            message,
+            detail,
+        }
+    }
+
+    pub(super) fn error(&self, text: &str) {
+        self.message.set_label(text);
+        self.detail.set_visible(true);
+        self.row.add_css_class("error");
+        self.row.grab_focus();
+        self.row.select_region(0, -1);
+        self.message
+            .announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+    }
+    fn reset(&self) {
+        self.detail.set_visible(false);
+        self.row.remove_css_class("error");
+    }
+
+    pub(super) fn secret(&self) -> Zeroizing<String> {
+        Zeroizing::new(self.row.text().into())
+    }
 }
 
 impl Panel {
-    pub(super) fn secret(
-        &self,
-        group: &adw::PreferencesGroup,
-        title: &str,
-    ) -> adw::PasswordEntryRow {
+    pub(super) fn secret(&self, group: &adw::PreferencesGroup, title: &str) -> Field {
         let entry = adw::PasswordEntryRow::builder().title(title).build();
         self.secrets.borrow_mut().push(entry.clone());
         group.add(&entry);
-        entry
+        Field::new(group, entry)
     }
 
     pub(super) fn file_links(self: &Rc<Self>) {
@@ -75,41 +109,30 @@ impl Panel {
         self.connect_row(&group, &open, move |p| p.choose(None, weak.upgrade()));
     }
 
-    fn passwords(&self, group: &adw::PreferencesGroup) -> [adw::PasswordEntryRow; 2] {
+    fn passwords(&self, group: &adw::PreferencesGroup) -> [Field; 2] {
         [
             self.secret(group, password()),
             self.secret(group, &self.label("confirmPassphrase")),
         ]
     }
 
-    fn check(
-        &self,
-        fields: &[adw::PasswordEntryRow; 2],
-        optional: bool,
-        error: &gtk::Label,
-    ) -> Option<Zeroizing<String>> {
-        error.set_visible(false);
+    fn check(&self, fields: &[Field; 2], optional: bool) -> Option<Zeroizing<String>> {
         let [first, second] = fields;
-        let password = Zeroizing::new(first.text().to_string());
-        let confirmation = Zeroizing::new(second.text().to_string());
+        first.reset();
+        second.reset();
+        let password = first.secret();
+        let confirmation = second.secret();
         if optional && password.is_empty() && confirmation.is_empty() {
             return Some(password);
         }
         if password.chars().count() < 8 {
-            show_error(
-                error,
-                tr("Use at least 8 characters.", "备份密码至少需要 8 个字符。"),
-            );
-            first.grab_focus();
+            first.error(tr(
+                "Use at least 8 characters.",
+                "备份密码至少需要 8 个字符。",
+            ));
         } else if password != confirmation {
-            show_error(
-                error,
-                tr("The passwords do not match.", "两次输入的密码不一致。"),
-            );
-            second.grab_focus();
+            second.error(tr("The passwords do not match.", "两次输入的密码不一致。"));
         } else {
-            first.set_text("");
-            second.set_text("");
             return Some(password);
         }
         None
@@ -129,7 +152,7 @@ impl Panel {
         let group = self.group("");
         let url = field(&group, tr("Server URL", "服务器地址"), text(&state["url"]));
         url.set_input_purpose(gtk::InputPurpose::Url);
-        let url_error = feedback(&group);
+        let url = Field::new(&group, url);
         let explain = |group: &adw::PreferencesGroup, value: &str| {
             let label = gtk::Label::builder()
                 .label(value)
@@ -150,8 +173,8 @@ impl Panel {
         );
         let login = self.group("");
         let user = field(&login, &self.label("username"), text(&state["username"]));
+        let user = Field::new(&login, user);
         let pass = self.secret(&login, tr("Password", "密码"));
-        let login_error = feedback(&login);
         explain(
             &login,
             tr(
@@ -165,7 +188,7 @@ impl Panel {
             tr("Folder", "目录"),
             state["directory"].as_str().unwrap_or("/moke-terminal/"),
         );
-        let folder_error = feedback(&folder);
+        let dir = Field::new(&folder, dir);
         explain(
             &folder,
             tr(
@@ -181,72 +204,64 @@ impl Panel {
             )))
         }
         let pair = self.passwords(&encryption);
-        let error = feedback(&encryption);
-        self.note(hint());
+        self.note(if state["connected"]==true{
+            tr("Use at least 8 characters. Without this password, backups can't be restored. Changes only affect new backups.",
+               "至少 8 个字符。忘记备份密码将无法恢复备份。修改密码仅对之后的备份生效。")
+        }else{hint()});
         let connect = if state["connected"] == true {
             tr("Save", "保存")
         } else {
             tr("Connect", "连接")
         };
         self.button(connect, false, move |p| {
-            for label in [&url_error, &login_error, &folder_error, &error] {
-                label.set_visible(false);
+            for field in [&url, &user, &pass, &dir, &pair[0], &pair[1]] {
+                field.reset();
             }
-            let required = tr("Required", "必填");
-            if url.text().trim().is_empty() {
-                show_error(&url_error, required);
-                url.grab_focus();
-                return;
+            for field in [&url, &user, &pass] {
+                let input = field.row.text();
+                if input.is_empty() || (field.row != pass.row && input.trim().is_empty()) {
+                    field.error(tr("Required", "必填"));
+                    return;
+                }
             }
-            if user.text().trim().is_empty() {
-                show_error(&login_error, required);
-                user.grab_focus();
-                return;
-            }
-            if pass.text().is_empty() {
-                show_error(&login_error, required);
-                pass.grab_focus();
-                return;
-            }
-            let Some(key) = p.check(&pair, existing, &error) else {
+            let Some(key) = p.check(&pair, existing) else {
                 return;
             };
-            let password = secret(&pass);
+            let password = pass.secret();
             let mut fields = vec![("password", password.as_str())];
             if !key.is_empty() {
                 fields.push(("passphrase", key.as_str()))
             }
-            let draft = json!({"url":url.text().trim(), "username":user.text().trim(),
-                "directory":dir.text().trim()});
-            let errors = [
-                url_error.clone(),
-                login_error.clone(),
-                folder_error.clone(),
-                error.clone(),
-            ];
+            let draft = json!({"url":url.row.text().trim(),"username":user.row.text().trim(),
+                "directory":dir.row.text().trim()});
+            let errors = [url.clone(), pass.clone(), dir.clone(), pair[0].clone()];
             p.command("configure", draft, &fields, move |p, result| {
+                if !value_error(result) {
+                    p.finish("");
+                    return;
+                }
+                let code = text(&result["error"]);
+                let at = match code {
+                    "AUTH" => 1,
+                    "FORBIDDEN" | "NOT_FOUND" | "QUOTA" => 2,
+                    "SHORT" => 3,
+                    _ => 0,
+                };
                 let message = text(&result["message"]);
-                if value_error(result)
-                    && !matches!(text(&result["error"]), "UNCONFIRMED" | "FAILED")
-                {
-                    let at = match text(&result["error"]) {
-                        "AUTH" => 1,
-                        "FORBIDDEN" | "NOT_FOUND" | "QUOTA" => 2,
-                        "SHORT" => 3,
-                        _ => 0,
-                    };
-                    show_error(&errors[at], message);
-                    if at == 0 {
-                        p.scroll.vadjustment().set_value(0.);
-                    }
+                if matches!(code, "UNCONFIRMED" | "FAILED") {
+                    let message = message.to_owned();
+                    p.send("status", json!({}), move |p, data| {
+                        p.status.replace(data.clone());
+                        errors[at].error(&message);
+                    })
                 } else {
-                    p.finish(message)
+                    errors[at].error(message)
                 }
             });
         });
         if state["connected"] == true || state["damaged"] == true || state["unreadable"] == true {
             self.button(
-                tr("Remove WebDAV settings", "移除 WebDAV 配置"),
+                tr("Remove WebDAV settings", "移除 WebDAV 设置"),
                 true,
                 Self::remove,
             );
@@ -259,7 +274,7 @@ impl Panel {
             "仅移除本机保存的服务器信息和备份密码。WebDAV 上的备份不受影响。",
         );
         self.confirm(
-            tr("Remove WebDAV settings?", "移除 WebDAV 配置？"),
+            tr("Remove WebDAV settings?", "移除 WebDAV 设置？"),
             explanation,
             tr("Remove", "移除"),
             true,
@@ -287,30 +302,35 @@ impl Panel {
         group.add(&reuse);
         let pair = self.passwords(&group);
         for field in &pair {
-            field.set_visible(!key);
+            field.row.set_visible(!key);
             let field = field.clone();
             reuse.connect_active_notify(move |s| {
-                field.set_text("");
-                field.set_visible(!s.is_active())
+                field.reset();
+                field.row.set_text("");
+                field.row.set_visible(!s.is_active())
             });
         }
-        let error = feedback(&group);
         self.note(hint());
         self.button(tr("Encrypt and save", "加密并保存"), false, move |p| {
             let pass = if reuse.is_active() {
                 None
             } else {
-                let Some(s) = p.check(&pair, false, &error) else {
+                let Some(s) = p.check(&pair, false) else {
                     return;
                 };
                 Some(s)
             };
             let fields = pass.as_ref().map(|s| ("passphrase", s.as_str()));
-            let error = error.clone();
+            let error = pair[0].clone();
             p.command("export", json!({}), fields.as_slice(), move |p, d| {
                 if value_error(d) {
-                    show_error(&error, text(&d["message"]))
+                    if error.row.is_visible() {
+                        error.error(text(&d["message"]))
+                    } else {
+                        p.notify(text(&d["message"]))
+                    }
                 } else if let Some(name) = d["name"].as_str() {
+                    p.clear_secrets();
                     p.choose(Some(name.to_owned()), None)
                 }
             });

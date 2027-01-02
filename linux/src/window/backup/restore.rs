@@ -53,17 +53,24 @@ impl Panel {
                 let group = self.group("");
                 let field = self.secret(&group, files::password());
                 if data["error"] == "WRONG_PASSWORD" {
-                    files::show_error(&files::feedback(&group), text(&data["message"]));
+                    field.error(text(&data["message"]));
+                } else {
+                    field.row.grab_focus();
                 }
-                field.grab_focus();
                 self.button(tr("Unlock", "解锁"), false, move |p| {
-                    let pass = Zeroizing::new(field.text().to_string());
-                    field.set_text("");
+                    let pass = field.secret();
+                    let field = field.clone();
                     p.command(
                         "unlock",
                         json!({"token":p.token.get()}),
                         &[("passphrase", &pass)],
-                        Self::opened,
+                        move |page, result| {
+                            if value_error(result) {
+                                field.error(text(&result["message"]));
+                            } else {
+                                page.opened(result);
+                            }
+                        },
                     )
                 });
             } else {
@@ -336,22 +343,26 @@ pub(in crate::window) fn exercise(ui: &Rc<Window>, dir: &std::path::Path) {
     until("open encrypted file", idle);
     assert!(panel.notice.borrow().is_none());
     let token = panel.token.get().unwrap();
-    let unlock = |password: &str| {
-        panel.command(
-            "unlock",
-            json!({"token":token}),
-            &[("passphrase", password)],
-            Panel::opened,
-        )
-    };
-    unlock("incorrect");
+    let field = panel.secrets.borrow()[0].clone();
+    let unlock = panel
+        .body
+        .last_child()
+        .and_downcast::<gtk::Button>()
+        .unwrap();
+    field.set_text("incorrect");
+    unlock.emit_clicked();
     until("another password", idle);
     assert_eq!(panel.token.get(), Some(token));
-    assert!(panel.secrets.borrow()[0].text().is_empty());
-    unlock("fixture-backup");
+    assert_eq!(field.text().as_str(), "incorrect");
+    assert!(field.has_css_class("error"));
+    assert_eq!(field.selection_bounds(), Some((0, 9)));
+    field.set_text("fixture-backup");
+    assert!(!field.has_css_class("error"));
+    unlock.emit_clicked();
     until("categories", || panel.restore.borrow().is_some());
     let state = panel.restore.borrow().clone().unwrap();
     assert!(panel.secrets.borrow().is_empty());
+    assert!(field.text().is_empty());
     let row = state.fields[0]
         .ancestor(adw::ActionRow::static_type())
         .and_downcast::<adw::ActionRow>()
