@@ -390,7 +390,7 @@
 "backup.sync_password_keep_hint" = "Leave blank to keep the current one";
 "backup.sync_password_short" = "At least 8 characters";
 "backup.sync_password_mismatch" = "The passwords do not match.";
-"backup.sync_password_note" = "At least 8 characters. If you forget the backup password, you can’t restore the backup.";
+"backup.sync_password_note" = "At least 8 characters. If you forget the backup password, you can’t restore the backup. Changing it only affects new backups.";
 "backup.sync_encryption" = "Backup encryption";
 "backup.sync_connecting" = "Connecting…";
 "backup.webdav_remove" = "Remove WebDAV settings";

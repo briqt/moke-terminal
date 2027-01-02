@@ -390,7 +390,7 @@
 "backup.sync_password_keep_hint" = "留空则不修改";
 "backup.sync_password_short" = "至少 8 个字符";
 "backup.sync_password_mismatch" = "两次输入的密码不一致。";
-"backup.sync_password_note" = "至少 8 个字符。忘记备份密码将无法恢复备份。";
+"backup.sync_password_note" = "至少 8 个字符。忘记备份密码将无法恢复备份。修改密码仅对之后的备份生效。";
 "backup.sync_encryption" = "备份加密";
 "backup.sync_connecting" = "正在连接…";
 "backup.webdav_remove" = "移除 WebDAV 设置";

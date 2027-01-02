@@ -364,7 +364,9 @@ fn backup_unreadable_webdav_settings_can_be_removed_or_entered_again() {
     use crate::unix::storage::Storage;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     for remove in [true, false] {
-        let dir = std::env::temp_dir().join(crate::new_id().unwrap());
+        let home = std::env::temp_dir().join(crate::new_id().unwrap());
+        fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let dir = home.join("profile");
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         let path = dir.join("sync.bin");
         let bad = b"damaged storage";
@@ -423,6 +425,6 @@ fn backup_unreadable_webdav_settings_can_be_removed_or_entered_again() {
         assert_eq!(status["connected"], !remove);
         assert_eq!(status["unreadable"], false);
         p.quit();
-        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&home).unwrap();
     }
 }
