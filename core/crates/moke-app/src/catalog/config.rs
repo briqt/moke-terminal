@@ -86,6 +86,8 @@ pub fn represents(h: &RestoreHost) -> bool {
 pub struct ConfigHop {
     pub identities: Identities,
     pub known_hosts: KnownHosts,
+    /// Display paths for the user files at the start of the lookup order.
+    pub user_host_files: Vec<String>,
     pub strict: &'static str,
     pub remember: bool,
 }
@@ -114,6 +116,20 @@ pub enum ConfigLogin {
     Local(std::sync::Mutex<Option<Client>>),
 }
 
+/// Display a local path without letting control characters or direction
+/// changes become part of a terminal prompt or a failure explanation.
+pub(super) fn display_path(name: &str) -> String {
+    let mut text = String::new();
+    for c in name.chars() {
+        if moke_ssh::local::unsafe_for_prompt(c) {
+            text.extend(c.escape_unicode());
+        } else {
+            text.push(c);
+        }
+    }
+    text
+}
+
 impl ConfigLogin {
     pub fn new(
         host: ConfigHop,
@@ -138,17 +154,7 @@ impl ConfigLogin {
         access
             .missing_keys(jump)
             .iter()
-            .map(|name| {
-                let mut line = label.to_owned();
-                for c in name.chars() {
-                    if moke_ssh::local::unsafe_for_prompt(c) {
-                        line.extend(c.escape_unicode());
-                    } else {
-                        line.push(c);
-                    }
-                }
-                line
-            })
+            .map(|name| format!("{label}{}", display_path(name)))
             .collect::<Vec<_>>()
             .join("\n")
     }

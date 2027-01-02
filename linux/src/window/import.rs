@@ -35,6 +35,7 @@ pub(super) struct Panel {
     content: gtk::Box,
     list: gtk::Box,
     message: gtk::Label,
+    pass_error: gtk::Label,
     include: gtk::CheckButton,
     paths: gtk::Label,
     submit: gtk::Button,
@@ -195,6 +196,9 @@ impl Panel {
         let message = note("");
         message.add_css_class("error");
         message.set_visible(false);
+        let pass_error = note("");
+        pass_error.add_css_class("error");
+        pass_error.set_visible(false);
         let include = gtk::CheckButton::builder()
             .label(tr("Also import private keys", "同时导入私钥"))
             .visible(false)
@@ -247,6 +251,7 @@ impl Panel {
             content,
             list,
             message,
+            pass_error,
             include,
             paths,
             submit,
@@ -275,6 +280,11 @@ impl Panel {
                 .placeholder_text(tr("Key passphrase", "私钥口令"))
                 .build(),
         });
+        panel.pass.connect_changed(glib::clone!(
+            #[weak]
+            panel,
+            move |_| panel.pass_error.set_visible(false)
+        ));
         panel.pass.connect_activate(glib::clone!(
             #[weak]
             panel,
@@ -379,6 +389,14 @@ impl Panel {
             } else {
                 if matches!(step, Step::Keys) {
                     self.key_list_failed(code);
+                    return;
+                }
+                if matches!(step, Step::Read)
+                    && matches!(code, "wrongPassphrase" | "passphraseRequired")
+                {
+                    self.pass_error.set_text(message(code));
+                    self.pass_error.set_visible(true);
+                    self.pass.grab_focus();
                     return;
                 }
                 self.warn(if matches!(step, Step::Import | Step::Preview { .. }) {
@@ -835,6 +853,8 @@ impl Panel {
             self.key_name.set_text(word(&file, "name"));
             self.list.append(&self.key_name);
             self.list.append(&self.pass);
+            self.pass_error.set_visible(false);
+            self.list.append(&self.pass_error);
             let read = gtk::Button::with_label(tr("Import", "导入"));
             read.connect_clicked(glib::clone!(
                 #[weak(rename_to=p)]
