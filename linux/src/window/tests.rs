@@ -39,7 +39,7 @@ fn find_widget<T: IsA<gtk::Widget>>(root: &gtk::Widget, wanted: &dyn Fn(&T) -> b
     None
 }
 
-fn labelled(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
+pub(super) fn labelled(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
     let own = root.downcast_ref::<gtk::Label>();
     if let Some(label) = own.filter(|label| label.text() == text) {
         return Some(label.clone());
@@ -60,7 +60,7 @@ fn whole(label: &gtk::Label) -> bool {
     shown.is_some_and(|a| a.contains("insert-hyphens false"))
 }
 
-fn enter(ui: &Window, command: &str) {
+pub(super) fn enter(ui: &Window, command: &str) {
     ui.pane()
         .screen
         .context()
@@ -3359,6 +3359,17 @@ fn backup_session() {
     let ui = sidebar::window(&dir);
     until("local shell", || ui.pane().screen.context().is_some());
     backup::exercise(&ui, &dir);
+    ui.shutdown();
+    until("shutdown", || !ui.window.is_mapped());
+}
+
+#[test]
+#[ignore = "requires an isolated desktop with the file inspector enabled"]
+fn file_inspector() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let ui = sidebar::window(&dir);
+    sidebar::shell(&ui, true, "");
+    files::exercise(&ui, &dir);
     ui.shutdown();
     until("shutdown", || !ui.window.is_mapped());
 }

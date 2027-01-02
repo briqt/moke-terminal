@@ -199,6 +199,9 @@ impl Window {
 
     /// Only the session on show is selected, and none while a page is in its place.
     pub(super) fn select_current(&self) {
+        if let Some(files) = &self.files {
+            files.sync()
+        }
         // Whoever changes the list selects again at the end.
         let Ok(panes) = self.panes.try_borrow() else {
             return;

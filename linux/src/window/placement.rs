@@ -38,6 +38,9 @@ impl Window {
         self.placement.wide.set(show);
         self.split
             .set_show_sidebar(show && !self.split.is_collapsed());
+        if let Some(files) = &self.files {
+            files.restore(data)
+        }
         self.placement.saved.replace(self.bounds_patch());
         self.placement.ready.set(true);
         self.window.present();
@@ -121,7 +124,11 @@ impl Window {
             return;
         }
         let width = self.split.width();
-        let narrow = width
+        let right = self.files.as_ref().map_or(0, |p| p.occupied());
+        if let Some(files) = &self.files {
+            files.allocated()
+        }
+        let narrow = width - right
             < self.split.min_sidebar_width() as i32
                 + 80 * self.pane().screen.grid().width
                 + 2 * PAD;
@@ -136,7 +143,7 @@ impl Window {
         }
     }
 
-    fn bounds_changed(self: &Rc<Self>) {
+    pub(super) fn bounds_changed(self: &Rc<Self>) {
         if !self.placement.ready.get() || self.closing.get() {
             return;
         }
@@ -174,8 +181,13 @@ impl Window {
         if width <= 0 || height <= 0 {
             return Value::Null;
         }
-        json!({"sidebarWidth":self.split.min_sidebar_width() as i32,
+        let mut values = json!({"sidebarWidth":self.split.min_sidebar_width() as i32,
             "collapsed":!self.placement.wide.get(),
-            "window":{"width":width,"height":height,"maximized":self.window.is_maximized()}})
+            "window":{"width":width,"height":height,"maximized":self.window.is_maximized()}});
+        if let Some(panel) = &self.files {
+            values["filesOpen"] = panel.shown.get().into();
+            values["filesWidth"] = panel.width.get().into();
+        }
+        values
     }
 }

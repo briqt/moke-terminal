@@ -92,6 +92,9 @@ impl Window {
 
     fn look_again(self: &Rc<Self>) {
         self.clipboard_visibility();
+        if let Some(files) = &self.files {
+            files.sync()
+        }
         for v in self.views() {
             v.refresh();
         }

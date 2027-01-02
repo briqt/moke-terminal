@@ -500,7 +500,12 @@ impl Window {
             main.add_top_bar(bar);
             content.append(&self.pane().body);
         }
-        main.set_content(Some(&self.with_toasts(&content)));
+        let body = self.with_toasts(&content);
+        if let Some(files) = &self.files {
+            files.install(self, bar, &body)
+        } else {
+            main.set_content(Some(&body))
+        }
         self.split.set_content(Some(main));
         self.window.set_content(Some(&self.split));
         self.install_header_tracking();
@@ -560,6 +565,9 @@ impl Window {
                 } else {
                     key
                 };
+                if ui.files.as_ref().is_some_and(|p| p.key(&ui, key, mods)) {
+                    return Propagation::Stop;
+                }
                 if key == Key::F6 && mods == M::CONTROL_MASK && ui.pane().screen.has_focus() {
                     if ui.split.shows_sidebar() {
                         ui.list.grab_focus();

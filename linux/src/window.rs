@@ -11,6 +11,7 @@ mod deck;
 mod defaults;
 mod dividers;
 mod editor;
+mod files;
 mod find;
 mod header;
 mod hint;
@@ -168,6 +169,7 @@ pub struct Window {
     split: adw::OverlaySplitView,
     headers: header::Headers,
     placement: placement::Placement,
+    files: Option<Rc<files::Files>>,
     title: adw::WindowTitle,
     list: gtk::ListBox,
     sidebar: sidebar::Sidebar,
@@ -330,6 +332,7 @@ impl Window {
             split,
             headers: header::Headers::new(),
             placement: Default::default(),
+            files: moke_desktop::file_panel::enabled().then(|| files::Files::new(owner.clone())),
             clipboard: Default::default(),
             settings: settings::Settings::new(),
             backups: Default::default(),
@@ -954,6 +957,13 @@ impl Window {
         let Some(view) = event["view"].as_u64() else {
             return;
         };
+        if event["event"] == "files" {
+            if let Some(files) = &self.files {
+                let mut event = event;
+                files.receive(view, event["value"].take());
+            }
+            return;
+        }
         let data = &event["value"];
         let kind = event["event"].as_str().unwrap_or_default();
         if self.backup_event(kind, data) {
@@ -1133,7 +1143,11 @@ impl Window {
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if self.layout_result(id, &event)
+        if self
+            .files
+            .as_ref()
+            .is_some_and(|panel| panel.completed(id, &event))
+            || self.layout_result(id, &event)
             || self.views().iter().any(|v| v.completed(id, &event))
             || self.restored(id, &event)
             || self.close_result(id, &event)
