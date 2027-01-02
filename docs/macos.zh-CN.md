@@ -6,7 +6,7 @@
 
 ## 安装
 
-需要搭载 Apple 芯片、运行 macOS 15 及以上版本的 Mac。从 [Releases](https://github.com/briqt/moke-terminal/releases/latest) 下载 `moke-terminal-<tag>-macos-arm64.dmg`。
+需要搭载 Apple 芯片、运行 macOS 15 及以上版本的 Mac。从 [Releases](https://github.com/mokelabs/moke-terminal/releases/latest) 下载 `moke-terminal-<tag>-macos-arm64.dmg`。
 
 [验证安装包](../SECURITY.md#中文)后打开磁盘映像，将 Moke Terminal 拖入「应用程序」。
 

@@ -6,7 +6,7 @@ See the [desktop guide](desktop.md) for connections, remote sessions, uploads an
 
 ## Installation
 
-You need a Mac with Apple silicon running macOS 15 or later. Download `moke-terminal-<tag>-macos-arm64.dmg` from [Releases](https://github.com/briqt/moke-terminal/releases/latest).
+You need a Mac with Apple silicon running macOS 15 or later. Download `moke-terminal-<tag>-macos-arm64.dmg` from [Releases](https://github.com/mokelabs/moke-terminal/releases/latest).
 
 [Verify the download](../SECURITY.md#verifying-a-download), open the disk image and drag **Moke Terminal** to **Applications**.
 

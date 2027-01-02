@@ -8,7 +8,7 @@ For what the app does, see the [feature table](../README.md#features). This page
 
 ## Install and update
 
-Requires **Android 11 or newer** and an **arm64-v8a** device. Download `moke-terminal-<tag>.apk` from [Releases](https://github.com/briqt/moke-terminal/releases/latest) and follow the installation prompts.
+Requires **Android 11 or newer** and an **arm64-v8a** device. Download `moke-terminal-<tag>.apk` from [Releases](https://github.com/mokelabs/moke-terminal/releases/latest) and follow the installation prompts.
 
 Update checks include pre-releases by default if you installed one, and only stable releases otherwise. You can change **Include pre-releases** under **Settings → About**.
 

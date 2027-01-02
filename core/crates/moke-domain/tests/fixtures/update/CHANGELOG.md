@@ -60,5 +60,5 @@
 
 - An earlier version.
 
-[1.2.0-rc.2]: https://github.com/briqt/moke-terminal/releases/tag/v1.2.0-rc.2
-[1.2.0-rc.1]: https://github.com/briqt/moke-terminal/releases/tag/v1.2.0-rc.1
+[1.2.0-rc.2]: https://github.com/mokelabs/moke-terminal/releases/tag/v1.2.0-rc.2
+[1.2.0-rc.1]: https://github.com/mokelabs/moke-terminal/releases/tag/v1.2.0-rc.1

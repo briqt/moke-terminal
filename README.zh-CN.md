@@ -6,9 +6,9 @@
 
 为 Android、Windows、macOS 与 Linux 分别开发原生界面，共用高性能 Rust 内核。
 
-[![CI](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml)
-[![正式版](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver&label=%E6%AD%A3%E5%BC%8F%E7%89%88)](https://github.com/briqt/moke-terminal/releases/latest)
-[![预览版](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&filter=*-rc.*&sort=semver&label=%E9%A2%84%E8%A7%88%E7%89%88)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
+[![CI](https://github.com/mokelabs/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/mokelabs/moke-terminal/actions/workflows/ci.yml)
+[![正式版](https://img.shields.io/github/v/release/mokelabs/moke-terminal?sort=semver&label=%E6%AD%A3%E5%BC%8F%E7%89%88)](https://github.com/mokelabs/moke-terminal/releases/latest)
+[![预览版](https://img.shields.io/github/v/release/mokelabs/moke-terminal?include_prereleases&filter=*-rc.*&sort=semver&label=%E9%A2%84%E8%A7%88%E7%89%88)](https://github.com/mokelabs/moke-terminal/releases?q=prerelease%3Atrue)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
 [功能](#功能) · [下载](#下载) · [架构](#架构) · [隐私与安全](#隐私与安全) · [文档](#文档)
@@ -88,7 +88,7 @@ Rust 内核负责连接、会话管理、终端仿真与文件传输，各平台
 
 ## 反馈
 
-问题反馈与功能建议请提交 [Issue](https://github.com/briqt/moke-terminal/issues)，安全漏洞请按[安全策略](SECURITY.md#中文)私下报告。本项目不接受外部 Pull Request，说明见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md#反馈)。
+问题反馈与功能建议请提交 [Issue](https://github.com/mokelabs/moke-terminal/issues)，安全漏洞请按[安全策略](SECURITY.md#中文)私下报告。本项目不接受外部 Pull Request，说明见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md#反馈)。
 
 ## 社区
 
@@ -98,5 +98,5 @@ Rust 内核负责连接、会话管理、终端仿真与文件传输，各平台
 
 Moke Terminal 以 **GPL-3.0-or-later** 发布，见 [LICENSE](LICENSE)。`terminal-view/` 模块采用 Apache-2.0。各目录的许可见 [COPYRIGHT](COPYRIGHT.md)，第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.zh-CN.md)。
 
-[stable]: https://github.com/briqt/moke-terminal/releases/latest
-[pre]: https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue
+[stable]: https://github.com/mokelabs/moke-terminal/releases/latest
+[pre]: https://github.com/mokelabs/moke-terminal/releases?q=prerelease%3Atrue

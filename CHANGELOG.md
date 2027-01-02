@@ -154,7 +154,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 
 #### Known issues
 
-- The app isn't notarized. The [macOS guide](https://github.com/briqt/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
+- The app isn't notarized. The [macOS guide](https://github.com/mokelabs/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
 - The app checks for updates but doesn't install them. Download new versions from GitHub.
 
 ### Linux
@@ -172,7 +172,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 - The GNOME file manager doesn't offer **Open in Moke Terminal**. Run `moke-terminal` followed by the folder path in a terminal.
 - The app checks for updates but doesn't install them. Download new versions from GitHub.
 
-[0.3.1]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1
+[0.3.1]: https://github.com/mokelabs/moke-terminal/releases/tag/v0.3.1
 
 ## [0.3.1-rc.8] - 2027-01-01
 
@@ -214,7 +214,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 
 #### Known issues
 
-- The app isn't notarized. The [macOS guide](https://github.com/briqt/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
+- The app isn't notarized. The [macOS guide](https://github.com/mokelabs/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
 - The app checks for updates but doesn't install them. Download new versions from GitHub.
 
 ### Linux
@@ -238,7 +238,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 - Saving hosts and keys requires a desktop keyring with Secret Service. Without it, new hosts last only until you quit.
 - The app checks for updates but doesn't install them. Download new versions from GitHub.
 
-[0.3.1-rc.8]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.8
+[0.3.1-rc.8]: https://github.com/mokelabs/moke-terminal/releases/tag/v0.3.1-rc.8
 
 ## [0.3.1-rc.7] - 2027-01-01
 
@@ -330,7 +330,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 
 #### Known issues
 
-- The app isn't notarized. The [macOS guide](https://github.com/briqt/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
+- The app isn't notarized. The [macOS guide](https://github.com/mokelabs/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
 - The app checks for updates but doesn't install them. Download new versions from GitHub.
 
 ### Linux
@@ -359,7 +359,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 - Saving hosts and keys requires a desktop keyring with Secret Service. Without one, they last until you quit.
 - The app checks for updates but doesn't install them. Download new versions from GitHub.
 
-[0.3.1-rc.7]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.7
+[0.3.1-rc.7]: https://github.com/mokelabs/moke-terminal/releases/tag/v0.3.1-rc.7
 
 ## [0.3.1-rc.6] - 2026-12-31
 
@@ -449,7 +449,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 
 #### Known issues
 
-- The app isn't notarized. The [macOS guide](https://github.com/briqt/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
+- The app isn't notarized. The [macOS guide](https://github.com/mokelabs/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
 - The app checks for updates but doesn't install them. Download new versions from GitHub.
 - Split panes, browsing remote files and configuration backup aren't available yet.
 - Remote sessions aren't supported on servers with only the BusyBox tools, such as a default Alpine Linux. Use a plain shell there.
@@ -576,7 +576,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 
 #### Known issues
 
-- The app isn't notarized. The [macOS guide](https://github.com/briqt/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
+- The app isn't notarized. The [macOS guide](https://github.com/mokelabs/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
 - The app checks for updates but doesn't install them. Download new versions from GitHub.
 - Split panes, browsing remote files and configuration backup aren't available yet.
 - Hosts with tmux turned on can't open a terminal on servers that run Dropbear. Turn off tmux for these hosts.
@@ -639,5 +639,5 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 - Windows may warn about an unknown publisher. Select "More info", then "Run anyway". Smart App Control blocks the installer when turned on.
 - Installs for the current user and needs no administrator rights. Uninstalling keeps hosts and settings in the .moke folder of the user directory.
 
-[0.3.1-rc.6]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.6
-[0.3.1-rc.5]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.5
+[0.3.1-rc.6]: https://github.com/mokelabs/moke-terminal/releases/tag/v0.3.1-rc.6
+[0.3.1-rc.5]: https://github.com/mokelabs/moke-terminal/releases/tag/v0.3.1-rc.5

@@ -6,9 +6,9 @@
 
 Native interfaces developed separately for Android, Windows, macOS and Linux, on a shared high-performance Rust core.
 
-[![CI](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml)
-[![Stable release](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver&label=stable)](https://github.com/briqt/moke-terminal/releases/latest)
-[![Preview](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&filter=*-rc.*&sort=semver&label=preview)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
+[![CI](https://github.com/mokelabs/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/mokelabs/moke-terminal/actions/workflows/ci.yml)
+[![Stable release](https://img.shields.io/github/v/release/mokelabs/moke-terminal?sort=semver&label=stable)](https://github.com/mokelabs/moke-terminal/releases/latest)
+[![Preview](https://img.shields.io/github/v/release/mokelabs/moke-terminal?include_prereleases&filter=*-rc.*&sort=semver&label=preview)](https://github.com/mokelabs/moke-terminal/releases?q=prerelease%3Atrue)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
 [Features](#features) · [Download](#download) · [Architecture](#architecture) · [Privacy and security](#privacy-and-security) · [Documentation](#documentation)
@@ -88,7 +88,7 @@ For the repository layout and build instructions, see [CONTRIBUTING](CONTRIBUTIN
 
 ## Feedback
 
-Report bugs and request features in an [issue](https://github.com/briqt/moke-terminal/issues). Report security vulnerabilities privately, as described in the [security policy](SECURITY.md). Outside pull requests are not accepted; [CONTRIBUTING](CONTRIBUTING.md#feedback) explains why.
+Report bugs and request features in an [issue](https://github.com/mokelabs/moke-terminal/issues). Report security vulnerabilities privately, as described in the [security policy](SECURITY.md). Outside pull requests are not accepted; [CONTRIBUTING](CONTRIBUTING.md#feedback) explains why.
 
 ## Community
 
@@ -98,5 +98,5 @@ Report bugs and request features in an [issue](https://github.com/briqt/moke-ter
 
 Moke Terminal is released under **GPL-3.0-or-later**; see [LICENSE](LICENSE). The `terminal-view/` module is under Apache-2.0. [COPYRIGHT](COPYRIGHT.md) lists the license of each directory, and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md) lists third-party components.
 
-[stable]: https://github.com/briqt/moke-terminal/releases/latest
-[pre]: https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue
+[stable]: https://github.com/mokelabs/moke-terminal/releases/latest
+[pre]: https://github.com/mokelabs/moke-terminal/releases?q=prerelease%3Atrue

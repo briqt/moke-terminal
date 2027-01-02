@@ -8,7 +8,7 @@
 
 ## 安装与更新
 
-需要 **Android 11 及以上**、**arm64-v8a** 设备。从 [Releases](https://github.com/briqt/moke-terminal/releases/latest) 下载 `moke-terminal-<tag>.apk`，按系统提示安装。
+需要 **Android 11 及以上**、**arm64-v8a** 设备。从 [Releases](https://github.com/mokelabs/moke-terminal/releases/latest) 下载 `moke-terminal-<tag>.apk`，按系统提示安装。
 
 应用内检查更新时，当前安装的是预览版则默认包含预览版，否则只检查正式版，可在「设置 → 关于」中更改「包含预览版」。
 

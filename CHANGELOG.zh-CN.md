@@ -154,7 +154,7 @@
 
 #### 已知问题
 
-- 应用未经公证。首次打开的方法见 [macOS 使用指南](https://github.com/briqt/moke-terminal/blob/main/docs/macos.zh-CN.md#首次打开)。
+- 应用未经公证。首次打开的方法见 [macOS 使用指南](https://github.com/mokelabs/moke-terminal/blob/main/docs/macos.zh-CN.md#首次打开)。
 - 可检查更新，但无法在应用内安装。请从 GitHub 下载新版本。
 
 ### Linux
@@ -172,7 +172,7 @@
 - GNOME 文件管理器的右键菜单中没有打开目录的选项，可在终端中运行 `moke-terminal 目录`。
 - 可检查更新，但无法在应用内安装。请从 GitHub 下载新版本。
 
-[0.3.1]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1
+[0.3.1]: https://github.com/mokelabs/moke-terminal/releases/tag/v0.3.1
 
 ## [0.3.1-rc.8] - 2027-01-01
 
@@ -214,7 +214,7 @@
 
 #### 已知问题
 
-- 应用未经公证。首次打开的方法见 [macOS 使用指南](https://github.com/briqt/moke-terminal/blob/main/docs/macos.zh-CN.md#首次打开)。
+- 应用未经公证。首次打开的方法见 [macOS 使用指南](https://github.com/mokelabs/moke-terminal/blob/main/docs/macos.zh-CN.md#首次打开)。
 - 可检查更新，但无法在应用内安装。请从 GitHub 下载新版本。
 
 ### Linux
@@ -238,7 +238,7 @@
 - 保存主机和密钥需要支持 Secret Service 的桌面密钥环。缺少此服务时，新建的主机仅保留到退出应用。
 - 可检查更新，但无法在应用内安装。请从 GitHub 下载新版本。
 
-[0.3.1-rc.8]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.8
+[0.3.1-rc.8]: https://github.com/mokelabs/moke-terminal/releases/tag/v0.3.1-rc.8
 
 ## [0.3.1-rc.7] - 2027-01-01
 
@@ -330,7 +330,7 @@
 
 #### 已知问题
 
-- 应用未经公证。首次打开的方法见 [macOS 使用指南](https://github.com/briqt/moke-terminal/blob/main/docs/macos.zh-CN.md#首次打开)。
+- 应用未经公证。首次打开的方法见 [macOS 使用指南](https://github.com/mokelabs/moke-terminal/blob/main/docs/macos.zh-CN.md#首次打开)。
 - 可检查更新，但不能在应用内安装。请从 GitHub 下载新版本。
 
 ### Linux
@@ -359,7 +359,7 @@
 - 保存主机和密钥需要支持 Secret Service 的桌面密钥环。没有密钥环时，主机和密钥仅保留到退出应用。
 - 可检查更新，但不能在应用内安装。请从 GitHub 下载新版本。
 
-[0.3.1-rc.7]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.7
+[0.3.1-rc.7]: https://github.com/mokelabs/moke-terminal/releases/tag/v0.3.1-rc.7
 
 ## [0.3.1-rc.6] - 2026-12-31
 
@@ -449,7 +449,7 @@
 
 #### 已知问题
 
-- 应用未经公证。首次打开的方法见 [macOS 使用指南](https://github.com/briqt/moke-terminal/blob/main/docs/macos.zh-CN.md#首次打开)。
+- 应用未经公证。首次打开的方法见 [macOS 使用指南](https://github.com/mokelabs/moke-terminal/blob/main/docs/macos.zh-CN.md#首次打开)。
 - 可检查更新，但不能在应用内安装。请从 GitHub 下载新版本。
 - 尚不支持拆分窗格、浏览远端文件和配置备份。
 - 服务器只有 BusyBox 工具时（如默认安装的 Alpine Linux），不支持远端会话，可以改用普通 Shell。
@@ -576,7 +576,7 @@
 
 #### 已知问题
 
-- 应用未经公证。首次打开的方法见 [macOS 使用指南](https://github.com/briqt/moke-terminal/blob/main/docs/macos.zh-CN.md#首次打开)。
+- 应用未经公证。首次打开的方法见 [macOS 使用指南](https://github.com/mokelabs/moke-terminal/blob/main/docs/macos.zh-CN.md#首次打开)。
 - 可检查更新，但不能在应用内安装。请从 GitHub 下载新版本。
 - 尚不支持拆分窗格、浏览远端文件和配置备份。
 - 主机开启 tmux 后，无法在使用 Dropbear 的服务器上打开终端。请为这类主机关闭 tmux。
@@ -721,7 +721,7 @@
 - 在「添加主机」页导入 SSH 配置。
 - 粘贴或分享图片和文件到终端，上传后插入远端路径。
 - 长按终端中的远端文件路径可预览文件。
-- 终端链接支持跨行地址和终端超链接（OSC 8），改用系统浏览器打开（[#11](https://github.com/briqt/moke-terminal/issues/11)）。
+- 终端链接支持跨行地址和终端超链接（OSC 8），改用系统浏览器打开（[#11](https://github.com/mokelabs/moke-terminal/issues/11)）。
 - 连接终端时，服务器在登录中的提问（如验证码）可在终端中回答。
 - 编辑远端文件时断线，点按「保存」会自动重连，草稿保留。
 - 12 种界面语言（机器翻译）和五种色调。
@@ -758,14 +758,14 @@
 
 ### 优化与变更
 - 安装包体积减小约 40%。
-- 内置 Tailscale 升至 `v1.106.4`（[#9](https://github.com/briqt/moke-terminal/issues/9)）。
+- 内置 Tailscale 升至 `v1.106.4`（[#9](https://github.com/mokelabs/moke-terminal/issues/9)）。
 - 自建 Tailscale 控制服务器下发不兼容的能力版本时，缩短等待并给出明确提示。
 - 断点续传下载前校验原下载来源，连接配置变更后提示重新下载。
 - 使用 Rust 重写 Telnet、本地伪终端与备份加解密模块，原生库支持 16 KB 页面大小。
 - 目标系统升至 Android 16，调整提示红点与选区返回手势细节。
 
 ### 修复
-- 修复存在新版本提示记录时启动应用闪退的问题（[#10](https://github.com/briqt/moke-terminal/issues/10)）。
+- 修复存在新版本提示记录时启动应用闪退的问题（[#10](https://github.com/mokelabs/moke-terminal/issues/10)）。
 - 修复传统加密 PEM 私钥输错口令时的异常报错问题。
 - 修复经代理或内置网络建连超时可能不显示友好提示的问题。
 - 修复恢复备份时仅主机顺序或分组有变化却无法应用的问题。
@@ -804,8 +804,8 @@
 
 ### 新增
 - **密钥管理**：在「设置 → 密钥」统一管理 SSH 私钥，支持本机生成 Ed25519、RSA 4096 密钥对（可设口令），导入 OpenSSH、PEM、PKCS#8、PPK 私钥并一键复制公钥；多台主机与跳板机可共用同一把密钥，支持随 WebDAV 加密备份。
-- **底部快捷键自定义**：「设置 → 终端与输入 → 底部快捷键」支持切换 6 / 7 / 8 列与按键高度、精简按键符号；所有格位均可替换、设置组合键与上滑动作、自定义文字或图标及长按拖动换位（[#3](https://github.com/briqt/moke-terminal/issues/3)）。
-- **后台保持**：「设置 → 终端与输入」新增「忽略电池优化」与「后台保持唤醒」（默认开启，防止息屏断连，会增加耗电）；会话在后台异常断开时提供快捷设置入口（[#6](https://github.com/briqt/moke-terminal/issues/6)）。
+- **底部快捷键自定义**：「设置 → 终端与输入 → 底部快捷键」支持切换 6 / 7 / 8 列与按键高度、精简按键符号；所有格位均可替换、设置组合键与上滑动作、自定义文字或图标及长按拖动换位（[#3](https://github.com/mokelabs/moke-terminal/issues/3)）。
+- **后台保持**：「设置 → 终端与输入」新增「忽略电池优化」与「后台保持唤醒」（默认开启，防止息屏断连，会增加耗电）；会话在后台异常断开时提供快捷设置入口（[#6](https://github.com/mokelabs/moke-terminal/issues/6)）。
 
 ### 优化与变更
 - **通知与权限**：首次连接主机不再请求通知权限，响铃与通知提醒需在设置中手动开启并授权；Android 13+ 未授权通知时不显示常驻通知，其他设备可在设置中关闭。
@@ -935,7 +935,7 @@
 - **「跳到底部」**：滑进历史深处后，终端右下角出现一个按钮，一下回到最新输出。此前回到底部只能反复往回滑，或者随便敲一个键——而敲键是真的把字节发给远端。
 
 ### 修复
-- **修复英文界面里仍出现中文的会话状态文案**（[#1](https://github.com/briqt/moke-terminal/issues/1)，感谢 @PuggNerd 的精确复现步骤）。两个原因：
+- **修复英文界面里仍出现中文的会话状态文案**（[#1](https://github.com/mokelabs/moke-terminal/issues/1)，感谢 @PuggNerd 的精确复现步骤）。两个原因：
   - `[会话结束 (code N)]` 与 `[连接失败: …]` 是写死在终端内核里的中文——那一层拿不到应用资源，无论选什么语言都只会出中文。
   - 更普遍的一层：连接提示、传输错误、通知这些由后台产生的文案，取字符串时跟随的是**系统**语言而不是应用内选择的语言。于是「系统中文 + 应用内选英文」时，界面是英文，这些文案却仍是中文（反之亦然）。现在它们一律跟随应用内语言，切换后立即生效，无需重启应用。
 - 一并补齐其余漏翻：字体下载 / 导入失败的提示（无下载地址、sha256 校验失败、压缩包内找不到字体、文件不可读、不是有效字体）。
@@ -1131,5 +1131,5 @@
 - **外观**：实时预览；多套配色；字体管理（内置思源黑体子集作中文回退，可下载 Fira Code / Maple / Hack）；行距 / 字间距可调。
 - **安全**：连接凭据经 Android Keystore（AES-GCM）加密存储。
 
-[0.3.1-rc.6]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.6
-[0.3.1-rc.5]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.5
+[0.3.1-rc.6]: https://github.com/mokelabs/moke-terminal/releases/tag/v0.3.1-rc.6
+[0.3.1-rc.5]: https://github.com/mokelabs/moke-terminal/releases/tag/v0.3.1-rc.5
