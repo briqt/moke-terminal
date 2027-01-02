@@ -30,7 +30,7 @@ cleanup() {
 trap cleanup EXIT
 
 # A name that matches nothing would pass.
-scenarios=(desktop_session multiplex_session upload_clipboard session_rows hosts_parity terminal_keys terminal_symbols)
+scenarios=(desktop_session backup_session multiplex_session upload_clipboard session_rows hosts_parity terminal_keys terminal_symbols)
 "$tests" --list --ignored --format terse >"$work/tests"
 pointer=(a_menu_opens_where_the_click_ends nothing_covers_an_open_menu a_mouse_that_is_pulled_out_opens_no_menu a_gliding_list_stops_for_the_session_on_show split_terminals)
 cases=("${scenarios[@]/#/window::tests::}" "${pointer[@]/#/window::tests::pointer::}" window::tests::sidebar::current_session_in_view window::tests::sidebar::session_sections window::network::tests::deleting_the_network_of_the_last_session_keeps_the_result_visible)

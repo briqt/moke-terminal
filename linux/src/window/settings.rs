@@ -18,6 +18,7 @@ enum Request {
 const THEMES: [&str; 3] = ["system", "light", "dark"];
 pub(super) struct Settings {
     pub dialog: adw::PreferencesDialog,
+    backup: adw::ActionRow,
     pub(super) updates: updates::Updates,
     pub colors: colors::Colors,
     pub theme: adw::ComboRow,
@@ -107,10 +108,15 @@ impl Settings {
             group.add(&row);
             switches.push((key, row));
         }
+        let group = adw::PreferencesGroup::new();
+        let backup = backup::entry();
+        group.add(&backup);
+        page.add(&group);
         let updates = updates::Updates::new();
         page.add(&updates.group);
         Self {
             updates,
+            backup,
             dialog,
             colors,
             theme,
@@ -261,6 +267,11 @@ impl Settings {
 impl Window {
     pub(super) fn install_settings(self: &Rc<Self>, bar: &adw::HeaderBar) {
         self.install_updates(bar);
+        self.settings.backup.connect_activated(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.show_backups()
+        ));
         let actions = gio::SimpleActionGroup::new();
         for name in ["settings", "reports", "about"] {
             let action = gio::SimpleAction::new(name, None);
@@ -324,10 +335,21 @@ impl Window {
     }
 
     pub(super) fn show_settings(&self) {
+        self.reload_backup_settings();
+        self.settings.dialog.present(Some(&self.window));
+    }
+    pub(super) fn reload_backup_settings(&self) {
+        self.settings.pending.borrow_mut().retain(|id, kind| {
+            if matches!(kind, Request::Load | Request::Hosts | Request::Shells) {
+                self.retire(*id);
+                false
+            } else {
+                true
+            }
+        });
         self.preference(Request::Load, json!({"op":"settings"}));
         self.preference(Request::Shells, json!({"op":"shells"}));
         self.preference(Request::Hosts, json!({"op":"hosts"}));
-        self.settings.dialog.present(Some(&self.window));
     }
     fn preference(&self, kind: Request, cmd: Value) {
         if let Some(id) = self.request(cmd) {

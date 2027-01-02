@@ -57,6 +57,25 @@ impl Window {
         panel.watch(devices);
     }
 
+    pub(super) fn reload_backup_networks(&self) {
+        if self.controls.form.is_visible() && self.controls.hosts.editing_page() {
+            self.refresh_network_choices();
+        }
+        if let Some(panel) = self
+            .networks
+            .panel
+            .borrow()
+            .clone()
+            .filter(|p| !p.writing.get())
+        {
+            panel.states.take();
+            if panel.secret.borrow().is_none() {
+                panel.list(None);
+            }
+            panel.polling.set(false);
+            panel.poll();
+        }
+    }
     pub(super) fn stop_network_panel(&self) {
         if let Some(panel) = self.networks.panel.take() {
             panel.clear();
@@ -326,10 +345,12 @@ impl Panel {
             return;
         }
         let weak = Rc::downgrade(self);
+        let refresh = ui.backups.refresh.get();
         if !ui.network_request(
             json!({"op":"networkStatus"}),
             None,
-            Box::new(move |_, reply| {
+            Box::new(move |ui, reply| {
+                if ui.backups.refresh.get() != refresh {return}
                 let Some(p) = weak.upgrade() else { return };
                 p.polling.set(false);
                 if p.writing.get() {

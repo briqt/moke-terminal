@@ -1,6 +1,7 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod backup;
 mod clipboard;
 mod colors;
 pub(crate) mod content;
@@ -14,6 +15,7 @@ mod find;
 mod header;
 mod hint;
 mod hosts;
+mod http;
 mod import;
 mod keys;
 mod launcher;
@@ -172,6 +174,7 @@ pub struct Window {
     sight: sight::Sight,
     clipboard: clipboard::Clipboard,
     settings: settings::Settings,
+    backups: backup::Backups,
     shortcuts: shortcuts::Shortcuts,
     import: RefCell<Option<Rc<import::Panel>>>,
     picking_import: Cell<bool>,
@@ -329,6 +332,7 @@ impl Window {
             placement: Default::default(),
             clipboard: Default::default(),
             settings: settings::Settings::new(),
+            backups: Default::default(),
             shortcuts: Default::default(),
             title: adw::WindowTitle::new("Moke Terminal", ""),
             list: gtk::ListBox::new(),
@@ -952,6 +956,9 @@ impl Window {
         };
         let data = &event["value"];
         let kind = event["event"].as_str().unwrap_or_default();
+        if self.backup_event(kind, data) {
+            return;
+        }
         if kind == "tabs" {
             self.tabs(data);
             self.reconcile();
@@ -1134,6 +1141,7 @@ impl Window {
             || self.network_result(id, &event)
             || self.launcher_result(id, &event)
             || self.hosts_shells_result(id, &event)
+            || self.backup_result(id, &event)
             || self.setting_result(id, &event)
             || self.remote_result(id, &event)
         {
@@ -1260,6 +1268,9 @@ impl Window {
     fn request_close(self: &Rc<Self>, view: u64) {
         if view == 0 && self.ending_session.get() {
             self.shutdown();
+            return;
+        }
+        if view == 0 && self.closing_backups() {
             return;
         }
         if view == 0 && self.guard_editor(false, |ui| ui.request_close(0)) {
@@ -1389,6 +1400,7 @@ impl Window {
             panel.retire();
         }
         self.transport.take();
+        self.stop_backups();
         self.stop_network_panel();
         self.checking.take();
         for v in self.views() {

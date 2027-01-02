@@ -3351,3 +3351,14 @@ fn editor_refresh(ui: &Rc<Window>) {
     ui.open_editor(Some(original));
     assert!(!c.hosts.editing_page());
 }
+
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn backup_session() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let ui = sidebar::window(&dir);
+    until("local shell", || ui.pane().screen.context().is_some());
+    backup::exercise(&ui, &dir);
+    ui.shutdown();
+    until("shutdown", || !ui.window.is_mapped());
+}
