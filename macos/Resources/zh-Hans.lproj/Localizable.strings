@@ -320,6 +320,8 @@
 "routePassword" = "连接信息已更改，请重新输入密码。";
 "deletedHost" = "这台主机已被删除。";
 
+"menuAllHosts" = "全部主机…";
+"menuAddHost" = "添加主机…";
 "chooseSession" = "选择 Shell 或主机";
 "openNamed" = "新建 %@";
 "makeDefault" = "设为默认";

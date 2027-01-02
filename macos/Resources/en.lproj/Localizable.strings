@@ -320,6 +320,8 @@
 "routePassword" = "The connection changed. Enter the password again.";
 "deletedHost" = "This host was deleted.";
 
+"menuAllHosts" = "All Hosts…";
+"menuAddHost" = "Add Host…";
 "chooseSession" = "Choose a Shell or Host";
 "openNamed" = "New %@";
 "makeDefault" = "Set as Default";

@@ -2017,6 +2017,9 @@ import Network
             return page
         }
         let firstPage = try hosts()
+        let hostMenu = workspace.launcher.menu()
+        try require(hostMenu.items.contains { $0.title == "Prod Bastion" } &&
+                    hostMenu.items.last?.title == label("menuAllHosts"), "the first menu includes unvisited hosts")
         guard let back = find(NSButton.self,in:firstPage,{ $0.toolTip == label("back") }),
               let search = find(NSSearchField.self,in:firstPage),
               let escape = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,
@@ -2028,8 +2031,11 @@ import Network
         try require(back.image != nil && back.title.isEmpty && back.frame.maxX <= search.frame.minX,
                     "back arrow precedes search")
         try require(back.performKeyEquivalent(with:escape) && workspace.hostsPage == nil,"Escape returns from hosts")
-        workspace.connect()
+        hostMenu.performActionForItem(at:hostMenu.items.count-1)
         let page = try hosts()
+        guard let query = find(NSSearchField.self,in:page) else { throw Failure.failed("host search") }
+        try require(query.currentEditor() != nil && query.currentEditor() === workspace.window.firstResponder,
+                    "All Hosts focuses search")
         try require(page.shells.first?.isDefault == true && !(page.shells.first?.command.isEmpty ?? true),
                     "discovered local shell card")
         let lists = page.cards ?? []
@@ -2042,6 +2048,29 @@ import Network
         workspace.window.setContentSize(NSSize(width: 480, height: 680))
         workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
         try captureWindow(workspace, directory.appendingPathComponent("hosts-narrow.png"))
+        guard let clip = query.enclosingScrollView?.contentView,
+              let navigation = find(NSButton.self,in:page,{ $0.toolTip == label("back") }) else {
+            throw Failure.failed("live host list")
+        }
+        query.stringValue = "i"
+        page.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification,object:query))
+        try require(workspace.window.makeFirstResponder(navigation),"focus outside search")
+        clip.scroll(to:NSPoint(x:0,y:60))
+        let position = clip.bounds.origin
+        let count = all(page, as:NSBox.self).count
+        try require(count > 0 && position.y > 0,"scrolled host list")
+        // No new reply can be delivered on this UI turn.
+        page.refreshSource()
+        try require(all(page, as:NSBox.self).count == count && page.statusText.isEmpty &&
+                    workspace.window.firstResponder === navigation && clip.bounds.origin == position,
+                    "a reload keeps the old list, focus and position")
+        try wait("new list received") { !page.readingList }
+        try require(query.stringValue == "i" && workspace.window.firstResponder === navigation &&
+                    clip.bounds.origin == position,"host refresh preserves search, focus and scroll")
+        hostMenu.performActionForItem(at:hostMenu.items.count-1)
+        try require(query.stringValue.isEmpty && clip.bounds.origin == .zero &&
+                    query.currentEditor() === workspace.window.firstResponder,
+                    "All Hosts resets the filter and scroll position")
         workspace.window.setContentSize(NSSize(width: 1233, height: 740))
         workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
 

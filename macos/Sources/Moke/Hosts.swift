@@ -84,7 +84,7 @@ extension Dictionary where Key == String, Value == Any {
     @objc private func run() { invoke() }
 }
 
-struct LocalShell {
+struct LocalShell: Equatable {
     let id: String
     let name: String
     let command: String
@@ -127,6 +127,16 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private let addressLine = NSStackView()
     private let gap: CGFloat = 10
     private let target: CardTarget
+    fileprivate var focusID: String {
+        switch target {
+        case .shell(let shell): return "shell/" + shell.id
+        case .host(let card): return card.string("source") + "/" + card.string("id")
+        }
+    }
+    fileprivate func correspondingButton(_ button:NSButton) -> NSButton? {
+        if button is HostButton { return open }
+        return contentView?.subviews.compactMap { $0 as? NSButton }.first { $0 !== open }
+    }
     private weak var page: HostsView?
 
     init(_ target: CardTarget, page: HostsView) {
@@ -371,12 +381,20 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     #if DEBUG
     var editorView: NSStackView? { form }
     var statusText: String { status.stringValue }
+    var readingList: Bool { ticket != nil || shellsPending != nil }
     #endif
     private var formWidth: NSLayoutConstraint?
     private var formActions = [AnyObject]()
     private var routeCheck: (() -> Void)?
     private var edited: (() -> Void)?
     private var tools = [NSButton]()
+    private let add = HostButton(label("addHost"))
+    private let files = HostButton("")
+    private var savedOrigin = NSPoint.zero
+    private var showingPrevious = false
+    private var initialLoad: UUID?
+    private var showLoading = false
+    private var readFailed = false
     private(set) var shells = [LocalShell]()
     private var shellsLoaded = false
     fileprivate private(set) var defaultHost: NSDictionary?
@@ -529,6 +547,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     }
 
     private func reset(_ key: String) {
+        if search.superview === document { savedOrigin = scroll.contentView.bounds.origin }
+        initialLoad = nil
+        showLoading = false
         credentials?.retire()
         credentials = nil
         review = nil
@@ -558,35 +579,42 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         reload()
     }
 
-    func reload() {
-        let returning = credentials != nil && cards != nil
-        if returning { slide(.fromLeft) }
+    func showList(add:Bool) {
+        guard canRequestQuit, !deferLeaving(then:{ [weak self] in self?.showList(add:add) }) else { return }
+        if form != nil { reload() }
+        if add { edit(nil) }
+        else {
+            window?.makeFirstResponder(search)
+            if !search.stringValue.isEmpty {
+                search.stringValue = ""
+                search.currentEditor()?.string = ""
+                populate(preview:showingPrevious)
+            }
+            savedOrigin = .zero
+            restoreOrigin(.zero)
+        }
+    }
+
+    private func installList() {
+        if credentials != nil && cards != nil { slide(.fromLeft) }
         reset("hosts")
-        // Show the previous list during the transition. Only the new reply
-        // makes its cards actionable again.
-        if returning { populate(preview: true) }
-        else { status.stringValue = label("loading") }
-        cards = nil
-        shells = []
-        configured = []
-        configError = ""
-        shellsLoaded = false
+        showingPrevious = cards != nil
+        if showingPrevious { populate(preview:true) }
         document.addSubview(search)
         document.addSubview(returnButton)
-        let add = HostButton(label("addHost")) { [weak self] in self?.edit(nil) }
+        add.invoke = { [weak self] in self?.edit(nil) }
         add.bezelColor = .controlAccentColor
         add.isEnabled = false
         let networks = HostButton(label("networks")) { [weak self] in
             guard let self, let window else { return }
             NetworkSheet(host).present(on: window, finished: { [weak self] in self?.refreshSource() })
         }
-        let files = HostButton("")
         files.isEnabled = false
         files.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: label("importFile"))
         files.toolTip = label("importFile")
         files.sizeToFit()
-        files.invoke = { [weak self, weak files] in
-            guard let self, let files else { return }
+        files.invoke = { [weak self] in
+            guard let self else { return }
             let menu = NSMenu()
             menu.addItem(withTitle: label("importFile"), action: #selector(self.importFile), keyEquivalent: "").target = self
             menu.popUp(positioning: nil, at: .zero, in: files)
@@ -595,12 +623,38 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         tools.forEach { document.addSubview($0) }
         needsLayout = true
         window?.makeFirstResponder(search)
+        if showingPrevious { restoreOrigin(savedOrigin) }
+    }
+
+    private func restoreOrigin(_ origin:NSPoint) {
+        layoutSubtreeIfNeeded()
+        let clip = scroll.contentView
+        let rect = NSRect(origin:origin,size:clip.bounds.size)
+        clip.scroll(to:clip.constrainBoundsRect(rect).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    func reload() {
+        if search.superview !== document { installList() }
+        abandonShells()
+        if cards == nil && initialLoad == nil {
+            let token = UUID()
+            initialLoad = token
+            DispatchQueue.main.asyncAfter(deadline:.now()+1) { [weak self] in
+                guard let self, initialLoad == token, superview != nil, form == nil,
+                      groups.isEmpty, status.stringValue.isEmpty else { return }
+                showLoading = true
+                status.stringValue = label("loading")
+                needsLayout = true
+            }
+        }
         let shellToken = UUID()
         shellsTicket = shellToken
         shellsPending = host.send(["op": "shells"]) { [weak self] reply in
             guard let self, self.superview != nil, self.shellsTicket == shellToken else { return }
             self.shellsTicket = nil
             self.shellsPending = nil
+            let previous = self.shells
             self.shellsLoaded = true
             if reply.ok, let items = reply.data["items"] as? [Payload] {
                 let defaultID = reply.data.string("default")
@@ -611,24 +665,34 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                     return LocalShell(id: id, name: name, command: item.string("command"), isDefault: id == defaultID, clean: item["clean"] as? Bool == true)
                 }
             }
-            if self.form == nil && self.cards != nil { self.populate() }
+            if self.form == nil && self.cards != nil && self.ticket == nil && !self.readFailed &&
+                (previous != self.shells || self.groups.isEmpty) { self.populate(preview:self.showingPrevious) }
         }
         send(["op":"hosts"]) { [weak self] reply in
             guard let self else { return }
             files.isEnabled = true
             guard reply.ok, let saved = reply.data["hosts"] as? [Payload], saved.allSatisfy(\.isSavedHost) else {
-                if returning { clearList() }
+                initialLoad = nil
+                readFailed = true
                 status.stringValue = hostError(reply.string("code"), defaultKey: "read")
-                let retry = HostButton(label("retry")) { [weak self] in self?.reload() }
-                tools = [networks,retry,files]
-                add.removeFromSuperview()
-                document.addSubview(retry)
+                add.title = label("retry")
+                add.invoke = { [weak self] in self?.reload() }
+                add.isEnabled = true
+                add.sizeToFit()
                 needsLayout = true
                 return
             }
+            add.title = label("addHost")
+            add.invoke = { [weak self] in self?.edit(nil) }
+            add.sizeToFit()
             add.isEnabled = true
+            showingPrevious = false
+            readFailed = false
+            if shellsLoaded { initialLoad = nil }
+            launcher?.receiveHosts(reply.data)
             defaultHost = reply.data["default"] as? NSDictionary
             cards = saved
+            configured = []
             configError = reply.data.string("configError")
             if configError.isEmpty, let raw = reply.data["config"] {
                 if let list = raw as? [Payload], list.allSatisfy(\.isConfigHost) {
@@ -639,7 +703,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
     }
     func controlTextDidChange(_ obj: Notification) {
-        if form == nil && cards != nil { populate() }
+        if form == nil && cards != nil { populate(preview:showingPrevious) }
         else if form != nil {
             routeCheck?()
             edited?()
@@ -657,6 +721,19 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     }
     private func populate(preview: Bool = false) {
         guard let cards else { return }
+        let origin = scroll.contentView.bounds.origin
+        let button = window?.firstResponder as? NSButton
+        let focused = button.flatMap { button in
+            groups.lazy.flatMap(\.items).first { button.isDescendant(of:$0) }?.focusID
+        }
+        defer {
+            if let button, let focused, !preview,
+               let card = groups.lazy.flatMap(\.items).first(where:{ $0.focusID == focused }),
+               let replacement = card.correspondingButton(button) {
+                window?.makeFirstResponder(replacement)
+            }
+            restoreOrigin(origin)
+        }
         clearList()
         let needle = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         func append(_ name: String, _ entries: [CardTarget], section:Bool = false) {
@@ -719,8 +796,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 start = end
             }
         }
-        if configStart != nil || !groups.isEmpty { status.stringValue = "" }
-        else if !shellsLoaded { status.stringValue = label("loading") }
+        if readFailed { status.stringValue = hostError("read") }
+        else if configStart != nil || !groups.isEmpty { status.stringValue = "" }
+        else if !shellsLoaded { status.stringValue = showLoading ? label("loading") : "" }
         else { status.stringValue = label(needle.isEmpty ? "noHosts" : "noMatch") }
         needsLayout = true
         // A returning editor may render the old rows, but only a live
@@ -1282,7 +1360,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             self.send(request) { [weak self, weak credentials] reply in
                 guard let self, let credentials, self.credentials === credentials else { return }
                 if reply.ok && reply.data.isSavedHost {
-                    if connect { self.review = nil; self.open?(reply.data) }
+                    if connect { self.launcher?.refresh(); self.review = nil; self.open?(reply.data) }
                     else { self.reload() }
                 } else {
                     setFormEnabled(true)

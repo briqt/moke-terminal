@@ -21,6 +21,7 @@ extension Dictionary where Key == String, Value == Any {
 
 @MainActor final class Launcher: NSObject {
     private var ticket = 0
+    private var hostTicket = 0
     var shells = Payload()
     var hosts = Payload()
     weak var workspace: Workspace?
@@ -36,11 +37,19 @@ extension Dictionary where Key == String, Value == Any {
             shells = reply.ok ? reply.data : [:]
             self.updateTooltip()
         }
-        workspace.host.send(["op":"hosts"]) { [weak self, serial] reply in
-            guard let self, serial == ticket else { return }
-            hosts = reply.ok ? reply.data : [:]
-            self.updateTooltip()
+        hostTicket += 1
+        workspace.host.send(["op":"hosts"]) { [weak self, request = hostTicket] reply in
+            guard let self, request == hostTicket, reply.ok else { return }
+            receiveHosts(reply.data)
         }
+    }
+
+    // The hosts page already resolved the current list after an import,
+    // edit or deletion. A previous menu request must not put it back.
+    func receiveHosts(_ list:Payload) {
+        hostTicket += 1
+        hosts = list
+        updateTooltip()
     }
 
     var local: [Payload] {
@@ -101,25 +110,28 @@ extension Dictionary where Key == String, Value == Any {
         let recent = (hosts["menu"] as? [Payload] ?? []).compactMap(resolve)
         if !recent.isEmpty && !menu.items.isEmpty { menu.addItem(.separator()) }
         for card in recent {
-            let action = SessionAction(card.launchTitle) { [weak self] in self?.launch(nil, card) }
+            let title = card["menuShowAddress"] as? Bool == true ? card.launchTitle : card.hostName
+            let action = SessionAction(title) { [weak self] in self?.launch(nil, card) }
             if let target = hosts["default"] as? Payload, NSDictionary(dictionary: card.defaultTarget).isEqual(to: target) {
                 action.state = .on
             }
             menu.addItem(action)
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(SessionAction(label("hosts")) { [weak self] in self?.workspace?.connect() })
-        if Workspace.splits, workspace?.hostsPage == nil {
-            menu.addItem(.separator())
-            menu.addItem(NSMenuItem(title: label("optionSplit"), action:nil, keyEquivalent:""))
+        let add = hosts["menuAdd"] as? Bool == true
+        let last = SessionAction(label(add ? "menuAddHost" : "menuAllHosts")) { [weak self] in
+            guard let workspace = self?.workspace, workspace.canOperate else { return }
+            workspace.connect()
+            workspace.hostsPage?.showList(add:add)
         }
+        menu.addItem(last)
         return menu
     }
 
     func toolbarItem(_ id: NSToolbarItem.Identifier) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: id)
         item.label = label("chooseSession")
-        item.toolTip = item.label
+        item.toolTip = Workspace.splits ? item.label + "\n" + label("optionSplit") : item.label
         let button = NSButton(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: item.label)!,
                               target: self, action: #selector(show(_:)))
         button.bezelStyle = .toolbar
