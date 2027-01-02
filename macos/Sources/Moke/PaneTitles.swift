@@ -71,6 +71,82 @@ extension NSTextField {
     fileprivate private(set) var positions = [UInt64: NSRect]()
     fileprivate private(set) var separators = [NSRect]()
     private let edges = PaneEdges()
+    private var safeTop: NSLayoutConstraint?
+    private var fullTop: NSLayoutConstraint?
+    private var pointer: NSPoint?
+    private var active = true
+    private weak var keyboard: PaneTitle?
+    private weak var menuTitle: PaneTitle?
+    private weak var pointed: PaneTitle?
+    var fullScreen = false {
+        didSet {
+            if fullScreen == oldValue { return }
+            (fullScreen ? safeTop : fullTop)?.isActive = false
+            (fullScreen ? fullTop : safeTop)?.isActive = true
+            pointer = nil
+            refreshPointer()
+        }
+    }
+
+    func point(_ location: NSPoint?) {
+        guard active else { return }
+        pointer = location
+        refreshPointer()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if NSEvent.pressedMouseButtons == 0 { point(event.locationInWindow) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if NSEvent.pressedMouseButtons == 0 { point(nil) }
+    }
+
+    func setActive(_ value: Bool) {
+        active = value
+        pointer = value ? workspace?.window.mouseLocationOutsideOfEventStream : nil
+        refreshPointer()
+        for title in titles.values { updateActions(title) }
+    }
+
+    func keyboardChanged(_ view: NSView?) {
+        let target = view.flatMap { view in titles.values.first { view === $0 || view.isDescendant(of:$0) } }
+        if target === keyboard { return }
+        let old = keyboard
+        keyboard = target
+        if let old { updateActions(old) }
+        if let target { updateActions(target) }
+    }
+
+    func trackingMenu(_ target: PaneTitle?) {
+        let old = menuTitle
+        menuTitle = target
+        if let old { updateActions(old) }
+        if let target { updateActions(target) }
+        if target == nil { point(workspace?.window.mouseLocationOutsideOfEventStream) }
+    }
+
+    private func refreshPointer() {
+        let target = pointer.flatMap { p -> PaneTitle? in
+            if let panel = workspace?.files, panel.overlaid, panel.visible,
+               panel.body.bounds.contains(panel.body.convert(p,from:nil)) { return nil }
+            return titles.first { id, title in
+                if title.window === workspace?.window && title.bounds.contains(title.convert(p, from:nil)) { return true }
+                guard let pane = workspace?.owner(of:id) else { return false }
+                return pane.bounds.contains(pane.convert(p, from:nil))
+            }?.value
+        }
+        if target === pointed { return }
+        let old = pointed
+        pointed = target
+        if let old { updateActions(old) }
+        if let target { updateActions(target) }
+    }
+
+    private func updateActions(_ title: PaneTitle) {
+        let over = menuTitle.map { $0 === title } ?? (pointed === title)
+        title.showActions(active && (over || keyboard === title || NSWorkspace.shared.isVoiceOverEnabled))
+    }
 
     func install(in window: NSWindow, above split: NSSplitViewController) {
         window.styleMask.insert(.fullSizeContentView)
@@ -78,6 +154,9 @@ extension NSTextField {
         let body = NSViewController()
         let root = NSView()
         body.view = root
+        window.acceptsMouseMovedEvents = true
+        root.addTrackingArea(NSTrackingArea(rect:.zero, options:[.activeInKeyWindow,.mouseEnteredAndExited,.inVisibleRect],
+                                           owner:self, userInfo:nil))
         body.addChild(split)
         let bar = NSVisualEffectView()
         bar.material = .titlebar
@@ -90,10 +169,13 @@ extension NSTextField {
             view.leadingAnchor.constraint(equalTo:root.leadingAnchor).isActive = true
             view.trailingAnchor.constraint(equalTo:root.trailingAnchor).isActive = true
         }
+        let top = split.view.topAnchor.constraint(equalTo:bar.bottomAnchor)
+        safeTop = top
+        fullTop = split.view.topAnchor.constraint(equalTo:root.topAnchor)
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo:root.topAnchor),
             bar.bottomAnchor.constraint(equalTo:root.safeAreaLayoutGuide.topAnchor),
-            split.view.topAnchor.constraint(equalTo:bar.bottomAnchor),
+            top,
             split.view.bottomAnchor.constraint(equalTo:root.bottomAnchor)
         ])
         window.contentViewController = body
@@ -120,10 +202,11 @@ extension NSTextField {
         fallback.frame = NSRect(x:0, y:floor((bounds.height - 18)/2), width:bounds.width, height:18)
         for (id, slot) in positions {
             guard let title = titles[id], title.superview === self else { continue }
-            let rect = convert(slot, from: area)
+            let rect = window === area.window ? convert(slot, from:area) : bounds
             let slot = NSRect(x:rect.minX, y:0, width:rect.width, height:bounds.height).intersection(bounds)
             title.frame = slot.isNull ? .zero : slot
         }
+        refreshPointer()
     }
 
     func refreshPaper(_ id: UInt64) { titles[id]?.refreshPaper() }
@@ -135,7 +218,9 @@ extension NSTextField {
         // Without a trailing column, the file button and its toolbar
         // margins share the terminal column with the pane titles.
         let trailing: CGFloat = workspace.files.map { $0.visible && !$0.overlaid ? 0 : 52 } ?? 0
-        let next = max(120, area.bounds.width - (workspace.side.isCollapsed ? 236 : 30) - trailing)
+        // AppKit leaves one point before this item and four after it.
+        let leading: CGFloat = workspace.side.isCollapsed ? 207 : 1
+        let next = max(120, area.bounds.width - leading - 4 - trailing)
         if width != next { width = next; invalidateIntrinsicContentSize() }
         let rows = visible ? workspace.panes.compactMap(\.session) : []
         let ids = Set(rows.map(\.id))
@@ -162,22 +247,26 @@ extension NSTextField {
                                      width:slot.width, height:min(slot.height, PaneLayout.strip))
             }
             title.update(workspace, row, width:slot.width, top:top)
+            updateActions(title)
         }
+        refreshPointer()
         fallback.stringValue = workspace.window.title
         fallback.isHidden = !positions.isEmpty
         needsLayout = true
     }
 }
 
-@MainActor final class PaneTitle: NSView {
+@MainActor final class PaneTitle: NSView, NSMenuDelegate {
     private weak var workspace: Workspace?
     private(set) weak var row: SessionRow?
+    private let caption = NSView()
     private let name = NSTextField(labelWithString: "")
     private let path = NSTextField(labelWithString: "")
     private let icon = NSImageView()
     private var buttons = [NSButton]()
     private var active = false
     private var attention = false
+    private var show = false
     private var top = false
     private var width: CGFloat = 0
     private var multiple = false
@@ -194,7 +283,9 @@ extension NSTextField {
         path.font = .systemFont(ofSize: 11)
         path.textColor = .secondaryLabelColor
         path.lineBreakMode = .byTruncatingHead
-        for view in [icon,name,path] { addSubview(view) }
+        addSubview(caption)
+        caption.clipsToBounds = true
+        for view in [icon,name,path] { caption.addSubview(view) }
         for i in 0..<4 {
             let button = NSButton(title: "", target: self, action: #selector(invoke(_:)))
             button.tag = i
@@ -236,8 +327,16 @@ extension NSTextField {
                 button.font = .systemFont(ofSize:11,weight:.medium)
             }
         }
-        if active { buttons[0].isEnabled = workspace.splitRequest(row, side:"right") != nil }
         refreshPaper()
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override var acceptsFirstResponder: Bool { multiple }
+
+    func showActions(_ value: Bool) {
+        guard show != value else { return }
+        show = value
         needsLayout = true
         needsDisplay = true
     }
@@ -255,13 +354,16 @@ extension NSTextField {
     override func layout() {
         super.layout()
         let center = floor(bounds.midY)
-        var x = bounds.maxX - 4
+        // The last toolbar item already includes its outside margin.
+        let trailing: CGFloat = top && frame.maxX == superview?.bounds.maxX ? 0 : 4
+        var x = bounds.maxX - trailing
         guard let row else { return }
         var input = row.captionInput
         input["ask"] = "paneTitle"
         input["width"] = width
         input["available"] = bounds.width
         input["active"] = active
+        input["showButtons"] = show
         input["multiple"] = multiple
         input["zoom"] = zoomed
         if !NSDictionary(dictionary:measured).isEqual(to:input) {
@@ -275,17 +377,21 @@ extension NSTextField {
             let restore = zoomed && i == 1
             button.isHidden = !actions.contains(["split","zoom","more","close"][i])
             guard !button.isHidden else { continue }
+            if i == 0 { button.isEnabled = workspace?.splitRequest(row, side:"right") != nil }
             let length: CGFloat = restore ? ceil(button.intrinsicContentSize.width) + 8 : 26
             x -= length
-            button.frame = NSRect(x:x,y:center-12,width:length,height:24)
+            let h = min(24, bounds.height)
+            button.frame = NSRect(x:x,y:bounds.midY-h/2,width:length,height:h)
         }
-        icon.frame = NSRect(x:8,y:center-8,width:16,height:16)
-        let available = max(0,x-36)
+        // Clip the existing label under the controls without fitting it again.
+        caption.frame = NSRect(x:0,y:0,width:max(0,x),height:bounds.height)
+        icon.frame = NSRect(x:10,y:center-8,width:16,height:16)
+        let available = max(0,bounds.width-38)
         name.fitCaption(captions, width:available)
         path.stringValue = descriptionData.string("directory")
         toolTip = [captions.first ?? "", input.string("directory")].filter { !$0.isEmpty }.joined(separator:"  ")
         let size = min(ceil(name.attributedStringValue.size().width) + 6, available)
-        name.frame = NSRect(x:30,y:center-8,width:size,height:16)
+        name.frame = NSRect(x:32,y:center-8,width:size,height:16)
         path.isHidden = path.stringValue.isEmpty || name.stringValue != captions.first || available - size < 60
         let pathWidth = min(max(0,available-size-8),ceil(path.attributedStringValue.size().width) + 6)
         path.frame = NSRect(x:name.frame.maxX + 8,y:center-8,width:pathWidth,height:16)
@@ -298,8 +404,14 @@ extension NSTextField {
             bounds.fill()
         }
         let contrast = DisplayOptions.increasedContrast()
-        NSColor.labelColor.withAlphaComponent(contrast ? 0.18 : active ? 0.11 : 0.055).setFill()
-        bounds.fill()
+        if show {
+            NSColor.labelColor.withAlphaComponent(contrast ? 0.18 : 0.07).setFill()
+            bounds.fill()
+        }
+        if contrast {
+            NSColor.labelColor.setFill()
+            NSRect(x:0,y:0,width:bounds.width,height:1).fill()
+        }
         if active {
             NSColor.labelColor.setFill()
             NSRect(x:0,y:bounds.height-2,width:bounds.width,height:2).fill()
@@ -316,11 +428,11 @@ extension NSTextField {
     }
 
     @objc private func invoke(_ sender: NSButton) {
-        guard let workspace, let row, workspace.current === row else { return }
+        guard let workspace, let row, workspace.canOperate, workspace.owner(of: row.id)?.session === row else { return }
         switch sender.tag {
         case 0: workspace.splitPane(row, side:"right")
         case 1: workspace.zoom(row)
-        case 2: workspace.sessionMenu(row, anchor: self).popUp(positioning: nil, at: NSPoint(x:0,y:0), in:sender)
+        case 2: actions(workspace,row).popUp(positioning: nil, at: NSPoint(x:0,y:0), in:sender)
         default: workspace.closeSession(row)
         }
     }
@@ -347,8 +459,16 @@ extension NSTextField {
         if event.clickCount == 2 { workspace.zoom(row) }
     }
 
+    private func actions(_ workspace: Workspace, _ row: SessionRow) -> NSMenu {
+        let menu = workspace.sessionMenu(row, anchor:self)
+        menu.delegate = self
+        return menu
+    }
+    func menuWillOpen(_ menu: NSMenu) { workspace?.paneTitles.trackingMenu(self) }
+    func menuDidClose(_ menu: NSMenu) { workspace?.paneTitles.trackingMenu(nil) }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let workspace, let row else { return nil }
-        return workspace.sessionMenu(row, anchor:self)
+        return actions(workspace,row)
     }
 }

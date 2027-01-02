@@ -16,13 +16,13 @@ struct PaneLayout {
     var frames: [UInt64: NSRect] = [:]
     var dividers: [NSRect] = []
 
-    init(tree: Payload, size: NSSize, scale: CGFloat, grid: GridMetrics, includeCovered: Bool = false) {
+    init(tree: Payload, size: NSSize, scale: CGFloat, grid: GridMetrics, includeCovered: Bool = false, fullScreen: Bool = false) {
         self.scale = scale
         self.height = size.height
         self.grid = grid
         func px(_ n: CGFloat) -> Int { Int((n * scale).rounded()) }
         query = ["bounds":[0, 0, px(size.width), px(size.height)],
-                 "strip":px(Self.strip), "includeCovered":includeCovered,
+                 "strip":fullScreen ? 0 : px(Self.strip), "includeCovered":includeCovered,
                  "cell":[px(grid.width),px(grid.height)], "scale":scale,
                  "chrome":[px(2 * grid.inset), px(2 * grid.inset + Self.strip)], "tree":tree]
         read(ask(["ask":"geometry"]))
@@ -80,7 +80,7 @@ extension Workspace {
         let scale = window.backingScaleFactor
         let grid = GridMetrics(halfPoints:pane.halfPoints, scale:scale)
         return PaneLayout(tree:tab.tree, size:content.view.bounds.size,
-                          scale:scale, grid:grid, includeCovered:includeCovered)
+                          scale:scale, grid:grid, includeCovered:includeCovered, fullScreen:paneTitles.fullScreen)
     }
 
     func layout(for row: SessionRow) -> PaneLayout? {

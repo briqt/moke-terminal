@@ -18,7 +18,22 @@ import AppKit
         return super.performKeyEquivalent(with:event)
     }
 
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let accepted = super.makeFirstResponder(responder)
+        if accepted && Workspace.splits {
+            owner?.paneTitles.keyboardChanged(firstResponder as? NSView)
+        }
+        return accepted
+    }
+
     override func sendEvent(_ event: NSEvent) {
+        if Workspace.splits {
+            switch event.type {
+            case .mouseMoved, .leftMouseUp, .rightMouseUp, .otherMouseUp, .leftMouseDown, .rightMouseDown:
+                owner?.paneTitles.point(event.locationInWindow)
+            default: break
+            }
+        }
         switch event.type {
         case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
             owner?.resumeSession()

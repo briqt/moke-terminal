@@ -48,6 +48,10 @@ extension Check {
 
     private static func exercisePanes(_ w: Workspace, _ directory: URL, settings: Payload, saved: inout [NSRect]) throws {
         let win = w.window
+        let initial = w.pane.terminal.grid.size(w.pane.bounds, scale:win.backingScaleFactor)
+        try require(initial.cols == 120 && initial.rows == 30, "first terminal size")
+        win.setContentSize(NSSize(width:1233,height:602))
+        win.contentView?.layoutSubtreeIfNeeded()
         func waitForTheme(dark: Bool) throws {
             try wait(dark ? "dark terminals" : "light terminals") {
                 w.panes.allSatisfy { pane in
@@ -110,6 +114,27 @@ extension Check {
         }
         try screenshot("side")
         try checkPresentation(w, left.terminal, right.terminal)
+        try movePointer(w, to:nil)
+        try checkTitleButtons(w, width:320..<CGFloat.infinity, visible:[])
+        try movePointer(w, to:left)
+        try checkTitleButtons(w, width:320..<CGFloat.infinity, visible:[0,1,2,3], row:first)
+        try require(w.current === second && right.terminal.keyboardFocus, "pointing leaves keyboard focus alone")
+        guard let root = win.contentView?.superview,
+              let title = find(PaneTitle.self,in:root,{ $0.row === first }),
+              let close = title.subviews.compactMap({ $0 as? NSButton }).first(where:{ $0.tag == 3 }) else {
+            throw Failure.failed("background title")
+        }
+        close.performClick(nil)
+        try wait("background close asks about the command") { w.awaitingConfirmation }
+        try require(w.current === second, "closing from a title must not switch panes")
+        w.respond(false)
+        try wait("back from inspecting sibling") { w.canOperate && right.terminal.keyboardFocus }
+        try require(w.panes.count == 2 && w.current === second, "cancel keeps both panes")
+        try movePointer(w, to:nil)
+        try require(win.makeFirstResponder(title), "keyboard enters pane title")
+        try checkTitleButtons(w, width:320..<CGFloat.infinity, visible:[0,1,2,3], row:first)
+        right.focusTerminal()
+        try movePointer(w, to:right)
         try checkTitleButtons(w, width:320..<CGFloat.infinity, visible:[0,1,2,3])
         let menu = w.paneMenu()
         menu.delegate?.menuNeedsUpdate?(menu)
@@ -121,8 +146,10 @@ extension Check {
         w.sidebar.toggleTab(first.id)
         try exerciseDivider(w, directory, shift:244)
         try require(w.layout(for:first)?.needsSeparateTitle == true,"corner uses separate title")
+        try movePointer(w, to:right)
         try checkTitleButtons(w, width:200..<320, visible:[2])
         try exerciseDivider(w, directory, shift:66)
+        try movePointer(w, to:right)
         try checkTitleButtons(w, width:0..<200, visible:[])
         try exerciseDivider(w, directory, shift:-310)
         try require(w.layout(for:first)?.needsSeparateTitle == false,"corner returns to toolbar")
@@ -216,6 +243,17 @@ extension Check {
         w.select(first)
         try split(4)
         try screenshot("four")
+        let options = w.window(win, willUseFullScreenPresentationOptions:[.fullScreen,.autoHideMenuBar])
+        try require(options.contains(.autoHideToolbar), "automatic full-screen toolbar")
+        let normal = w.panes.map(\.frame)
+        w.windowDidEnterFullScreen(Notification(name:NSWindow.didEnterFullScreenNotification))
+        win.contentView?.layoutSubtreeIfNeeded()
+        try require(w.layout(for:first)?.needsSeparateTitle == true &&
+                    w.panes.allSatisfy { $0.frame.maxY <= w.content.view.bounds.height - PaneLayout.strip },
+                    "separate titles in full screen")
+        w.windowDidExitFullScreen(Notification(name:NSWindow.didExitFullScreenNotification))
+        win.contentView?.layoutSubtreeIfNeeded()
+        try wait("return to normal pane sizes") { w.panes.map(\.frame) == normal }
         guard let front = w.current else { throw Failure.failed("front") }
         w.sidebar.toggleTab(first.id)
         try screenshot("folded")
@@ -225,6 +263,9 @@ extension Check {
         try wait("zoom") { w.panes.count == 1 }
         try screenshot("zoom")
         try require(w.panePresentation == nil, "one visible pane presents directly")
+        try movePointer(w, to:nil)
+        try checkTitleButtons(w, width:320..<CGFloat.infinity, visible:[1])
+        try movePointer(w, to:w.pane)
         try checkTitleButtons(w, width:320..<CGFloat.infinity, visible:[0,1,2,3])
         w.connect()
         w.sidebar.choose?(first)
@@ -305,10 +346,20 @@ extension Check {
         try require(submitted == true, "display the current pane during menu tracking")
     }
 
-    private static func checkTitleButtons(_ w: Workspace, width: Range<CGFloat>, visible: Set<Int>) throws {
+    private static func movePointer(_ w: Workspace, to pane: PaneView?) throws {
+        let point = pane.map { $0.convert(NSPoint(x:$0.bounds.midX,y:$0.bounds.midY),to:nil) } ?? .zero
+        guard let event = NSEvent.mouseEvent(with:.mouseMoved,location:point,modifierFlags:[],timestamp:0,
+                windowNumber:w.window.windowNumber,context:nil,eventNumber:0,clickCount:0,pressure:0) else {
+            throw Failure.failed("pointer event")
+        }
+        w.window.sendEvent(event)
+    }
+
+    private static func checkTitleButtons(_ w: Workspace, width: Range<CGFloat>, visible: Set<Int>,
+                                          row target: SessionRow? = nil) throws {
         guard let root = w.window.contentView?.superview else { throw Failure.failed("window frame") }
         root.layoutSubtreeIfNeeded()
-        guard let row = w.current, let slot = w.layout(for:row)?.frames[row.id], width.contains(slot.width),
+        guard let row = target ?? w.current, let slot = w.layout(for:row)?.frames[row.id], width.contains(slot.width),
               let title = find(PaneTitle.self, in:root, { $0.row === row }) else {
             throw Failure.failed("current pane title at \(width)")
         }
@@ -320,11 +371,10 @@ extension Check {
             let image = button.image?.size ?? .zero
             let state = "pane \(slot.width) action \(button.tag) hidden \(button.isHidden) frame \(frame) image \(image)"
             print(state)
-            try require(button.isHidden == !visible.contains(button.tag) && !frame.isEmpty &&
-                        image.width > 1 && image.height > 1, state)
+            try require(button.isHidden == !visible.contains(button.tag) && image.width > 1 && image.height > 1, state)
             if button.isHidden { continue }
             let center = title.convert(NSPoint(x:frame.midX,y:frame.midY), to:title.superview)
-            try require(frame.minX >= edge && title.bounds.contains(frame) && title.hitTest(center) === button, state)
+            try require(!frame.isEmpty && frame.minX >= edge && title.bounds.contains(frame) && title.hitTest(center) === button, state)
             edge = frame.maxX
         }
     }

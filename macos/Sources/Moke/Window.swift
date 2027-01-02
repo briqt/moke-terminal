@@ -67,7 +67,7 @@ import CMoke
     private var narrow = false
     private var sidebarWidth: CGFloat = 248
     let dividers = PaneDividers(frame: .zero)
-    private let paneTitles = PaneTitles()
+    let paneTitles = PaneTitles()
     private let sessionTitle = NSTextField(labelWithString: "")
     private(set) var closing = false
     private(set) var checking = false {
@@ -163,7 +163,7 @@ import CMoke
         window.titleVisibility = .hidden
         sessionTitle.font = .systemFont(ofSize: 13, weight: .semibold)
         sessionTitle.lineBreakMode = .byTruncatingTail
-        window.toolbarStyle = .unified
+        window.toolbarStyle = .unifiedCompact
         launcher.workspace = self
         // AppKit mirrors insertions across toolbars with the same identifier.
         // The host and file buttons belong to this window alone.
@@ -172,7 +172,9 @@ import CMoke
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
         let extra = Self.splits ? window.frame.height - window.contentLayoutRect.height : 0
-        window.setContentSize(NSSize(width: 1233, height: 564 + extra))
+        let grid = GridMetrics(scale:window.backingScaleFactor)
+        window.setContentSize(NSSize(width:248 + split.splitView.dividerThickness + 120 * grid.width + 2 * grid.inset,
+                                     height:extra + 30 * grid.height + 2 * grid.inset))
         window.contentView?.layoutSubtreeIfNeeded()
         split.splitView.setPosition(248, ofDividerAt: 0)
         window.center()
@@ -779,6 +781,18 @@ import CMoke
         return data
     }
 
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
+        proposedOptions.union([.fullScreen, .autoHideToolbar])
+    }
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        paneTitles.fullScreen = true
+        resizePanes()
+    }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        paneTitles.fullScreen = false
+        resizePanes()
+    }
+
     func windowDidChangeBackingProperties(_ note: Notification) {
         resizePanes()
     }
@@ -829,11 +843,13 @@ import CMoke
     func windowDidResignKey(_ note: Notification) {
         dividers.cancel()
         inactive = true
+        paneTitles.setActive(false)
         host.programCopy.visibility(window,host,active:false,covered:covered)
         for view in panes { view.setFocus(false) }
     }
     func windowDidBecomeKey(_ note: Notification) {
         inactive = false
+        paneTitles.setActive(true)
         host.programCopy.visibility(window,host,active:true,covered:covered)
         for view in panes { view.setFocus(true) }
         if !checking && !closing { hostsPage?.refreshSource() }
