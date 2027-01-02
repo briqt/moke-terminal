@@ -352,7 +352,11 @@ pub enum OpenMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CreateKind {
     /// A new download in the user's chosen tree, or the default directory.
-    Download { name: String, tree: Option<String> },
+    Download {
+        name: String,
+        tree: Option<String>,
+        mode: Option<u32>,
+    },
     /// A private preview copy, received by its token.
     Cache { format: PreviewFormat },
     /// A private copy another application may read, received by its token.

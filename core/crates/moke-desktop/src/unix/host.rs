@@ -332,6 +332,10 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                                         .filter(|p| p.is_absolute())
                                         .unwrap_or_else(|| PathBuf::from(&home).join("Downloads"))
                                 },
+                                {
+                                    let data = data.clone();
+                                    move || data.folder_store()
+                                },
                             );
                             if let Some(files) = &panel {
                                 let _ = shared.files.set(files.data());

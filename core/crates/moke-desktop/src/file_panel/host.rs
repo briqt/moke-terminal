@@ -8,6 +8,12 @@ mod closing;
 pub(crate) mod copies;
 mod operations;
 mod provider;
+mod records;
+mod trees;
+#[cfg(unix)]
+use crate::unix::storage::Storage;
+#[cfg(windows)]
+use crate::windows::storage::Storage;
 
 use crate::{
     control::Desktop,
@@ -154,6 +160,8 @@ pub struct Bridge<S> {
     provider: Arc<Provider>,
     queue: Arc<Transfers>,
     app: Arc<Application>,
+    records: Arc<records::Records>,
+    turn: Arc<tokio::sync::Semaphore>,
     seen: HashMap<u64, Seen>,
     visible: bool,
     showing: Option<u64>,
@@ -172,6 +180,9 @@ pub struct Bridge<S> {
 
 impl<S> Drop for Bridge<S> {
     fn drop(&mut self) {
+        for &pane in self.seen.keys() {
+            self.app.interrupt(pane);
+        }
         self.transfers.abort();
         if let Some(clock) = self.clock.take() {
             clock.abort();
@@ -210,6 +221,7 @@ impl<S: Sink> Bridge<S> {
         isolated: Option<PathBuf>,
         zh: bool,
         downloads: impl FnOnce() -> PathBuf,
+        folder_store: impl Fn() -> Option<Arc<Storage>> + Send + Sync + 'static,
     ) -> Option<Box<Self>> {
         if !panel::enabled() {
             return None;
@@ -241,6 +253,18 @@ impl<S: Sink> Bridge<S> {
         let app = Application::new(d.files.clone(), queue.run);
         provider.cleanup(d.handle(), &app);
         provider.app.set(app.clone()).ok()?;
+        let records = records::Records::new(folder_store);
+        let receiver = Arc::downgrade(shared);
+        records.restore(
+            d.handle(),
+            app.clone(),
+            move |value| {
+                if let Some(shared) = receiver.upgrade() {
+                    shared.events().notify(0, "files", value);
+                }
+            },
+            zh,
+        );
         let mut updates = app.take_updates()?;
         let reply = tx.clone();
         let sink = Arc::downgrade(shared);
@@ -293,6 +317,8 @@ impl<S: Sink> Bridge<S> {
             panel,
             provider,
             queue,
+            records,
+            turn: Arc::new(tokio::sync::Semaphore::new(1)),
             app,
             transfers,
             seen: HashMap::new(),

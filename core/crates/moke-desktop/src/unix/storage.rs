@@ -195,7 +195,7 @@ impl Storage {
                     .map(|(_, n)| n)
                     .into_iter()
                     .filter(|n| *n != blocks::SYNC)
-                    .chain([network::NODE, blocks::SYNC])
+                    .chain([network::NODE, "folder-transfers.bin", blocks::SYNC])
                 {
                     if let Some(bytes) = self.read(name)? {
                         existing = Some((name, bytes));

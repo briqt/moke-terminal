@@ -187,9 +187,17 @@ impl Answer {
 }
 
 pub fn transfer_error(reason: &Failure, upload: bool, done: i64) -> &str {
+    if let Failure::Text(text) = reason
+        && !text.is_empty()
+    {
+        return text;
+    }
+    transfer_code(reason, upload, done)
+}
+
+pub fn transfer_code(reason: &Failure, upload: bool, done: i64) -> &'static str {
     use TransferResult as R;
     match reason {
-        Failure::Text(text) if !text.is_empty() => text,
         Failure::Text(_) => "files.requestEnded",
         Failure::Interrupted => "files.interrupted",
         Failure::Destination { missing: true, .. } => "files.destinationMissing",

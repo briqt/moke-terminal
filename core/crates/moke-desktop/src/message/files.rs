@@ -37,6 +37,19 @@ pub(super) const TEXTS: &[Entry] = &[
     Entry(&["files.ui.newFolder"], "新建目录", "New Folder"),
     Entry(&["files.ui.newFile"], "新建文件", "New File"),
     Entry(&["files.ui.upload"], "上传文件…", "Upload Files…"),
+    Entry(&["files.ui.uploadFolder"], "上传目录…", "Upload Folders…"),
+    Entry(&["files.ui.issues"], "查看", "View"),
+    Entry(&["files.skipped"], "已跳过。", "Skipped."),
+    Entry(
+        &["files.tooDeep"],
+        "目录层级过多。",
+        "Too many nested folders.",
+    ),
+    Entry(
+        &["files.savedSeparately"],
+        "原件未替换，已另存。",
+        "The original was not replaced. A separate copy was saved.",
+    ),
     Entry(&["files.ui.sort"], "排序方式", "Sort By"),
     Entry(&["files.ui.name"], "名称", "Name"),
     Entry(&["files.ui.time"], "修改时间", "Date Modified"),
@@ -130,8 +143,8 @@ pub(super) const TEXTS: &[Entry] = &[
     ),
     Entry(
         &["files.downloadFolder"],
-        "暂不支持下载目录。",
-        "Downloading folders isn't supported yet.",
+        "此项目是目录，请从列表选择目录下载。",
+        "This item is a folder. Select it in the list to download it.",
     ),
     Entry(
         &["files.itemChanged"],
@@ -275,11 +288,6 @@ pub(super) const TEXTS: &[Entry] = &[
         "Opened a read-only copy. Changes won't be sent back to the server.",
     ),
     Entry(&["files.fileChanged"], "文件已更改", "File changed"),
-    Entry(
-        &["files.skipFolder"],
-        "暂不支持上传目录。",
-        "Uploading folders isn't supported yet.",
-    ),
     Entry(
         &["files.sftpStatus"],
         "服务器未能完成此操作。",
@@ -687,6 +695,7 @@ pub fn prompt(question: &Question, host: &str, zh: bool) -> Prompt {
             }
         }
         Question::Conflicts {
+            folders,
             upload,
             count,
             first,
@@ -702,7 +711,15 @@ pub fn prompt(question: &Question, host: &str, zh: bool) -> Prompt {
                 .map(|s| display_name(&s.to_string_lossy()))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let title = if zh {
+            let title = if *folders {
+                if zh {
+                    format!("已有 {count} 个同名项目")
+                } else if *count == 1 {
+                    "An item with this name already exists".into()
+                } else {
+                    format!("{count} items already exist")
+                }
+            } else if zh {
                 format!("已有 {count} 个同名文件")
             } else if *count == 1 {
                 "A file with this name already exists".into()
@@ -725,6 +742,15 @@ pub fn prompt(question: &Question, host: &str, zh: bool) -> Prompt {
                     "原文件将被替换，此操作无法撤销。",
                     "The original files will be replaced. This can't be undone.",
                 )
+            };
+            let warning = if *folders {
+                let merge = text(
+                    "同名目录将合并：其中的同名文件被覆盖，其余文件不动。",
+                    "Folders with the same name will be merged. Files with matching names will be overwritten. Other files will be left unchanged.",
+                );
+                format!("{merge}\n{warning}")
+            } else {
+                warning.to_owned()
             };
             let body = if !upload {
                 format!("{list}\n\n{warning}")
@@ -862,6 +888,71 @@ pub fn destination(upload: bool, host: Option<&str>, path: &str, zh: bool) -> St
 }
 
 pub fn transfer(task: &Task, current: bool, zh: bool) -> (String, String) {
+    if let Some(p) = &task.folder {
+        let number = |n: u64| {
+            let mut out = n.to_string();
+            let mut i = out.len();
+            while i > 3 {
+                i -= 3;
+                out.insert(i, ',');
+            }
+            out
+        };
+        let name = display_name(&task.name);
+        let count = number(p.items);
+        if p.scanning {
+            return (
+                name,
+                if zh {
+                    format!("扫描中 · {count} 项")
+                } else if p.items == 1 {
+                    "Scanning · 1 item".into()
+                } else {
+                    format!("Scanning · {count} items")
+                },
+            );
+        }
+        if p.failed + p.skipped > 0
+            && matches!(
+                task.state,
+                moke_domain::CheckpointState::Done | moke_domain::CheckpointState::Failed
+            )
+        {
+            let mut problems = vec![];
+            if p.failed > 0 {
+                let n = number(p.failed);
+                problems.push(if zh {
+                    format!("{n} 项失败")
+                } else {
+                    format!("{n} failed")
+                });
+            }
+            if p.skipped > 0 {
+                let n = number(p.skipped);
+                problems.push(if zh {
+                    format!("{n} 项跳过")
+                } else {
+                    format!("{n} skipped")
+                });
+            }
+            return (name, problems.join(if zh { "，" } else { ", " }));
+        }
+        let target = destination(
+            task.upload,
+            (!current).then_some(&task.label),
+            &task.destination,
+            zh,
+        );
+        let sent = bytes(task.done.max(0) as u64);
+        let total = bytes(task.total.unwrap_or(0).max(0) as u64);
+        return (
+            name,
+            format!(
+                "{target} · {} / {count} · {sent} / {total}",
+                number(p.finished)
+            ),
+        );
+    }
     if let Some(saved) = &task.saved_as {
         let original = display_name(&moke_domain::join_remote_path(
             &task.destination,
@@ -1076,6 +1167,7 @@ mod tests {
     #[test]
     fn confirmations_show_the_effect_and_escape_unsafe_names() {
         let q = Question::Conflicts {
+            folders: false,
             upload: true,
             count: 1,
             first: vec![std::ffi::OsStr::new("x\ny\u{202e}").into()],

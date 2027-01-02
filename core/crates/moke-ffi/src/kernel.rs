@@ -82,9 +82,17 @@ pub enum OpenMode {
 
 #[uniffi::remote(Enum)]
 pub enum CreateKind {
-    Download { name: String, tree: Option<String> },
-    Cache { format: moke_domain::PreviewFormat },
-    Shared { name: String },
+    Download {
+        name: String,
+        tree: Option<String>,
+        mode: Option<u32>,
+    },
+    Cache {
+        format: moke_domain::PreviewFormat,
+    },
+    Shared {
+        name: String,
+    },
 }
 
 #[uniffi::remote(Enum)]

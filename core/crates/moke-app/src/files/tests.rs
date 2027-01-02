@@ -995,6 +995,7 @@ mod transfers {
             connection(),
             None,
             vec![Upload {
+                folder: false,
                 id: id.into(),
                 name: "one".into(),
                 uri: "source".into(),
@@ -1004,6 +1005,55 @@ mod transfers {
         assert_eq!(p.inspected([("one".into(), None)].into()).unwrap(), None);
         p
     }
+    #[test]
+    fn closing_during_a_folder_scan_also_stops_later_files_and_rechecks_the_server() {
+        let (reg, mut jobs) = queue();
+        let c = connection();
+        let mut root = c.folder(
+            "batch".into(),
+            true,
+            "dir".into(),
+            "/dir".into(),
+            "root".into(),
+        );
+        root.leads = Some("/".into());
+        let run = jobs.begin_folders(&reg, &c, vec![root]).unwrap().remove(0);
+        let status = reg.transfer_status(1).unwrap();
+        assert_eq!(jobs.prepare_close(&status, [2].into(), false).count(), 0);
+        let close = jobs.prepare_close(&status, [1].into(), false);
+        assert_eq!(close.count(), 1);
+        jobs.confirm_close(&reg, &close).unwrap();
+        assert_eq!(*run.stop.borrow(), folders::Stop::Interrupt);
+        assert!(matches!(
+            jobs.close_state(&status, &close),
+            CloseState::Waiting
+        ));
+        let child = folders::Member {
+            path: "/dir/file".into(),
+            name: "file".into(),
+            local: "source".into(),
+            attrs: None,
+            directory: Some("/dir".into()),
+        };
+        assert_eq!(
+            jobs.enqueue_child(&reg, &run, child, 0),
+            Err("files.stopping")
+        );
+        jobs.end_folder(run, vec![], None);
+        assert!(matches!(
+            jobs.close_state(&status, &close),
+            CloseState::Ready
+        ));
+        jobs.reopen(&close);
+        let mut moved = c.clone();
+        moved.server.target = "other key".into();
+        assert!(matches!(
+            jobs.start_folder(&reg, &moved, "batch"),
+            Err("files.serverChanged")
+        ));
+        assert!(jobs.start_folder(&reg, &c, "batch").is_ok());
+    }
+
     #[test]
     fn transfer_admission_checks_both_server_keys_and_reconnected_listings() {
         let (mut b, scope) = remote();
@@ -1054,7 +1104,8 @@ mod transfers {
         let close = prepare(&jobs);
         jobs.confirm_close(&reg, &close).unwrap();
         assert_eq!(
-            jobs.upload(&reg, &b, plan(&b, scope, "b"), Decision::Skip, 0),
+            jobs.upload(&reg, &b, plan(&b, scope, "b"), Decision::Skip, 0)
+                .map(|_| ()),
             Err("files.stopping")
         );
     }
@@ -1135,6 +1186,7 @@ mod transfers {
             None,
             (0..7)
                 .map(|i| Upload {
+                    folder: false,
                     id: i.to_string(),
                     name: format!("item{i}"),
                     uri: format!("src{i}"),
@@ -1153,7 +1205,7 @@ mod transfers {
             .map(|i| (format!("item{i}"), Some(attrs.clone())))
             .collect();
         assert!(
-            matches!(p.inspected(answers).unwrap(),Some(Question::Conflicts{count:7,first,upload:true}) if first.len()==5)
+            matches!(p.inspected(answers).unwrap(),Some(Question::Conflicts{count:7,first,upload:true,folders:false}) if first.len()==5)
         );
         b.refresh_now(1, Duration::ZERO);
         let scope2 = b.visible().unwrap();
@@ -1219,6 +1271,7 @@ mod transfers {
             connection(),
             Some((&key("docs"), child)),
             vec![Upload {
+                folder: false,
                 id: "u".into(),
                 name: "x".into(),
                 uri: "source".into(),
@@ -1526,6 +1579,7 @@ mod transfers {
             assert_eq!(task.error(), Some(code));
             match task.question().unwrap() {
                 Question::Conflicts {
+                    folders: false,
                     count: 1,
                     first,
                     upload: true,
@@ -1552,6 +1606,7 @@ mod transfers {
                 connection(),
                 None,
                 vec![Upload {
+                    folder: false,
                     id: "a".into(),
                     name: "x".into(),
                     uri: "source".into(),

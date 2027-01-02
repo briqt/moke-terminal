@@ -11,6 +11,7 @@ use serde::Deserialize;
 enum Kind {
     Trash,
     Sources,
+    Parent,
     Save,
     Action,
 }
@@ -26,6 +27,7 @@ pub enum NativeResult {
     Reply(Reply),
     Sources(Vec<PathBuf>),
     Destination(PathBuf),
+    Parent(PathBuf),
 }
 
 #[derive(Deserialize)]
@@ -102,6 +104,10 @@ impl Job {
                         json!({"operation":"reveal","path":events::key(path.as_os_str())}),
                     ),
                     Native::ChooseSources => (Kind::Sources, json!({"operation":"chooseSources"})),
+                    Native::ChooseFolders => (Kind::Sources, json!({"operation":"chooseFolders"})),
+                    Native::ChooseDirectory => {
+                        (Kind::Parent, json!({"operation":"chooseDirectory"}))
+                    }
                     Native::SaveAs(name) => (Kind::Save, json!({"operation":"saveAs","name":name})),
                 };
                 (*pane, kind, body)
@@ -154,6 +160,9 @@ impl NativeRequest {
                     paths.into_iter().map(path).collect::<Result<Vec<_>>>()?,
                 ));
             }
+            (Kind::Parent, R::Destination { path: name }) => {
+                return Ok(NativeResult::Parent(path(name)?));
+            }
             (Kind::Save, R::Destination { path: name }) => {
                 return Ok(NativeResult::Destination(path(name)?));
             }
@@ -165,7 +174,7 @@ impl NativeRequest {
                 };
                 match kind {
                     Kind::Sources => Reply::Sources(Err(code)),
-                    Kind::Save => Reply::Destination(Err(code)),
+                    Kind::Save | Kind::Parent => Reply::Destination(Err(code)),
                     Kind::Action => Reply::Native(Err(code)),
                     Kind::Trash => unreachable!(),
                 }

@@ -59,8 +59,7 @@ pub struct Row {
     /// The only server the task is for. A record from before this was kept
     /// has none, and takes the first one it reaches.
     pub server: Option<HostKeys>,
-    /// Where the folder of an upload led when it was selected, or `None` if
-    /// its server did not say. A download has none.
+    /// Resolved parent of an upload or a file reached by walking a directory.
     pub folder: Option<String>,
     pub restart: Option<u64>,
     /// The file of a download as the task itself left it. `None` once

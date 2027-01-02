@@ -126,6 +126,9 @@ fn controls_use_the_displayed_selection() {
         [
             "open",
             "separator",
+            "download",
+            "save",
+            "separator",
             "copy",
             "insert",
             "separator",
@@ -137,7 +140,15 @@ fn controls_use_the_displayed_selection() {
     s.disconnected = true;
     assert_eq!(
         ids(&menu(Menu::Rows, &s, false)),
-        ["copy", "insert", "separator", "deleteRemote"]
+        [
+            "download",
+            "save",
+            "separator",
+            "copy",
+            "insert",
+            "separator",
+            "deleteRemote"
+        ]
     );
     assert!(!menu(Menu::Rows, &s, false).last().unwrap().enabled);
     s.text = true;
@@ -166,6 +177,7 @@ fn transfers_are_bound_to_their_host_and_never_act_while_draining() {
         label: "".into(),
         name: "file".into(),
         saved_as: None,
+        folder: None,
         destination: "".into(),
         done: 3,
         total: Some(7),

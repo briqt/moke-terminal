@@ -148,6 +148,15 @@ impl Hub {
             crate::preferences::test_home(),
             false,
             || moke_desktop::windows::downloads().unwrap_or_default(),
+            || {
+                use moke_desktop::windows::storage::Storage;
+                match crate::preferences::test_home() {
+                    Some(profile) => Storage::open_profile(&profile),
+                    None => Storage::open(),
+                }
+                .ok()
+                .map(std::sync::Arc::new)
+            },
         ) else {
             return;
         };

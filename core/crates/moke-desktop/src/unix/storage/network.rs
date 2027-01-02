@@ -56,6 +56,12 @@ impl Access {
         }
         Some(source)
     }
+    pub(crate) fn folder_store(&self) -> Option<Arc<Storage>> {
+        match self.access()?.nodes.as_ref()? {
+            Nodes::Saved(s) => Some(s.clone()),
+            Nodes::Temporary(_) => None,
+        }
+    }
     pub(crate) fn store(&self) -> Option<Store> {
         self.access()?.store.take()
     }

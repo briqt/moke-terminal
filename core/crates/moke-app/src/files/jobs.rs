@@ -3,6 +3,7 @@
 
 //! The kernel is the only queue, checkpoint writer and owner of file data.
 //! The panel supplies just the routing and user decisions for each task.
+pub mod folders;
 use super::{Binding, Browser, Decision, Directory, Identity, Key, Link, Question, Scope};
 use moke_domain::{
     CheckpointState as State, EffectiveTarget, EntryKind, TransferDestination, entry_kind, files,
@@ -58,7 +59,7 @@ impl Connection {
         )
     }
 
-    fn listed<D: Clone + Eq, I: Clone + Eq>(
+    pub fn listed<D: Clone + Eq, I: Clone + Eq>(
         &self,
         browser: &Browser<D, I>,
         scope: Scope,
@@ -113,6 +114,7 @@ impl Connection {
 
 #[derive(Debug)]
 pub struct Upload {
+    pub folder: bool,
     pub id: String,
     pub name: String,
     /// Native source reference, never the display label.
@@ -210,10 +212,11 @@ impl Uploads {
             return Err("files.stale");
         }
         let mut first = vec![];
+        let folders = self.files.iter().any(|f| f.folder);
         self.occupied.clear();
         for file in &self.files {
             if let Some(attrs) = &items[&file.name] {
-                if entry_kind(attrs.mode) != EntryKind::Regular {
+                if !file.folder && entry_kind(attrs.mode) != EntryKind::Regular {
                     return Err("files.exists");
                 }
                 if first.len() < 5 {
@@ -224,6 +227,7 @@ impl Uploads {
         }
         self.inspected = true;
         Ok((!first.is_empty()).then_some(Question::Conflicts {
+            folders,
             upload: true,
             count: self.occupied.len(),
             first,
@@ -239,6 +243,7 @@ pub struct Task {
     pub upload: bool,
     pub name: String,
     pub saved_as: Option<String>,
+    pub folder: Option<folders::Progress>,
     pub destination: String,
     pub done: i64,
     pub total: Option<i64>,
@@ -249,13 +254,20 @@ pub struct Task {
 }
 impl Task {
     fn expires(&self) -> bool {
-        self.upload && self.state == State::Done && self.saved_as.is_none()
+        self.upload
+            && self.state == State::Done
+            && self.saved_as.is_none()
+            && self
+                .folder
+                .as_ref()
+                .is_none_or(|p| p.failed == 0 && p.skipped == 0)
     }
 
     pub fn question(&self) -> Option<Question> {
         self.restart?;
         Some(if self.upload && self.done == 0 {
             Question::Conflicts {
+                folders: false,
                 upload: true,
                 count: 1,
                 first: vec![Key::from(OsStr::new(&self.name))],
@@ -355,6 +367,8 @@ pub struct Jobs {
     owners: HashMap<String, (PaneId, OperationId)>,
     closing: HashSet<PaneId>,
     exiting: bool,
+    folders: HashMap<String, folders::Group>,
+    folder_order: u64,
     shown: HashMap<String, Shown>,
     storage: Option<(Storage, Option<Hold>)>,
     discarded: (bool, Option<u64>),
@@ -371,6 +385,8 @@ impl Jobs {
             owners: HashMap::new(),
             closing: HashSet::new(),
             exiting: false,
+            folders: HashMap::new(),
+            folder_order: 0,
             shown: HashMap::new(),
             storage: None,
             discarded: (false, None),
@@ -425,9 +441,9 @@ impl Jobs {
         plan: Uploads,
         decision: Decision,
         created: i64,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Vec<folders::Run>, &'static str> {
         if decision == Decision::Cancel {
-            return Ok(());
+            return Ok(vec![]);
         }
         if !plan.inspected {
             return Err("files.stale");
@@ -437,6 +453,7 @@ impl Jobs {
         if connection.listed(browser, current)? != plan.listed_at {
             return Err("files.stale");
         }
+        let mut roots = Vec::new();
         let mut names: HashSet<_> = plan.files.iter().map(|f| f.name.clone()).collect();
         let mut rows = vec![];
         for item in plan.files {
@@ -464,13 +481,39 @@ impl Jobs {
                 }
             }
             let path = join_remote_path(&plan.directory.path, &name);
+            if item.folder {
+                let mut root = connection.folder(item.id, true, name, path, item.uri);
+                root.leads = plan.directory.leads.clone();
+                root.merge = approval.is_some();
+                root.numbered = decision == Decision::KeepBoth;
+                roots.push(root);
+                continue;
+            }
             let mut row = connection.row(item.id, name, path, created);
             row.uri = item.uri;
             row.folder = plan.directory.leads.clone();
             row.upload = true;
             rows.push((row, approval));
         }
-        self.enqueue(registry, connection, rows)
+        self.enqueue(registry, connection, rows)?;
+        self.begin_folders(registry, connection, roots)
+    }
+
+    pub fn begin_folders(
+        &mut self,
+        registry: &Registry,
+        connection: &Connection,
+        roots: Vec<folders::Root>,
+    ) -> Result<Vec<folders::Run>, &'static str> {
+        self.owner(connection)?;
+        roots
+            .into_iter()
+            .map(|root| {
+                let id = root.id.clone();
+                self.restore_folder(root)?;
+                self.start_folder(registry, connection, &id)
+            })
+            .collect()
     }
 
     pub fn download<D: Clone + Eq, I: Clone + Eq>(
@@ -534,6 +577,9 @@ impl Jobs {
         })
     }
     pub fn interrupt(&self, registry: &Registry, pane: PaneId) {
+        for group in self.folders.values().filter(|g| g.pane == pane) {
+            group.stop(folders::Stop::Interrupt);
+        }
         for (id, &(owner, _)) in &self.owners {
             if pane == owner {
                 registry.interrupt_task(self.run, id);
@@ -653,6 +699,18 @@ impl Jobs {
             .filter(|r| r.active() && matches(&r.id))
             .map(|r| r.id.clone())
             .chain(status.draining.iter().filter(|id| matches(id)).cloned())
+            .map(|id| {
+                folders::parent(&id)
+                    .filter(|p| self.folders.contains_key(*p))
+                    .map(str::to_owned)
+                    .unwrap_or(id)
+            })
+            .chain(
+                self.folders
+                    .iter()
+                    .filter(|(_, g)| g.active() && (exit || panes.contains(&g.pane)))
+                    .map(|(id, _)| id.clone()),
+            )
             .collect();
         Close { panes, exit, tasks }
     }
@@ -673,7 +731,11 @@ impl Jobs {
             self.closing.extend(&close.panes);
         }
         for id in now.tasks {
-            registry.interrupt_task(self.run, &id);
+            if let Some(group) = self.folders.get(&id) {
+                group.stop(folders::Stop::Interrupt);
+            } else {
+                registry.interrupt_task(self.run, &id);
+            }
         }
         Ok(())
     }
@@ -754,7 +816,19 @@ impl Jobs {
             result.push(TransferEvent::Notice("files.recordsDiscarded"));
         }
         self.discarded = discarded;
-        self.order = status.snapshot.rows.iter().map(|r| r.id.clone()).collect();
+        let active: HashSet<_> = status.snapshot.rows.iter().map(|r| &r.id).collect();
+        self.order = status
+            .snapshot
+            .rows
+            .iter()
+            .filter(|r| {
+                !folders::parent(&r.id).is_some_and(|parent| self.folders.contains_key(parent))
+            })
+            .map(|r| r.id.clone())
+            .collect();
+        let mut roots = self.folders.keys().cloned().collect::<Vec<_>>();
+        roots.sort_unstable_by_key(|id| self.folders[id].order);
+        self.order.extend(roots);
         let live: HashSet<_> = self.order.iter().collect();
         self.shown.retain(|id, item| {
             if live.contains(id) {
@@ -767,8 +841,8 @@ impl Jobs {
             }
         });
         self.owners
-            .retain(|id, _| live.contains(id) || status.draining.contains(id));
-        self.kept.retain(|id| live.contains(id));
+            .retain(|id, _| active.contains(id) || status.draining.contains(id));
+        self.kept.retain(|id| active.contains(id));
         for row in &status.snapshot.rows {
             let stays = row.state == State::Cancelled
                 && !status.draining.contains(&row.id)
@@ -778,6 +852,9 @@ impl Jobs {
             } else if self.kept.insert(row.id.clone()) {
                 result.push(TransferEvent::Kept(row.uri.clone()));
             }
+            if folders::parent(&row.id).is_some_and(|parent| self.folders.contains_key(parent)) {
+                continue;
+            }
             let item = Task {
                 id: row.id.clone(),
                 host: row.host.clone(),
@@ -785,6 +862,7 @@ impl Jobs {
                 upload: row.upload,
                 name: row.name.clone(),
                 saved_as: row.saved_as.clone(),
+                folder: None,
                 destination: if row.upload {
                     remote_parent(&row.path)
                 } else {
@@ -853,6 +931,7 @@ impl Jobs {
             );
             result.push(TransferEvent::Row(Box::new(item)));
         }
+        self.show_folders(&mut result, now);
         result
     }
 }

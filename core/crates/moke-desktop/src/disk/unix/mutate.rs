@@ -20,6 +20,10 @@ pub(super) fn status(rc: libc::c_int) -> Result<()> {
 
 /// User-created files, including downloads, use the normal creation mask.
 pub(super) fn new_file(parent: &File, name: &CStr, mode: i32) -> Result<File> {
+    create_file(parent, name, mode, 0o666)
+}
+
+pub(super) fn create_file(parent: &File, name: &CStr, mode: i32, permissions: u32) -> Result<File> {
     use std::os::fd::FromRawFd;
     let flags = mode | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
     // SAFETY: the live directory and one checked component span the call.
@@ -28,7 +32,7 @@ pub(super) fn new_file(parent: &File, name: &CStr, mode: i32) -> Result<File> {
             parent.as_raw_fd(),
             name.as_ptr(),
             flags,
-            0o666 as libc::c_int,
+            (permissions & 0o777) as libc::c_int,
         )
     };
     status(fd)?;

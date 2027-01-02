@@ -592,7 +592,7 @@ fn an_upload_answer_cannot_target_a_later_connection_or_approve_another_operatio
             sources: vec![
                 Source {
                     path: "directory".into(),
-                    grant: None,
+                    grant: Some("root".into()),
                     directory: true,
                 },
                 Source {
@@ -604,11 +604,11 @@ fn an_upload_answer_cannot_target_a_later_connection_or_approve_another_operatio
         },
         NOW,
     );
-    assert_eq!(last(&drop, "notice")["reason"]["code"], "files.skipFolder");
+    assert!(!drop.events.iter().any(|(_, e)| e["kind"] == "notice"));
     let [Work::Inspect { id, names, .. }] = drop.work.as_slice() else {
         panic!()
     };
-    assert_eq!(names, &["log"]);
+    assert_eq!(names, &["directory", "log"]);
     let attrs = moke_ssh::SftpAttrs {
         mode: Some(0o100644),
         size: Some(8),
@@ -619,7 +619,11 @@ fn an_upload_answer_cannot_target_a_later_connection_or_approve_another_operatio
     let asked = w.apply(
         Input::Reply(
             *id,
-            Reply::Inspected(Ok([("log".to_owned(), Some(attrs))].into())),
+            Reply::Inspected(Ok([
+                ("directory".into(), None),
+                ("log".to_owned(), Some(attrs)),
+            ]
+            .into())),
         ),
         NOW,
     );

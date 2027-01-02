@@ -262,6 +262,17 @@ impl Window {
             Input::Reply(id, reply) => self.receive(id, Some(reply)),
             Input::Timeout(id) => self.receive(id, None),
             Input::Transfers(events) => self.transfers(&events),
+            Input::FolderQuestion {
+                pane,
+                id,
+                question,
+                answer,
+            } => {
+                if self.connections.contains_key(&pane) && !answer.is_closed() {
+                    let _ = self.question(pane, transfers::Admission::Folder(id, question, answer));
+                }
+            }
+            Input::EndFolderQuestion(id) => self.dismiss_folder(&id),
         }
         self.retiring.retain(|pane, count| {
             if self.batches.contains_key(pane) {
@@ -640,8 +651,12 @@ impl Window {
                         .path_text(scope, &keys(names, false)?, Some(shell), true)?;
                 return self.native(pane, Native::Insert(text), Pending::Native);
             }
-            Import { into } => {
-                return self.import(scope, into.map(|name| checked(name, true)).transpose()?);
+            Import { into, folders } => {
+                return self.import(
+                    scope,
+                    into.map(|name| checked(name, true)).transpose()?,
+                    folders,
+                );
             }
             Download {
                 keys: names,

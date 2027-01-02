@@ -487,6 +487,9 @@ impl Shell {
             v["event"] == "files"
                 && v["value"]["kind"] == "transfer"
                 && v["value"]["upload"] == upload
+                // Draining can produce another update for this same task.
+                // Do not consume that update as the next transfer's result.
+                && v["value"]["draining"] == false
                 && matches!(
                     v["value"]["state"].as_str(),
                     Some("done" | "failed" | "cancelled")
@@ -574,11 +577,20 @@ impl Shell {
     fn persisted(home: &Home) -> Self {
         let (tx, rx) = sync::sync_channel(1);
         let dir = home.0.join("profile");
-        let host = Host::with_store(Bell(tx), "en".into(), Some(home.0.clone()), move || {
-            crate::unix::storage::Storage::open_directory(&dir, zeroize::Zeroizing::new([4; 32]))
+        let host = Host::with_data(
+            Bell(tx),
+            "en".into(),
+            Some(home.0.clone()),
+            None,
+            move || {
+                crate::unix::storage::Storage::open_directory(
+                    &dir,
+                    zeroize::Zeroizing::new([4; 32]),
+                )
                 .ok()
-                .map(|s| s.into_store())
-        })
+                .map(|s| crate::unix::storage::ProfileData::Saved(std::sync::Arc::new(s)))
+            },
+        )
         .unwrap();
         host.appearance(true, false);
         Self {
@@ -1258,4 +1270,180 @@ fn an_unfinished_download_goes_with_its_task_unless_somebody_changed_it() {
         s.finish();
         assert_eq!(path.exists(), stays, "{case}");
     }
+}
+
+#[test]
+#[ignore = "requires an isolated loopback SSH server"]
+fn folder_upload_merge_and_numbered_download() {
+    let home = Home::new();
+    let mut shell = Shell::persisted(&home);
+    shell.ssh(1);
+    shell.show_panel();
+    let name = crate::new_id().unwrap();
+    let path = home.0.join(&name);
+    fs::create_dir_all(path.join("empty")).unwrap();
+    fs::create_dir(path.join("bin")).unwrap();
+    let script = path.join("bin/go");
+    fs::write(&script, b"first").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o751)).unwrap();
+    fs::write(path.join(".hidden"), b"keep").unwrap();
+    symlink("bin", path.join("link")).unwrap();
+    let upload = |shell: &mut Shell| {
+        shell.panel(json!({"action":"import","folders":true}));
+        shell.native("chooseFolders", json!({"status":"sources","paths":[path]}));
+    };
+    upload(&mut shell);
+    let first = shell.transfer(true);
+    assert_eq!(first["name"], name);
+    assert!(
+        first["detail"].as_str().unwrap().contains("skipped"),
+        "{first}"
+    );
+    shell.panel(json!({"action":"transfer","operation":"issues","task":first["task"]}));
+    let details = shell.event("transferIssues");
+    assert!(details["text"].as_str().unwrap().contains("link"));
+    shell.refresh();
+    fs::write(&script, b"second").unwrap();
+    fs::remove_file(path.join(".hidden")).unwrap();
+    upload(&mut shell);
+    let q = shell.event("ask");
+    shell.panel(json!({"action":"answer","choice":"overwrite","request":q["request"]}));
+    shell.transfer(true);
+    shell.refresh();
+    let dest = home.0.join("chosen");
+    fs::create_dir_all(dest.join(&name)).unwrap();
+    shell.panel(json!({"action":"download","keys":[name],"choose":true}));
+    shell.native(
+        "chooseDirectory",
+        json!({"status":"destination","path":dest}),
+    );
+    let row = shell.transfer(false);
+    let copy = dest.join(format!("{name}-1"));
+    assert_eq!(row["path"], copy.to_str().unwrap());
+    assert!(copy.join("empty").is_dir());
+    assert_eq!(fs::read(copy.join("bin/go")).unwrap(), b"second");
+    assert_ne!(
+        fs::metadata(copy.join("bin/go"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o100,
+        0
+    );
+    assert_eq!(fs::read(copy.join(".hidden")).unwrap(), b"keep");
+    assert!(copy.join("link").symlink_metadata().is_err());
+    assert!(!home.0.join("profile/folder-transfers.bin").exists());
+    shell.finish();
+}
+
+#[test]
+#[ignore = "requires a throttled loopback SSH server with a nested eight MiB file"]
+fn folder_checkpoints_survive_exit_and_resume_only_the_same_directory() {
+    let home = Home::new();
+    let mut shell = Shell::persisted(&home);
+    let card = shell.ssh(1);
+    shell.show_panel();
+    shell.download("resume");
+    let started = shell.wait(|e| {
+        e["value"]["kind"] == "transfer"
+            && e["value"]["name"] == "resume"
+            && e["value"]["done"].as_u64().is_some_and(|v| v > 1024)
+    });
+    let task = started["value"]["task"].clone();
+    let prepared = shell.panel(json!({"action":"prepareClose","views":[1],"exit":true}));
+    assert_eq!(prepared["count"], 1);
+    let request = prepared["request"].clone();
+    let mut status = shell.panel(json!({"action":"confirmClose","request":request}));
+    let end = Instant::now() + WAIT;
+    while status["waiting"] == true {
+        assert!(Instant::now() < end);
+        status = shell.panel(json!({"action":"closeState","request":request}));
+    }
+    assert_eq!(status["ready"], true, "{status}");
+    shell.finish();
+    let folder = home.0.join("Downloads/resume");
+    let path = folder.join("big");
+    let received = fs::metadata(&path).unwrap().len();
+    assert!((1..8 * 1024 * 1024).contains(&received));
+    let journal = home.0.join("profile/folder-transfers.bin");
+    assert!(journal.exists());
+    let mut again = Shell::persisted(&home);
+    again.open(1, Some(card));
+    again.show_panel();
+    again.wait(|e| e["value"]["task"] == task && e["value"]["state"] == "failed");
+    again.events.retain(|e| e["value"]["task"] != task);
+    again.panel(json!({"action":"transfer","task":task,"operation":"resume"}));
+    again.wait(|e| e["value"]["task"] == task && e["value"]["state"] == "running");
+    let complete = again.wait(|e| {
+        e["value"]["task"] == task
+            && matches!(e["value"]["state"].as_str(), Some("failed" | "done"))
+    });
+    assert_eq!(complete["value"]["state"], "done", "{complete}");
+    assert_eq!(fs::read(&path).unwrap(), vec![b'x'; 8 * 1024 * 1024]);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    assert!(!journal.exists());
+    again.finish();
+}
+
+#[test]
+#[ignore = "requires a throttled loopback SSH server with a nested eight MiB file"]
+fn stopping_a_folder_removes_its_partial_file_but_never_the_destination_tree() {
+    let home = Home::new();
+    let mut shell = Shell::persisted(&home);
+    shell.ssh(1);
+    shell.show_panel();
+    shell.download("resume");
+    let active = shell.wait(|e| {
+        e["value"]["kind"] == "transfer"
+            && e["value"]["name"] == "resume"
+            && e["value"]["done"].as_u64().is_some_and(|n| n > 0)
+    });
+    let task = active["value"]["task"].clone();
+    let folder = home.0.join("Downloads/resume");
+    let file = folder.join("big");
+    assert!(file.exists());
+    fs::write(folder.join("other"), b"user").unwrap();
+    shell.panel(json!({"action":"transfer","operation":"cancel","task":task}));
+    shell.wait(|e| e["value"]["task"] == task && e["value"]["state"] == "cancelled");
+    assert_eq!(fs::read(folder.join("other")).unwrap(), b"user");
+    assert!(!file.exists());
+    assert!(!home.0.join("profile/folder-transfers.bin").exists());
+    shell.panel(json!({"action":"transfer","operation":"remove","task":task}));
+    shell.wait(|e| e["value"]["kind"] == "removeTransfer" && e["value"]["task"] == task);
+    shell.finish();
+}
+
+#[test]
+#[ignore = "requires a disposable SSH server with sample directories and symbolic links"]
+fn selecting_folders_and_files_uses_a_single_parent_without_following_links() {
+    let home = Home::new();
+    let mut shell = Shell::persisted(&home);
+    shell.ssh(1);
+    shell.show_panel();
+    let chosen = home.0.join("destination");
+    fs::create_dir(&chosen).unwrap();
+    fs::write(chosen.join("plain"), "mine").unwrap();
+    shell.panel(json!({"action":"download","keys":["tree","plain","empty"],"choose":true}));
+    shell.native(
+        "chooseDirectory",
+        json!({"status":"destination","path":chosen}),
+    );
+    let mut finished = std::collections::HashSet::new();
+    while finished.len() < 3 {
+        let row = shell.transfer(false);
+        finished.insert(row["task"].as_str().unwrap().to_owned());
+        if row["name"] == "tree" {
+            shell.panel(json!({"action":"transfer","task":row["task"],"operation":"issues"}));
+            let text = shell.event("transferIssues");
+            assert!(text["text"].as_str().unwrap().contains("link"), "{text}");
+        }
+    }
+    assert_eq!(fs::read(chosen.join("plain")).unwrap(), b"mine");
+    assert_eq!(fs::read(chosen.join("plain-1")).unwrap(), b"remote");
+    assert!(chosen.join("empty").is_dir());
+    assert_eq!(fs::read(chosen.join("tree/.dot")).unwrap(), b"hidden");
+    assert!(chosen.join("tree/link").symlink_metadata().is_err());
+    assert!(chosen.join("tree/pipe").symlink_metadata().is_err());
+    assert!(!home.0.join("profile/folder-transfers.bin").exists());
+    shell.finish();
 }

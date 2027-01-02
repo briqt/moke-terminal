@@ -122,6 +122,8 @@ pub(super) enum Command {
     },
     Import {
         into: Option<Name>,
+        #[serde(default)]
+        folders: bool,
     },
     Download {
         keys: Vec<Name>,

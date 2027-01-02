@@ -269,6 +269,8 @@ impl<S: Sink> Bridge<S> {
         retired: &mut Vec<u64>,
     ) {
         match job.work {
+            Task::Folder(run) => self.start_folder(desktop, *run),
+            Task::ForgetFolder(id) => self.forget_folder(id),
             Task::CleanAbandoned => {
                 let copies = self.provider.copies.clone();
                 tokio::task::spawn_blocking(move || {

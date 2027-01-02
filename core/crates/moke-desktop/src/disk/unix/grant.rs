@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 // Mount and device numbers can change when the same disk is mounted
 // again. The kernel also checks the recorded length and modification time.
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Persistent {
     inode: u64,
     birth: u64,
@@ -199,10 +199,19 @@ impl Grant {
         mutate::status(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) })?;
         Ok(None)
     }
+    #[cfg(test)]
     pub(crate) fn download(
         default: &Path,
         name: &str,
         choice: Option<&str>,
+    ) -> Result<(Self, File)> {
+        Self::download_with_mode(default, name, choice, None)
+    }
+    pub(crate) fn download_with_mode(
+        default: &Path,
+        name: &str,
+        choice: Option<&str>,
+        mode: Option<u32>,
     ) -> Result<(Self, File)> {
         let mut grant = if let Some(choice) = choice {
             let mut save = Self::decode(choice)?;
@@ -245,7 +254,7 @@ impl Grant {
                 at(&parent, &entry, libc::O_CREAT | libc::O_EXCL | libc::O_RDWR)
                     .map_err(Error::from)
             } else {
-                mutate::new_file(&parent, &entry, libc::O_RDWR)
+                mutate::create_file(&parent, &entry, libc::O_RDWR, mode.unwrap_or(0o666))
             };
             match created {
                 Err(Error::Exists) if !grant.staged() => continue,
@@ -426,4 +435,132 @@ pub(crate) fn save_backup(path: &Path, data: &[u8], overwrite: bool) -> Result<(
         }
     }
     result
+}
+
+use crate::disk::folders::{Child, Entry};
+
+/// A directory approved by the user or found by descending from one.
+/// Mount numbers are checked within a run but may change across remounts.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Folder {
+    path: Vec<u8>,
+    id: Persistent,
+    #[serde(skip)]
+    volume: Option<u64>,
+}
+impl Folder {
+    pub(crate) fn path(&self) -> PathBuf {
+        OsString::from_vec(self.path.clone()).into()
+    }
+    pub(crate) fn capture(path: &Path) -> Result<Self> {
+        if !path.is_absolute() {
+            return Err(Error::Invalid);
+        }
+        let dir = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        let info = stat(&dir, None)?;
+        Ok(Self {
+            path: path.as_os_str().as_bytes().to_vec(),
+            id: info.id.into(),
+            volume: Some(info.id.volume),
+        })
+    }
+    fn checked(&self) -> Result<(File, u64)> {
+        let dir = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.path())
+            .map_err(Error::from)
+            .map_err(changed)?;
+        let info = stat(&dir, None)?;
+        self.id.verify(&info)?;
+        if self.volume.is_some_and(|v| v != info.id.volume) {
+            return Err(Error::Mount);
+        }
+        Ok((dir, info.id.volume))
+    }
+    fn inspect(&self, dir: &File, volume: u64, name: &OsStr) -> Result<Entry> {
+        let info = stat(dir, Some(&leaf(name)?))?;
+        if info.id.volume != volume {
+            return Err(Error::Mount);
+        }
+        if info.offline {
+            return Err(Error::Offline);
+        }
+        match info.kind() {
+            EntryKind::Directory => Ok(Entry::Folder(Self {
+                path: self.path().join(name).as_os_str().as_bytes().to_vec(),
+                id: info.id.into(),
+                volume: Some(volume),
+            })),
+            EntryKind::Regular => {
+                let grant = Grant {
+                    usage: Use::Upload,
+                    parent: self.path.clone(),
+                    folder: self.id,
+                    name: name.as_bytes().to_vec(),
+                    selected: Some((info.id.into(), info.version())),
+                    replace: None,
+                };
+                Ok(Entry::File {
+                    grant: grant.encode()?,
+                    size: info.size,
+                })
+            }
+            _ => Err(Error::Unsupported),
+        }
+    }
+    pub(in crate::disk) fn check_root(&self) -> Result<()> {
+        self.checked().map(|_| ())
+    }
+    pub(in crate::disk) fn list(&self, work: &Work) -> Result<Vec<Child>> {
+        let (root, volume) = self.checked()?;
+        work.on_volume(volume)?;
+        let mut children = Vec::new();
+        let mut entries = Entries::open(root.try_clone()?)?;
+        while let Some((name, _)) = entries.next_typed()? {
+            work.progress()?;
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            let name = OsString::from_vec(name.to_bytes().to_vec());
+            children.push(Child {
+                entry: self.inspect(&root, volume, &name),
+                name,
+            });
+        }
+        self.checked()?;
+        Ok(children)
+    }
+    pub(in crate::disk) fn entry(&self, name: &OsStr) -> Result<Entry> {
+        let (dir, volume) = self.checked()?;
+        self.inspect(&dir, volume, name)
+    }
+    pub(in crate::disk) fn mkdir(&self, name: &OsStr, work: &Work) -> Result<Self> {
+        let (dir, volume) = self.checked()?;
+        let entry = leaf(name)?;
+        work.publish(|| {
+            // SAFETY: a live parent and a checked single leaf.
+            mutate::status(unsafe { libc::mkdirat(dir.as_raw_fd(), entry.as_ptr(), 0o777) })
+        })?;
+        let Entry::Folder(child) = self.inspect(&dir, volume, name)? else {
+            return Err(Error::Changed);
+        };
+        Ok(child)
+    }
+    pub(crate) fn fresh(&self, name: &OsStr) -> Result<String> {
+        leaf(name)?;
+        Grant {
+            usage: Use::Save,
+            parent: self.path.clone(),
+            folder: self.id,
+            name: name.as_bytes().to_vec(),
+            selected: None,
+            replace: None,
+        }
+        .encode()
+    }
 }

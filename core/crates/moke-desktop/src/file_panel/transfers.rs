@@ -19,11 +19,11 @@ use std::{
 /// network or UI call runs while the Jobs guard is held.
 pub struct Application {
     pub(crate) downloads: super::downloads::Downloads,
-    registry: Arc<Registry>,
-    run: u64,
+    pub(super) registry: Arc<Registry>,
+    pub(super) run: u64,
     cleanup: AtomicBool,
     taken: AtomicBool,
-    jobs: Mutex<Jobs>,
+    pub(super) jobs: Mutex<Jobs>,
     pub(super) start: Instant,
     contents: Mutex<HashMap<PaneId, (u64, Content)>>,
 }
@@ -201,10 +201,12 @@ impl Target {
 pub(super) enum Admission {
     Import(Target),
     Download(Target),
+    Directory(Target, Vec<Key>),
     Child(Target, Vec<Upload>),
     Inspect(Uploads),
     Upload(Uploads, Question),
     Retry(String, u64, Question),
+    Folder(String, Question, tokio::sync::oneshot::Sender<Decision>),
 }
 impl Admission {
     pub(super) fn accepts(&self, reply: &Option<Reply>) -> bool {
@@ -212,7 +214,10 @@ impl Admission {
             (self, reply),
             (_, None)
                 | (Self::Import(_), Some(Reply::Sources(_)))
-                | (Self::Download(_), Some(Reply::Destination(_)))
+                | (
+                    Self::Download(_) | Self::Directory(..),
+                    Some(Reply::Destination(_))
+                )
                 | (Self::Child(..), Some(Reply::Child(_)))
                 | (Self::Inspect(_), Some(Reply::Inspected(_)))
         )
@@ -222,7 +227,7 @@ impl Admission {
     }
     pub(super) fn question(&self) -> Option<&Question> {
         match self {
-            Self::Upload(_, q) | Self::Retry(_, _, q) => Some(q),
+            Self::Upload(_, q) | Self::Folder(_, q, _) | Self::Retry(_, _, q) => Some(q),
             _ => None,
         }
     }
@@ -246,7 +251,7 @@ pub async fn inspect(
     Ok(result)
 }
 
-fn created() -> i64 {
+pub(super) fn created() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -260,7 +265,17 @@ impl Window {
     fn connection(&self, pane: PaneId) -> Result<&Connection> {
         self.connections.get(&pane).ok_or("files.disconnected")
     }
-    fn question(&mut self, pane: PaneId, admission: Admission) -> Result<()> {
+    pub(super) fn dismiss_folder(&mut self, id: &str) {
+        let found=self.pending.iter().find_map(|(&request,(pane,pending))|{
+            matches!(pending,Pending::Transfer(a) if matches!(&**a,Admission::Folder(owner,_,_) if owner==id)).then_some((request,*pane))
+        });
+        if let Some((request, pane)) = found {
+            self.pending.remove(&request);
+            self.emit(pane, json!({"kind":"dismiss","request":request}));
+            self.resume_questions(pane);
+        }
+    }
+    pub(super) fn question(&mut self, pane: PaneId, admission: Admission) -> Result<()> {
         if self.pending.values().any(|(p, kind)| {
             *p == pane && matches!(kind,Pending::Transfer(a) if a.question().is_some())
         }) {
@@ -309,13 +324,8 @@ impl Window {
             unreachable!()
         };
         let result = match *a {
-            Admission::Upload(plan, _) => self.app.jobs.lock().unwrap().upload(
-                &self.app.registry,
-                &self.browser,
-                plan,
-                decision,
-                created(),
-            ),
+            Admission::Upload(plan, _) => self.start_upload(plan, decision),
+            Admission::Folder(_, _, answer) => answer.send(decision).map_err(|_| STALE),
             Admission::Retry(task, attempt, _) => self.connection(pane).and_then(|connection| {
                 let old = if decision == Decision::RestartDownload {
                     self.app.download_row(&task)
@@ -338,6 +348,20 @@ impl Window {
         self.resume_questions(pane);
         result
     }
+    fn start_upload(&mut self, plan: Uploads, decision: Decision) -> Result<()> {
+        let runs = self.app.jobs.lock().unwrap().upload(
+            &self.app.registry,
+            &self.browser,
+            plan,
+            decision,
+            created(),
+        )?;
+        for run in runs {
+            self.work(Work::Folder(Box::new(run)));
+        }
+        Ok(())
+    }
+
     fn resume_questions(&mut self, pane: PaneId) {
         let events = self
             .browser
@@ -345,11 +369,15 @@ impl Window {
         self.display(events);
     }
 
-    pub(super) fn import(&mut self, scope: Scope, into: Option<Key>) -> Result<()> {
+    pub(super) fn import(&mut self, scope: Scope, into: Option<Key>, folders: bool) -> Result<()> {
         let target = Target::capture(&self.browser, scope, into.as_ref())?;
         self.native(
             scope.pane,
-            Native::ChooseSources,
+            if folders {
+                Native::ChooseFolders
+            } else {
+                Native::ChooseSources
+            },
             Admission::Import(target).pending(),
         )
     }
@@ -374,16 +402,9 @@ impl Window {
         let pane = scope.pane;
         let remote = matches!(target.binding, Binding::Remote { .. });
         let len = sources.len();
-        sources.retain(|s| !s.directory);
+        sources.retain(|s| remote || !s.directory);
         if sources.len() != len {
-            self.notice(
-                pane,
-                if remote {
-                    "files.skipFolder"
-                } else {
-                    "files.skipLocalFolder"
-                },
-            );
+            self.notice(pane, "files.skipLocalFolder");
         }
         if sources.is_empty() {
             return Ok(());
@@ -401,6 +422,7 @@ impl Window {
             .into_iter()
             .map(|s| {
                 Ok(Upload {
+                    folder: s.directory,
                     id: new_id()?,
                     name: s
                         .path
@@ -482,9 +504,18 @@ impl Window {
             return Err(INVALID);
         }
         if choose {
-            let [key] = keys.as_slice() else {
-                return Err(INVALID);
-            };
+            let one_file =
+                keys.len() == 1 && self.browser.item(scope, &keys[0])?.kind != EntryKind::Directory;
+            if !one_file {
+                self.connection(scope.pane)?.listed(&self.browser, scope)?;
+                let target = Target::capture(&self.browser, scope, None)?;
+                return self.native(
+                    scope.pane,
+                    Native::ChooseDirectory,
+                    Admission::Directory(target, keys).pending(),
+                );
+            }
+            let key = &keys[0];
             let target = Target::capture(&self.browser, scope, Some(key))?;
             if !matches!(target.binding, Binding::Remote { .. }) {
                 return Err(INVALID);
@@ -499,18 +530,60 @@ impl Window {
                 Admission::Download(target).pending(),
             )
         } else {
-            let downloads = keys
-                .into_iter()
-                .map(|name| {
-                    Ok(Download {
-                        id: new_id()?,
-                        name,
-                        tree: String::new(),
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            self.queue_downloads(scope, downloads)
+            self.download_into(scope, keys, None)
         }
+    }
+
+    fn download_into(&mut self, scope: Scope, keys: Vec<Key>, local: Option<String>) -> Result<()> {
+        let connection = self.connection(scope.pane)?;
+        let dir = connection.listed(&self.browser, scope)?;
+        let parent = local
+            .as_deref()
+            .map(disk::grant::Folder::decode)
+            .transpose()
+            .map_err(|_| INVALID)?;
+        let (mut files, mut roots) = (vec![], vec![]);
+        for name in keys {
+            let item = self.browser.item(scope, &name)?;
+            let Identity::Remote(entry) = item.identity else {
+                return Err(STALE);
+            };
+            let id = new_id()?;
+            let safe =
+                moke_domain::files::download_name(moke_domain::files::local_system(), &entry.name);
+            if item.kind == EntryKind::Directory {
+                let mut root = connection.folder(
+                    id,
+                    false,
+                    safe,
+                    moke_domain::join_remote_path(&dir.path, &entry.name),
+                    local.clone().unwrap_or_default(),
+                );
+                root.leads = dir.leads.clone();
+                roots.push(root);
+            } else {
+                let tree = parent
+                    .as_ref()
+                    .map(|d| d.fresh(std::ffi::OsStr::new(&safe)))
+                    .transpose()
+                    .map_err(|_| "files.invalidName")?
+                    .unwrap_or_default();
+                files.push(Download { id, name, tree });
+            }
+        }
+        if !files.is_empty() {
+            self.queue_downloads(scope, files)?;
+        }
+        let runs =
+            self.app
+                .jobs
+                .lock()
+                .unwrap()
+                .begin_folders(&self.app.registry, connection, roots)?;
+        for run in runs {
+            self.work(Work::Folder(Box::new(run)));
+        }
+        Ok(())
     }
     fn queue_downloads(&self, scope: Scope, downloads: Vec<Download>) -> Result<()> {
         let connection = self.connection(scope.pane)?;
@@ -532,6 +605,14 @@ impl Window {
         match (admission, reply) {
             (Admission::Import(target), Some(Reply::Sources(sources))) => {
                 self.sources(target, sources?)
+            }
+            (Admission::Directory(target, keys), Some(Reply::Destination(tree))) => {
+                let tree = tree?;
+                let scope = target.current(&self.browser)?;
+                for key in &keys {
+                    self.browser.check_entry(target.shown, key, false)?;
+                }
+                self.download_into(scope, keys, Some(tree))
             }
             (Admission::Download(target), Some(Reply::Destination(tree))) => {
                 let tree = tree?;
@@ -561,13 +642,7 @@ impl Window {
                 if let Some(q) = plan.inspected(items?)? {
                     self.question(pane, Admission::Upload(plan, q))
                 } else {
-                    self.app.jobs.lock().unwrap().upload(
-                        &self.app.registry,
-                        &self.browser,
-                        plan,
-                        Decision::Skip,
-                        created(),
-                    )
+                    self.start_upload(plan, Decision::Skip)
                 }
             }
             (a, None) => {
@@ -582,6 +657,52 @@ impl Window {
     pub(super) fn transfer(&mut self, pane: PaneId, task: &str, operation: &str) -> Result<()> {
         let jobs = &self.app.jobs;
         let registry = &self.app.registry;
+        if folders::parent(task).is_some_and(|parent| jobs.lock().unwrap().folder(parent).is_some())
+        {
+            return Err(STALE);
+        }
+        if jobs.lock().unwrap().folder(task).is_some() {
+            match operation {
+                "cancel" => jobs.lock().unwrap().stop_folder(registry, task)?,
+                "remove" => {
+                    jobs.lock().unwrap().prepare_folder_removal(task)?;
+                    self.work(Work::ForgetFolder(task.into()));
+                }
+                "retry" | "resume" => {
+                    let run = jobs.lock().unwrap().start_folder(
+                        registry,
+                        self.connection(pane)?,
+                        task,
+                    )?;
+                    self.work(Work::Folder(Box::new(run)));
+                }
+                "issues" => {
+                    let issues = jobs.lock().unwrap().issues(task).ok_or(STALE)?;
+                    let mut start = 0;
+                    let mut body = String::new();
+                    for (i, issue) in issues.iter().enumerate() {
+                        let name = moke_domain::files::display_name(&issue.path);
+                        let message = message::text(issue.code, self.zh).unwrap_or_else(|| {
+                            message::text("files.requestEnded", self.zh).unwrap()
+                        });
+                        body.push_str(&format!("{name} — {message}\n"));
+                        let end = i + 1 == issues.len();
+                        if end || body.len() > 32 * 1024 {
+                            let (title, copy, close) = if self.zh {
+                                ("未传输的项目", "复制", "关闭")
+                            } else {
+                                ("Transfer details", "Copy", "Close")
+                            };
+                            self.emit(pane,json!({"kind":"transferIssues","task":task,"start":start,"end":end,"title":title,"copy":copy,"close":close,"text":body}));
+                            start = i + 1;
+                            body.clear();
+                        }
+                    }
+                }
+                _ => return Err(INVALID),
+            }
+            return Ok(());
+        }
         match operation {
             "cancel" => {
                 #[cfg(windows)]

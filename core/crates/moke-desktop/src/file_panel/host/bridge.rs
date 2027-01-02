@@ -27,7 +27,15 @@ fn source(path: PathBuf, remote: bool) -> Result<Source> {
         return Err("files.unsupportedItem");
     }
     let grant = if directory {
-        None
+        if remote {
+            Some(
+                disk::grant::Folder::capture(&path)
+                    .and_then(|g| g.encode())
+                    .map_err(|e| e.message(Context::Read))?,
+            )
+        } else {
+            None
+        }
     } else {
         let file = Grant::capture(&path, false).map_err(|e| e.message(Context::Read))?;
         file.open(true, false)
@@ -100,11 +108,11 @@ impl<S: Sink> Bridge<S> {
                 let reply = match job.work {
                     Task::Trash { .. } => Reply::Trash(panel::Trash::Cancelled),
                     Task::Native {
-                        action: Native::SaveAs(_),
+                        action: Native::SaveAs(_) | Native::ChooseDirectory,
                         ..
                     } => Reply::Destination(Err("files.stale")),
                     Task::Native {
-                        action: Native::ChooseSources,
+                        action: Native::ChooseSources | Native::ChooseFolders,
                         ..
                     } => Reply::Sources(Err("files.stale")),
                     _ => Reply::Native(Err(if insert {
@@ -189,6 +197,14 @@ impl<S: Sink> Bridge<S> {
                                 })));
                         });
                     }
+                    NativeResult::Parent(path) => {
+                        tokio::task::spawn_blocking(move || {
+                            let dir = disk::grant::Folder::capture(&path)
+                                .and_then(|g| g.encode())
+                                .map_err(|e| e.message(Context::Download));
+                            let _ = pending.complete(Reply::Destination(dir));
+                        });
+                    }
                     NativeResult::Destination(path) => {
                         tokio::task::spawn_blocking(move || {
                             let grant = Grant::capture(&path, true)
@@ -207,6 +223,8 @@ impl<S: Sink> Bridge<S> {
                 moke_kernel::files::queue::Command::RetryStorage,
             ),
             "clearRecords" => {
+                let inactive = self.app.jobs.lock().unwrap().clearable_folders();
+                let records = self.records.clone();
                 let shared = self.shared.clone();
                 let queue = self.queue.clone();
                 let files = self.provider.registry.clone();
@@ -238,6 +256,9 @@ impl<S: Sink> Bridge<S> {
                             }
                         }
                         files.clear_records(queue.run);
+                        for id in inactive {
+                            super::trees::forget(&app, &provider, &records, id).await;
+                        }
                         provider.kept(kept.into_iter());
                         if let Some(after) = files.snapshot(queue.run) {
                             for row in snapshot.rows {

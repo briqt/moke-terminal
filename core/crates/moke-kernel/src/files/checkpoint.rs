@@ -188,7 +188,10 @@ fn row(o: &Object, downloads: &str) -> Option<Row> {
         error: (!error.is_empty()).then_some(Failure::Text(error)),
         destination,
         server,
-        folder: None,
+        folder: match o.get("remoteParent") {
+            Some(value) => Some(value.as_str().filter(|p| p.starts_with('/'))?.to_owned()),
+            None => None,
+        },
     })
 }
 
@@ -312,6 +315,9 @@ pub(super) fn encode(rows: &[Row]) -> String {
         out.push('{');
         field(&mut out, "remoteMtime", r.modified.unwrap_or(-1));
         field(&mut out, "remotePath", r.path.as_str());
+        if let Some(folder) = &r.folder {
+            field(&mut out, "remoteParent", folder.as_str());
+        }
         field(&mut out, "hostLabel", r.label.as_str());
         if let Some(d) = r.destination.as_ref().filter(|d| persistable(d)) {
             out.push_str(r#","destination":"#);

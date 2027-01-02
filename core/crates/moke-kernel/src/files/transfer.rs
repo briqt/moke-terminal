@@ -1479,6 +1479,28 @@ impl Attempt<'_> {
                 mode: OpenMode::Read,
             })
             .await?;
+        // New regular files from desktop disks retain the source's
+        // ordinary mode bits, subject to the server's creation mask.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let (input, mode) = if expected.is_none() && !input.adapted && input.seekable {
+            self.blocking(move || {
+                use std::os::unix::fs::PermissionsExt;
+                let info = input
+                    .descriptor
+                    .file()
+                    .metadata()
+                    .map_err(|_| unreadable())?;
+                Ok((
+                    input,
+                    info.is_file().then(|| info.permissions().mode() & 0o777),
+                ))
+            })
+            .await?
+        } else {
+            (input, None)
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        let mode: Option<u32> = None;
         let mut sent = if purpose == Purpose::Resume {
             self.job.sent.clone()
         } else {
@@ -1590,16 +1612,32 @@ impl Attempt<'_> {
             file
         } else {
             self.begin(purpose, Operation::open(expected, offset))?;
-            let result = remote
-                .open_upload_checked(
-                    path,
-                    expected,
-                    offset,
-                    plan.total.map(|v| v as u64),
-                    &sample,
-                    &proof,
-                )
-                .await;
+            let result = if let Some(mode) = mode
+                && expected.is_none()
+                && offset == 0
+                && sample.is_empty()
+            {
+                match remote.open(path, 2 | 8 | 32, Some(mode)).await {
+                    Ok(file) => Ok(Some(file)),
+                    Err(SshError::Sftp { status: 3 | 4 | 11 })
+                        if remote.lstat(path).await.is_ok() =>
+                    {
+                        Ok(None)
+                    }
+                    Err(e) => Err(e),
+                }
+            } else {
+                remote
+                    .open_upload_checked(
+                        path,
+                        expected,
+                        offset,
+                        plan.total.map(|v| v as u64),
+                        &sample,
+                        &proof,
+                    )
+                    .await
+            };
             self.end(outcome(&result));
             match result {
                 Ok(Some(file)) => file,
@@ -1976,7 +2014,16 @@ impl Attempt<'_> {
     async fn download(&self, remote: &impl Remote) -> ResultOf<i64> {
         let row = &self.job.row;
         let path = &row.path;
-        let initial = first(remote.stat(path).await.map_err(Error::from))?;
+        let initial = if row.folder.is_some() {
+            self.folder(remote).await?;
+            let attrs = first(remote.lstat(path).await.map_err(Error::from))?;
+            if !attrs.mode.is_some_and(|m| m & 0o170000 == 0o100000) {
+                return Err(changed());
+            }
+            attrs
+        } else {
+            first(remote.stat(path).await.map_err(Error::from))?
+        };
         if initial.mode.is_some_and(|m| m & 0o170000 != 0o100000) {
             return Err(unverified());
         }
@@ -2066,6 +2113,7 @@ impl Attempt<'_> {
             let request = HostRequest::FileCreate {
                 kind: CreateKind::Download {
                     name: row.name.clone(),
+                    mode: initial.mode.map(|m| m & 0o777),
                     tree: (!row.tree.is_empty()).then(|| row.tree.clone()),
                 },
                 read: self.ticket().attempt,

@@ -76,6 +76,7 @@ pub enum Question {
     },
     Conflicts {
         upload: bool,
+        folders: bool,
         count: usize,
         first: Vec<Key>,
     },
@@ -447,6 +448,7 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Batch<D, I> {
         });
         let first: Vec<_> = names.by_ref().take(5).collect();
         (!first.is_empty()).then(|| Question::Conflicts {
+            folders: false,
             upload: false,
             count: first.len() + names.count(),
             first,

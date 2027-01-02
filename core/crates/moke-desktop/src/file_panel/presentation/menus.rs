@@ -97,7 +97,7 @@ pub fn menu(kind: Menu, s: &Selection, zh: bool) -> Vec<Item> {
         Menu::More => {
             out.extend([item("newFolder", write), item("newFile", write)]);
             if s.source == Source::Remote {
-                out.push(item("upload", write));
+                out.extend([item("upload", write), item("uploadFolder", write)]);
             }
             out.push(line());
             let mut sort = item("sort", available);
@@ -139,11 +139,8 @@ pub fn menu(kind: Menu, s: &Selection, zh: bool) -> Vec<Item> {
                 }
                 out.push(line());
             }
-            if s.source == Source::Remote && s.folders == 0 {
-                out.push(item("download", available));
-                if s.count == 1 {
-                    out.push(item("save", available));
-                }
+            if s.source == Source::Remote {
+                out.extend([item("download", available), item("save", available)]);
                 out.push(line());
             }
             out.extend([
@@ -208,6 +205,13 @@ pub(crate) fn transfer_buttons(
         State::Running | State::Queued => vec![button("cancel", label("stop", zh), true)],
         _ => {
             let mut actions = Vec::new();
+            if task
+                .folder
+                .as_ref()
+                .is_some_and(|p| p.failed + p.skipped > 0)
+            {
+                actions.push(button("issues", label("issues", zh), true));
+            }
             if task.state == State::Done {
                 if path {
                     actions.push(button("reveal", reveal(zh), true));

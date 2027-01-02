@@ -26,7 +26,7 @@ pub(super) struct Provider {
     pub(super) copies: Arc<copies::Copies>,
     pub(super) page: Mutex<Option<Arc<operations::Page>>>,
     pub(super) ready: Mutex<HashMap<u64, Connection>>,
-    downloads: PathBuf,
+    pub(super) downloads: PathBuf,
     pub(super) zh: bool,
     notice: Arc<dyn Fn(serde_json::Value) + Send + Sync>,
     attempts: Mutex<HashMap<u64, Arc<Attempt>>>,
@@ -236,6 +236,11 @@ impl Provider {
         } else if !held && output.is_some_and(|o| o.created && o.closed.get().is_none()) {
             let _ = file.abandon();
         }
+    }
+    pub(super) fn folder_error(&self, code: &str) {
+        (self.notice)(
+            serde_json::json!({"kind":"notice","reason":panel::events::message(code,self.zh)}),
+        );
     }
     pub(super) fn next(&self) -> u64 {
         self.serial.fetch_add(1, Ordering::Relaxed)
@@ -502,7 +507,12 @@ impl Provider {
                 self.opened(&a, file, grant, uri, false)
             }
             Call::FileCreate {
-                kind: CreateKind::Download { name, tree },
+                kind:
+                    CreateKind::Download {
+                        name,
+                        tree,
+                        mode: _mode,
+                    },
                 ..
             } if !a.upload
                 && a.uri.is_empty()
@@ -510,7 +520,8 @@ impl Provider {
                 && tree.as_deref().unwrap_or_default() == a.tree =>
             {
                 #[cfg(unix)]
-                let (grant, file) = Grant::download(&self.downloads, &name, tree.as_deref())?;
+                let (grant, file) =
+                    Grant::download_with_mode(&self.downloads, &name, tree.as_deref(), _mode)?;
                 #[cfg(windows)]
                 let (grant, file) = {
                     let size = self

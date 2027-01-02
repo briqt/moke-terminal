@@ -624,3 +624,134 @@ pub(crate) fn save_backup(path: &Path, data: &[u8], overwrite: bool) -> Result<(
     }
     result
 }
+
+use crate::disk::folders::{Child, Entry};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Folder {
+    path: Vec<u16>,
+    id: Object,
+    #[serde(skip)]
+    volume: Option<u64>,
+}
+impl Folder {
+    pub(crate) fn path(&self) -> PathBuf {
+        OsString::from_wide(&self.path).into()
+    }
+    fn opened(path: &Path, file: &File) -> Result<Self> {
+        let id = handles::directory(file)?;
+        Ok(Self {
+            path: path.as_os_str().encode_wide().collect(),
+            id: Object::read(file, id),
+            volume: Some(id.volume),
+        })
+    }
+    pub(crate) fn capture(path: &Path) -> Result<Self> {
+        if !path.is_absolute() {
+            return Err(Error::Invalid);
+        }
+        let dir = open(
+            path,
+            FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+            SHARE & !FILE_SHARE_DELETE,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+        )?;
+        Self::opened(path, &dir)
+    }
+    fn checked(&self) -> Result<(File, u64)> {
+        let dir = open(
+            &self.path(),
+            FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+            SHARE & !FILE_SHARE_DELETE,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+        )
+        .map_err(changed)?;
+        let id = handles::directory(&dir)?;
+        if self.id != Object::read(&dir, id) || self.volume.is_some_and(|v| v != id.volume) {
+            return Err(Error::Changed);
+        }
+        Ok((dir, id.volume))
+    }
+    fn inspect(&self, root: &File, volume: u64, name: &OsStr) -> Result<Entry> {
+        let file = child(root, name, FILE_READ_ATTRIBUTES, SHARE & !FILE_SHARE_DELETE)?;
+        let info = basic(&file)?;
+        if info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(Error::Unsupported);
+        }
+        let id = identity(&file, info.CreationTime)?;
+        if id.volume != volume {
+            return Err(Error::Mount);
+        }
+        match handles::file_kind(&file, info.FileAttributes)? {
+            EntryKind::Directory => {
+                Ok(Entry::Folder(Self::opened(&self.path().join(name), &file)?))
+            }
+            EntryKind::Regular => {
+                let stamp = regular(&file)?;
+                let source = Grant {
+                    purpose: Purpose::Upload,
+                    parent: self.path.clone(),
+                    folder: self.id,
+                    name: leaf(name)?,
+                    selected: Some(stamp),
+                    replace: None,
+                    local: None,
+                };
+                Ok(Entry::File {
+                    grant: source.encode()?,
+                    size: stamp.version.size,
+                })
+            }
+            _ => Err(Error::Unsupported),
+        }
+    }
+    pub(in crate::disk) fn check_root(&self) -> Result<()> {
+        self.checked().map(|_| ())
+    }
+    pub(in crate::disk) fn list(&self, work: &Work) -> Result<Vec<Child>> {
+        let (root, volume) = self.checked()?;
+        work.on_volume(volume)?;
+        let mut children = Vec::new();
+        entries::scan(&root, work, |name, _| {
+            children.push(Child {
+                entry: self.inspect(&root, volume, &name),
+                name,
+            });
+            Ok(())
+        })?;
+        Ok(children)
+    }
+    pub(in crate::disk) fn entry(&self, name: &OsStr) -> Result<Entry> {
+        let (dir, volume) = self.checked()?;
+        self.inspect(&dir, volume, name)
+    }
+    pub(in crate::disk) fn mkdir(&self, name: &OsStr, work: &Work) -> Result<Self> {
+        let (dir, _) = self.checked()?;
+        let mut entry = names::new_name(name)?;
+        let mut opened = None;
+        work.publish(|| {
+            opened = Some(handles::create(
+                &dir,
+                &mut entry,
+                true,
+                FILE_LIST_DIRECTORY | FILE_TRAVERSE,
+                SHARE & !FILE_SHARE_DELETE,
+            )?);
+            Ok(())
+        })?;
+        Self::opened(&self.path().join(name), &opened.ok_or(Error::Io)?)
+    }
+    pub(crate) fn fresh(&self, name: &OsStr) -> Result<String> {
+        Grant {
+            purpose: Purpose::Save,
+            parent: self.path.clone(),
+            folder: self.id,
+            name: names::new_name(name)?,
+            selected: None,
+            replace: None,
+            local: None,
+        }
+        .encode()
+    }
+}

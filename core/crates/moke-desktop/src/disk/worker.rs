@@ -61,19 +61,32 @@ impl Disk {
             }
             state.revision
         };
+        let mutation = matches!(
+            op,
+            Operation::Create { .. }
+                | Operation::Rename { .. }
+                | Operation::Copy { .. }
+                | Operation::Remove(_)
+        );
+        Self::request(control, revision, mutation, limit, move |work| {
+            work.enter(op.volume())?;
+            run(op, work)
+        })
+    }
+    fn request(
+        control: Arc<Control>,
+        revision: u64,
+        mutation: bool,
+        limit: Duration,
+        run: impl FnOnce(&Work) -> Result<()> + Send + 'static,
+    ) -> Request {
         let (tx, rx) = mpsc::channel(8);
         control.resume(limit);
         let request = Request {
             control: control.clone(),
             rx,
             revision,
-            mutation: matches!(
-                op,
-                Operation::Create { .. }
-                    | Operation::Rename { .. }
-                    | Operation::Copy { .. }
-                    | Operation::Remove(_)
-            ),
+            mutation,
             stopping: std::sync::OnceLock::new(),
             done: false,
         };
@@ -81,7 +94,6 @@ impl Disk {
         let _ = std::thread::Builder::new()
             .name("disk".into())
             .spawn(move || {
-                let volume = op.volume();
                 let work = Work {
                     control,
                     limit,
@@ -89,7 +101,7 @@ impl Disk {
                     turn: Cell::default(),
                     reported: Cell::new(None),
                 };
-                let result = work.enter(volume).and_then(|_| run(op, &work));
+                let result = run(&work);
                 let removed = work.control.removed.load(Ordering::Acquire);
                 let result = result.and(work.pause());
                 // Cancellation stops work, not its receipt. The volume turn
@@ -97,6 +109,26 @@ impl Disk {
                 let _ = work.tx.blocking_send(Update::Finished { result, removed });
             });
         request
+    }
+
+    /// Run one bounded step of a directory transfer under the normal
+    /// volume quota and inactivity deadline. Dropping it cancels the step.
+    pub(super) async fn step<T: Send + 'static>(
+        path: PathBuf,
+        mutation: bool,
+        op: impl FnOnce(&Work) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let mut request = Self::request(Arc::default(), 0, mutation, LIMIT, move |work| {
+            work.enter(volume::lookup(&path))?;
+            let value = op(work)?;
+            send.send(value).map_err(|_| Error::Cancelled)
+        });
+        match request.next().await {
+            Some(Update::Finished { result, .. }) => result?,
+            _ => return Err(Error::Io),
+        }
+        receive.await.map_err(|_| Error::Io)
     }
 }
 

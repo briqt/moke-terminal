@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 mod copy;
+pub(crate) mod folders;
 pub mod panel;
 mod read;
 #[cfg(test)]

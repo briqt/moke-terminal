@@ -93,6 +93,13 @@ pub enum Input {
     Reply(u64, Reply),
     Timeout(u64),
     Transfers(Arc<[TransferEvent]>),
+    FolderQuestion {
+        pane: PaneId,
+        id: String,
+        question: Question,
+        answer: tokio::sync::oneshot::Sender<Decision>,
+    },
+    EndFolderQuestion(String),
     Wake,
 }
 
@@ -128,6 +135,8 @@ pub struct Source {
 /// Requests contain the original objects. A native shell never chooses
 /// the input destination, the server or the target of a pending question.
 pub enum Work {
+    Folder(Box<folders::Run>),
+    ForgetFolder(String),
     CleanAbandoned,
     Unavailable,
     Discard {
@@ -200,6 +209,8 @@ pub enum Native {
     Reveal(PathBuf),
     Launch(u64),
     ChooseSources,
+    ChooseFolders,
+    ChooseDirectory,
     SaveAs(String),
 }
 

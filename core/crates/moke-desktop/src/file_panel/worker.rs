@@ -28,7 +28,9 @@ impl Work {
             | Self::Inspect { id, .. }
             | Self::Export { id, .. }
             | Self::Discard { id, .. } => Some(*id),
-            Self::CleanAbandoned
+            Self::Folder(_)
+            | Self::ForgetFolder(_)
+            | Self::CleanAbandoned
             | Self::Unavailable
             | Self::Release(_)
             | Self::Read { .. }

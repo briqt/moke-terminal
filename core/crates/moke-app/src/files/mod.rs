@@ -45,9 +45,10 @@ mod preview;
 pub use preview::{Content, Copies, CopyAction, File, PreviewAction, Sample, Viewer};
 
 mod jobs;
+pub use jobs::folders;
 pub use jobs::{
     Close, CloseState, Connection, Download, Jobs, Task, TransferEvent, Upload, Uploads,
 };
 
 mod failure;
-pub use failure::{Context, Recovery, recovery, remote_error, transfer_error};
+pub use failure::{Context, Recovery, recovery, remote_error, transfer_code, transfer_error};
