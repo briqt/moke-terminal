@@ -4,6 +4,7 @@
 //! Only the encrypted queue carries these grants. A name alone can neither
 //! resume a write nor authorize replacement of a selected file.
 use super::*;
+pub(crate) use super::handles::open_backup;
 use moke_domain::files::{System, candidate, download_name};
 use serde::{Deserialize, Serialize};
 
@@ -562,8 +563,8 @@ fn numbered(name: &OsStr, index: u32) -> Result<Vec<u16>> {
     Ok(key)
 }
 
-/// Create with an owner-only ACL and rename by handle within the selected
-/// folder. A replacement must not inherit the old file's access rights.
+/// The export inherits permissions from the destination folder. Create it
+/// exclusively and publish by handle only after a successful flush.
 pub(crate) fn save_backup(path: &Path, data: &[u8], overwrite: bool) -> Result<()> {
     use std::io::Write;
     let grant = Grant::capture(path, true)?;
@@ -571,10 +572,11 @@ pub(crate) fn save_backup(path: &Path, data: &[u8], overwrite: bool) -> Result<(
         return Err(Error::Exists);
     }
     let root = grant.directory()?;
-    let tmp = grant
-        .parent()
-        .join(format!(".moke-{}", crate::new_id().map_err(|_| Error::Io)?));
-    let mut file = crate::windows::storage::recovery_file(&tmp)?;
+    let mut tmp = leaf(OsStr::new(&format!(
+        ".moke-{}",
+        crate::new_id().map_err(|_| Error::Io)?
+    )))?;
+    let mut file = handles::create(&root, &mut tmp, false, FILE_WRITE_DATA | DELETE, 0)?;
     let result = (|| {
         file.write_all(data)?;
         file.sync_all()?;

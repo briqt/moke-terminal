@@ -168,7 +168,7 @@ pub struct Command {
 }
 struct Run<'a> {
     catalog: &'a Catalog,
-    cancel: &'a AtomicBool,
+    cancel: &'a Arc<AtomicBool>,
     text: Text,
 }
 impl Run<'_> {
@@ -206,26 +206,46 @@ impl Run<'_> {
         Ok(data)
     }
 }
-fn read_file(path: &Path) -> Result<StoreBytes> {
+fn read_file(path: &Path, stop: &AtomicBool) -> Result<StoreBytes> {
     use std::io::Read;
-    let grant = crate::disk::grant::Grant::capture(path, false).map_err(|_| "READ")?;
-    let (size, _) = grant.inspect().map_err(|_| "READ")?;
+    let mut file = crate::disk::grant::open_backup(path).map_err(|_| "READ")?;
+    let size = file.metadata().map_err(|_| "READ")?.len();
     if size > LIMIT as u64 {
         return Err("TOO_LARGE");
     }
-    let mut bytes = Zeroizing::new(Vec::with_capacity(size as usize + 1));
-    let mut file = grant
-        .open(true, false)
-        .map_err(|_| "READ")?
-        .take(LIMIT as u64 + 1);
-    file.read_to_end(&mut bytes).map_err(|_| "READ")?;
-    if bytes.len() > LIMIT {
-        return Err("TOO_LARGE");
+    let mut bytes = Zeroizing::new(vec![0; size as usize]);
+    for chunk in bytes.chunks_mut(64 * 1024) {
+        if stop.load(Ordering::Acquire) {
+            return Err("cancelled");
+        }
+        file.read_exact(chunk).map_err(|_| "READ")?;
     }
-    if bytes.len() as u64 != size || grant.inspect().is_err() {
-        return Err("READ");
+    if file.read(&mut [0]).map_err(|_| "READ")? != 0 {
+        return Err(if size == LIMIT as u64 {
+            "TOO_LARGE"
+        } else {
+            "READ"
+        });
     }
     Ok(std::mem::take(&mut *bytes).into())
+}
+
+// A system provider can suspend open or read. Cancellation releases the
+// command slot immediately. Only the file and its wiping buffer can remain.
+async fn selected_file(
+    stop: &Arc<AtomicBool>,
+    read: impl FnOnce(&AtomicBool) -> Result<StoreBytes> + Send + 'static,
+) -> Result<StoreBytes> {
+    let worker = stop.clone();
+    let mut task = tokio::task::spawn_blocking(move || read(&worker));
+    loop {
+        tokio::select! {
+            done=&mut task=>return done.map_err(|_|"READ")?,
+            _=tokio::time::sleep(std::time::Duration::from_millis(40))=>{
+                if stop.load(Ordering::Acquire){task.abort();return Err("cancelled");}
+            }
+        }
+    }
 }
 fn decode(r: &StoreResult) -> Result<Value> {
     serde_json::from_slice(r.value.as_ref().ok_or("STORAGE")?.as_ref()).map_err(|_| "STORAGE")
@@ -371,9 +391,7 @@ impl State {
             }
             "open" => {
                 let path = path()?;
-                let data = tokio::task::spawn_blocking(move || read_file(&path))
-                    .await
-                    .map_err(|_| "READ")??;
+                let data = selected_file(run.cancel, move |stop| read_file(&path, stop)).await?;
                 return self.open(run, Document::new(data, false, None), None).await;
             }
             "unlock" => {
@@ -570,12 +588,65 @@ impl State {
         };
         let mut out = run.text.preview(&data, selected, added);
         out["modeHint"] = run.text.mode(args["replace"] == true).into();
-        doc.networks = data["networks"]["ended"]
-            .as_array()
-            .is_some_and(|v| !v.is_empty());
+        // An added tailnet also needs to clear any identity left by an older installation.
+        doc.networks = ["ended", "added"].iter().any(|k| {
+            data["networks"][*k]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+        });
         if out["canApply"] == true {
             doc.preview = data["preview"].as_u64();
         }
         Ok(out)
     }
+}
+
+#[test]
+fn backup_on_removable_volume() {
+    let root = std::env::var_os("MOKE_BACKUP_VOLUME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let dir = root.join(crate::new_id().unwrap());
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("portable.mokesync");
+    let peer = dir.join("ordinary");
+    std::fs::write(&peer, b"ordinary").unwrap();
+    let save = |bytes: &[u8], replace| crate::disk::grant::save_backup(&path, bytes, replace);
+    save(b"first", false).unwrap();
+    assert!(save(b"second", false).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"first");
+    save(b"second", true).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"second");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(permissions(&path), permissions(&peer));
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_a_selected_backup_does_not_wait_for_the_provider() {
+    let (entered, inside) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let task = tokio::spawn({
+        let stop = stop.clone();
+        async move {
+            selected_file(&stop, move |cancel| {
+                entered.send(()).unwrap();
+                let _ = wait.recv_timeout(std::time::Duration::from_secs(5));
+                assert!(cancel.load(Ordering::Acquire));
+                Ok(vec![1].into())
+            })
+            .await
+        }
+    });
+    inside.await.unwrap();
+    stop.store(true, Ordering::Release);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), task).await;
+    let _ = release.send(());
+    assert_eq!(result.unwrap().unwrap().err(), Some("cancelled"));
 }

@@ -331,3 +331,119 @@ fn a_pending_login_keeps_its_destination_and_allows_undo_of_its_neighbor() {
         w.assert_members();
     });
 }
+
+#[test]
+fn backup_replacing_a_tailnet_retires_its_pane_and_warns_before_the_restore() {
+    use crate::unix::storage::temporary;
+    use moke_kernel::store::SyncReply;
+    let _binding = crate::network::TEST_BINDING.lock().unwrap();
+    alone(async |w| {
+        let desktop = w.desktop;
+        let data = Access::new(|| Some(ProfileData::Temporary(temporary())));
+        desktop.install_backups(
+            w.shared.backups.clone(),
+            |_| {
+                Ok(SyncReply::Exported {
+                    values: b"{}".to_vec().into(),
+                    language: String::new(),
+                })
+            },
+            |_, _| {},
+        );
+        let setup = data.clone();
+        desktop
+            .networks
+            .ensure(move || setup.options())
+            .await
+            .unwrap();
+        let cancel = AtomicBool::new(false);
+        let network=desktop.catalog.save_network(&desktop.network,&json!({"kind":"TAILSCALE","name":"team","controlUrl":"https://control.invalid","deviceName":"station"}),Default::default(),&cancel).await.unwrap();
+        let card=desktop.catalog.save(&json!({"address":"example.invalid","user":"test","networkId":network["id"],"tmux":false}),&cancel).await.unwrap();
+        let host = desktop.catalog.resolve(&card).await.unwrap();
+        let link = desktop.sessions.first(host.clone()).await.unwrap();
+        // The terminal process is local. Its login, route and retirement
+        // epoch are real, without connecting to a control server.
+        open(w, 1).await;
+        let pane = w.panes.get_mut(&1).unwrap();
+        let login = Login::new(
+            desktop.port.clone(),
+            host,
+            pane.attempt,
+            desktop.catalog.clone(),
+            Flag::default(),
+            |_, _| {},
+        );
+        pane.remote = Some((login, link));
+        let backups = w.shared.backups.clone();
+        let send = async |args: Value, passphrase: Option<&str>| {
+            let cmd = crate::backup::Command {
+                id: 1,
+                args,
+                secrets: crate::remote::CommandSecrets {
+                    passphrase: passphrase.map(|s| s.to_owned().into()),
+                    ..Default::default()
+                },
+                cancel: Default::default(),
+            };
+            let setup = data.clone();
+            backups
+                .run(
+                    desktop.catalog.clone(),
+                    desktop.networks.clone(),
+                    cmd,
+                    move || setup.options(),
+                    |_| {},
+                )
+                .await
+                .unwrap()
+                .unwrap()
+        };
+        let input =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/android-v1.mokesync");
+        let locked = send(json!({"action":"open","path":input}), None).await;
+        let ready = send(
+            json!({"action":"unlock","token":locked["token"]}),
+            Some("fixture-backup"),
+        )
+        .await;
+        let plan=send(json!({"action":"preview","file":ready["file"],"replace":true,"categories":["networks"]}),None).await;
+        assert_eq!(plan["dangerous"], true, "{plan}");
+        let warning = plan["confirmMessage"].as_str().unwrap();
+        assert!(
+            warning.contains("team") && warning.contains("Sessions"),
+            "{warning}"
+        );
+        let mut cuts = desktop.networks.cuts();
+        let apply = send(
+            json!({"action":"apply","preview":plan["preview"],"confirmed":true}),
+            None,
+        );
+        let done = tokio::time::timeout(Duration::from_secs(10), async {
+            let (result, ()) = tokio::join!(apply, async {
+                cuts.changed().await.unwrap();
+                w.evict_networks().await;
+            });
+            result
+        })
+        .await
+        .expect("network retirement must not hold up a restore");
+        assert_eq!(done["outcome"], "full", "{done}");
+        assert!(!w.panes.contains_key(&1));
+        let mut bytes = vec![0; 65536];
+        let mut len = 0;
+        let mut exit = false;
+        while w.shared.events.poll(&mut bytes, &mut len) == OK {
+            let e: Value = serde_json::from_slice(&bytes[..len]).unwrap();
+            exit |= e["event"] == "exit" && e["view"] == 1;
+        }
+        assert!(exit);
+        let list = desktop.catalog.network_list().await.unwrap();
+        assert!(
+            list["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["id"] != network["id"])
+        );
+    });
+}

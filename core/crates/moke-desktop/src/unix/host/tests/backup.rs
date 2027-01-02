@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use std::{
-    fs,
-    os::unix::fs::{PermissionsExt, symlink},
-};
+use std::{fs, os::unix::fs::symlink};
 
 impl Probe {
     fn backup_event(&self) -> Value {
@@ -44,7 +41,7 @@ impl Probe {
 }
 
 #[test]
-fn backup_file_is_private_and_a_restore_only_applies_the_confirmed_preview() {
+fn backup_replacement_preserves_unconfirmed_targets_and_requires_a_current_preview() {
     let mut p = Probe::with_settings("backup", || Some(temporary()), true);
     let path = p.home.join("file.mokesync");
     let set = |p: &mut Probe, theme: &str| {
@@ -86,10 +83,6 @@ fn backup_file_is_private_and_a_restore_only_applies_the_confirmed_preview() {
         p.backup("save", json!({"path":path,"token":token,"replace":true})),
         json!({})
     );
-    assert_eq!(
-        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
     assert!(fs::read(&path).unwrap().starts_with(b"MOKESYNC"));
     p.backup("close", json!({"token":token}));
     assert_eq!(p.backup("open", json!({"path":alias}))["error"], "READ");
@@ -124,6 +117,14 @@ fn backup_file_is_private_and_a_restore_only_applies_the_confirmed_preview() {
 fn backup_rejects_unknown_damaged_newer_and_oversize_inputs() {
     let mut p = Probe::with_settings("bad-backup", || Some(temporary()), true);
     let path = p.home.join("unrecognized");
+    let fifo = p.home.join("pipe");
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: this new leaf is in the isolated profile.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    for special in [fifo, PathBuf::from("/dev/null"), p.home.clone()] {
+        assert_eq!(p.backup("open", json!({"path":special}))["error"], "READ");
+    }
     for (content, code) in [
         (b"text".as_slice(), "NOT_BACKUP"),
         (b"MOKESYNC", "CORRUPT"),
@@ -214,6 +215,7 @@ fn backup_dav_replies_are_single_use_and_cancellation_retires_the_transport() {
 // fields for proxies. No private key text is needed in the reference.
 #[test]
 fn backup_from_android_restores_the_portable_records_in_both_modes() {
+    let _binding = crate::network::TEST_BINDING.lock().unwrap();
     use moke_kernel::store::{Block, StoreReply};
     use sha2::{Digest, Sha256};
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -353,5 +355,73 @@ fn backup_from_android_restores_the_portable_records_in_both_modes() {
         drop(blocks);
         assert_eq!(actual, expected);
         p.quit();
+    }
+}
+
+#[test]
+fn backup_unreadable_webdav_settings_can_be_removed_or_entered_again() {
+    use crate::unix::storage::Storage;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    for remove in [true, false] {
+        let dir = std::env::temp_dir().join(crate::new_id().unwrap());
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let path = dir.join("sync.bin");
+        let bad = b"damaged storage";
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        fs::write(&path, bad).unwrap();
+        let store_dir = dir.clone();
+        let mut p = Probe::with_settings(
+            "damaged",
+            move || {
+                Some(
+                    Storage::open_directory(&store_dir, zeroize::Zeroizing::new([9; 32]))
+                        .unwrap()
+                        .into_store(),
+                )
+            },
+            true,
+        );
+        let status = p.backup("status", json!({}));
+        assert_eq!(status["unreadable"], true);
+        assert_eq!(fs::read(&path).unwrap(), bad);
+        if remove {
+            assert_eq!(p.backup("clear", json!({"confirmed":true})), json!({}));
+        } else {
+            let id=p.send(json!({"op":"backup","action":"configure","url":"https://example.invalid/","directory":"folder","username":"name","password":"example","passphrase":"test fixture"}));
+            loop {
+                let e = p.backup_event();
+                if e["event"] == "backupHttp" {
+                    let n = e["value"]["request"].as_u64().unwrap();
+                    let bytes = p.host.backup_bytes(n, 1).unwrap();
+                    if bytes.is_empty() {
+                        assert_eq!(p.host.backup_reply(n, br#"{"status":405}"#, &[]), OK);
+                    } else {
+                        assert_eq!(
+                            p.host.backup_reply(
+                                n,
+                                br#"{"status":207}"#,
+                                b"<multistatus xmlns='DAV:'/>"
+                            ),
+                            OK
+                        );
+                    }
+                }
+                if e["id"] == id {
+                    assert_eq!(e["data"], json!({}));
+                    break;
+                }
+            }
+        }
+        assert_eq!(fs::read(dir.join("sync.bin.old")).unwrap(), bad);
+        let status = p.backup("status", json!({}));
+        assert_eq!(status["connected"], !remove);
+        assert_eq!(status["unreadable"], false);
+        p.quit();
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

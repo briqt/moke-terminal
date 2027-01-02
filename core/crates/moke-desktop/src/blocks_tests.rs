@@ -1,7 +1,7 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What both adapters do with the transfer records.
+//! What both adapters do with transfer records and backup settings.
 use super::*;
 use moke_kernel::store::{Block, StoreReply::*, TransferBlock};
 use std::{fs, path::PathBuf};
@@ -221,7 +221,7 @@ fn backup_settings_are_encrypted_and_cleared_only_at_the_seen_revision() {
             |_| false,
         )
     };
-    let secret = b"private backup password";
+    let secret = br#"{"url":"https://example.invalid","password":"private backup password"}"#;
     assert!(matches!(read(&first), Missing { version: 0 }));
     assert!(matches!(write(&first, 1, 0, Some(secret)), Durable { .. }));
     let path = profile.file("sync.bin");
@@ -233,14 +233,19 @@ fn backup_settings_are_encrypted_and_cleared_only_at_the_seen_revision() {
     assert_eq!(bytes.as_ref(), secret);
     assert!(matches!(read(&second), Present { .. }));
     assert!(matches!(
-        write(&second, 1, version, Some(b"new")),
+        write(
+            &second,
+            1,
+            version,
+            Some(br#"{"url":"https://new.invalid"}"#)
+        ),
         Durable { .. }
     ));
     assert!(matches!(write(&first, 2, version, None), Conflict));
     let Present { version, bytes } = read(&first) else {
         panic!()
     };
-    assert_eq!(bytes.as_ref(), b"new");
+    assert_eq!(bytes.as_ref(), br#"{"url":"https://new.invalid"}"#);
     assert!(matches!(
         write(&first, 3, version, None),
         Durable { version: 0 }
@@ -248,7 +253,7 @@ fn backup_settings_are_encrypted_and_cleared_only_at_the_seen_revision() {
     assert!(!path.exists());
     assert!(matches!(write(&first, 4, 0, Some(secret)), Durable { .. }));
     fs::write(&path, b"broken").unwrap();
-    assert!(matches!(read(&first), Unreadable));
+    assert!(matches!(read(&first), Present{bytes,..} if bytes.as_ref().is_empty()));
     assert!(!matches!(write(&first, 5, 0, None), Durable { .. }));
     assert!(!matches!(
         write(&first, 6, 0, Some(b"next")),

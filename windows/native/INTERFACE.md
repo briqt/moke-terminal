@@ -1279,7 +1279,7 @@ any directory prefix intact. Never automatically retry a deletion.
 Close the token on dismissal, including after a save or a cancelled dialog.
 Invalidate an old preview on every selection or mode change. Confirm the
 latest applicable preview using its strings and dangerous flag, defaulting
-to cancel. Saving always stages the file privately in the same folder before renaming.
+to cancel. Saving stages the file with normal folder permissions before renaming it in place.
 On `{"event":"backupRefresh","view":0,"value":{"command":42,"phase":"before"}}`
 reload hosts, preferences, networks and keys across windows. Repeat for
 phase after, even on failure. Discard stale responses from the earlier phase.

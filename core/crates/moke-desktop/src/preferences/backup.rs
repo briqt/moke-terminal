@@ -88,7 +88,7 @@ fn import(s: &mut Settings, opaque: &mut document::Opaque, values: &Value, os: &
             };
             v = text.to_ascii_lowercase().into();
         }
-        if valid(k, &v) && !(k == "font" && v == 0) {
+        if valid(k, &v) {
             changes[k] = v;
         }
     });
@@ -175,4 +175,19 @@ mod tests {
             assert_eq!(export(&s, os), export(&Settings::default(), os));
         }
     }
+}
+
+#[test]
+fn backup_can_reset_the_font_to_the_platform_default() {
+    let os = std::env::consts::OS;
+    let mut s = Settings::default();
+    let mut opaque = document::Opaque::default();
+    s.appearance.insert("font".into(), json!(0));
+    let key = format!("{os}_font");
+    assert_eq!(export(&s, os)[&key]["v"], 21);
+    s.appearance.insert("font".into(), json!(37));
+    let mut incoming = export(&s, os);
+    incoming[&key]["v"] = 0.into();
+    import(&mut s, &mut opaque, &incoming, os).unwrap();
+    assert_eq!(read(&s)["font"], 21);
 }

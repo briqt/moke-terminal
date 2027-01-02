@@ -90,7 +90,7 @@ When you paste a response to an SSH login prompt in the terminal, the first line
 
 ## Configuration backup (in development)
 
-Under **Settings → Config backup**, export an encrypted `.mokesync` file or restore one saved on another device. File backups work offline. Keep the backup password safe. Without it you cannot restore the file.
+Under **Settings → Config backup**, export an encrypted `.mokesync` file or restore one saved on another device. File backups work offline. If you forget the backup password, you can’t restore the backup.
 
 For WebDAV, enter an HTTPS address and your account details. Set a separate backup password. Uploads are manual. The server can see the filename, including the device name, platform, version and time. Removing WebDAV settings also removes the saved backup password from this device. Files on the server remain.
 
