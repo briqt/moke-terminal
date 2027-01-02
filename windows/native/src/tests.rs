@@ -853,7 +853,7 @@ mod surface {
                 assert_eq!(moke_pointer(h, view, &middle), PASS);
                 assert!(!next.selected.load(Ordering::Acquire));
                 let (serial, _) = next.latest(0).unwrap();
-                assert!(!next.confirm(&host.shared, serial, &old_picture));
+                assert!(!next.confirm(&host.shared, serial, &old_picture, Default::default()));
                 assert!(!next.presented().matches(
                     &old_picture.frame,
                     old_picture.crop,

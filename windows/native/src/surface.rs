@@ -118,6 +118,9 @@ struct Frames {
     serial: u64,
     picture: Picture,
     confirmed: u64,
+    // A submitted picture and a free buffer are separate facts. Only
+    // the renderer owns the chain; a reset releases this binding's wait.
+    capacity: std::sync::Weak<AtomicBool>,
     shown: Presented,
 }
 
@@ -221,7 +224,12 @@ impl Surface {
 
     pub fn waiting(&self) -> bool {
         let frames = self.frames();
-        matches!(frames.picture, Picture::Content(_)) && frames.confirmed != frames.serial
+        matches!(frames.picture, Picture::Content(_))
+            && (frames.confirmed != frames.serial
+                || frames
+                    .capacity
+                    .upgrade()
+                    .is_some_and(|ready| !ready.load(Ordering::Acquire)))
     }
 
     pub fn has_picture(&self, generation: u64) -> bool {
@@ -235,7 +243,13 @@ impl Surface {
         self.frames().shown.clone()
     }
 
-    pub fn confirm(&self, shared: &Shared, serial: u64, scene: &Scene) -> bool {
+    pub fn confirm(
+        &self,
+        shared: &Shared,
+        serial: u64,
+        scene: &Scene,
+        capacity: std::sync::Weak<AtomicBool>,
+    ) -> bool {
         let next = Presented::from(scene);
         let mut frames = self.frames();
         if frames.generation != scene.generation
@@ -254,6 +268,7 @@ impl Surface {
             || shown.generation != next.generation;
         frames.shown = next;
         frames.confirmed = serial;
+        frames.capacity = capacity;
         drop(frames);
         shared.frame_shown.notify_one();
         if moved {
@@ -316,6 +331,6 @@ impl Surface {
         let (serial, Picture::Content(scene)) = self.latest(0).unwrap() else {
             panic!("missing scene")
         };
-        assert!(self.confirm(shared, serial, &scene));
+        assert!(self.confirm(shared, serial, &scene, Default::default()));
     }
 }

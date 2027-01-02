@@ -412,9 +412,28 @@ mod tests {
         let mut frame = || terminal.read_rows(terminal.version(), 0, 1).unwrap();
         let gpu = Device::new().unwrap();
         let mut fonts = Fonts::default();
-        let mut device = Target::new(&gpu, &scene(frame(), size)).unwrap();
+        let shared = Shared::new(Wake(0));
+        let mut device = Target::new(&gpu, &scene(frame(), size), &shared).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let wait = |device: &Target| {
+            runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !device.latency.ready() {
+                        shared.repaint.notified().await;
+                    }
+                })
+                .await
+                .unwrap();
+            });
+            let chain: IDXGISwapChain2 = device.chain.cast().unwrap();
+            assert_eq!(unsafe { chain.GetMaximumFrameLatency() }.unwrap(), 1);
+        };
         for width in [400, 500] {
             size.width = width;
+            wait(&device);
             device
                 .present(&gpu, &mut fonts, &Arc::new(scene(frame(), size)))
                 .unwrap();
@@ -428,10 +447,12 @@ mod tests {
         // The system's text settings are read again only after they change.
         let mut applied = |change, blank| {
             if blank {
+                wait(&device);
                 device.clear([0; 3]).unwrap();
             }
             let mut scene = scene(frame(), size);
             scene.text = change;
+            wait(&device);
             device.present(&gpu, &mut fonts, &Arc::new(scene)).unwrap();
             unsafe { device.target.as_ref().unwrap().GetTextRenderingParams() }.unwrap()
         };

@@ -4,6 +4,7 @@
 //! The panel stays in the UI apartment. Only the DXGI chain crosses threads.
 #[cfg(debug_assertions)]
 mod fault;
+mod latency;
 pub(super) mod material;
 pub(super) mod text;
 use super::*;
@@ -158,10 +159,10 @@ impl Output {
         view: u64,
         generation: u64,
         paper: Rgb,
-    ) {
+    ) -> bool {
         if let Some((id, target)) = surface.drawing() {
             if id != generation {
-                return;
+                return true;
             }
             self.opaque = None;
             if self.canvas.clear(&target, paper).is_err() && self.canvas.fail(target.token) {
@@ -169,6 +170,8 @@ impl Output {
                     .events
                     .notify(view, "surfaceFallback", serde_json::json!(target.token));
             }
+        } else if self.opaque.as_ref().is_some_and(|d| !d.latency.ready()) {
+            return false;
         } else if self
             .opaque
             .as_mut()
@@ -179,16 +182,18 @@ impl Output {
             *surface.chain.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, None));
             shared.events.wake.signal();
         }
+        true
     }
 
     fn draw(
         &mut self,
-        shared: &Shared,
+        shared: &Arc<Shared>,
         surface: &Surface,
         gpu: &mut Option<Device>,
         fonts: &mut Fonts,
-        count: usize,
     ) {
+        // A surface can be hidden or switch to a material while its
+        // previous chain is still pending. Those changes never wait.
         let Some((serial, picture)) = surface.latest(self.serial) else {
             return;
         };
@@ -209,9 +214,10 @@ impl Output {
                 generation,
                 paper,
             } => {
-                self.serial = serial;
                 self.retry = None;
-                self.clear(shared, surface, view, generation, paper);
+                if self.clear(shared, surface, view, generation, paper) {
+                    self.serial = serial;
+                }
                 return;
             }
             Picture::Content(next) => next,
@@ -248,7 +254,8 @@ impl Output {
             {
                 return;
             }
-            let result = (|| -> Result<()> {
+            self.retry = None;
+            let result = (|| -> Result<bool> {
                 #[cfg(debug_assertions)]
                 if fault::injected(
                     self.opaque
@@ -264,15 +271,17 @@ impl Output {
                     *gpu = Some(Device::new()?);
                 }
                 let device = gpu.as_mut().unwrap();
-                device.latency(count)?;
                 let publish = self
                     .opaque
                     .as_ref()
                     .is_none_or(|d| d.generation != next.generation);
                 if self.opaque.is_none() {
-                    self.opaque = Some(Target::new(device, &next)?);
+                    self.opaque = Some(Target::new(device, &next, shared)?);
                 }
                 let output = self.opaque.as_mut().unwrap();
+                if !output.latency.ready() {
+                    return Ok(false);
+                }
                 output.present(device, fonts, &next)?;
                 output.generation = next.generation;
                 if publish && !surface.retired.load(Ordering::Acquire) {
@@ -284,8 +293,11 @@ impl Output {
                         .events
                         .notify(next.view, "device", serde_json::json!(next.device));
                 }
-                Ok(())
+                Ok(true)
             })();
+            if matches!(result, Ok(false)) {
+                return;
+            }
             if result.is_err() {
                 self.check_device = true;
                 self.opaque = None;
@@ -303,7 +315,12 @@ impl Output {
         self.serial = serial;
         self.retry = None;
         self.delay = 0;
-        surface.confirm(shared, serial, &next);
+        let capacity = self
+            .opaque
+            .as_ref()
+            .map(|t| t.latency.capacity())
+            .unwrap_or_default();
+        surface.confirm(shared, serial, &next, capacity);
         if std::mem::take(&mut self.warned) {
             shared
                 .events
@@ -346,13 +363,12 @@ pub async fn render(
             _ = shared.repaint.notified() => {}
             _ = tokio::time::sleep_until(deadline.unwrap_or_else(tokio::time::Instant::now)), if deadline.is_some() => {}
         }
-        let count = outputs.len();
         let mut lost = false;
         for (surface, output) in &mut outputs {
             if shared.events.closing.load(Ordering::Acquire) {
                 return;
             }
-            output.draw(&shared, surface, &mut gpu, &mut fonts, count);
+            output.draw(&shared, surface, &mut gpu, &mut fonts);
             if std::mem::take(&mut output.check_device)
                 && gpu
                     .as_ref()
@@ -552,10 +568,8 @@ impl Fonts {
 
 struct Device {
     d3d: ID3D11Device,
-    dxgi: IDXGIDevice1,
     chains: IDXGIFactory2,
     factory: ID2D1Factory,
-    latency: u32,
 }
 impl Device {
     fn new() -> Result<Self> {
@@ -565,27 +579,15 @@ impl Device {
             let chains = dxgi.GetAdapter()?.GetParent()?;
             Ok(Self {
                 d3d,
-                dxgi,
                 chains,
                 factory: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
-                latency: 0,
             })
         }
-    }
-    fn latency(&mut self, count: usize) -> Result<()> {
-        // DXGI applies this limit to all chains on the device together.
-        let limit = count.clamp(1, 16) as u32;
-        if limit != self.latency {
-            unsafe {
-                self.dxgi.SetMaximumFrameLatency(limit)?;
-            }
-            self.latency = limit;
-        }
-        Ok(())
     }
 }
 
 struct Target {
+    latency: latency::Latency,
     chain: IDXGISwapChain1,
     target: Option<ID2D1RenderTarget>,
     size: Size,
@@ -594,7 +596,7 @@ struct Target {
     generation: u64,
 }
 impl Target {
-    fn new(device: &Device, scene: &Scene) -> Result<Self> {
+    fn new(device: &Device, scene: &Scene, shared: &Arc<Shared>) -> Result<Self> {
         unsafe {
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: scene.size.width,
@@ -606,6 +608,7 @@ impl Target {
                 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
                 BufferCount: 2,
+                Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
                 Scaling: DXGI_SCALING_STRETCH,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 AlphaMode: DXGI_ALPHA_MODE_IGNORE,
@@ -615,16 +618,18 @@ impl Target {
                 .chains
                 .CreateSwapChainForComposition(&device.d3d, &desc, None)?;
             Ok(Self {
+                latency: latency::Latency::new(&chain, shared)?,
                 chain,
                 target: None,
                 size: scene.size,
                 last: None,
                 text: scene.text,
-                generation: scene.generation,
+                generation: 0, // published after the first successful draw
             })
         }
     }
     fn clear(&mut self, paper: Rgb) -> Result<()> {
+        debug_assert!(self.latency.ready());
         let Some(target) = &self.target else {
             return Ok(());
         };
@@ -635,7 +640,9 @@ impl Target {
             target.EndDraw(None, None)?;
             self.chain
                 .Present1(0, DXGI_PRESENT(0), &DXGI_PRESENT_PARAMETERS::default())
-                .ok()
+                .ok()?;
+            self.latency.arm();
+            Ok(())
         }
     }
 
@@ -650,7 +657,7 @@ impl Target {
                     s.width,
                     s.height,
                     DXGI_FORMAT_B8G8R8A8_UNORM,
-                    DXGI_SWAP_CHAIN_FLAG(0),
+                    DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
                 )?;
             }
             if text || self.target.is_none() || self.size.dpi != s.dpi || self.size.font != s.font {
@@ -684,6 +691,7 @@ impl Target {
     }
 
     fn present(&mut self, device: &Device, fonts: &mut Fonts, scene: &Arc<Scene>) -> Result<()> {
+        debug_assert!(self.latency.ready());
         let (text, layouts) = fonts.for_scene(scene)?;
         self.configure(device, layouts, scene)?;
         let f = &scene.frame;
@@ -774,6 +782,7 @@ impl Target {
                 timing::mark("present.begin");
                 self.chain.Present1(0, DXGI_PRESENT(0), &params).ok()?;
                 timing::mark("present.end");
+                self.latency.arm();
             }
         }
         self.last = Some(scene.clone());

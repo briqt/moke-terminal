@@ -103,11 +103,15 @@ fn visible_terminals_have_independent_frames_input_and_sizes() {
                 panic!("missing scene")
             };
             assert_eq!((scene.view, right.scene().view), (1, 2));
-            assert!(!right.confirm(&shared, serial, &scene));
+            assert!(!right.confirm(&shared, serial, &scene, Default::default()));
             assert!(left.waiting() && right.waiting());
             right.show(&shared);
             assert!(left.waiting() && !right.waiting());
-            assert!(left.confirm(&shared, serial, &scene));
+            let ready = Arc::new(AtomicBool::new(false));
+            assert!(left.confirm(&shared, serial, &scene, Arc::downgrade(&ready)));
+            assert!(left.waiting() && !right.waiting());
+            ready.store(true, Ordering::Release);
+            assert!(!left.waiting());
             assert_eq!(
                 (left.presented().generation, right.presented().generation),
                 (11, 12)
@@ -166,7 +170,7 @@ fn visible_terminals_have_independent_frames_input_and_sizes() {
             assert!(!hub.views[0].pasting());
             assert_eq!(hub.views[0].decide_paste(token, true).await, Err("stale"));
             assert_eq!(hub.current, b.view);
-            assert!(!left.confirm(&shared, serial, &scene));
+            assert!(!left.confirm(&shared, serial, &scene, Default::default()));
             let stamp = hub.shared.input_epoch.stamp();
             let late = || Message::Text("wrong".to_owned().into(), stamp);
             let before = hub.views[0].place().await.unwrap();
