@@ -98,6 +98,11 @@ private enum UpdateHTTP {
     var save: ((Payload) -> Void)?
     var resize: (() -> Void)?
 
+    func restore(_ settings: Payload) {
+        checking?.cancel()
+        act("load", ["settings": settings])
+    }
+
     func load(_ settings: Payload, in window: NSWindow?) {
         guard !loaded, !version.isEmpty else { return }
         parent = window

@@ -39,6 +39,7 @@ private func networkText(_ key: String) -> String {
     private weak var secret: NSSecureTextField?
     private var page = UUID()
     private var timer: Task<Void, Never>?
+    private var listing = false
     private var polling = false
     private var writing = false
     private var current = [String: Payload]()
@@ -53,6 +54,8 @@ private func networkText(_ key: String) -> String {
     init(_ host: Host) {
         self.host = host
         super.init(nibName: nil, bundle: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshAfterBackup),
+            name: Host.backupRefresh, object: host)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -133,7 +136,12 @@ private func networkText(_ key: String) -> String {
         panel.sheetParent?.endSheet(panel)
     }
 
+    @objc private func refreshAfterBackup() {
+        if listing && !writing && isViewLoaded && parentPanel != nil { list() }
+    }
+
     private func reset(_ title: String) {
+        listing = false
         page = UUID()
         titleField.stringValue = title
         secret?.discardSecret()
@@ -257,6 +265,7 @@ private func networkText(_ key: String) -> String {
 
     private func list(edit id: String? = nil, result: Payload = [:]) {
         reset(label("networks"))
+        listing = true
         let notices = ["uploadStopped", "offline"].filter { result[$0] as? Bool == true }
         if !notices.isEmpty {
             note.stringValue = notices.map(networkText).joined(separator: "\n")

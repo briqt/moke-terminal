@@ -612,6 +612,11 @@ import CMoke
         #if DEBUG
         defer { inspect?(message) }
         #endif
+        if message.string("event") == "backupRefresh" {
+            launcher.refresh()
+            if !closing { hostsPage?.refreshSource() }
+            return
+        }
         if message.string("event") == "recentChanged" { launcher.refresh(); return }
         if message.string("event") == "configChanged" {
             launcher.refresh()
