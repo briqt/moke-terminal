@@ -349,6 +349,15 @@ internal sealed record RemoteClose(ulong Attempt, string Token, string Name, boo
 internal sealed class Connection(RemoteHost target)
 {
     internal RemoteHost Target { get; private set; } = target;
+    private (ulong Attempt, RemoteHost Host)? edited;
+    private RemoteHost? connectingEdit, priorTarget;
+    internal RemoteHost? EditedHost => edited is { } pending && pending.Attempt == Attempt ? pending.Host : null;
+
+    internal void Edited(RemoteHost saved)
+    {
+        if (Stage == "disconnected" && Command == 0 && !saved.Config && !Target.Config && Target.Id == saved.Id)
+            edited = (Attempt, saved);
+    }
     internal bool Deferred { get; private set; }
 
     internal void Defer()
@@ -436,8 +445,11 @@ internal sealed class Connection(RemoteHost target)
     private ulong? choosingFrom;
     private readonly HashSet<ulong> seenQuestions = [];
 
-    internal void Begin(ulong command)
+    internal void Begin(ulong command, RemoteHost? edit = null)
     {
+        edited = null;
+        connectingEdit = edit;
+        priorTarget = null;
         Deferred = AwaitingNetwork = false;
         Management = null;
         choosingFrom = null;
@@ -557,8 +569,21 @@ internal sealed class Connection(RemoteHost target)
                 Question != null || (Command != 0 && !Cancelling)) return false;
             previous = Attempt;
             Attempt = attempt;
+            if (priorTarget != null)
+            {
+                Target = priorTarget;
+                Pending = Target.Tmux;
+                priorTarget = null;
+            }
         }
         else if (!SelectAttempt(attempt)) return false;
+        else if (connectingEdit != null && attempt != previous)
+        {
+            priorTarget = Target;
+            Target = connectingEdit;
+            Pending = Target.Tmux;
+            connectingEdit = null;
+        }
         if (value.Flag("restored") && RemoteHost.Read(value.Field("card")) is { } resolved &&
             resolved.Id == Target.Id && resolved.Source == Target.Source)
             Target = resolved;

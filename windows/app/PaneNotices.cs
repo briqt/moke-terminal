@@ -55,14 +55,20 @@ public sealed partial class PaneView
         if (moved) strip.HoldPointer(false);
     }
 
-    // What a session needs to go on, at most two buttons.
+    // Keep actions attached to the session that raised the notice.
     private void NotifySession(SessionRow row, string text, params (string Label, Action Run)[] actions) =>
         window.Notify(NoticeKind.Session, "session", text, row, actions: actions);
 
     // The original error or a hint comes on request, in the same place.
-    private void NotifyDetails(SessionRow row, string text, string details, (string Label, Action Run) next, bool full = false) =>
-        NotifySession(row, full ? text + "\n" + details : text, next,
-            (full ? Strings.HideDetails : Strings.Details, () => NotifyDetails(row, text, details, next, !full)));
+    private void NotifyDetails(SessionRow row, string text, string details, (string Label, Action Run) next,
+        bool full = false, Action? edit = null)
+    {
+        var message = full ? text + "\n" + details : text;
+        (string, Action) toggle = (full ? Strings.HideDetails : Strings.Details,
+            () => NotifyDetails(row, text, details, next, !full, edit));
+        if (edit != null) NotifySession(row, message, toggle, (Strings.EditHost, edit), next);
+        else NotifySession(row, message, next, toggle);
+    }
 
     // Launch failures have an actionable, persistent notice on the affected view.
     private void UpdateNotice()

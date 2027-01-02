@@ -130,13 +130,29 @@ extension Check {
         try wait("back after copy") { !panel.preview.isOpen && panel.focused }
         try Data((sample+"updated").utf8).write(to:source)
         try refresh("preview.md")
+        var chosen: UInt64 = 0
         panel.native.isolated = { _,value in
             native.append(value.string("operation"))
+            if value.string("operation") == "open" { chosen = value.number("handler") }
             return ["status":"ok"]
         }
         try run(panel.rowMenu(),"finder")
-        try run(panel.rowMenu(),"external")
-        try wait("reveal and open") { native.contains("open") && native.contains("reveal") }
+        guard let applications = panel.rowMenu().items.first(where:{ $0.title == fileLabel("external") })?.submenu,
+              applications.items.last?.title == label("file.otherApplication") else { throw Failure.failed("applications menu") }
+        if let preferred = NSWorkspace.shared.urlForApplication(toOpen:source) {
+            let name = FileManager.default.displayName(atPath:preferred.path)
+            try require(applications.items.first?.title == String(format:label("file.defaultApplication"),name),
+                        "the default app is first and labeled")
+        }
+        try fileBarrier(w,panel)
+        try require(!native.contains("open"), "building a submenu does not open a file")
+        if let first = applications.items.first, first.image != nil {
+            applications.performActionForItem(at:0)
+        } else {
+            panel.native.select(URL(fileURLWithPath:"/unavailable.app"),key:FileKey("preview.md"),
+                                view:view,revision:panel.list.revision,in:panel)
+        }
+        try wait("reveal and open") { chosen != 0 && native.contains("reveal") }
         let png = project.appendingPathComponent("icon.png")
         guard let rep = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:96,pixelsHigh:56,
                                          bitsPerSample:8,samplesPerPixel:3,hasAlpha:false,isPlanar:false,
@@ -219,6 +235,7 @@ extension Check {
         try wait("confirmed isolated deletion") { panel.list.indices[FileKey("preview.md")] == nil }
         try require(!FileManager.default.fileExists(atPath:source.path),"only confirmed item removed")
         try select("Reports")
+        try checkFilePickers()
         try checkTransferDisplay(w,panel,view:view,picture:picture)
         try checkFileFocusAndClosing(w,panel)
     }
@@ -287,6 +304,20 @@ extension Check {
         panel.isolatedClose = nil
     }
 
+    private static func checkFilePickers() throws {
+        for operation in ["chooseSources", "chooseFolders", "chooseDirectory"] {
+            guard let dialog = FileNative.dialog(for:operation,name:"") as? NSOpenPanel else {
+                throw Failure.failed("file picker")
+            }
+            try require(dialog.canChooseDirectories == (operation != "chooseSources") &&
+                        dialog.canChooseFiles == (operation == "chooseSources") &&
+                        dialog.allowsMultipleSelection == (operation != "chooseDirectory") &&
+                        !dialog.resolvesAliases, operation)
+        }
+        let save = FileNative.dialog(for:"saveAs",name:"notes.txt")
+        try require(!(save is NSOpenPanel) && save.nameFieldStringValue == "notes.txt", "save one file")
+    }
+
     private static func checkTransferDisplay(_ w:Workspace,_ panel:FileInspector,view:UInt64,
                                              picture:(String)throws->Void) throws {
         func send(_ value:Payload) { panel.changed(value,view:0) }
@@ -314,6 +345,35 @@ extension Check {
                 panel.focus()
             }
         }
+        let actions = ["issues", "resume", "remove"].map { ["action":$0, "title":fileLabel($0), "enabled":true] as Payload }
+        send(["kind":"transfer","task":"1","name":"Atlas","buttons":actions,"detail":"1 failed"])
+        summary(2)
+        guard let issues = find(HostButton.self,in:panel.body,{ $0.identifier?.rawValue == "issues" }),
+              let cell = issues.superview else { throw Failure.failed("folder actions") }
+        let buttons = cell.subviews.compactMap { $0 as? HostButton }.filter { !$0.isHidden }
+        try require(buttons.count == 3 && buttons.allSatisfy { $0.isEnabled && $0.image != nil } &&
+                    buttons[0].frame.maxX <= buttons[1].frame.minX && buttons[1].frame.maxX <= buttons[2].frame.minX,
+                    "three separate actions on a folder")
+        func chunk(_ task:String,_ start:Int,_ text:String,_ end:Bool) {
+            panel.changed(["kind":"transferIssues","task":task,"start":start,"end":end,
+                           "title":"Details","text":text,"copy":"Copy","close":"Close"],view:view)
+        }
+        let original = panel.isolatedCopy
+        var copied = ""
+        panel.isolatedCopy = { copied = $0 }
+        defer { panel.isolatedCopy = original }
+        chunk("1",0,"目录/one\n",false)
+        chunk("2",0,"other\n",false)
+        chunk("2",2,"gap\n",true)
+        try require(panel.transfers.details == nil, "missing chunk")
+        chunk("1",1,"two\n",true)
+        guard let alert = panel.transfers.details,
+              let text = (alert.accessoryView as? NSScrollView)?.documentView as? NSTextView else {
+            throw Failure.failed("transfer details sheet")
+        }
+        try require(!text.isEditable && text.isSelectable && text.string == "目录/one\ntwo\n", "ordered issues per task")
+        w.window.endSheet(alert.window,returnCode:.alertSecondButtonReturn)
+        try wait("copy all reported paths") { copied == text.string && panel.transfers.details == nil }
         summary(5)
         let folded = panel.transfers.height
         panel.transfers.expand()

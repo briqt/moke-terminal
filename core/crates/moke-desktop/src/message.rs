@@ -758,6 +758,11 @@ const TEXTS: &[Entry] = &[
         "Couldn't read settings. The defaults are in use.",
     ),
     Entry(
+        &["settings.invalid"],
+        "设置无效。请检查输入。",
+        "Invalid settings. Check your input.",
+    ),
+    Entry(
         &["settings.write", "storage.write"],
         "设置未保存。",
         "Settings weren't saved.",

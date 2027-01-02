@@ -46,7 +46,7 @@ extension Check {
                 }
                 try firstInput(w, after:"closing the zoomed pane")
             } else {
-                try exercisePanes(w, directory, settings:data, saved:&saved)
+                try exercisePanes(w, directory, home, settings:data, saved:&saved)
             }
             w.placement.flush()
             host.shutdown()
@@ -54,7 +54,7 @@ extension Check {
         }
     }
 
-    private static func exercisePanes(_ w: Workspace, _ directory: URL, settings: Payload, saved: inout [NSRect]) throws {
+    private static func exercisePanes(_ w: Workspace, _ directory: URL, _ home: URL, settings: Payload, saved: inout [NSRect]) throws {
         let win = w.window
         let initial = w.pane.terminal.grid.size(w.pane.bounds, scale:win.backingScaleFactor)
         try require(initial.cols == 120 && initial.rows == 30, "first terminal size")
@@ -117,7 +117,7 @@ extension Check {
         }
         for (pane,row) in [(left,first),(right,second)] {
             w.select(row)
-            send(pane,"clear; sh -c 'printf \"Session %s\\n\" \(row.id); exec cat'")
+            send(pane, try catCommand("\u{1b}[2J\u{1b}[HSession \(row.id)\n", in: home))
             try wait("cat ready") { contains(pane,"Session \(row.id)") }
         }
         try screenshot("side")
@@ -241,7 +241,7 @@ extension Check {
         try require(find != nil && left.findBar === find,"undo preserves the surviving pane")
         w.select(first)
         left.closeFind()
-        send(left,"sh -c 'printf \"checking %s\\n\" running; exec cat'")
+        send(left, try catCommand("checking running\n", in: home))
         try wait("process to confirm") { contains(left,"checking running") }
         w.requestClose()
         try wait("close confirmation") { w.awaitingConfirmation }

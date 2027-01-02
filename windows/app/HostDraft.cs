@@ -66,8 +66,10 @@ public sealed partial class MainWindow
 
     private void LeaveHost(bool cancel)
     {
+        var origin = editingSession;
         if (reviewHost == null) ShowList();
-        else DeferHostLeave(() => { }, cancel);
+        else if (DeferHostLeave(() => ReturnToSession(origin), cancel)) return;
+        ReturnToSession(origin);
     }
 
     private bool DeferHostLeave(Action resume, bool cancel = false)

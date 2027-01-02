@@ -43,6 +43,7 @@ internal static partial class Strings
     internal static string NoMatch => Zh ? "无匹配的主机" : "No matching hosts";
     internal static string AddHost => Zh ? "添加主机" : "Add host";
     internal static string AllHosts => Zh ? "全部主机…" : "All hosts…";
+    internal static string HostUpdated => Zh ? "主机设置已更新。" : "Host settings updated.";
     internal static string EditHost => Zh ? "编辑主机" : "Edit host";
     internal static string Refresh => Zh ? "刷新" : "Refresh";
     internal static string Delete => Zh ? "删除" : "Delete";

@@ -431,6 +431,35 @@ public sealed partial class MainWindow
         Cards.Children.Add(block);
     }
 
+    private void ShowSavedHost(string id)
+    {
+        ShowList();
+        var search = HostSearch.Text;
+        // The authoritative list can put a new host in a different row.
+        // Wait for it before taking the keyboard away from search.
+        ReadHosts(_ =>
+        {
+            if (HostSearch.Text == search && HostSearch.FocusState != FocusState.Unfocused)
+                RevealHost(id);
+        });
+    }
+
+    private void RevealHost(string id)
+    {
+        if (id.Length == 0 || !browsing || editingHost || modal || host.Closing ||
+            savedHosts?.Exists(h => h.Id == id) != true) return;
+        Button? Entry() => hostCards.Find(c => c.Source == "saved" && c.Id == id)?.Open;
+        if (Entry() == null && HostSearch.Text.Length != 0)
+        {
+            HostSearch.Text = "";
+            DrawCards();
+        }
+        if (Entry() is not { } button) return;
+        Root.UpdateLayout();
+        if (button.Focus(FocusState.Keyboard))
+            button.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.5 });
+    }
+
     private void UpdateHostTargets()
     {
         if (savedHosts == null) return;

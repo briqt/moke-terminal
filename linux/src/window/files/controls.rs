@@ -432,7 +432,10 @@ impl Files {
         }
         let model = self.model.borrow();
         let loc = &model.location;
-        let remote = loc["source"] == "remote" || loc["source"] == "telnet";
+        let remote = matches!(
+            loc["source"].as_str(),
+            Some("remote" | "telnet" | "localSsh")
+        );
         let hostname = if remote {
             text(&loc["host"])
         } else {
