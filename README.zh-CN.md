@@ -33,18 +33,15 @@
 
 <img src="docs/screenshot-macos.en.png" alt="macOS：本机与远端主机的会话" width="49%"> <img src="docs/screenshot-linux.en.png" alt="Linux：本机与远端主机的会话" width="49%">
 
-| | Android | Windows | macOS | Linux |
-|---|:---:|:---:|:---:|:---:|
-| 状态 | 正式版 | 正式版 | 正式版 | 正式版 |
-| 原生框架 | Jetpack Compose | WinUI 3 | AppKit | GTK 4、libadwaita |
-| 本机 Shell | — | ✓ | ✓ | ✓ |
-| SSH、mosh、Telnet | ✓ | ✓ | ✓ | ✓ |
-| tmux 远端会话 | ✓ | ✓ | ✓ | ✓ |
-| Tailscale、代理、端口转发 | ✓ | ✓ | ✓ | ✓ |
-| 远端文件管理 | ✓ | — | — | — |
-| 配置加密备份 | ✓ | — | — | — |
-
-iOS、iPadOS 与 HarmonyOS 版计划中。
+| | Android | iOS | HarmonyOS | Windows | macOS | Linux |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| 原生框架 | Jetpack Compose | 计&#8288;划&#8288;中 | 计划中 | WinUI 3 | AppKit | GTK 4 |
+| 本机 Shell | — | — | — | ✓ | ✓ | ✓ |
+| SSH、mosh、Telnet | ✓ | — | — | ✓ | ✓ | ✓ |
+| tmux 远端会话 | ✓ | — | — | ✓ | ✓ | ✓ |
+| Tailscale、代理、端口转发 | ✓ | — | — | ✓ | ✓ | ✓ |
+| 远端文件管理 | ✓ | — | — | 开发中 | 开发中 | 开&#8288;发&#8288;中 |
+| 配置加密备份 | ✓ | — | — | 计划中 | 计划中 | 计&#8288;划&#8288;中 |
 
 ## 下载
 

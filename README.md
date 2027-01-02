@@ -33,18 +33,15 @@ Native interfaces developed separately for Android, Windows, macOS and Linux, on
 
 <img src="docs/screenshot-macos.en.png" alt="macOS: sessions on local and remote hosts" width="49%"> <img src="docs/screenshot-linux.en.png" alt="Linux: sessions on local and remote hosts" width="49%">
 
-| | Android | Windows | macOS | Linux |
-|---|:---:|:---:|:---:|:---:|
-| Status | Stable | Stable | Stable | Stable |
-| Native framework | Jetpack Compose | WinUI 3 | AppKit | GTK 4, libadwaita |
-| Local shells | — | ✓ | ✓ | ✓ |
-| SSH, mosh, Telnet | ✓ | ✓ | ✓ | ✓ |
-| tmux remote sessions | ✓ | ✓ | ✓ | ✓ |
-| Tailscale, proxies, port forwarding | ✓ | ✓ | ✓ | ✓ |
-| Remote file management | ✓ | — | — | — |
-| Encrypted configuration backup | ✓ | — | — | — |
-
-Support for iOS, iPadOS and HarmonyOS is planned.
+| | Android | iOS | HarmonyOS | Windows | macOS | Linux |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Native framework | Jetpack Compose | Planned | Planned | WinUI 3 | AppKit | GTK 4 |
+| Local shells | — | — | — | ✓ | ✓ | ✓ |
+| SSH, mosh, Telnet | ✓ | — | — | ✓ | ✓ | ✓ |
+| tmux remote sessions | ✓ | — | — | ✓ | ✓ | ✓ |
+| Tailscale, proxies, port forwarding | ✓ | — | — | ✓ | ✓ | ✓ |
+| Remote file management | ✓ | — | — | In development | In development | In development |
+| Encrypted configuration backup | ✓ | — | — | Planned | Planned | Planned |
 
 ## Download
 
