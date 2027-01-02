@@ -24,6 +24,7 @@ extension PaneView {
                 + (network.isEmpty ? "" : " · " + network)
             panel(trust ? label("verify") : label(passphrase ? "passphrase" : "login"),
                   detail: trust ? detail + "\n" + prompt.string("algorithm") + "\n" + prompt.string("fingerprint") + "\n" + label("verifyNote") : detail + retry,
+                  keepTogether: trust ? [prompt.string("fingerprint")] : [],
                   fields: trust ? [] : [password], accessory: canSave ? save : nil, confirm: label(trust ? "trust" : "connect"),
                   cancelByDefault: trust,
                   accept: { [weak self, weak row] in
@@ -81,9 +82,17 @@ extension PaneView {
             self.enableInput()
             self.showStatus()
         }) { return }
-        let status = !row.waiting.isEmpty ? row.waiting :
-            (row.hostID != nil && row.phase == "starting" && row.prompt == nil && row.question == 0 ? label("connecting") : nil)
-        feedback.connection(status)
+        if !row.waiting.isEmpty { feedback.connection(row.waiting) }
+        else if row.hostID != nil && row.phase == "starting" && row.prompt == nil && row.question == 0 {
+            let cancel = row.openID.map { id in
+                (id, { [weak self, weak row] in
+                    guard let self, let row, self.session === row, row.openID == id,
+                          row.phase == "starting", row.prompt == nil, row.question == 0 else { return }
+                    self.host.cancel(id)
+                })
+            }
+            feedback.connection(label("connecting"), cancel: cancel)
+        } else { feedback.connection(nil) }
         if row.phase == "ready", !row.warnings.isEmpty {
             feedback.show(row.warnings.joined(separator: "  ·  "))
             row.warnings.removeAll()
@@ -113,13 +122,21 @@ extension PaneView {
             actions.append(retry)
         } else if row.reason != "manual" {
             // Trying again can't help. Its host was deleted or leads elsewhere by now.
-            let stale = row.hostID != nil && ["missing", "conflict"].contains(row.reason)
+            let stale = row.editedHost == nil && row.hostID != nil && ["missing", "conflict"].contains(row.reason)
             let again = row.hostID == nil ? "restart" : "reconnect"
             let retry = StripButton(label(stale ? "hosts" : again)) { [weak self] in
-                if stale { self?.showHosts?() } else { self?.retry?(row, nil) }
+                if stale { self?.showHosts?(nil) } else { self?.retry?(row, nil) }
+            }
+            if !stale, row.phase == "failed", !row.fromConfig, row.hostID != nil {
+                let attempt = row.attempt
+                actions.append(StripButton(label("editHost")) { [weak self, weak row] in
+                    guard let self, let row, self.session === row, row.attempt == attempt,
+                          row.stage == "disconnected" else { return }
+                    self.showHosts?(row)
+                })
             }
             let alternate = row.state.string("alternative")
-            if !stale && (alternate == "ssh" || alternate == "shell") {
+            if !stale && row.editedHost == nil && (alternate == "ssh" || alternate == "shell") {
                 let attempt = row.attempt
                 let action = StripButton(label(alternate == "shell" ? "plainShell" : "useSSH")) { [weak self, weak row] in
                     guard let self, let row, self.session === row, row.attempt == attempt else { return }
@@ -131,12 +148,8 @@ extension PaneView {
             retry.isEnabled = row.openID == nil && !row.clearing
             actions.append(retry)
         }
-        feedback.ended((row.jump ? row.hopName + " · " : "") + row.detail, actions: actions, preferBottom: true)
-    }
-
-    private func fingerprintDetails(_ row: SessionRow) -> String {
-        [row.hopName, hostError("changed"), label("previousFingerprint") + " " + row.oldFingerprint,
-         label("presentedFingerprint") + " " + row.newFingerprint].joined(separator: "\n")
+        let message = row.editedHost != nil ? label("hostUpdated") : (row.jump ? row.hopName + " · " : "") + row.detail
+        feedback.ended(message, actions: actions, preferBottom: true)
     }
 
     private func finishFingerprintPanel(_ row: SessionRow) {
@@ -155,7 +168,10 @@ extension PaneView {
             guard let row else { return false }
             return row.attempt == attempt && row.comparison == comparison
         }
-        panel(label("confirmClearPin"), detail: fingerprintDetails(row) + "\n\n" + label("clearNote"),
+        let prints = [label("previousFingerprint") + " " + row.oldFingerprint,
+                      label("presentedFingerprint") + " " + row.newFingerprint]
+        let detail = ([row.hopName, hostError("changed")] + prints + ["", label("clearNote")]).joined(separator: "\n")
+        panel(label("confirmClearPin"), detail: detail, keepTogether: prints,
               confirm: label("clear"), destructive: true, accept: { [weak self, weak row] in
             guard let self, let row, self.session === row, currentPin(), !row.clearing else { return }
             let result: (Payload) -> Void = { [weak self, weak row] reply in
@@ -185,11 +201,11 @@ extension PaneView {
     }
 
     /// Keep Return on Cancel when confirming would grant trust or discard work.
-    func panel(_ title: String, detail: String, fields: [NSTextField] = [], accessory: NSView? = nil, confirm: String,
+    func panel(_ title: String, detail: String, keepTogether: [String] = [], fields: [NSTextField] = [], accessory: NSView? = nil, confirm: String,
                        destructive: Bool = false, cancelByDefault: Bool = false, accept: @escaping () -> Void, reject: (() -> Void)? = nil) {
         dismiss()
         terminal.acceptsInput = false
-        let question = QuestionPanel(title, detail: detail, fields: fields, accessory: accessory, confirm: confirm,
+        let question = QuestionPanel(title, detail: detail, keepTogether: keepTogether, fields: fields, accessory: accessory, confirm: confirm,
                                      destructive: destructive, cancelByDefault: cancelByDefault, accept: accept, reject: reject)
         card = question
         feedback.connection(nil)
