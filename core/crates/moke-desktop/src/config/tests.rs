@@ -685,3 +685,74 @@ fn an_entry_is_headed_by_the_path_of_its_file_however_many_it_holds() {
         desktop.catalog.finish().await;
     });
 }
+
+#[test]
+fn local_ssh_defaults_and_restoration_are_bound_to_the_original_host() {
+    use crate::window::{Action, Open, Pane, Remote, Window};
+    let profile = Profile::new();
+    let bin = profile.home.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/bin/sh", bin.join("ssh")).unwrap();
+    #[cfg(windows)]
+    fs::write(bin.join("ssh.exe"), []).unwrap();
+    let path = profile.ssh.join("config");
+    fs::write(
+        &path,
+        "Host alias\n PKCS11Provider test\nHost refused\n RefuseConnection no\n",
+    )
+    .unwrap();
+    let desktop = profile.desktop();
+    desktop.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let list = desktop.catalog.list().await.unwrap();
+            let card = &list["config"][0];
+            assert_eq!(card["localSsh"], true, "{card}");
+            assert!(!card.to_string().contains("bin/ssh"));
+            let mut refused = list["config"][1].clone();
+            refused["mode"] = "local".into();
+            refused["localSsh"] = true.into();
+            assert_eq!(
+                desktop.catalog.resolve(&refused).await.err(),
+                Some("unsupported")
+            );
+            let host = desktop
+                .catalog
+                .resolve_default(&json!({"sshConfig":"alias"}))
+                .await
+                .unwrap();
+            assert!(host.local_ssh());
+            assert!(host.config.as_ref().unwrap().hop(false).is_none());
+            let link = desktop.sessions.first(host).await.unwrap();
+            let saved = Remote::capture(&link);
+            let pane = Pane {
+                open: Open::Host(saved.clone()),
+                title: String::new(),
+                dir: String::new(),
+            };
+            let window = Window::ordered(2, [(1, pane.clone()), (2, pane)]);
+            let rows = window.startup(&desktop.catalog).await;
+            assert_eq!(rows[0].action, Action::OnSelect);
+            assert_eq!(rows[1].action, Action::Start);
+            let restored = saved.resolve(&desktop.catalog).await.unwrap();
+            assert!(restored.local_ssh());
+            assert_eq!(restored.card["id"], card["id"]);
+            let mut changed = desktop.catalog.config_changes();
+            fs::write(
+                path,
+                "Host alias\n HostName changed.example\n PKCS11Provider other\n",
+            )
+            .unwrap();
+            changed.changed().await.unwrap();
+            assert_eq!(desktop.catalog.resolve(card).await.err(), Some("conflict"));
+            assert_eq!(
+                saved.resolve(&desktop.catalog).await.err(),
+                Some("conflict")
+            );
+            desktop.sessions.close(&link).await;
+            desktop.catalog.finish().await;
+        })
+        .await
+        .unwrap()
+    })
+}

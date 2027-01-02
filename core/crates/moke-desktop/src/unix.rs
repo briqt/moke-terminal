@@ -4,11 +4,12 @@
 //! Run discovery and launch preparation off the UI thread.
 pub mod crash;
 pub(crate) mod directory;
-mod discover;
+pub(crate) mod discover;
 pub(crate) mod file_copy;
 #[cfg(target_os = "linux")]
 pub mod image_worker;
 mod images;
+mod login_path;
 pub mod preferences;
 pub mod storage;
 mod window_file;
@@ -48,6 +49,47 @@ fn clean_options(id: &ShellId) -> Option<&'static [&'static str]> {
 }
 
 impl Launch {
+    pub(crate) fn ssh(
+        client: discover::Ssh,
+        args: Vec<OsString>,
+        home: PathBuf,
+        version: &str,
+        chinese: bool,
+    ) -> crate::remote::Result<Self> {
+        let discover::Ssh { program, login } = client;
+        let Some(login) = login else {
+            let mut launch = Self::isolated(&home, &home, &program, args, version)
+                .map_err(|_| "launch.start")?;
+            // ssh uses SHELL for its own proxy commands. It must never call itself.
+            if let Some((_, shell)) = launch
+                .program
+                .environment
+                .iter_mut()
+                .find(|(k, _)| k == "SHELL")
+            {
+                *shell = "/bin/sh".into();
+            }
+            launch.login = false;
+            return Ok(launch);
+        };
+        let mut launch = Self::prepare(
+            "ssh".into(),
+            String::new(),
+            Program {
+                program,
+                args,
+                directory: Some(home),
+                ..Program::default()
+            },
+            &login.shell,
+            version,
+            if chinese { "zh" } else { "en" },
+            false,
+        );
+        login.apply(&mut launch.program.environment);
+        Ok(launch)
+    }
+
     /// Probe the account every time the automatic profile opens.
     pub fn automatic(version: &str, locale: &str) -> io::Result<Self> {
         let account = discover::profile()?;

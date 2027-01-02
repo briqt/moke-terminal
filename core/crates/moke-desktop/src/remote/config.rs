@@ -171,7 +171,7 @@ async fn scan(
     mut saved: Vec<Stored<RestoreHost>>,
     observe: Option<tokio::sync::oneshot::Sender<Arc<Changes>>>,
 ) -> Result<(Snapshot, SshConfigDirectory)> {
-    reading(&CONFIGURATION, move || {
+    let (mut snapshot, directory, needs_client) = reading(&CONFIGURATION, move || {
         let snapshot = match observe {
             Some(tx) => Snapshot::for_listing(profile, |changes| {
                 let _ = tx.send(changes);
@@ -192,12 +192,29 @@ async fn scan(
             Some(&snapshot.matches),
         )
         .map_err(|_| "too_large")?;
-        if !snapshot.changes.valid() {
-            return Err("busy");
-        }
-        Ok((snapshot, directory))
+        let needs_client = snapshot.system_failure.is_none()
+            && directory
+                .groups
+                .iter()
+                .flat_map(|(_, rows)| rows)
+                .chain(&directory.code_hosts)
+                .chain(directory.represented.iter().map(|(_, row)| row))
+                .any(|row| match row.usage {
+                    SshConfigUse::Local(_) => true,
+                    SshConfigUse::Evaluated => settings(&snapshot.roots, row).is_err(),
+                    SshConfigUse::Blocked(_) => false,
+                });
+        Ok((snapshot, directory, needs_client))
     })
-    .await
+    .await?;
+    if needs_client {
+        let roots = snapshot.roots.clone();
+        snapshot.ssh = reading(&CONFIGURATION, move || Ok(system_ssh::discover(&roots))).await?;
+    }
+    if !snapshot.changes.valid() {
+        return Err("busy");
+    }
+    Ok((snapshot, directory))
 }
 
 impl Source {
@@ -315,6 +332,12 @@ impl source::Source for Source {
                     out["configError"] = "read".into();
                 }
             }
+            if snapshot.ssh.is_none() && snapshot.system_failure.is_none() {
+                for card in items.iter_mut().filter(|c| c["mode"] == "local") {
+                    card["localSshNotice"] =
+                        system_ssh::explain(card, catalog.chinese(), false).into();
+                }
+            }
             out["config"] = Value::Array(items);
             out["missingIncludes"] = directory.missing_includes.into();
             out["skipped"] = directory
@@ -361,7 +384,13 @@ impl source::Source for Source {
                 return Err("conflict");
             }
             let (snapshot, directory) = scan(self.profile.clone(), saved, None).await?;
-            let (card, target, host, jump) = select_card(&snapshot, &directory, reference)?;
+            let (card, row) = select_card(&snapshot, &directory, reference)?;
+            let target = way(id, row);
+            if card["localSsh"] == true {
+                let client = system_ssh::login(snapshot, &card)?;
+                return Ok((card, target, client));
+            }
+            let (host, jump) = settings(&snapshot.roots, row).map_err(|_| "unsupported")?;
             let (host_files, jump_files) =
                 verify_paths(snapshot.roots, &host, jump.as_ref()).await?;
             let access = Access {
@@ -389,12 +418,12 @@ impl source::Source for Source {
     }
 }
 
-// Finish all borrows of the directory before the next asynchronous file check.
-fn select_card(
+// Never use the caller's displayed options, executable, path or alias.
+fn select_card<'a>(
     snapshot: &Snapshot,
-    directory: &SshConfigDirectory,
+    directory: &'a SshConfigDirectory,
     reference: &Value,
-) -> Result<(Value, EffectiveTarget, ConfigHop, Option<ConfigHop>)> {
+) -> Result<(Value, &'a ConfiguredHost)> {
     let id = reference["id"].as_str().ok_or("invalid")?;
     let rows = directory
         .groups
@@ -421,8 +450,7 @@ fn select_card(
         &mut Groups::new(),
     )?;
     source::EntryRoute::from_card(&card, None)?.check(reference)?;
-    let (host, jump) = settings(&snapshot.roots, row).map_err(|_| "unsupported")?;
-    Ok((card, way(id, row), host, jump))
+    Ok((card, row))
 }
 
 fn hash(value: Value) -> String {
@@ -544,6 +572,8 @@ fn describe(
         "system":system,"hidden":hidden});
     if let Some(path) = &snapshot.system_failure {
         card["reasonFile"] = path.as_str().into();
+    } else if mode == "local" && snapshot.ssh.is_some() {
+        card["localSsh"] = true.into();
     }
     if !at.is_empty() {
         card["reasonJump"] = at.into();
@@ -704,6 +734,7 @@ mod tests {
         let snapshot = Snapshot {
             roots,
             system_failure: None,
+            ssh: None,
             files,
             context: SshConfigContext {
                 home: home.to_str().unwrap().into(),

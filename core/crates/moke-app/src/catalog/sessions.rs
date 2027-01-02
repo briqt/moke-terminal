@@ -273,8 +273,8 @@ impl Sessions {
         }
         let target = &host.target;
         let stamp = tmux_target_stamp(&target.host, target.jump.as_ref(), target.network.as_ref());
-        let telnet = target.host.telnet;
-        let enabled = !telnet && host.config.is_none() && host.card["tmux"] == true;
+        let standalone = target.host.telnet || host.local_ssh();
+        let enabled = !standalone && host.config.is_none() && host.card["tmux"] == true;
         let scope = TmuxScope {
             target_stamp: stamp.clone(),
             connection_id: crate::new_id().map_err(|_| "start")?,
@@ -282,7 +282,7 @@ impl Sessions {
         };
         let host_id = target.host.id.clone();
         let ticket = match ticket {
-            _ if telnet => 0,
+            _ if standalone => 0,
             Some(ticket) => ticket,
             None => self
                 .port
@@ -324,7 +324,7 @@ impl Sessions {
             read_at: Default::default(),
             refresh_after_write: Default::default(),
         });
-        if telnet {
+        if standalone {
             return Ok(link);
         }
         if let Some(server) = server {
@@ -359,7 +359,7 @@ impl Sessions {
         Ok(link)
     }
     pub async fn rejected(&self, link: &Link) {
-        if link.host.target.host.telnet {
+        if link.host.target.host.telnet || link.host.local_ssh() {
             return;
         }
         let _ = self
@@ -389,7 +389,7 @@ impl Sessions {
     // A pane can be cancelled before the next layout pass. Give its link
     // an owner immediately so the same pass also retires that registration.
     pub fn adopt(&self, link: &Link) {
-        if link.host.target.host.telnet {
+        if link.host.target.host.telnet || link.host.local_ssh() {
             return;
         }
         let mut data = self.data.lock().unwrap();

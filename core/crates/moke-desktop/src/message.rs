@@ -841,6 +841,11 @@ const TEXTS: &[Entry] = &[
         "The image has more than 75 megapixels and can't be pasted.",
     ),
     Entry(
+        &["paste.localSsh", "drop.localSsh"],
+        "此主机由本机 ssh 连接，无法上传文件和图片。",
+        "Files and images can't be uploaded through local ssh.",
+    ),
+    Entry(
         &["paste.telnet", "drop.telnet"],
         "Telnet 会话无法上传文件和图片。",
         "Files and images can't be uploaded in a Telnet session.",

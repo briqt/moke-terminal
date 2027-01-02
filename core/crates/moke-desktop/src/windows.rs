@@ -5,7 +5,7 @@
 mod batch;
 pub(crate) mod config;
 pub mod crash;
-mod discover;
+pub(crate) mod discover;
 mod registry;
 pub mod shell;
 mod version;

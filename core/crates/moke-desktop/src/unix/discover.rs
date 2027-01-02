@@ -27,6 +27,36 @@ fn executable(path: &Path) -> Option<(String, u128)> {
     ))
 }
 
+/// Keep a fallback environment paired with the executable found through it
+/// even if a subsequent request succeeds in querying the login shell.
+pub(crate) struct Ssh {
+    pub(super) program: PathBuf,
+    pub(super) login: Option<super::login_path::Login>,
+}
+
+pub(crate) fn ssh(home: Option<&Path>) -> Option<Ssh> {
+    if let Some(home) = home {
+        let program = home.join("bin/ssh");
+        executable(&program)?;
+        return Some(Ssh {
+            program,
+            login: None,
+        });
+    }
+    let login = super::login_path::current();
+    Some(Ssh {
+        program: ssh_on_path(&login.path)?,
+        login: Some(login),
+    })
+}
+
+fn ssh_on_path(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("ssh"))
+        .find(|file| executable(file).is_some())
+}
+
 pub(super) fn profile() -> io::Result<Account> {
     let mut account = moke_pty::account().unwrap_or_else(|_| Account {
         home: PathBuf::new(),
@@ -127,4 +157,20 @@ pub(super) fn directory_exists(path: &Path) -> bool {
         && rx
             .recv_timeout(std::time::Duration::from_secs(1))
             .unwrap_or(false)
+}
+
+#[test]
+fn ssh_uses_path_order_and_the_fixture_directory_only_when_isolated() {
+    let profile = crate::config::tests::Profile::new();
+    let root = profile.ssh.parent().unwrap();
+    for dir in ["bin", "one", "two"] {
+        fs::create_dir(root.join(dir)).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", root.join(dir).join("ssh")).unwrap();
+    }
+    for (first, second) in [("one", "two"), ("two", "one")] {
+        let path = env::join_paths([root.join(first), root.join(second)]).unwrap();
+        assert_eq!(ssh_on_path(&path), Some(root.join(first).join("ssh")));
+    }
+    assert_eq!(ssh(Some(root)).unwrap().program, root.join("bin/ssh"));
+    assert!(ssh_on_path(std::ffi::OsStr::new(":relative:.:")).is_none());
 }

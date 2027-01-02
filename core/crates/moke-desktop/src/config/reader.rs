@@ -248,6 +248,7 @@ impl Snapshot {
         Ok(Self {
             roots,
             system_failure,
+            ssh: None,
             files,
             context,
             changes,

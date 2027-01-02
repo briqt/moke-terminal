@@ -238,6 +238,9 @@ impl Login {
     }
 
     pub fn port(self: &Arc<Self>) -> Result<Port> {
+        if self.host.local_ssh() {
+            return Err("unsupported");
+        }
         let owner = Arc::downgrade(self);
         let base = self.base.clone().with_reports(Arc::new(
             move |op: OperationId, hop: Hop, report: Report<'_>| {
@@ -320,7 +323,7 @@ impl Login {
                 remember: hop.remember,
                 // Other orders and filters are left to the local client.
                 auth: ConfiguredAuth {
-                    text: config.login_text(self.catalog.chinese.load(Ordering::Relaxed)),
+                    text: config.login_text(self.catalog.chinese.load(Ordering::Relaxed))?,
                     public_key: true,
                     keyboard_interactive: true,
                     password: true,
@@ -749,6 +752,9 @@ impl Login {
         ended: bool,
         publish: impl FnOnce(Value),
     ) {
+        if self.host.local_ssh() {
+            row["localSsh"] = true.into();
+        }
         let alternative = if ended {
             self.alternative(row["reason"].as_str().unwrap_or(""), link)
         } else {

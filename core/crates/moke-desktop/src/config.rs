@@ -29,8 +29,14 @@ pub(crate) struct Roots {
     pub isolated: bool,
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) type Ssh = crate::unix::discover::Ssh;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) type Ssh = PathBuf;
+
 pub(crate) struct Snapshot {
     pub roots: Roots,
+    pub ssh: Option<Ssh>,
     /// Only a catalog listing can be incomplete. Never authorize its routes.
     pub system_failure: Option<String>,
     pub files: Vec<SshConfigFile>,

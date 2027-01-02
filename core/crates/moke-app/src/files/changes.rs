@@ -242,7 +242,7 @@ fn checked_name(binding: &Binding, name: &str) -> Result<String, &'static str> {
     let ok = match binding {
         Binding::Local(system) => files::valid_name(*system, name),
         Binding::Remote { .. } => valid_entry_name(name),
-        Binding::Telnet => false,
+        Binding::Telnet | Binding::LocalSsh => false,
     };
     if ok {
         Ok(name.to_owned())
