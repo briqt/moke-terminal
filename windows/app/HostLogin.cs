@@ -11,7 +11,7 @@ namespace MokeTerminal;
 
 public sealed partial class MainWindow
 {
-    private Action? cancelKey;
+    private Action? cancelKey, reloadHostKeys;
     private sealed record KeyChoice(string Id, string Name, string Algorithm, string Fingerprint, string PublicKey)
     {
         internal JsonObject Reference() => new() { ["id"] = Id, ["name"] = Name, ["fingerprint"] = Fingerprint };
@@ -212,6 +212,8 @@ public sealed partial class MainWindow
             clearHiddenWarning();
             if (auth.SelectedIndex == 1) LoadKeys();
         }
+        // The picker owns its list. Re-read it without replacing the editor or its draft.
+        reloadHostKeys = () => { if (page == editPage && auth.SelectedIndex == 1) LoadKeys(); };
         auth.SelectionChanged += (_, _) => UpdateAuth();
         UpdateAuth();
 

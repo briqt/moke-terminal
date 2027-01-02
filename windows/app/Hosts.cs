@@ -111,6 +111,7 @@ public sealed partial class MainWindow
 
     internal void ShowHosts()
     {
+        if (ShowsBackups && DeferBackupLeave(ShowHosts)) return;
         bool entering = !browsing;
         if (!remoteEnabled || host.Closing || modal || !Bind(null)) return;
         if (narrow && expandOnce)

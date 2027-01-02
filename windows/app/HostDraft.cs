@@ -72,6 +72,7 @@ public sealed partial class MainWindow
 
     private bool DeferHostLeave(Action resume, bool cancel = false)
     {
+        if (ShowsBackups && DeferBackupLeave(resume)) return true;
         if (reviewHost == null || !browsing) return false;
         if (hostWrite || discardHost != null) return true;
         var decision = reviewHost(null, cancel);

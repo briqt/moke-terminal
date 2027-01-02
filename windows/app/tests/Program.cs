@@ -985,8 +985,50 @@ internal static unsafe class Program
         if (keys.ConsumeRemainder(9, true, true)) throw new Exception("Held session switch stopped repeating");
     }
 
+    private static void CheckBackups()
+    {
+        if (BackupCommand.LongEnough("123456🧭") || !BackupCommand.LongEnough("1234567🧭"))
+            throw new Exception("Backup password length counted UTF-16 units");
+        var fields = new JsonObject { ["username"] = "test" };
+        using (var command = new BackupCommand("configure", fields, " server ", " 🔐 password "))
+        {
+            using var doc = JsonDocument.Parse(command.Bytes.ToArray());
+            if (doc.RootElement.Str("password") != " server " || doc.RootElement.Str("passphrase") != " 🔐 password " ||
+                fields.ContainsKey("password") || fields.ContainsKey("passphrase")) throw new Exception("Credential encoding");
+        }
+        using (var reuse = new BackupCommand("export", null, null, null))
+        {
+            using var doc = JsonDocument.Parse(reuse.Bytes.ToArray());
+            if (doc.RootElement.TryGetProperty("passphrase", out _)) throw new Exception("Expected saved password");
+        }
+        foreach (int length in new[] { 0, 12, 32768, 32769 })
+        {
+            using var time = new CancellationTokenSource();
+            using var source = new MemoryStream(Enumerable.Repeat((byte)42, length).ToArray());
+            using var reply = new BackupResponse();
+            bool fits = reply.Read(source, 32768, time, TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            if (fits != (length <= 32768)) throw new Exception("Backup response size");
+            byte[] buffer = reply.Bytes;
+            if (fits)
+            {
+                reply.Complete(200, "\"tag\"", null);
+                using var doc = JsonDocument.Parse(reply.Metadata.WrittenMemory);
+                if (doc.RootElement.Str("etag") != "\"tag\"" || reply.Length != length)
+                    throw new Exception("Backup response metadata");
+            }
+            else
+            {
+                reply.Fail("TooLarge");
+                if (reply.Length != 0) throw new Exception("Partial response");
+            }
+            reply.Dispose();
+            if (buffer.Any(b => b != 0)) throw new Exception("Retained backup response");
+        }
+    }
+
     public static void Main(string[] args)
     {
+        CheckBackups();
         foreach (var path in new[] { @"C:\", @"\\server\share\", "x\ud800y", "\udc00", "a🧭" })
         {
             using var key = JsonDocument.Parse(Native.FileKey(path).ToJsonString());

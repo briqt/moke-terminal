@@ -27,6 +27,7 @@ internal sealed class Host
     internal ulong NextSurface() => ++nextSurface;
     private nint handle;
     private bool polling;
+    private readonly BackupHttp backupHttp = new();
     private readonly DispatcherQueueTimer shutdownTimer;
     private readonly uint shutdownBudget = Native.moke_shutdown_budget_ms();
     private long started;
@@ -119,6 +120,16 @@ internal sealed class Host
         using var output = new MemoryStream();
         using (var writer = new Utf8JsonWriter(output)) args.WriteTo(writer);
         return Submit(output.GetBuffer().AsSpan(0, (int)output.Length), write, complete, out id, operation is "open" or "restart");
+    }
+
+    internal bool SendBackup(string action, JsonObject? fields, string? password, string? passphrase,
+        Action<JsonElement> complete, out ulong id)
+    {
+        id = 0;
+        if (Closing) return false;
+        using var command = new BackupCommand(action, fields, password, passphrase);
+        return Submit(command.Bytes, action is "apply" or "save" or "configure" or "clear" or "delete" or "upload",
+            complete, out id);
     }
 
     internal bool SaveKey(string method, string name, string source, string passphrase, bool remember,
@@ -246,6 +257,13 @@ internal sealed class Host
                 }
                 using var doc = JsonDocument.Parse(buffer.AsMemory(0, (int)length));
                 var message = doc.RootElement;
+                if (message.Str("event") is "backupHttp" or "backupHttpCancel")
+                {
+                    var requestId = message.Field("value").Number("request");
+                    if (message.Str("event") == "backupHttp") backupHttp.Start(this, requestId);
+                    else backupHttp.Cancel(requestId);
+                    continue;
+                }
                 if (message.Str("event") == "pasteConfirm")
                 {
                     try { if (!Closing) Received?.Invoke(message); }
@@ -306,6 +324,7 @@ internal sealed class Host
     {
         if (Closing) return;
         Phase = ClosePhase.Preparing;
+        backupHttp.Stop();
         started = Environment.TickCount64;
         fallback.Stop();
         shutdownTimer.Start();

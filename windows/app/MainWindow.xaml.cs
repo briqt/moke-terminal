@@ -42,7 +42,7 @@ public sealed partial class MainWindow : Window
     private long navigationEpoch;
     private readonly DispatcherTimer elapsed = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool settings => Preferences.Visibility == Visibility.Visible;
-    private bool modal => host.Phase == ClosePhase.Confirming || discardHost != null || restartRequested;
+    private bool modal => host.Phase == ClosePhase.Confirming || discardHost != null || backupDialog != null || restartRequested;
     private bool offTerminal => settings || browsing;
 
     // Resource lookup may return an untyped WinRT wrapper in a native build.
@@ -187,6 +187,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         var value = msg.Field("value");
+        if (kind == "backupRefresh") { RefreshBackupData(value); return; }
         if (kind == "configChanged") { ConfigurationChanged(); return; }
         if (kind is "surfaceReady" or "surfaceReleased" or "surfaceFallback")
         {
@@ -534,6 +535,7 @@ public sealed partial class MainWindow : Window
         updateStop?.Cancel();
         updatePanel?.Hide();
         ResetNetworkPage();
+        ClearBackupPage();
         ClearHostPassword();
         StopMaterial(flush);
         keys?.Dispose();

@@ -23,6 +23,7 @@ public sealed partial class MainWindow
     {
         if (hostPassword != null) hostPassword.Password = "";
         hostPassword = null;
+        reloadHostKeys = null;
     }
 
     private void ShowList()

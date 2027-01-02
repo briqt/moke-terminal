@@ -46,12 +46,14 @@ public sealed partial class MainWindow
         terminalOpacity.ValueChanged += (_, _) =>
         {
             opacityValue.Text = $"{terminalOpacity.Value:0}%";
+            if (loading) return;
             Resize(true);
             opacityDelay.Stop();
             opacityDelay.Start();
         };
         terminalTransparent.Toggled += (_, _) =>
         {
+            if (loading) return;
             RetryMaterial();
             UpdateMaterialControls();
             Save("terminalTransparent", terminalTransparent.IsOn);

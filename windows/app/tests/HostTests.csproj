@@ -13,6 +13,7 @@
     <Compile Include="../WindowLayout.cs" Link="WindowLayout.cs" />
     <Compile Include="../WindowShortcuts.cs" Link="WindowShortcuts.cs" />
     <Compile Include="../RemoteProtocol.cs" Link="RemoteProtocol.cs" />
+    <Compile Include="../BackupProtocol.cs" Link="BackupProtocol.cs" />
     <Compile Include="../Protocol.cs" Link="Protocol.cs" />
     <Compile Include="../DefaultStrings.cs" Link="DefaultStrings.cs" />
     <Compile Include="../HostStrings.cs" Link="HostStrings.cs" />

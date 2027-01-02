@@ -64,14 +64,16 @@ public sealed partial class MainWindow
             navigation.ColumnSpacing = small ? 4 : 0;
             navigation.Width = small ? double.NaN : 212;
             navigation.Margin = small ? new Thickness(8) : new Thickness(4, 12, 4, 0);
-            // In the top row the two short labels take their natural widths.
-            // Only the middle label needs to wrap between words.
+            // Keep the four choices reachable at the minimum window width.
+            bool paired = small && e.NewSize.Width < 570 * system.TextScaleFactor;
+            navigation.ColumnDefinitions[0].Width = navigation.ColumnDefinitions[3].Width =
+                paired ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
             for (int i = 0; i < navigation.Children.Count; i++)
             {
                 var row = (Grid)navigation.Children[i];
-                Grid.SetRow(row, small ? 0 : i);
-                Grid.SetColumn(row, small ? i : 0);
-                Grid.SetColumnSpan(row, small ? 1 : 3);
+                Grid.SetRow(row, paired ? i / 2 : small ? 0 : i);
+                Grid.SetColumn(row, paired ? i % 2 * 2 : small ? i : 0);
+                Grid.SetColumnSpan(row, paired ? 2 : small ? 1 : 4);
                 var button = (Button)row.Children[0];
                 if (small) button.Padding = new Thickness(6, 5, 6, 5);
                 else button.ClearValue(Control.PaddingProperty);
@@ -81,10 +83,11 @@ public sealed partial class MainWindow
             Grid.SetColumn(OptionsLayer, small ? 0 : 1);
             Grid.SetColumnSpan(OptionsLayer, small ? 2 : 1);
             SetPaneEdge(OptionsLayer, !small);
-            appearance.Margin = input.Margin = about.Margin = new Thickness(small ? 16 : 32);
+            appearance.Margin = input.Margin = backups.Margin = about.Margin = new Thickness(small ? 16 : 32);
         };
         void Page(Button button, Border selection, StackPanel page, string title, FrameworkElement icon)
         {
+            AutomationProperties.SetName(button, title);
             button.MinHeight = 36;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
@@ -108,6 +111,7 @@ public sealed partial class MainWindow
         }
         Page(appearanceButton, appearanceHighlight, appearance, Strings.Appearance, new FontIcon { Glyph = "\uE790", FontSize = 16 });
         Page(inputButton, inputHighlight, input, Strings.Input, new ContentControl { Style = StyleFor("ConsoleGlyph"), Width = 16, Height = 16 });
+        Page(backupButton, backupHighlight, backups, Strings.Backups, new FontIcon { Glyph = "\uE753", FontSize = 16 });
         Page(aboutButton, aboutHighlight, about, Strings.About, new FontIcon { Glyph = "\uE946", FontSize = 16 });
         SetUpUpdates();
         AutomationProperties.SetAutomationId(aboutButton, "AboutPage");
@@ -332,6 +336,7 @@ public sealed partial class MainWindow
     private bool ShowsAbout => settings && ReferenceEquals(options.Content, about);
 
     private Button CurrentSettingsButton => ReferenceEquals(options.Content, about) ? aboutButton :
+        ReferenceEquals(options.Content, backups) ? backupButton :
         ReferenceEquals(options.Content, input) ? inputButton : appearanceButton;
 
     private void RefreshFolderMenu()
@@ -344,6 +349,7 @@ public sealed partial class MainWindow
     private void Settings(StackPanel page, string? reportId = null)
     {
         if (host.Closing || modal) return;
+        if (ShowsBackups && page == backups) { BackToBackupList(); return; }
         if (DeferHostLeave(() => Settings(page, reportId))) return;
         if (ReferenceEquals(page, input)) RefreshFolderMenu();
         bool entering = !settings;
@@ -363,7 +369,9 @@ public sealed partial class MainWindow
         }
         Select(appearanceButton, appearanceHighlight);
         Select(inputButton, inputHighlight);
+        Select(backupButton, backupHighlight);
         Select(aboutButton, aboutHighlight);
+        if (page == backups) StartBackupPage();
         if (page == about) ShowAbout(reportId);
         UpdateHeader();
         Root.UpdateLayout();
@@ -389,6 +397,7 @@ public sealed partial class MainWindow
     private void BackFromSettings()
     {
         if (!settings || host.Closing || modal) return;
+        if (ShowsBackups && (BackToBackupList() || DeferBackupLeave(BackFromSettings))) return;
         if (!browsing && current == null && remoteEnabled)
         {
             ShowHosts();
@@ -474,12 +483,17 @@ public sealed partial class MainWindow
     {
         sidebarWidth = Math.Clamp(data.Int("sidebarWidth", 248), 200, 360);
         collapsed = data.Flag("collapsed");
+        RestoreTheme(data);
+        SetUpMaterial(data);
+    }
+
+    private void RestoreTheme(JsonElement data)
+    {
         font = data.Int("font", 21);
         if (font == 0) font = 21;
         size.Value = font / 2.0;
         themes.SelectedIndex = Math.Max(0, Array.IndexOf(themeIds, data.Str("theme")));
         transparent.IsOn = data.Field("transparent").ValueKind != JsonValueKind.False;
-        SetUpMaterial(data);
     }
 
     private void RestoreInput(JsonElement data)

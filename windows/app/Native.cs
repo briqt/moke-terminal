@@ -60,7 +60,7 @@ internal static unsafe partial class Native
             if (!char.IsSurrogate(text[i])) continue;
             if (char.IsSurrogatePair(text, i)) { i++; continue; }
             var units = new JsonArray();
-            foreach (char c in text) units.Add(JsonValue.Create((int)c));
+            foreach (char c in text) units.Add((JsonNode)(int)c);
             return units;
         }
         return JsonValue.Create(text)!;

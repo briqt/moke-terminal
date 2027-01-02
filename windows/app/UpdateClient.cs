@@ -94,12 +94,15 @@ internal static class UpdateClient
             return Missing(unchecked((uint)e.HResult) switch
             {
                 0x80072EE2 => "timeout",
-                // Its date, its name, who issued it, several of these, not valid or revoked.
-                0x80072F05 or 0x80072F06 or 0x80072F0D or 0x80072F17 or 0x80072F89 or 0x80072F8A => "certificate",
+                _ when CertificateError(e) => "certificate",
                 _ => "network"
             });
         }
     }
+
+    // Certificate date, name, issuer, policy, validity or revocation.
+    internal static bool CertificateError(Exception e) => unchecked((uint)e.HResult) is
+        0x80072F05 or 0x80072F06 or 0x80072F0D or 0x80072F17 or 0x80072F89 or 0x80072F8A;
 
     // Empty if there is more than the limit or it is no text.
     private static async Task<string> Read(IHttpContent content, long limit, CancellationToken time)

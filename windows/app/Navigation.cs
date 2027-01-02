@@ -41,7 +41,7 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(control, name);
     }
 
-    private bool SettingsPopupOpen => rightClick.IsDropDownOpen || shellChoice.IsDropDownOpen ||
+    private bool SettingsPopupOpen => backupDialog != null || rightClick.IsDropDownOpen || shellChoice.IsDropDownOpen ||
         themes.IsDropDownOpen || folders.IsDropDownOpen || updatePanel != null ||
         VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot)
             .Any(p => p.IsLightDismissEnabled || p.Child is MenuFlyoutPresenter or FlyoutPresenter);
