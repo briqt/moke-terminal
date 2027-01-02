@@ -87,6 +87,12 @@ impl Deck {
         self.pending.set(Some((view, request, self.generation())));
     }
 
+    pub fn removed(&self, view: u64) {
+        if self.pending.get().is_some_and(|(id, _, _)| id == view) {
+            self.pending.set(None);
+        }
+    }
+
     pub fn slot(&self, view: u64) -> Rectangle {
         self.layout
             .borrow()
@@ -209,6 +215,16 @@ impl Window {
         {
             return;
         }
+        // Finish the pending open as soon as the new tree contains it.
+        // A newer selection may still be waiting for its own zoom reply.
+        if let Some((id, _, at)) = d.pending.get()
+            && self.tab(id).is_some()
+        {
+            d.pending.set(None);
+            if at == d.generation() && self.select(id) {
+                return;
+            }
+        }
         // Keep the old input binding paused until the selected pane is visible.
         if d.edits
             .borrow()
@@ -220,14 +236,6 @@ impl Window {
         if d.restore.borrow().is_some() {
             self.restore_panes();
             return;
-        }
-        if let Some((id, _, at)) = d.pending.get()
-            && self.tab(id).is_some()
-        {
-            d.pending.set(None);
-            if at == d.generation() && self.select(id) {
-                return;
-            }
         }
         let current = self.pane().focus.get().view;
         if self.tab(current).is_none() {

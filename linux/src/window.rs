@@ -855,6 +855,9 @@ impl Window {
             let i = panes.iter().position(|p| p.view == view)?;
             (i, panes.remove(i))
         };
+        if let Some(deck) = &self.deck {
+            deck.removed(view);
+        }
         self.remove_session_row(pane.row.upcast_ref());
         self.arrange();
         self.show_news();

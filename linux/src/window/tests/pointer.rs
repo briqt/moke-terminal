@@ -1011,6 +1011,23 @@ fn split_terminals() {
     until("reveal", || {
         restored.views().len() == 4 && restored.views().iter().all(|p| p.screen.fitted())
     });
+    // A split clears zoom. Select a covered sibling in the same UI turn,
+    // before consuming either reply. A later split must still be admitted.
+    let source = restored.pane().focus.get().view;
+    let other = restored.views()[1].focus.get().view;
+    assert!(restored.zoom(source));
+    until("cover siblings again", || restored.views().len() == 1);
+    restored.split_pane(source, "bottom");
+    assert!(restored.select(other));
+    until("select sibling after split", || {
+        restored.views().len() == 5
+            && restored.pane().focus.get().view == other
+            && restored.pane().screen.has_focus()
+            && restored.deck.as_ref().unwrap().edits.borrow().is_empty()
+    });
+    assert!(restored.split_request(other, "bottom").is_some());
+    restored.split_pane(other, "bottom");
+    until("split again", || restored.views().len() == 6);
     restored.shutdown();
     until("restored window stopped", || restored.host.drained());
 }
