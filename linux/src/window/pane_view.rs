@@ -77,7 +77,7 @@ impl PaneView {
     pub(super) fn install(self: &Rc<Self>) {
         self.install_control();
         self.install_login();
-        for (panel, width) in [(&self.login.ask, 320), (&self.remote.panel, 340)] {
+        for (panel, width) in [(&self.login.ask, 520), (&self.remote.panel, 340)] {
             let clamp = adw::Clamp::builder()
                 .maximum_size(width)
                 .tightening_threshold(width)
@@ -85,6 +85,14 @@ impl PaneView {
                 .margin_end(PAD)
                 .child(panel)
                 .build();
+            if panel == &self.login.ask {
+                self.login
+                    .detail
+                    .bind_property("visible", &clamp, "maximum-size")
+                    .transform_to(move |_, trust: bool| Some(if trust { width } else { 320 }))
+                    .sync_create()
+                    .build();
+            }
             let scroll = gtk::ScrolledWindow::builder()
                 .child(&clamp)
                 .hscrollbar_policy(gtk::PolicyType::Never)

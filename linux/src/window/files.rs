@@ -592,6 +592,10 @@ impl Files {
         if view == 0 || view != self.sent.get() || self.current.get() != view {
             return;
         }
+        if kind == "transferIssues" {
+            self.activity.issues(self, &data);
+            return;
+        }
         if kind == "edit" {
             self.editor.display(self, view, &data["field"]);
             return;

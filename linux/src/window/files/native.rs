@@ -50,32 +50,66 @@ async fn launch(window: &adw::ApplicationWindow, file: PathBuf, reveal: bool) ->
     }
 }
 
-async fn choose(window: &adw::ApplicationWindow, name: Option<&str>) -> Value {
-    let dialog = gtk::FileDialog::new();
-    let cancelled = json!({"status":"cancelled"});
-    if let Some(name) = name {
-        dialog.set_title(label("save"));
-        dialog.set_initial_name(Some(name));
-        let Ok(file) = dialog.save_future(Some(window)).await else {
-            return cancelled;
-        };
-        let Some(path) = file_name(&file) else {
-            return refused("files.unsupportedItem");
-        };
-        json!({"status":"destination","path":path})
-    } else {
-        dialog.set_title(label("upload"));
-        let Ok(files) = dialog.open_multiple_future(Some(window)).await else {
-            return cancelled;
-        };
-        let paths = files
-            .iter::<gio::File>()
-            .map(|file| file.ok().as_ref().and_then(file_name))
-            .collect::<Option<Vec<_>>>();
-        match paths {
-            Some(paths) if !paths.is_empty() => json!({"status":"sources","paths":paths}),
-            Some(_) => cancelled,
-            None => refused("files.unsupportedItem"),
+#[derive(Clone, Copy)]
+enum Picker {
+    Files,
+    Folders,
+    Directory,
+    SaveAs,
+}
+
+impl Picker {
+    fn for_operation(op: &str) -> Option<Self> {
+        Some(match op {
+            "chooseSources" => Self::Files,
+            "chooseFolders" => Self::Folders,
+            "chooseDirectory" => Self::Directory,
+            "saveAs" => Self::SaveAs,
+            _ => return None,
+        })
+    }
+
+    async fn choose(self, window: &adw::ApplicationWindow, name: &str) -> Value {
+        let dialog = gtk::FileDialog::new();
+        let cancelled = json!({"status":"cancelled"});
+        match self {
+            Self::Files | Self::Folders => {
+                let selection = if matches!(self, Self::Folders) {
+                    dialog.set_title(label("uploadFolder"));
+                    dialog.select_multiple_folders_future(Some(window)).await
+                } else {
+                    dialog.set_title(label("upload"));
+                    dialog.open_multiple_future(Some(window)).await
+                };
+                let Ok(files) = selection else {
+                    return cancelled;
+                };
+                let paths = files
+                    .iter::<gio::File>()
+                    .map(|file| file.ok().as_ref().and_then(file_name))
+                    .collect::<Option<Vec<_>>>();
+                match paths {
+                    Some(paths) if !paths.is_empty() => json!({"status":"sources","paths":paths}),
+                    Some(_) => cancelled,
+                    None => refused("files.unsupportedItem"),
+                }
+            }
+            Self::Directory | Self::SaveAs => {
+                dialog.set_title(label("save"));
+                let selection = if matches!(self, Self::Directory) {
+                    dialog.select_folder_future(Some(window)).await
+                } else {
+                    dialog.set_initial_name(Some(name));
+                    dialog.save_future(Some(window)).await
+                };
+                let Ok(file) = selection else {
+                    return cancelled;
+                };
+                let Some(path) = file_name(&file) else {
+                    return refused("files.unsupportedItem");
+                };
+                json!({"status":"destination","path":path})
+            }
         }
     }
 }
@@ -96,15 +130,15 @@ async fn recycle(path: PathBuf) -> Value {
 }
 
 pub(super) struct Job {
-    chooser: bool,
+    chooser: Option<u64>,
     pub handle: glib::JoinHandle<()>,
 }
 
 impl Files {
     pub(super) fn cancel_choosers(&self) {
-        let view = self.sent.get();
         let mut jobs = self.actions.jobs.borrow_mut();
-        for (id, job) in jobs.extract_if(|_, job| job.chooser) {
+        for (id, job) in jobs.extract_if(|_, job| job.chooser.is_some()) {
+            let view = job.chooser.unwrap();
             job.handle.abort();
             self.issue(
                 view,
@@ -124,7 +158,8 @@ impl Files {
         let Some(ui) = self.ui.upgrade() else { return };
         let window = ui.window.clone();
         let weak = Rc::downgrade(self);
-        let chooser = matches!(text(&data["operation"]), "saveAs" | "chooseSources");
+        let picker = Picker::for_operation(text(&data["operation"]));
+        let chooser = picker.map(|_| view);
         let handle = glib::spawn_future_local(async move {
             let Some(p) = weak.upgrade() else { return };
             let op = text(&data["operation"]);
@@ -135,6 +170,9 @@ impl Files {
                     || window.visible_dialog().is_some())
             {
                 cancelled
+            } else if let Some(picker) = picker {
+                drop(p);
+                picker.choose(&window, text(&data["name"])).await
             } else {
                 match op {
                     "copy" => {
@@ -162,10 +200,6 @@ impl Files {
                         }
                         None => refused("files.deleteFailed"),
                     },
-                    "saveAs" | "chooseSources" => {
-                        drop(p);
-                        choose(&window, (op == "saveAs").then(|| text(&data["name"]))).await
-                    }
                     "launch" | "open" | "reveal" => {
                         let path = if op == "launch" {
                             p.ui.upgrade()

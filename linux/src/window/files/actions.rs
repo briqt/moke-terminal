@@ -156,8 +156,8 @@ impl Files {
             "download" | "save" => {
                 send("download", json!({"keys":keys(),"choose":id=="save"}));
             }
-            "upload" => {
-                send("import", json!({}));
+            "upload" | "uploadFolder" => {
+                send("import", json!({"folders":id=="uploadFolder"}));
             }
             "clear" => {
                 send("clearRecords", json!({}));

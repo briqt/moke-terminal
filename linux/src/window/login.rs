@@ -12,7 +12,7 @@ pub(super) struct Login {
     buttons: gtk::Box,
     pub question: Cell<Option<(u64, u64, u64)>>,
     pub detail: gtk::Label,
-    pub identity: gtk::Label,
+    pub title: gtk::Label,
     pub password: gtk::PasswordEntry,
     pub answer: gtk::Button,
     pub cancel_login: gtk::Button,
@@ -35,14 +35,19 @@ impl Login {
 
     pub(super) fn new() -> Self {
         let ask = center();
-        let identity = line();
-        identity.add_css_class("title-3");
+        let title = line();
+        title.add_css_class("title-3");
+        title.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         let detail = line();
+        // Prefer the spaces between the address, port and optional network.
+        // Only break inside a word if it cannot fit the pane on its own.
+        detail.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        detail.set_xalign(0.);
         let password = gtk::PasswordEntry::builder()
             .placeholder_text(tr("Password", "密码"))
             .show_peek_icon(true)
             .build();
-        ask.append(&identity);
+        ask.append(&title);
         ask.append(&detail);
         let remember = gtk::CheckButton::with_label(tr("Save password", "保存密码"));
         let again = line();
@@ -57,7 +62,7 @@ impl Login {
             remember,
             again,
             ask,
-            identity,
+            title,
             detail,
             password,
             answer: button(""),
@@ -161,9 +166,9 @@ impl PaneView {
                 .as_str()
                 .map(|n| format!(" · {n}"))
                 .unwrap_or_default();
-            c.identity
-                .set_text(&format!("{hop}{user}@{host} · {}{network}", q["port"]));
+            let address = format!("{hop}{user}@{host} · {}{network}", q["port"]);
             let trust = q["kind"] == "trust";
+            c.title.set_xalign(if trust { 0. } else { 0.5 });
             if q["kind"] == "password" {
                 let saved = ui
                     .panes
@@ -194,16 +199,16 @@ impl PaneView {
             c.password.set_visible(!trust);
             c.detail.set_visible(trust);
             if trust {
+                c.title
+                    .set_text(tr("Verify host fingerprint", "核实主机指纹"));
                 c.detail.set_text(&format!(
-                    "{}\n{}\n{}",
-                    tr("Verify the server fingerprint", "核实服务器指纹"),
+                    "{address}\n{}\n{}",
                     q["algorithm"].as_str().unwrap_or_default(),
                     q["fingerprint"].as_str().unwrap_or_default()
                 ));
-            }
-            if trust {
                 c.answer.remove_css_class("suggested-action");
             } else {
+                c.title.set_text(&address);
                 c.answer.add_css_class("suggested-action");
             }
             c.answer.set_sensitive(true);
@@ -212,6 +217,11 @@ impl PaneView {
             } else {
                 tr("Sign in", "登录")
             });
+            // In a narrow split even the wider button can need two lines.
+            if let Some(label) = c.answer.child().and_downcast::<gtk::Label>() {
+                label.set_wrap(true);
+                label.set_justify(gtk::Justification::Center);
+            }
             if let Some(d) = &ui.deck {
                 c.fit_buttons(d.slot(self.focus.get().view).width());
             }

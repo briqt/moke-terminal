@@ -504,6 +504,7 @@ pub(in crate::window) fn actions(ui: &Rc<Window>, dir: &Path) {
         "anchored row has a visible name"
     );
     p.activity.check_stop(p);
+    transfer_issues(ui, p);
     fs::remove_file(root.join("colors.png")).unwrap();
     fs::remove_file(root.join("broken.png")).unwrap();
     p.show(false);
@@ -533,4 +534,62 @@ pub(in crate::window) fn actions(ui: &Rc<Window>, dir: &Path) {
     until("undo", || {
         ui.pane().focus.get().view == first && ui.last_closed().is_none()
     });
+}
+
+fn transfer_issues(ui: &Window, p: &Rc<Files>) {
+    use crate::window::tests::labelled;
+    let view = p.sent.get();
+    let part = |task: &str, start: usize, end: bool, body: &str| {
+        p.receive(
+            view,
+            json!({"kind":"transferIssues","task":task,"start":start,"end":end,
+            "text":body,"title":"Transfer details","copy":"Copy","close":"Close"}),
+        );
+    };
+    for task in ["first", "second"] {
+        p.receive(
+            0,
+            json!({"kind":"transfer","task":task,"buttons":[
+            {"action":"issues","title":"View","enabled":true},
+            {"action":"resume","title":"Resume","enabled":false},
+            {"action":"remove","title":"Remove","enabled":true}]}),
+        );
+    }
+    p.receive(0, json!({"kind":"transfers"}));
+    part("first", 0, false, "a\nb\n");
+    part("second", 0, false, "other\n");
+    assert!(ui.window.visible_dialog().is_none());
+    part("first", 2, true, "子目录/文档\n");
+    until("transfer details", || {
+        ui.window.visible_dialog().is_some_and(|d| d.is_mapped())
+    });
+    let dialog = ui.window.visible_dialog().unwrap();
+    let button = |name| {
+        labelled(dialog.upcast_ref(), name)
+            .unwrap()
+            .ancestor(gtk::Button::static_type())
+            .and_downcast::<gtk::Button>()
+            .unwrap()
+    };
+    let copy = button("Copy");
+    crate::window::tests::wait_button(ui, &copy);
+    copy.emit_clicked();
+    let copied = Rc::new(RefCell::new(None));
+    let result = copied.clone();
+    dialog
+        .clipboard()
+        .read_text_async(gio::Cancellable::NONE, move |v| {
+            result.replace(v.unwrap());
+        });
+    until("copy transfer details", || copied.borrow().is_some());
+    assert_eq!(copied.borrow().as_deref(), Some("a\nb\n子目录/文档\n"));
+    button("Close").emit_clicked();
+    until("close transfer details", || {
+        ui.window.visible_dialog().is_none()
+    });
+    p.receive(0, json!({"kind":"removeTransfer","task":"second"}));
+    p.receive(0, json!({"kind":"resetTransfers"}));
+    p.receive(0, json!({"kind":"transfers"}));
+    part("second", 1, true, "late\n");
+    assert!(ui.window.visible_dialog().is_none());
 }

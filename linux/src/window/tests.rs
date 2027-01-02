@@ -246,12 +246,37 @@ fn desktop_session() {
     assert!(ui.pane().login.cancel_login.has_focus());
     assert!(!ui.pane().login.answer.has_css_class("suggested-action"));
     capture(&ui, &dir, "fingerprint.png");
+    let pane = ui.pane();
+    assert_eq!(
+        pane.login.title.text(),
+        tr("Verify host fingerprint", "核实主机指纹")
+    );
+    let address = format!("{user}@{} · {port}", std::net::Ipv4Addr::LOCALHOST);
+    assert!(pane.login.detail.text().starts_with(&address));
+    let layout = pane.login.detail.layout();
+    assert_eq!(
+        layout.index_to_pos(0).y(),
+        layout.index_to_pos(address.len() as i32 - 1).y()
+    );
+    let pending = ui.pane().login.question.get();
+    ui.show_hosts();
+    until("hosts above login", || {
+        c.hosts.back.is_mapped() && c.hosts.filter.focus_child().is_some()
+    });
+    send_key("Escape");
+    until("return to verification", || {
+        !c.form.is_visible() && ui.pane().login.ask.is_mapped()
+    });
+    assert_eq!(ui.pane().login.question.get(), pending);
+    assert!(!c.hosts.back.is_visible());
     pane::arrows(&ui, &ui.pane().login.ask);
     ui.pane().login.answer.emit_clicked();
     until("password", || {
         ui.pane().login.password.is_visible() && ui.pane().login.answer.is_sensitive()
     });
     assert!(ui.pane().login.answer.has_css_class("suggested-action"));
+    assert_eq!(ui.pane().login.title.text(), address);
+    assert!(!ui.pane().login.detail.is_visible());
     cancel_login(&ui);
     ui.show_hosts();
     until("saved host", || {
@@ -611,6 +636,11 @@ fn reachable(ui: &Window, dialog: &adw::AlertDialog) -> gtk::Button {
         .unwrap()
         .downcast::<gtk::Button>()
         .unwrap();
+    wait_button(ui, &button);
+    button
+}
+
+pub(super) fn wait_button(ui: &Window, button: &gtk::Button) {
     until("dialog button", || {
         let Some(rect) = button.compute_bounds(&ui.window) else {
             return false;
@@ -619,9 +649,8 @@ fn reachable(ui: &Window, dialog: &adw::AlertDialog) -> gtk::Button {
         let y = rect.y() + rect.height() / 2.;
         ui.window
             .pick(x.into(), y.into(), gtk::PickFlags::DEFAULT)
-            .is_some_and(|hit| hit == button || hit.is_ancestor(&button))
+            .is_some_and(|hit| hit == *button || hit.is_ancestor(button))
     });
-    button
 }
 
 fn paste_preview(ui: &Rc<Window>, dir: &Path) {
@@ -2360,6 +2389,15 @@ fn hosts_parity() {
     );
 
     assert_eq!(ui.title.title(), tr("Hosts", "主机"));
+    assert!(c.hosts.back.is_ancestor(&ui.headers.bar));
+    assert_eq!(
+        c.hosts.back.icon_name().as_deref(),
+        Some("go-previous-symbolic")
+    );
+    assert_eq!(
+        c.hosts.back.tooltip_text().as_deref(),
+        Some(tr("Back", "返回"))
+    );
     assert!(ui.list.selected_row().is_none());
 
     // Interrupt the transition before the next frame. The destination
@@ -2376,7 +2414,7 @@ fn hosts_parity() {
         if !moving {
             assert!(!c.hosts.pages.is_transition_running());
         }
-        c.hosts.editor_back.emit_clicked();
+        c.hosts.back.emit_clicked();
         assert!(!c.hosts.editing_page() && focused_in(c.hosts.filter.upcast_ref()));
     }
 
@@ -2476,7 +2514,7 @@ fn hosts_parity() {
         "changing route invalidates saved password"
     );
     // Leaving dirty editor asks for confirmation.
-    c.hosts.editor_back.emit_clicked();
+    c.hosts.back.emit_clicked();
     until("dirty discard prompt", || {
         ui.window.visible_dialog().is_some()
     });
@@ -2847,7 +2885,7 @@ fn hosts_parity() {
     assert!(!c.conflict_blocked.get());
 
     // 7. A list that arrives while a host is edited doesn't drop its deleted jump host.
-    c.hosts.editor_back.emit_clicked();
+    c.hosts.back.emit_clicked();
     let card = |name: &str| {
         let cards = c.cards.borrow();
         cards.iter().find(|h| h["name"] == name).cloned()

@@ -24,7 +24,6 @@ pub(super) struct Hosts {
     header: gtk::Box,
     pub files: gtk::MenuButton,
     toolbar: gtk::Box,
-    pub editor_back: gtk::Button,
     pub editor_title: gtk::Label,
     pub filter: gtk::SearchEntry,
     pub status_box: gtk::Box,
@@ -195,13 +194,15 @@ impl Hosts {
             .halign(gtk::Align::End)
             .spacing(8)
             .build();
-        let back = gtk::Button::with_label(tr("Back", "返回"));
+        let back = gtk::Button::builder()
+            .icon_name("go-previous-symbolic")
+            .tooltip_text(tr("Back", "返回"))
+            .build();
         let add = gtk::Button::builder()
             .label(tr("Add host", "添加主机"))
             .css_classes(["suggested-action"])
             .sensitive(false)
             .build();
-        header.append(&back);
         let files = gtk::MenuButton::builder()
             .icon_name("pan-down-symbolic")
             .build();
@@ -240,24 +241,17 @@ impl Hosts {
             .margin_end(20)
             .hexpand(true)
             .build();
-        let editor_header = gtk::Box::builder()
-            .orientation(Horizontal)
-            .spacing(12)
-            .build();
-        let editor_back = gtk::Button::with_label(tr("Back", "返回"));
         let editor_title = gtk::Label::builder()
             .label(tr("Add host", "添加主机"))
             .xalign(0.)
             .hexpand(true)
             .css_classes(["title-2"])
             .build();
-        editor_header.append(&editor_back);
-        editor_header.append(&editor_title);
         let clamp_inner = gtk::Box::builder()
             .orientation(Vertical)
             .spacing(16)
             .build();
-        clamp_inner.append(&editor_header);
+        clamp_inner.append(&editor_title);
         clamp_inner.append(&editor_body);
         let clamp = adw::Clamp::builder()
             .maximum_size(520)
@@ -288,7 +282,6 @@ impl Hosts {
             header,
             files,
             toolbar,
-            editor_back,
             editor_title,
             filter,
             status_box,
@@ -321,8 +314,15 @@ impl Hosts {
 impl Window {
     pub(super) fn install_hosts(self: &Rc<Self>) {
         let h = &self.controls.hosts;
-        h.header
-            .insert_child_after(&self.network_button(), Some(&h.back));
+        self.headers.bar.pack_start(&h.back);
+        for property in ["visible", "sensitive"] {
+            self.controls
+                .form
+                .bind_property(property, &h.back, property)
+                .sync_create()
+                .build();
+        }
+        h.header.prepend(&self.network_button());
         if let Some(list) = h
             .pages
             .child_by_name("list")
@@ -371,17 +371,18 @@ impl Window {
         h.back.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.back_to_terminal()
+            move |_| {
+                if ui.controls.hosts.editing_page() {
+                    ui.leave_editor()
+                } else {
+                    ui.back_to_terminal()
+                }
+            }
         ));
         h.add.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
             move |_| ui.open_editor(None)
-        ));
-        h.editor_back.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_| ui.leave_editor()
         ));
         self.window.connect_realize(glib::clone!(
             #[weak(rename_to=ui)]

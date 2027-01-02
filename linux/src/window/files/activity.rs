@@ -16,6 +16,7 @@ struct Row {
     name: gtk::Label,
     detail: gtk::Label,
     buttons: Vec<(String, gtk::Button)>,
+    issues: Option<gtk::TextBuffer>,
 }
 
 impl Row {
@@ -39,6 +40,7 @@ impl Row {
             name,
             detail,
             buttons: Vec::new(),
+            issues: None,
         }
     }
 
@@ -70,6 +72,7 @@ impl Row {
                 let icon = match op.as_str() {
                     "cancel" => "media-playback-stop-symbolic",
                     "reveal" => "folder-symbolic",
+                    "issues" => "view-list-symbolic",
                     "resume" => "media-playback-start-symbolic",
                     "retry" => "view-refresh-symbolic",
                     _ => "window-close-symbolic",
@@ -215,9 +218,47 @@ impl Activity {
             .set_visible(!visible && self.sidebar_needed.get())
     }
     pub fn leave(&self) {
+        for row in self.rows.borrow_mut().values_mut() {
+            row.issues.take();
+        }
+        self.end_progress();
+    }
+    fn end_progress(&self) {
         self.request.take();
         self.progress.set_visible(false)
     }
+    pub(super) fn issues(&self, p: &Files, data: &Value) {
+        let Some(ui) = p.ui.upgrade().filter(|ui| !ui.closing.get()) else {
+            return;
+        };
+        let mut rows = self.rows.borrow_mut();
+        let Some(row) = rows.get_mut(text(&data["task"])) else {
+            return;
+        };
+        let Some(start) = data["start"].as_u64() else {
+            return;
+        };
+        // The host sends one newline-terminated entry per issue. Each
+        // task owns its unfinished buffer, even for interleaved replies.
+        if start == 0 {
+            row.issues = Some(gtk::TextBuffer::new(None));
+        }
+        let Some(buffer) = row.issues.take() else {
+            return;
+        };
+        if start != (buffer.line_count() - 1) as u64 {
+            return;
+        }
+        buffer.insert(&mut buffer.end_iter(), text(&data["text"]));
+        if data["end"] != true {
+            row.issues = Some(buffer);
+            return;
+        }
+        drop(rows);
+        buffer.place_cursor(&buffer.start_iter());
+        show_issues(&ui.window, data, buffer);
+    }
+
     pub fn receive(&self, p: &Rc<Files>, view: u64, d: &Value) {
         match text(&d["kind"]) {
             "progress" if view == p.sent.get() => {
@@ -235,7 +276,7 @@ impl Activity {
             "item" if d["copy"].is_object() => p.file_notice(&d["copy"]),
             "result" => {
                 if self.request.get().is_some_and(|(v, _)| v == view) {
-                    self.leave()
+                    self.end_progress()
                 }
                 if d["notice"].is_object() {
                     p.file_notice(&d["notice"])
@@ -298,6 +339,55 @@ impl Activity {
             _ => (),
         }
     }
+}
+
+fn show_issues(window: &adw::ApplicationWindow, data: &Value, buffer: gtk::TextBuffer) {
+    let view = gtk::TextView::builder()
+        .buffer(&buffer)
+        .editable(false)
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .left_margin(16)
+        .right_margin(16)
+        .top_margin(12)
+        .bottom_margin(12)
+        .pixels_below_lines(6)
+        .build();
+    view.update_property(&[gtk::accessible::Property::Label(text(&data["title"]))]);
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&view)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .build();
+    let bar = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .build();
+    let close = gtk::Button::with_label(text(&data["close"]));
+    let copy = gtk::Button::with_label(text(&data["copy"]));
+    bar.pack_start(&close);
+    bar.pack_end(&copy);
+    let content = adw::ToolbarView::new();
+    content.add_top_bar(&bar);
+    content.set_content(Some(&scroll));
+    let dialog = adw::Dialog::builder()
+        .title(text(&data["title"]))
+        .child(&content)
+        .content_width(520)
+        .content_height(400)
+        .build();
+    copy.connect_clicked(move |button| {
+        let (start, end) = buffer.bounds();
+        button
+            .clipboard()
+            .set_text(&buffer.text(&start, &end, true));
+    });
+    close.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
+        move |_| {
+            dialog.close();
+        }
+    ));
+    dialog.present(Some(window));
 }
 
 impl Files {

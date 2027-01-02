@@ -1182,7 +1182,7 @@ fn check_compact_pane(ui: &Rc<Window>, dir: &Path, width: i32) {
     };
     for kind in ["password", "trust"] {
         let fingerprint = "SHA256:0123456789012345678901234567890123456789012";
-        let value = json!({"attempt":attempt,"ask":32,"kind":kind,"user":"dev","address":"server.example.com","port":22,
+        let value = json!({"attempt":attempt,"ask":32,"kind":kind,"user":"dev","address":"server.example.com","port":22228,
             "algorithm":"ssh-ed25519","fingerprint":fingerprint});
         v.show_prompt(Some(&value));
         until("login panel", || {
@@ -1205,8 +1205,15 @@ fn check_compact_pane(ui: &Rc<Window>, dir: &Path, width: i32) {
         if kind == "password" {
             bounds(v.login.password.upcast_ref());
         } else {
+            bounds(v.login.title.upcast_ref());
             let label = &v.login.detail;
             bounds(label.upcast_ref());
+            let port = label.text().find("22228").unwrap() as i32;
+            let layout = label.layout();
+            assert_eq!(
+                layout.index_to_pos(port).y(),
+                layout.index_to_pos(port + 4).y()
+            );
             assert!(label.text().contains(fingerprint) && !label.layout().is_ellipsized());
             assert!(label.layout().pixel_size().1 <= label.height());
         }

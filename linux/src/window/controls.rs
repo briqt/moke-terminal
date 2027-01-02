@@ -612,6 +612,14 @@ impl Window {
                     return Propagation::Stop;
                 } else if command && key.to_lower() == Key::f {
                     ui.pane().open_find();
+                } else if key == Key::Escape && ui.controls.form.is_visible() {
+                    if ui.controls.hosts.editing_page() {
+                        ui.cancel_editor();
+                    } else if !ui.controls.hosts.filter.text().is_empty() {
+                        ui.controls.hosts.filter.set_text("");
+                    } else {
+                        ui.back_to_terminal();
+                    }
                 } else if key == Key::Escape && ui.pane().find.bar.is_visible() {
                     ui.pane().close_find(true);
                 } else if matches!(key, Key::Return | Key::KP_Enter)
@@ -637,14 +645,6 @@ impl Window {
                     ui.pane().cancel_login();
                 } else if key == Key::Escape && ui.pane().remote.panel.is_visible() {
                     ui.close(ui.pane().focus.get().view);
-                } else if key == Key::Escape && ui.controls.form.is_visible() {
-                    if ui.controls.hosts.editing_page() {
-                        ui.cancel_editor();
-                    } else if !ui.controls.hosts.filter.text().is_empty() {
-                        ui.controls.hosts.filter.set_text("");
-                    } else {
-                        ui.back_to_terminal();
-                    }
                 } else {
                     return Propagation::Proceed;
                 }
