@@ -106,6 +106,7 @@
 "configuration" = "SSH 配置";
 "configDetails" = "SSH 主机详情";
 "configReadOnly" = "只读显示 SSH 配置。文件变更后自动更新列表。";
+"importReadingKeys" = "正在读取私钥 %d/%d…";
 "localOnly" = "需本机 ssh";
 "blocked" = "不可连接";
 "localExplanation" = "此配置需要在本机终端使用 ssh 连接。";

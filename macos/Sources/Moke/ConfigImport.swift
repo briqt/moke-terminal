@@ -40,6 +40,9 @@ private final class ImportDocument: NSStackView {
     private let keys = NSButton(checkboxWithTitle: label("importKeys"), target: nil, action: nil)
     private let keyFiles = NSTextField(wrappingLabelWithString: "")
     private let keyScroll = NSScrollView()
+    private let keyNote = NSTextField(wrappingLabelWithString: label("importKeysNote"))
+    private let progress = NSTextField(labelWithString:"")
+    private var importing = false
     private let cancel = HostButton(label("cancel"))
     private let submit = HostButton(label("importHosts"))
     private var refresh = [() -> Void]()
@@ -48,7 +51,11 @@ private final class ImportDocument: NSStackView {
     private let pass = NSSecureTextField()
     private let saved = NSPopUpButton()
     private var summaries = [Payload]()
-    private var needed = [Payload]()
+    // Keys with no readable, approved path and keys that failed are the
+    // only ones that will ever need a page in the sheet.
+    private var remaining = ArraySlice<Payload>()
+    private var needed = [(file: Payload, error: String?)]()
+    private var total = 0
     private var agreed = Set<String>()
     private var imported = 0
     private var choosing = false
@@ -81,7 +88,14 @@ private final class ImportDocument: NSStackView {
         cancel.keyEquivalent = "\u{1b}"
         submit.invoke = { [weak self] in self?.save() }
         submit.keyEquivalent = "\r"
-        let buttons = NSStackView(views: [NSView(), cancel, submit])
+        keyNote.textColor = .secondaryLabelColor
+        keyNote.font = keyFiles.font
+        progress.font = .systemFont(ofSize:12)
+        progress.textColor = .secondaryLabelColor
+        progress.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        progress.lineBreakMode = .byTruncatingMiddle
+        progress.isHidden = true
+        let buttons = NSStackView(views: [NSView(), progress, cancel, submit])
         keyScroll.documentView = keyFiles
         keyScroll.drawsBackground = false
         keyScroll.hasVerticalScroller = true
@@ -89,9 +103,10 @@ private final class ImportDocument: NSStackView {
         keyFiles.isSelectable = true
         keyFiles.lineBreakMode = .byCharWrapping
         keyFiles.translatesAutoresizingMaskIntoConstraints = false
-        let body = NSStackView(views: [scroll, keys, keyScroll, errorNote, buttons])
+        let body = NSStackView(views: [scroll, keys, keyScroll, keyNote, errorNote, buttons])
         body.orientation = .vertical
         body.setCustomSpacing(3, after: keys)
+        body.setCustomSpacing(3, after: keyScroll)
         body.alignment = .leading
         body.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(body)
@@ -109,9 +124,10 @@ private final class ImportDocument: NSStackView {
             keyFiles.topAnchor.constraint(equalTo: keyScroll.contentView.topAnchor),
             keyFiles.widthAnchor.constraint(equalTo: keyScroll.contentView.widthAnchor),
             keyScroll.heightAnchor.constraint(equalToConstant: 54)
-        ] + [scroll, keyScroll, errorNote, buttons].map { $0.widthAnchor.constraint(equalTo: body.widthAnchor) })
+        ] + [scroll, keyScroll, keyNote, errorNote, buttons].map { $0.widthAnchor.constraint(equalTo: body.widthAnchor) })
         keys.isHidden = true
         keyScroll.isHidden = true
+        keyNote.isHidden = true
         errorNote.isHidden = true
         submit.isEnabled = false
     }
@@ -180,17 +196,19 @@ private final class ImportDocument: NSStackView {
         }
     }
 
-    private func send(_ command: Payload, then receive: @escaping (ConfigImport, Payload) -> Void) {
-        guard pending == nil, finished != nil else { return }
+    @discardableResult
+    private func send(_ command: Payload, then receive: @escaping (ConfigImport, Payload) -> Void) -> Bool {
+        guard pending == nil, finished != nil else { return false }
         warn("")
         pending = host.send(command) { [weak self] reply in
             guard let self, pending == reply.number("id") else { return }
             pending = nil
-            setBusy(false)
+            if !importing { setBusy(false) }
             receive(self, reply)
         }
-        if pending != nil { setBusy(true) }
-        else { warn(hostError("busy")) }
+        guard pending != nil else { warn(hostError("busy")); return false }
+        if !importing { setBusy(true) }
+        return true
     }
 
     private func source(_ op: String) -> Payload {
@@ -230,9 +248,10 @@ private final class ImportDocument: NSStackView {
         let names = (view["keys"] as? [Payload] ?? []).map { $0.string(paths.isEmpty ? "name" : "path") }
         keys.isHidden = names.isEmpty
         keyScroll.isHidden = names.isEmpty
+        keyNote.isHidden = names.isEmpty
         agreed = Set(view["agreed"] as? [String] ?? [])
         keys.state = agreed.isEmpty ? .off : .on
-        keyFiles.stringValue = (names + [label("importKeysNote")]).joined(separator: "\n")
+        keyFiles.stringValue = names.joined(separator: "\n")
         keyFiles.toolTip = keyFiles.stringValue
     }
 
@@ -359,34 +378,78 @@ private final class ImportDocument: NSStackView {
         var args = source("import")
         args["choices"] = choices
         args["revision"] = revision
-        send(args) { panel, result in
-            if result.string("code") == "conflict" { panel.load(changed: true); return }
-            guard result.ok else { panel.warn(hostError("import." + result.string("code"))); return }
-            panel.needed = result.data["keys"] as? [Payload] ?? []
-            if panel.needed.isEmpty { panel.leave(); return }
+        // The host write, all approved reads and the bindings are one
+        // operation. Never offer Cancel between its individual requests.
+        importing = send(args) { panel, result in
+            guard result.ok else {
+                panel.endImport()
+                if result.string("code") == "conflict" { panel.load(changed:true) }
+                else { panel.warn(hostError("import." + result.string("code"))) }
+                return
+            }
             panel.choosing = true
             panel.imported = Int(result.data.number("added") + result.data.number("updated"))
-            panel.title = label("importKeysTitle")
-            panel.keys.isHidden = true
-            panel.keyScroll.isHidden = true
-            panel.cancel.title = label("importFinish")
-            panel.submit.isHidden = true
-            panel.send(["op":"keys"]) { view, result in
-                guard result.ok, let keys = result.data["keys"] as? [Payload] else {
-                    view.keyListFailed(result.string("code"))
-                    return
+            panel.remaining = (result.data["keys"] as? [Payload] ?? [])[...]
+            panel.total = panel.remaining.count
+            if panel.total > 0 && !panel.agreed.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline:.now()+1) { [weak panel] in
+                    guard let panel, panel.importing, panel.finished != nil else { return }
+                    panel.progress.isHidden = false
                 }
-                view.summaries = keys
-                view.nextKey()
             }
-            if panel.pending == nil { panel.keyListFailed("busy") }
+            panel.readApproved()
         }
     }
 
-    private func keyListFailed(_ code: String) {
-        agreed.removeAll()
+    private func readApproved() {
+        while let file = remaining.popFirst() {
+            let path = file.string("path")
+            guard !path.isEmpty, agreed.remove(path) != nil else {
+                needed.append((file, nil))
+                continue
+            }
+            progress.stringValue = String(format:label("importReadingKeys"),total-remaining.count,total)
+            let args = keyCommand(file, name:file.string("name"), passphrase:"")
+            let sent = send(args) { panel, reply in
+                guard reply.ok else {
+                    panel.needed.append((file, reply.string("code")))
+                    panel.readApproved()
+                    return
+                }
+                panel.assign(reply.data.string("id"), to:file) { panel, code in
+                    if let code { panel.needed.append((file,code)) }
+                    panel.readApproved()
+                }
+            }
+            if sent { return }
+            needed.append((file,"busy"))
+        }
+        guard !needed.isEmpty else { leave(); return }
+        // A saved-key list is needed only for a choice. Leave the import
+        // list in place until all automatic assignments have finished.
+        let sent = send(["op":"keys"]) { panel, reply in
+            panel.summaries = reply.data["keys"] as? [Payload] ?? []
+            panel.chooseKeys(warning:reply.ok ? nil : reply.string("code"))
+        }
+        if !sent { chooseKeys(warning:"busy") }
+    }
+
+    private func endImport() {
+        importing = false
+        progress.isHidden = true
+        setBusy(false)
+    }
+
+    private func chooseKeys(warning:String?) {
+        endImport()
+        title = label("importKeysTitle")
+        keys.isHidden = true
+        keyScroll.isHidden = true
+        keyNote.isHidden = true
+        cancel.title = label("importFinish")
+        submit.isHidden = true
         nextKey()
-        warn(hostError(code, defaultKey: "keyRead"))
+        if let warning, needed.first?.error == nil { warn(hostError(warning, defaultKey:"keyRead")) }
     }
 
     private func keyRow(_ control: NSView, title: String? = nil) -> NSGridView {
@@ -401,7 +464,8 @@ private final class ImportDocument: NSStackView {
         pass.discardSecret()
         clear()
         warn("")
-        guard let file = needed.first else { leave(); return }
+        guard let item = needed.first else { leave(); return }
+        let file = item.file
         let count = imported == 1 ? label("importStoredOne") : String(format: label("importStored"), imported)
         append(NSTextField(labelWithString: count))
         append(line(label("importKeyPick")))
@@ -422,7 +486,7 @@ private final class ImportDocument: NSStackView {
             saved.selectItem(at: 0)
             let use = HostButton(label("importKeyUse")) { [weak self] in
                 guard let self, summaries.indices.contains(saved.indexOfSelectedItem) else { return }
-                assign(summaries[saved.indexOfSelectedItem].string("id"))
+                apply(summaries[saved.indexOfSelectedItem].string("id"))
             }
             saved.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             saved.cell?.lineBreakMode = .byTruncatingMiddle
@@ -451,41 +515,57 @@ private final class ImportDocument: NSStackView {
             }
             append(keyRow(skip))
         }
-        if agreed.remove(path) != nil { readKey() }
+        if item.error == "passphraseRequired" { makeFirstResponder(pass) }
+        else if let error = item.error { showKeyError(error) }
+    }
+
+    private func showKeyError(_ code:String) {
+        let field:NSTextField?
+        switch code {
+        case "keyName", "keyExists": field = name
+        case "passphraseRequired", "wrongPassphrase": field = pass
+        case "keyFile", "invalidKey", "keySize": field = pathLabel
+        default: field = nil
+        }
+        if let field, field.isEditable { makeFirstResponder(field) }
+        warn(hostError(code), below:field)
+    }
+
+    private func keyCommand(_ file:Payload, name:String, passphrase:String) -> Payload {
+        ["op":"saveKey", "method":"file", "reuse":true, "remember":false,
+         "name":name, "path":file.string("path"), "passphrase":passphrase]
     }
 
     @objc private func readKey() {
-        guard let file = needed.first, !file.string("path").isEmpty, pending == nil else { return }
-        let args: Payload = ["op":"saveKey", "method":"file", "reuse":true, "remember":false,
-                             "name":name.stringValue, "path":file.string("path"), "passphrase":pass.stringValue]
+        guard let file = needed.first?.file, !file.string("path").isEmpty, pending == nil else { return }
+        let args = keyCommand(file, name:name.stringValue, passphrase:pass.stringValue)
         pass.discardSecret()
         send(args) { panel, reply in
-            guard reply.ok else {
-                let code = reply.string("code")
-                let field: NSTextField?
-                switch code {
-                case "keyName", "keyExists": field = panel.name
-                case "passphraseRequired", "wrongPassphrase": field = panel.pass
-                case "keyFile", "invalidKey", "keySize": field = panel.pathLabel
-                default: field = nil
-                }
-                if let field, field.isEditable { panel.makeFirstResponder(field) }
-                panel.warn(hostError(code), below: field)
-                return
-            }
+            guard reply.ok else { panel.showKeyError(reply.string("code")); return }
             let id = reply.data.string("id")
             if !panel.summaries.contains(where: { $0.string("id") == id }) { panel.summaries.append(reply.data) }
-            panel.assign(id)
+            panel.apply(id)
         }
     }
 
-    private func assign(_ id: String) {
-        guard let file = needed.first, let ids = file["hosts"] as? [String] else { return }
+    private func apply(_ id:String) {
+        guard let file = needed.first?.file, pending == nil else { return }
         pass.discardSecret()
-        send(["op":"useKey", "hosts":ids, "keyId":id]) { panel, reply in
-            guard reply.ok else { panel.warn(hostError(reply.string("code"))); return }
+        assign(id,to:file) { panel, error in
+            if let error { panel.warn(hostError(error)); return }
             panel.needed.removeFirst()
             panel.nextKey()
         }
+    }
+
+    private func assign(_ id:String, to file:Payload, then done:@escaping (ConfigImport,String?)->Void) {
+        guard !id.isEmpty, let ids = file["hosts"] as? [String], !ids.isEmpty else {
+            done(self,"keyFile")
+            return
+        }
+        let sent = send(["op":"useKey", "hosts":ids, "keyId":id]) { panel, reply in
+            done(panel,reply.ok ? nil : reply.string("code"))
+        }
+        if !sent { done(self,"busy") }
     }
 }

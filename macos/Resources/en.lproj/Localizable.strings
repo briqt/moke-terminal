@@ -106,6 +106,7 @@
 "configuration" = "SSH Configuration";
 "configDetails" = "SSH Host Details";
 "configReadOnly" = "SSH configuration files are read-only. The list updates when a file changes.";
+"importReadingKeys" = "Reading key %d of %d…";
 "localOnly" = "Local ssh required";
 "blocked" = "Can't connect";
 "localExplanation" = "Use ssh in a local terminal for this configuration.";
