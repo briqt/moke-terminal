@@ -321,3 +321,145 @@ fn a_mixed_tab_keeps_real_host_identity_and_aggregates_attention() {
     v["current"] = 1.into();
     assert_eq!(query(&v)["rows"][0]["view"], 2);
 }
+
+#[test]
+fn drag_distance_and_the_landing_use_one_scale_and_the_resulting_title_strip() {
+    let a = Layout::single(1);
+    let b = Layout::single(2);
+    let mut q =
+        json!({"ask":"dragStart","view":2,"source":b,"scale":2,"start":[10,10],"point":[16,18]});
+    assert_eq!(query(&q), json!({"started":false,"drag":"tab"}));
+    q["point"] = json!([17, 18]);
+    assert_eq!(query(&q)["started"], true);
+    for width in [1160, 1162] {
+        let mut workspace = Workspace::restored(vec![a.clone(), b.clone()]).unwrap();
+        let mut hit = json!({"ask":"hit","view":2,"source":b,"tree":a,"scale":2,"strip":52,
+            "bounds":[0,0,width,700],"point":[width-10,320],"chrome":[48,100],"cell":[12,26],"revision":0,
+            "drag":"tab","titles":{"1":"sample"},"zh":true});
+        let preview = query(&hit);
+        let command = &preview["command"];
+        assert_eq!(command["kind"], "merge");
+        assert_eq!(preview["hint"], "在右侧拆分");
+        assert_eq!(preview["done"], "已移到 sample 右侧");
+        let result = apply(&mut workspace, Some(1), command).unwrap();
+        hit["ask"] = "geometry".into();
+        hit["tree"] = result["tabs"][0].clone();
+        let display = query(&hit);
+        assert_eq!(display["bounds"], command["bounds"]);
+        assert_eq!(display["panes"][1]["rect"], preview["highlight"]);
+        assert_eq!(result["current"], 2);
+        assert_eq!(
+            apply(&mut workspace, Some(2), command),
+            Err(Error::Stale { revision: 1 })
+        );
+        let undo = apply(
+            &mut workspace,
+            Some(2),
+            &json!({"kind":"undo","revision":1}),
+        )
+        .unwrap();
+        assert_eq!(undo["current"], 1);
+        assert_eq!(undo["tabs"], json!([a, b]));
+    }
+}
+
+#[test]
+fn a_zoomed_drop_uses_the_same_visible_target_and_unzoomed_slot_as_a_menu_split() {
+    let tree = Layout::single(1).split(1, Side::Right, 2).zoom(Some(1));
+    let mut q = json!({"ask":"hit","view":3,"source":Layout::single(3),"tree":tree,"strip":26,
+        "scale":1,"cell":[8,16],"chrome":[20,46],"bounds":[0,0,1024,600],"point":[1018,300],
+        "revision":0,"drag":"tab"});
+    let hit = query(&q);
+    assert_eq!(hit["command"]["target"], 1);
+    q["ask"] = "place".into();
+    q["zone"] = "right".into();
+    q["target"] = 1.into();
+    let menu = query(&q);
+    assert_eq!(hit["highlight"], menu["highlight"]);
+    assert_eq!(hit["command"]["bounds"], menu["bounds"]);
+    q["ask"] = "hit".into();
+    q["bounds"][2] = 512.into();
+    q["point"][0] = 510.into();
+    let blocked = query(&q);
+    assert_eq!(blocked["code"], "noSpace");
+    assert!(blocked.get("command").is_none() && blocked.get("highlight").is_none());
+}
+
+#[test]
+fn sidebar_insertion_and_final_host_grouping_agree_even_when_the_first_pane_moves() {
+    use crate::list::{Member, Sections};
+    let tabs = vec![
+        Layout::single(1),
+        Layout::single(2).split(2, Side::Right, 3),
+        Layout::single(4),
+    ];
+    let mut q = json!({"ask":"dragSidebar","view":3,"tabs":tabs,"revision":0,"point":[50,28],
+        "scale":1,"bounds":[0,0,240,300],"drag":"pane","zh":true,
+        "rows":[{"view":1,"host":"a","name":"A","span":[28,72]},
+                {"view":2,"host":"a","name":"A","span":[72,116]},
+                {"view":3,"host":"b","name":"B","span":[116,160]},
+                {"view":4,"host":"b","name":"B","span":[188,232]}],
+        "groups":[{"host":"a","name":"A","header":[0,28],"folded":false},
+                  {"host":"b","name":"B","header":[160,188],"folded":false}]});
+    let initial = query(&q);
+    assert_eq!(initial["line"], json!([0, 187, 240, 189]));
+    assert!(initial["hint"].as_str().unwrap().contains("B"));
+    for (view, y, want) in [
+        (3, 28, json!([[1, 2], [3, 4]])),
+        (3, 232, json!([[1, 2], [4, 3]])),
+        (2, 28, json!([[2, 1], [3, 4]])),
+    ] {
+        q["view"] = view.into();
+        q["point"][1] = y.into();
+        let mut w = Workspace::restored(tabs.clone()).unwrap();
+        let members = ["a", "a", "b", "b"]
+            .iter()
+            .enumerate()
+            .map(|(i, h)| Member {
+                view: (i + 1) as u64,
+                host: h.to_string(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        let mut groups = Sections::default();
+        groups.arrange_tabs(&w, &members, 1, false).unwrap();
+        let command = &query(&q)["command"];
+        apply(&mut w, Some(1), command).unwrap();
+        groups.arrange_tabs(&w, &members, view, false).unwrap();
+        assert_eq!(
+            json!(
+                groups
+                    .last()
+                    .iter()
+                    .map(|v| &v["views"])
+                    .collect::<Vec<_>>()
+            ),
+            want
+        );
+    }
+    q["view"] = 3.into();
+    q["groups"][1]["folded"] = true.into();
+    q["rows"][3]["span"] = Value::Null;
+    assert_eq!(query(&q)["command"]["at"], 3);
+    q["rows"][2]["host"] = "c".into();
+    q["rows"][2]["name"] = "C".into();
+    assert_eq!(query(&q)["command"]["at"], 3);
+    assert!(query(&q)["hint"].as_str().unwrap().contains('C'));
+    // The new group follows all existing groups, even when the pointer
+    // is in the middle of an unrelated row or over blank space.
+    for y in 0..300 {
+        q["point"][1] = y.into();
+        let result = query(&q);
+        assert_eq!(result["command"]["at"], 3);
+        assert!(result["hint"].as_str().unwrap().contains('C'));
+    }
+    q["rows"][2]["host"] = "a".into();
+    q["point"][1] = 50.into();
+    assert_eq!(query(&q)["hint"], "拆成独立标签");
+    q["point"][1] = 299.into();
+    let last = query(&q);
+    assert_eq!(last["command"]["at"], 2);
+    assert!(last["hint"].as_str().unwrap().contains('A'));
+    q["point"][1] = 300.into();
+    assert!(query(&q).get("command").is_none());
+}

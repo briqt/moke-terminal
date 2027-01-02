@@ -344,15 +344,15 @@ fn corner_hysteresis_and_insufficient_space_have_no_false_previews() {
         };
         assert_eq!(action.zone, Zone::Edge(side));
     }
-    // A previous edge outside its band cannot beat an eligible edge,
-    // even if it is still closer in pixels.
+    // Beyond the transition margin, an eligible edge beats an
+    // ineligible one even when it is farther away in pixels.
     let wide = t.view(bounds(1200, 200), metrics());
     let top = Action {
         target: 1,
         zone: Zone::Edge(Top),
     };
     assert_eq!(
-        wide.hit(drag, Point { x: 150, y: 51 }, Some(top)),
+        wide.hit(drag, Point { x: 150, y: 58 }, Some(top)),
         wide.place(drag, 1, Left)
     );
     let v = t.view(bounds(320, 300), metrics());
@@ -795,9 +795,17 @@ fn tab_midlines_respect_bands_before_falling_back_to_the_nearest_edge() {
             };
             let expected = view.place(drag, 1, edge);
             assert_eq!(matches!(expected, DropResult::NoSpace(_)), edge == middle);
-            for old in [None, Some(previous)] {
-                assert_eq!(view.hit(drag, point, old), expected, "{point:?}");
-            }
+            assert_eq!(view.hit(drag, point, None), expected, "{point:?}");
+            let kept = if i >= n / 4 - 8 && i < 3 * n / 4 + 8 {
+                middle
+            } else {
+                edge
+            };
+            assert_eq!(
+                view.hit(drag, point, Some(previous)),
+                view.place(drag, 1, kept),
+                "{point:?}"
+            );
         }
     }
 }
@@ -881,4 +889,59 @@ fn removal_returns_the_entire_donor_slot_before_flattening() {
     let mut duplicate = serde_json::json!(Layout::single(10).split(10, Side::Left, 15));
     duplicate["root"]["split"]["parts"][0]["node"]["pane"] = 10.into();
     assert!(Layout::from_value(&duplicate).is_err());
+}
+
+#[test]
+fn leaving_a_band_retains_the_edge_through_the_scaled_margin() {
+    let target = Layout::single(1);
+    let source = Layout::single(2).split(2, Right, 3);
+    for scale in [1., 1.25, 1.5, 2.] {
+        let m = Metrics::new(
+            scale,
+            Size {
+                width: 5,
+                height: 10,
+            },
+            Size::default(),
+        )
+        .unwrap();
+        let px = |n: f64| (n * scale).round() as i32;
+        let h = m.hysteresis as i32;
+        for (width, height, x, y, old, next, drag) in [
+            (
+                600.,
+                400.,
+                140.,
+                100.,
+                Top,
+                Left,
+                Drag::FromTab {
+                    tab: &source,
+                    pane: 2,
+                },
+            ),
+            (600., 400., 150., 105., Left, Top, Drag::Tab(&source)),
+            (1200., 200., 300., 100., Left, Bottom, Drag::Tab(&source)),
+        ] {
+            let v = target.view(bounds(px(width), px(height)), m);
+            let side = |edge| {
+                Some(Action {
+                    target: 1,
+                    zone: Zone::Edge(edge),
+                })
+            };
+            let point = |i| Point {
+                x: px(x) + if old == Left { i } else { 0 },
+                y: px(y) + if old == Top { i } else { 0 },
+            };
+            for i in [-1, 0, -1, 0, h - 1, h] {
+                let expected = if i < h { old } else { next };
+                assert_eq!(
+                    v.hit(drag, point(i), side(old)),
+                    v.place(drag, 1, expected),
+                    "{scale} {old:?} {i}"
+                );
+            }
+        }
+    }
 }

@@ -70,11 +70,13 @@ struct TabList {
             for view in entry.views { next[view] = entry }
         }
         members = next
+        self.trees = trees
         revision = number.uint64Value
         undo = snapshot["undo"] as? Payload
         return true
     }
 
+    private(set) var trees = [Payload]()
     func tab(_ id: UInt64) -> Tab? { members[id] }
     func first(_ id: UInt64) -> UInt64 { members[id]?.views.first ?? id }
     func visible(_ id: UInt64) -> UInt64 { members[id]?.zoom ?? id }

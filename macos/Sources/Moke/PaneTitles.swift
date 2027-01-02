@@ -477,6 +477,12 @@ extension NSTextField {
         return self
     }
 
+    func dragSource(_ point:NSPoint) -> SessionRow? {
+        let location = caption.convert(point,from:nil)
+        guard multiple && [icon,name].contains(where:{ !$0.isHidden && $0.frame.contains(location) }) else { return nil }
+        return row
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let workspace, let row else { return }
         if row === workspace.current { workspace.pane.focusTerminal() }

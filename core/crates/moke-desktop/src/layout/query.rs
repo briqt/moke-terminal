@@ -4,7 +4,7 @@
 use super::*;
 use moke_domain::split::{Drag, DropResult, View};
 
-fn tree(value: &Value) -> Result<Layout> {
+pub(super) fn tree(value: &Value) -> Result<Layout> {
     let tree = Layout::from_value(value).map_err(|_| Error::Invalid)?;
     if tree.panes().into_iter().any(|id| !valid_view(id)) {
         return Err(Error::Invalid);
@@ -16,7 +16,7 @@ fn rect(r: Rect) -> Value {
     json!([r.left, r.top, r.right, r.bottom])
 }
 
-fn point(value: &Value) -> Result<Point> {
+pub(super) fn point(value: &Value) -> Result<Point> {
     let [x, y] = array(value)?;
     Ok(Point {
         x: coordinate(x)?,
@@ -156,6 +156,8 @@ impl Titles {
 
 fn answer(value: &Value) -> Result<Value> {
     match value["ask"].as_str() {
+        Some("dragStart") => return drag::start_query(value),
+        Some("dragSidebar") => return drag::sidebar_query(value),
         Some("paneButtons") => return titles::buttons(value),
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         Some("files") => {
@@ -180,18 +182,37 @@ fn answer(value: &Value) -> Result<Value> {
     let titles = value.get("strip").map(|_| Titles::new(value)).transpose()?;
     let frame = if let Some(t) = &titles {
         let extended = measured(value, t.extended)?;
-        if value["ask"] == "place" {
-            let mut drop = preview(value, &layout, &extended.view(&layout))?;
+        if matches!(value["ask"].as_str(), Some("place" | "hit")) {
+            // Pick the target in the visible tree. Only then decide whether
+            // the resulting top row can still share the system toolbar.
+            let place;
+            let request = if value["ask"] == "hit" {
+                let visible = measured(value, t.for_layout(&extended.view(&layout)))?;
+                let at = match preview(value, &layout, &visible.view(&layout))? {
+                    DropResult::Change { action, .. } | DropResult::NoSpace(action) => action,
+                    DropResult::Unchanged => return Ok(failure(Error::Unchanged)),
+                };
+                let mut q = value.clone();
+                q["ask"] = "place".into();
+                q.as_object_mut()
+                    .unwrap()
+                    .extend(action_value(at).as_object().unwrap().clone());
+                place = q;
+                &place
+            } else {
+                value
+            };
+            let mut drop = preview(request, &layout, &extended.view(&layout))?;
             let mut area = t.extended;
             if let DropResult::Change { layout: next, .. } = &drop {
                 area = t.for_layout(&extended.view(next));
                 if area != t.extended {
-                    drop = preview(value, &layout, &measured(value, area)?.view(&layout))?;
+                    drop = preview(request, &layout, &measured(value, area)?.view(&layout))?;
                 }
             }
             let mut reply = drop_reply(drop);
             reply["bounds"] = rect(area);
-            return Ok(reply);
+            return drag::decorate(value, reply);
         }
         if value["ask"] == "geometry" {
             return t.geometry(value, &layout);
@@ -211,7 +232,7 @@ fn answer(value: &Value) -> Result<Value> {
             }
             Ok(json!({"view":view.neighbor(pane,side(&value["side"])?) }))
         }
-        Some("hit" | "place") => preview(value, &layout, &view).map(drop_reply),
+        Some("hit" | "place") => drag::decorate(value, drop_reply(preview(value, &layout, &view)?)),
         Some("resize" | "equalizePair") => {
             let i = index(&value["divider"])?;
             if i >= view.dividers().len() {

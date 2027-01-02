@@ -281,6 +281,10 @@ import Network
             try checkBackup(URL(fileURLWithPath:args[2],isDirectory:true))
             return
         }
+        if args.count >= 4, args[3] == "drag" {
+            try checkDrag(URL(fileURLWithPath:args[2],isDirectory:true))
+            return
+        }
         if args.count >= 4, args[3] == "files" {
             try checkFiles(URL(fileURLWithPath:args[2],isDirectory:true))
             return
@@ -2301,7 +2305,11 @@ import Network
         view.layoutSubtreeIfNeeded()
         guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds),
               let ctx = NSGraphicsContext(bitmapImageRep: picture) else { throw Failure.failed("offscreen") }
+        let drag = workspace.paneDrag.overlay
+        let tracking = drag.superview != nil
+        if tracking { drag.isHidden = true }
         view.cacheDisplay(in: view.bounds, to: picture)
+        if tracking { drag.isHidden = false }
         var local = [NSView]()
         for pane in workspace.panes where !pane.isHidden {
             let terminal = pane.terminal
@@ -2319,7 +2327,7 @@ import Network
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = ctx
         let global = workspace.content.view.subviews.filter { !($0 is PaneView) }
-        for overlay in local + global where !overlay.isHidden {
+        for overlay in local + global + (tracking ? [drag] : []) where !overlay.isHidden {
             if overlay is PaneTitle { continue }
             // A transparent button is backed by a separate compositing
             // layer. Its cached display would include the empty Metal view.
@@ -2335,13 +2343,14 @@ import Network
                 NSGraphicsContext.restoreGraphicsState()
                 continue
             }
-            if let dividers = overlay as? PaneDividers {
+            if overlay is PaneDividers || overlay === drag {
                 let box = overlay.convert(overlay.bounds, to:view)
                 NSGraphicsContext.saveGraphicsState()
                 ctx.cgContext.translateBy(x:box.minX,y:view.isFlipped ? view.bounds.height - box.maxY : box.minY)
-                NSBezierPath(rect:dividers.bounds).addClip()
-                dividers.effectiveAppearance.performAsCurrentDrawingAppearance {
-                    dividers.draw(dividers.bounds)
+                NSBezierPath(rect:overlay.bounds).addClip()
+                overlay.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    overlay.draw(overlay.bounds)
+                    if overlay === drag { drag.drawCheckPointer() }
                 }
                 NSGraphicsContext.restoreGraphicsState()
                 continue

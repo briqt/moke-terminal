@@ -426,3 +426,4 @@
 "backup.count" = "%ld items";
 "backup.one" = "1 item";
 "backup.refresh" = "Refresh";
+"undoMove" = "Undo";

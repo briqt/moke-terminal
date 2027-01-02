@@ -8,6 +8,7 @@ import AppKit
 
     // Menu equivalents can be dispatched before sendEvent.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if Workspace.splits && event.type == .keyDown && owner?.paneDrag.consumesKey(event) == true { return true }
         if event.type == .keyDown { owner?.resumeSession() }
         if event.type == .keyDown, owner?.filesShortcut(event) == true { return true }
         if event.type == .keyDown, owner?.paneShortcut(event) == true { return true }
@@ -40,6 +41,7 @@ import AppKit
         default: break
         }
         if event.type == .keyDown, let owner {
+            if Workspace.splits && owner.paneDrag.consumesKey(event) { return }
             if event.keyCode == 53 && owner.dividers.dragging { owner.dividers.cancel(); return }
             if owner.filesShortcut(event) { return }
             if owner.paneShortcut(event) { return }
@@ -62,6 +64,7 @@ import AppKit
                 return
             }
         }
+        if Workspace.splits && owner?.paneDrag.handle(event) == true { return }
         selectForClick(event)
         super.sendEvent(event)
     }

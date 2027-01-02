@@ -29,6 +29,45 @@ pub struct Member {
     pub projection: Option<Projection>,
 }
 
+/// Both a live sidebar and the result of a proposed detach follow this
+/// order. Keep surviving groups in place and append new ones in tree order.
+pub struct TabOrder<'a> {
+    pub groups: Vec<(&'a str, Vec<u64>)>,
+    encountered: Vec<&'a str>,
+}
+
+pub fn grouped_tabs<'a>(
+    tabs: &[moke_domain::split::Layout],
+    mut by_view: BTreeMap<u64, &'a str>,
+    prior: impl Iterator<Item = &'a str>,
+) -> Result<TabOrder<'a>, Error> {
+    let mut blocks = BTreeMap::<&str, Vec<u64>>::new();
+    let mut order = Vec::new();
+    let mut encountered = Vec::new();
+    for tab in tabs {
+        let ids = tab.panes();
+        let host = *by_view.get(&ids[0]).ok_or(Error::Missing)?;
+        for id in &ids {
+            encountered.push(by_view.remove(id).ok_or(Error::Missing)?);
+        }
+        if !blocks.contains_key(host) {
+            order.push(host);
+        }
+        blocks.entry(host).or_default().extend(ids);
+    }
+    if !by_view.is_empty() {
+        return Err(Error::Missing);
+    }
+    let groups = prior
+        .chain(order)
+        .filter_map(|host| blocks.remove(host).map(|views| (host, views)))
+        .collect();
+    Ok(TabOrder {
+        groups,
+        encountered,
+    })
+}
+
 #[derive(Default)]
 pub struct Sections(Vec<Value>);
 
@@ -71,41 +110,22 @@ impl Sections {
                 return Err(Error::Duplicate);
             }
         }
-        let mut blocks = BTreeMap::<&str, Vec<u64>>::new();
-        let mut order = Vec::new();
-        let mut encountered = Vec::new();
-        for tab in workspace.tabs() {
-            let ids = tab.panes();
-            let host = *by_view.get(&ids[0]).ok_or(Error::Missing)?;
-            for id in &ids {
-                encountered.push(by_view.remove(id).ok_or(Error::Missing)?);
-            }
-            if !blocks.contains_key(host) {
-                order.push(host);
-            }
-            blocks.entry(host).or_default().extend(ids);
-        }
-        if !by_view.is_empty() {
-            return Err(Error::Missing);
-        }
+        let prior = self.0.iter().filter_map(|s| s["host"].as_str());
+        let order = grouped_tabs(workspace.tabs(), by_view, prior.clone())?;
         let (lists, sections) = self.project(members, active, management);
         let mut named: BTreeMap<_, _> = sections
             .into_iter()
             .map(|s| (s["host"].as_str().unwrap_or_default().to_owned(), s))
             .collect();
         let mut result = Vec::new();
-        // Keep surviving host groups in their existing order.
-        let prior = self.0.iter().filter_map(|s| s["host"].as_str());
-        for host in prior.clone().chain(order) {
-            if let Some(views) = blocks.remove(host) {
-                let mut section = named.remove(host).ok_or(Error::Missing)?;
-                section["views"] = views.into();
-                result.push(section);
-            }
+        for (host, views) in order.groups {
+            let mut section = named.remove(host).ok_or(Error::Missing)?;
+            section["views"] = views.into();
+            result.push(section);
         }
         // A host represented only inside other tabs still has its own
         // remote-session action, following the ordinary groups.
-        for host in prior.chain(encountered) {
+        for host in prior.chain(order.encountered) {
             if let Some(mut section) = named.remove(host)
                 && section.get("remote").is_some()
             {

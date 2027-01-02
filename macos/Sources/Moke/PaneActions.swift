@@ -4,7 +4,7 @@
 import AppKit
 
 extension Workspace {
-    func editLayout(_ kind: String, _ row: SessionRow, _ fields: Payload = [:], revision: UInt64? = nil) {
+    func editLayout(_ kind: String, _ row: SessionRow, _ fields: Payload = [:], revision: UInt64? = nil, dropped: String? = nil) {
         guard Self.splits, canOperate, hostsPage == nil, let number = tabs.revision,
               revision == nil || revision == number, rows.contains(row) else { return }
         let origin = navigation
@@ -26,6 +26,13 @@ extension Workspace {
             if let target = rows.first(where: { $0.id == data.number("current") }), target !== current {
                 select(target)
             } else { reconcilePanes() }
+            if let dropped, tabs.revision == data.number("revision") {
+                pane.focusTerminal()
+                sidebar.showMove(dropped, revision: data.number("revision")) { [weak self] in
+                    guard let self, let selected = current else { return }
+                    editLayout("undo", selected, revision:data.number("revision"))
+                }
+            }
         }
         if sent == nil {
             if pane.paused { restoreAfterRejectedSelection() }

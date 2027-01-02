@@ -207,6 +207,37 @@ adjust, resize, equalize, equalizePair and undo. An open command can carry
 a `split` object with revision, target, side and measurements. A stale
 request returns the actual revision without replaying the command.
 
+### Dragging between panes and tabs
+
+Keep the original selection and revision until release. Supply client pixels
+(left, top, right, bottom) and the display scale. Use the same origin for
+the pointer and all geometry in a query. Use `moke_layout` locally.
+
+| ask | Inputs | Output |
+| --- | --- | --- |
+| dragStart | source tree, view, folded, start and point (coordinate pairs), scale | started after more than five logical pixels, drag (pane or tab). A folded row represents the entire tab. |
+| hit | tree, bounds, cell, chrome, scale, strip as for geometry, revision, view, drag, point, zh, titles keyed by decimal view ID, source tree for a different tab only, optional previous | action (target and zone) for the next previous, highlight, hint, command and done. A noSpace reply has a hint but no command or highlight. |
+| dragSidebar | tabs, revision, view, drag, point, scale, zh, bounds of the scroll viewport, rows, groups | line, hint, command and done for an insertion between blocks. |
+
+Pass every row as `{view,host,name,span}` using its real host ID and host
+name. Supply span as [top,bottom] or omit for folded-away rows. Groups in
+display order have host, name, header [top,bottom] and folded. Recompute
+after scrolling. The whole list is a target, including the centers of rows
+and empty space below them. Snap to the nearest allowed block boundary.
+Keep keyboard input live until the drag threshold is crossed. During the
+drag consume keys, with Escape cancelling. A line may
+therefore be away from the pointer. The returned at is a workspace index.
+
+Dim the source row and visible panes while dragging. Extend a highlight
+sharing the system toolbar to the very top of the window. Never start from
+terminal text, controls or empty title bar space. Recheck on release. Send
+only the unchanged command for a visible highlight or line. Escape, capture
+loss, a new revision or a drop outside the window cancels the gesture.
+On success follow current and offer done with Undo for five seconds,
+bound to the result revision. Layout undo remains separate from close undo.
+
+### Closing panes
+
 Supply `folded` on close as an array of folded host IDs. Close replies
 and exits from the workspace include `tabClosed`, `current` and
 `recipients`. A surviving sibling receives focus before any other tab.

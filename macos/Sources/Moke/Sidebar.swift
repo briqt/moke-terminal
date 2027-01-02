@@ -180,6 +180,30 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     }
     private final class Sessions: NSOutlineView {
         var context: ((SessionRow) -> NSMenu)?
+        weak var sidebar: Sidebar?
+
+        override func drawBackground(inClipRect clipRect: NSRect) {
+            super.drawBackground(inClipRect:clipRect)
+            guard Workspace.splits, let sidebar else { return }
+            var first = 0
+            while first < numberOfRows {
+                defer { first += 1 }
+                guard let row = item(atRow:first) as? SessionRow,
+                      let tab = sidebar.tabs.tab(row.id), tab.views.count > 1 else { continue }
+                var last = first
+                while last + 1 < numberOfRows, let next = item(atRow:last + 1) as? SessionRow,
+                      sidebar.tabs.tab(next.id)?.index == tab.index { last += 1 }
+                let box = rect(ofRow:first).union(rect(ofRow:last)).insetBy(dx:3,dy:0)
+                first = last
+                guard box.intersects(clipRect) else { continue }
+                let path = NSBezierPath(roundedRect:box,xRadius:8,yRadius:8)
+                NSColor.labelColor.withAlphaComponent(0.045).setFill()
+                path.fill()
+                NSColor.separatorColor.setStroke()
+                path.lineWidth = 1
+                path.stroke()
+            }
+        }
         override func menu(for event: NSEvent) -> NSMenu? {
             let index = row(at: convert(event.locationInWindow, from: nil))
             guard index >= 0, let item = item(atRow: index) as? SessionRow else { return nil }
@@ -325,7 +349,9 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             toolTip = whole
         }
     }
-    var tabs = TabList()
+    var tabs = TabList() {
+        didSet { if tabs.revision != oldValue.revision { outline.needsDisplay = true } }
+    }
     private var foldedTabs = Set<UInt64>()
     private var details = [UInt64:Payload]()
     var rebuild: (() -> Void)?
@@ -337,6 +363,9 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         rebuild?()
     }
 
+    private var moveRevision: UInt64?
+    private var moveLine: NSStackView?
+    private var moveTimeout: Task<Void,Never>?
     private let outline = Sessions()
     private var shape = [[ObjectIdentifier]]()
     private weak var shown: SessionRow?
@@ -392,6 +421,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         outline.headerView = nil
         outline.style = .inset
         outline.floatsGroupRows = false
+        outline.sidebar = self
         outline.target = self
         outline.doubleAction = #selector(doubleClick)
         outline.context = { [weak self] row in
@@ -430,6 +460,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     }
 
     func update(_ rows: [SessionRow], _ sections: [Section], current: SessionRow?, showingHosts: Bool) {
+        if let moveRevision, tabs.revision != moveRevision { hideMove() }
         updating = true
         defer { updating = false }
         hosts.state = showingHosts ? .on : .off
@@ -588,5 +619,105 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     }
     func outlineViewSelectionDidChange(_ note: Notification) {
         if !updating, let row = outline.item(atRow: outline.selectedRow) as? SessionRow { choose?(row) }
+    }
+}
+
+extension Sidebar {
+    func dragSource(_ location: NSPoint, hit: NSView) -> SessionRow? {
+        guard !(hit is NSButton), hit === outline || hit.isDescendant(of: outline) else { return nil }
+        let index = outline.row(at: outline.convert(location,from:nil))
+        guard index >= 0, let row = outline.item(atRow:index) as? SessionRow else { return nil }
+        return row
+    }
+
+    // Return every member, including the original host of a row grouped
+    // with a different host. Only visible rows have positions in the list.
+    var dragViewport: NSRect? {
+        guard let clip = outline.enclosingScrollView?.contentView, !view.isHiddenOrHasHiddenAncestor,
+              clip.window != nil, !clip.visibleRect.isEmpty else { return nil }
+        return clip.convert(clip.visibleRect,to:nil)
+    }
+
+    func draggedRows(_ ids: Set<UInt64>) -> [NSRect] {
+        guard let clip = dragViewport else { return [] }
+        return groups.flatMap(\.rows).compactMap { row in
+            guard ids.contains(row.id) else { return nil }
+            let index = outline.row(forItem:row)
+            guard index >= 0 else { return nil }
+            let box = outline.convert(outline.rect(ofRow:index),to:nil).intersection(clip)
+            return box.isEmpty ? nil : box
+        }
+    }
+
+    func dragMeasurements(scale: CGFloat) -> Payload {
+        func span(_ item: Any) -> [Int]? {
+            let index = outline.row(forItem:item)
+            guard index >= 0 else { return nil }
+            let box = outline.convert(outline.rect(ofRow:index),to:nil)
+            return [Int((-box.maxY * scale).rounded()),Int((-box.minY * scale).rounded())]
+        }
+        var headers = [Payload]()
+        var members = [Payload]()
+        for group in groups {
+            if let position = span(group) {
+                headers.append(["host":group.hostID ?? "","name":group.title,"header":position,
+                                "folded":!outline.isItemExpanded(group)])
+            }
+            for row in group.rows {
+                var value: Payload = ["view":row.id,"host":row.hostID ?? "","name":row.group]
+                value["span"] = span(row)
+                members.append(value)
+            }
+        }
+        return ["rows":members,"groups":headers,"tabs":tabs.trees]
+    }
+
+    @discardableResult
+    func dragScroll(_ amount: CGFloat) -> Bool {
+        guard let scroll = outline.enclosingScrollView else { return false }
+        let clip = scroll.contentView
+        let old = clip.bounds.origin
+        let next = clip.constrainBoundsRect(clip.bounds.offsetBy(dx:0,dy:amount))
+        guard next.origin != old else { return false }
+        follows = false
+        clip.scroll(to:next.origin)
+        scroll.reflectScrolledClipView(clip)
+        return true
+    }
+
+    func hideMove() {
+        moveTimeout?.cancel()
+        moveTimeout = nil
+        moveLine?.removeFromSuperview()
+        moveLine = nil
+        moveRevision = nil
+    }
+
+    func showMove(_ message:String, revision:UInt64, undo:@escaping () -> Void) {
+        hideMove()
+        guard let stack = view as? NSStackView, tabs.revision == revision else { return }
+        let words = NSTextField(labelWithString:message)
+        words.font = .systemFont(ofSize:12)
+        words.lineBreakMode = .byTruncatingMiddle
+        words.toolTip = message
+        words.setContentCompressionResistancePriority(.defaultLow, for:.horizontal)
+        let button = HostButton(label("undoMove")) { [weak self] in
+            guard let self, tabs.revision == revision else { return }
+            hideMove()
+            undo()
+        }
+        button.controlSize = .small
+        let row = NSStackView(views:[words,NSView(),button])
+        row.alignment = .centerY
+        row.edgeInsets = .init(top:5,left:11,bottom:8,right:11)
+        stack.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive = true
+        moveLine = row
+        moveRevision = revision
+        NSAccessibility.post(element:words,notification:.valueChanged)
+        moveTimeout = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(5)) } catch { return }
+            self?.hideMove()
+        }
     }
 }

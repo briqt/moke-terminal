@@ -27,6 +27,7 @@ import CMoke
     let host: Host
     private let transport: TransportWatch
     let sidebar = Sidebar()
+    lazy var paneDrag = PaneDrag(self)
     let closed = ClosedTabs()
     let launcher = Launcher()
     let placement = Placement()
@@ -602,6 +603,7 @@ import CMoke
                 if let row = view.session { view.terminal.setAccessibilityLabel(paneName(row) ?? row.sessionTitle) }
             }
             paneTitles.update(current.flatMap { layout(for:$0) })
+            paneDrag.changed()
             sidebar.tabs = tabs
         }
         sidebar.update(rows, sections, current: current, showingHosts: hostsPage != nil)
@@ -858,6 +860,7 @@ import CMoke
     func windowDidDeminiaturize(_ note:Notification) { files?.sync() }
     func windowDidResignKey(_ note: Notification) {
         dividers.cancel()
+        if Self.splits { paneDrag.cancel() }
         inactive = true
         paneTitles.setActive(false)
         host.programCopy.visibility(window,host,active:false,covered:covered)
@@ -1034,6 +1037,7 @@ import CMoke
         for view in panes { view.stop() }
     }
     private func finish() {
+        if Self.splits { paneDrag.cancel() }
         guard !closing else { return }
         placement.flush()
         retire()

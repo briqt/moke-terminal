@@ -3,6 +3,7 @@
 
 //! Desktop layout messages. Only the session owner can admit a new pane,
 //! approve a close, or reopen a connection held for undo.
+pub mod drag;
 mod host;
 pub use host::{arrange, change, ordered_views, split};
 mod query;

@@ -68,28 +68,32 @@ impl View<'_> {
             .iter()
             .filter(|(_, distance, band)| distance < band)
             .min_by_key(|(_, distance, _)| *distance);
-        // Only a tab in the center considers edges outside their bands.
-        // The previous edge must follow the same priority.
-        let fallback = in_band.is_none() && matches!(drag, Drag::Tab(_));
-        let nearest = if fallback {
-            edges.iter().min_by_key(|(_, distance, _)| *distance)
-        } else {
-            in_band
-        };
+        // A tab has no center. The nearest edge outside the bands only
+        // participates when there is no eligible edge inside them.
+        let tab = matches!(drag, Drag::Tab(_));
+        let nearest = in_band.or_else(|| tab.then(|| edges.iter().min_by_key(|e| e.1).unwrap()));
         let mut zone = nearest.map_or(Zone::Center, |&(side, _, _)| Zone::Edge(side));
-        if let Some(Action {
-            target: last,
-            zone: Zone::Edge(old),
-        }) = previous
-            && target == last
-            && let Some(&(_, distance, band)) = edges.iter().find(|e| e.0 == old)
-            && (in_band.is_none() || distance < band)
-            && distance
-                < nearest
-                    .map_or(band, |e| e.1)
-                    .saturating_add(self.metrics.hysteresis)
-        {
-            zone = Zone::Edge(old);
+        if let Some(old) = previous.filter(|a| a.target == target && a.zone != zone) {
+            let margin = self.metrics.hysteresis;
+            let entering = in_band.is_some_and(|&(_, d, band)| d.saturating_add(margin) >= band);
+            let retain = match old.zone {
+                Zone::Center => !tab && entering,
+                Zone::Edge(side) => {
+                    let &(_, distance, band) = edges.iter().find(|e| e.0 == side).unwrap();
+                    let near = nearest.is_none_or(|e| distance < e.1.saturating_add(margin));
+                    let leaving = distance < band.saturating_add(margin);
+                    match in_band {
+                        // At a corner, preserve the old side near the diagonal
+                        // even as it leaves its band. A tab can also enter a
+                        // band from the unbanded center, in either direction.
+                        Some(_) => near && (leaving || (tab && entering)),
+                        None => leaving || (tab && near),
+                    }
+                }
+            };
+            if retain {
+                zone = old.zone;
+            }
         }
         self.preview(drag, Action { target, zone })
     }

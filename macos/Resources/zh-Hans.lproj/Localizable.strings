@@ -426,3 +426,4 @@
 "backup.count" = "%ld 项";
 "backup.one" = "1 项";
 "backup.refresh" = "刷新";
+"undoMove" = "撤销";
