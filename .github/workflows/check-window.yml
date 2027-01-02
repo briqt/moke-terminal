@@ -1,0 +1,56 @@
+name: Record Windows session interactions
+on:
+  push:
+    branches: [ test/windows-journeys ]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  display:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the terminal engine
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ((git rev-parse HEAD:scripts/vt) -ne '3f022c03394f42ab489dde77b016c4f52d4d6fb9') {throw 'Engine inputs changed'}
+          $vt = "$env:RUNNER_TEMP\vt.zip"
+          gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/18449016589/zip" > $vt
+          if ((Get-FileHash $vt).Hash -ne 'ac2dc797e2c47b5ae6935323905d1d6ae648dc6bd743d5ea4b8d3acfdc9ae4df') {throw 'Unexpected engine'}
+          Expand-Archive $vt "$env:RUNNER_TEMP\windows-vt"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: netbridge/go.mod
+          cache: false
+      - name: Build a loopback test endpoint
+        working-directory: netbridge
+        run: |
+          $env:GOWORK="off"
+          $env:GOTOOLCHAIN="local"
+          go build -mod=readonly -o ../probe/server.exe ../probe/server.go
+          if ($LASTEXITCODE) { throw 'Test endpoint build failed' }
+          git diff --exit-code -- go.mod go.sum
+      - name: Build with isolated test data
+        shell: pwsh
+        run: |
+          python -I -X utf8 probe/setup.py
+          ./scripts/windows/measure.ps1 -Arch x64 -TestOnly
+      - name: Record session interactions
+        timeout-minutes: 22
+        shell: pwsh
+        run: ./probe/run.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows-samples
+          path: C:\measure
+          if-no-files-found: error
+          retention-days: 1
