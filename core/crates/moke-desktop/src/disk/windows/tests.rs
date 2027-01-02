@@ -1438,3 +1438,129 @@ fn an_exclusive_reader_or_read_only_selection_does_not_waste_a_download() {
         fs::remove_file(path).unwrap();
     }
 }
+
+#[test]
+fn upload_shares_with_editors_and_only_checks_the_content_version() {
+    use grant::Grant;
+    use std::io::Write;
+    let temp = Scratch::new();
+    let path = temp.path().join("open.txt");
+    fs::write(&path, b"initial").unwrap();
+    let writer = File::options().append(true).open(&path).unwrap();
+    let grant = Grant::capture(&path, false).unwrap();
+    let upload = grant.open(true, false).unwrap();
+    drop(writer);
+    let mut writer = File::options().append(true).open(&path).unwrap();
+    let before = grant.inspect().unwrap();
+    let file = open(&path, FILE_WRITE_ATTRIBUTES, SHARE, 0).unwrap();
+    handles::set_basic(&file, FILE_ATTRIBUTE_HIDDEN, 0).unwrap();
+    assert_eq!(grant.inspect().unwrap(), before);
+    grant.open(true, false).unwrap();
+    writer.write_all(b"edit").unwrap();
+    drop(writer);
+    assert_eq!(grant.inspect(), Err(Error::Changed));
+    assert_eq!(upload.metadata().unwrap().len(), 11);
+    drop(upload);
+    drop(file);
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, b"initial").unwrap();
+    assert_eq!(grant.open(true, false).unwrap_err(), Error::Changed);
+}
+
+#[test]
+fn a_missing_parent_does_not_confirm_stage_cleanup() {
+    use grant::Grant;
+    let temp = Scratch::new();
+    let dir = temp.path().join("out");
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("old");
+    fs::write(&path, b"old").unwrap();
+    let choice = Grant::capture(&path, true).unwrap().encode().unwrap();
+    let (grant, file) = Grant::download(&dir, "old", Some(&choice)).unwrap();
+    drop(file);
+    fs::rename(&dir, temp.path().join("away")).unwrap();
+    assert_eq!(grant.remove_stage(), Err(Error::Changed));
+}
+
+#[test]
+fn a_download_interrupted_during_write_back_keeps_a_complete_private_file() {
+    use grant::Grant;
+    use std::io::Write;
+    let temp = Scratch::new();
+    let dir = temp.path();
+    let original = dir.join("private.txt");
+    fs::write(&original, b"before").unwrap();
+    let choice = Grant::capture(&original, true).unwrap().encode().unwrap();
+    let reserve = |size| {
+        HOOK.set(Some((
+            "private_download",
+            Box::new(|| Err(Error::Unsupported)),
+        )));
+        Grant::download_with_size(dir, "new", Some(&choice), Some(size))
+    };
+    assert!(matches!(reserve(u64::MAX), Err(Error::Full)));
+    let bytes = vec![5; 700_007];
+    let (stage, mut file) = reserve(bytes.len() as u64).unwrap();
+    let stage = Grant::decode(&stage.encode().unwrap()).unwrap();
+    assert_ne!(stage.stage_path().parent().unwrap(), dir);
+    file.write_all(&bytes).unwrap();
+    drop(file);
+    let mut recovery = None;
+    let result = stage.publish_with(bytes.len() as u64, |_| Err(Error::Cancelled), &mut recovery);
+    assert_eq!(result, Err(Error::Cancelled));
+    assert!(recovery.is_none());
+    assert_eq!(fs::read(&original).unwrap(), b"before");
+
+    let started = std::cell::Cell::new(false);
+    let result = stage.publish_with(
+        bytes.len() as u64,
+        |first| {
+            if started.get() {
+                return Err(Error::Timeout);
+            }
+            started.set(first);
+            Ok(())
+        },
+        &mut recovery,
+    );
+    assert_eq!(result, Err(Error::Timeout));
+    let saved = recovery.unwrap();
+    assert_eq!(fs::read(&saved).unwrap(), bytes);
+    assert!(stage.inspect().is_err());
+    let partial = fs::read(&original).unwrap();
+    assert!(!partial.is_empty() && partial.len() < bytes.len() && bytes.starts_with(&partial));
+    stage.remove_stage().unwrap();
+    assert_eq!(fs::read(&saved).unwrap(), bytes);
+    fs::remove_file(saved).unwrap();
+
+    // The earlier overwrite decision no longer applies to this version.
+    let (stage, mut file) = reserve(3).unwrap();
+    file.write_all(b"new").unwrap();
+    drop(file);
+    let beside = stage.publish(3).unwrap();
+    assert_ne!(beside, original);
+    assert_eq!(fs::read(&beside).unwrap(), b"new");
+    assert_eq!(fs::read(&original).unwrap(), partial);
+    assert!(!stage.stage_path().exists());
+}
+
+#[test]
+fn the_download_reports_a_backup_it_cannot_remove() {
+    use grant::Grant;
+    use std::io::Write;
+    let temp = Scratch::new();
+    let path = temp.path().join("document.txt");
+    fs::write(&path, b"old").unwrap();
+    let choice = Grant::capture(&path, true).unwrap().encode().unwrap();
+    let (grant, mut file) = Grant::download(temp.path(), "file", Some(&choice)).unwrap();
+    file.write_all(b"new").unwrap();
+    drop(file);
+    HOOK.set(Some(("backup_cleanup", Box::new(|| Err(Error::InUse)))));
+    let mut retained = None;
+    assert_eq!(
+        grant.publish_with(3, |_| Ok(()), &mut retained).unwrap(),
+        path
+    );
+    assert_eq!(fs::read(retained.unwrap()).unwrap(), b"old");
+    assert_eq!(fs::read(path).unwrap(), b"new");
+}

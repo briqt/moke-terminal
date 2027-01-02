@@ -36,6 +36,8 @@ pub(super) struct Provider {
 struct Attempt {
     pane: u64,
     session: OperationId,
+    #[cfg(windows)]
+    root: OperationId,
     task: String,
     upload: bool,
     uri: String,
@@ -88,7 +90,13 @@ impl Provider {
             );
         }
     }
-    fn publish(&self, attempt: &Attempt, file: &Grant, uri: &str) -> disk::Result<u64> {
+    fn publish(
+        &self,
+        attempt: &Attempt,
+        file: &Grant,
+        uri: &str,
+        _start: std::time::Instant,
+    ) -> disk::Result<u64> {
         let expected = self
             .registry
             .snapshot(attempt.run)
@@ -101,8 +109,61 @@ impl Provider {
             .and_then(|n| u64::try_from(n).ok())
             .ok_or(disk::Error::Changed)?;
         let chosen = file.path();
-        let actual = file.publish(expected).inspect_err(|_|{
-            let message=text::publish_failed(&file.stage_path(),self.zh);
+        #[cfg(unix)]
+        let result = file.publish(expected);
+        #[cfg(windows)]
+        let result = {
+            let app = self.app.get().ok_or(disk::Error::Cancelled)?;
+            // FileStat has a five-minute deadline, including time spent
+            // waiting for a blocking thread. Reserve time for the last close.
+            let deadline = _start + std::time::Duration::from_secs(270);
+            let mut retained = None;
+            let result = file.publish_with(
+                expected,
+                |first| {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(disk::Error::Timeout);
+                    }
+                    // Serialize the first destructive write with the cancel command.
+                    let mut writing = first.then(|| app.downloads.writing.lock().unwrap());
+                    if !self.registry.live(attempt.root) {
+                        return Err(disk::Error::Cancelled);
+                    }
+                    if let Some(set) = &mut writing {
+                        set.insert(attempt.task.clone());
+                    }
+                    Ok(())
+                },
+                &mut retained,
+            );
+            if let Some(path) = retained {
+                let reason = panel::events::retained(
+                    files::RetainedCopy {
+                        path,
+                        confirmed: result.is_ok(),
+                    },
+                    self.zh,
+                );
+                if result.is_err() {
+                    app.downloads
+                        .failures
+                        .lock()
+                        .unwrap()
+                        .insert(attempt.task.clone(), reason.clone());
+                }
+                (self.notice)(serde_json::json!({"kind":"notice","reason":reason}));
+                if result.is_err() && file.private_stage() {
+                    return Err(disk::Error::Io);
+                }
+            }
+            if result == Err(disk::Error::Cancelled) {
+                Self::remove_stage(file, &*self.notice, self.zh);
+                return Err(disk::Error::Cancelled);
+            }
+            result
+        };
+        let actual = result.inspect_err(|_| {
+            let message = text::publish_failed(&file.stage_path(), self.zh);
             (self.notice)(serde_json::json!({"kind":"notice","reason":{"code":"files.publishFailed","text":message}}));
         })?;
         if actual != chosen {
@@ -119,6 +180,10 @@ impl Provider {
     // Drain runs after the last descriptor is closed, including cancellation.
     // Unclaimed creations may have missed the final control reply.
     fn drain(&self, a: &Attempt) {
+        #[cfg(windows)]
+        if let Some(app) = self.app.get() {
+            app.downloads.writing.lock().unwrap().remove(&a.task);
+        }
         if a.upload {
             return;
         }
@@ -168,6 +233,8 @@ impl Provider {
         let Some(app) = self.app.get() else {
             return Answer::Failed;
         };
+        #[cfg(windows)]
+        app.downloads.failures.lock().unwrap().remove(task);
         let serial = self.next();
         let (answer, pane, session) = {
             let ready = self
@@ -221,6 +288,11 @@ impl Provider {
             Arc::new(Attempt {
                 pane,
                 session,
+                #[cfg(windows)]
+                root: OperationId {
+                    instance: session.instance,
+                    serial,
+                },
                 task: task.clone(),
                 upload: *upload,
                 uri: uri.clone(),
@@ -329,7 +401,7 @@ impl Provider {
         })
     }
 
-    fn local(&self, source: u64, request: Call) -> disk::Result<Answer> {
+    fn local(&self, source: u64, request: Call, start: std::time::Instant) -> disk::Result<Answer> {
         use disk::Error::{Changed, Invalid};
         let a = self
             .attempts
@@ -351,7 +423,9 @@ impl Provider {
                         // This is the final stat, after the descriptor is
                         // closed and the remote source checked again.
                         o.closed.get().ok_or(Invalid)?;
-                        let size = (*o.result.get_or_init(|| self.publish(&a, &o.file, &uri)))?;
+                        let size = (*o
+                            .result
+                            .get_or_init(|| self.publish(&a, &o.file, &uri, start)))?;
                         return Ok(Answer::Stat {
                             size: Some(size),
                             length: Some(size),
@@ -386,7 +460,31 @@ impl Provider {
                 && name == a.name
                 && tree.as_deref().unwrap_or_default() == a.tree =>
             {
+                #[cfg(unix)]
                 let (grant, file) = Grant::download(&self.downloads, &name, tree.as_deref())?;
+                #[cfg(windows)]
+                let (grant, file) = {
+                    let size = self
+                        .registry
+                        .snapshot(a.run)
+                        .and_then(|s| s.rows.into_iter().find(|r| r.id == a.task && r.active()))
+                        .and_then(|r| r.size.or(r.total))
+                        .and_then(|n| u64::try_from(n).ok());
+                    Grant::download_with_size(&self.downloads, &name, tree.as_deref(), size)
+                        .inspect_err(|error| {
+                            if *error == disk::Error::Full {
+                                let reason = panel::events::message("files.full", self.zh);
+                                if let Some(app) = self.app.get() {
+                                    app.downloads
+                                        .failures
+                                        .lock()
+                                        .unwrap()
+                                        .insert(a.task.clone(), reason.clone());
+                                }
+                                (self.notice)(serde_json::json!({"kind":"notice","reason":reason}));
+                            }
+                        })?
+                };
                 let result = (|| {
                     let uri = grant.encode()?;
                     let active = self.attempts.lock().unwrap();
@@ -417,7 +515,7 @@ impl Provider {
         }
     }
 
-    fn answer(&self, source: u64, request: Call) -> Answer {
+    fn answer(&self, source: u64, request: Call, start: std::time::Instant) -> Answer {
         match request {
             Call::Transfer { call } => self.transfer(source, call),
             Call::FileCreate { kind, read } if !matches!(kind, CreateKind::Download { .. }) => {
@@ -446,7 +544,7 @@ impl Provider {
                 }
             }
             other => self
-                .local(source, other)
+                .local(source, other, start)
                 .unwrap_or_else(|error| Answer::Refused {
                     reason: match error {
                         disk::Error::Denied | disk::Error::ReadOnly | disk::Error::NotPermitted => {
@@ -461,7 +559,8 @@ impl Provider {
         }
     }
     pub(super) async fn reply(self: Arc<Self>, source: u64, request: Call) -> Answer {
-        tokio::task::spawn_blocking(move || self.answer(source, request))
+        let start = std::time::Instant::now();
+        tokio::task::spawn_blocking(move || self.answer(source, request, start))
             .await
             .unwrap_or(Answer::Failed)
     }

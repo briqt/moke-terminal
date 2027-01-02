@@ -476,7 +476,7 @@ For `kind:native`, reply once on the original view with `action:nativeReply`,
 | `trash` | Report `moved` after a move. Use `unavailable` only when recycling is impossible and nothing moved. The host verifies the outcome. |
 | `chooseSources` | `sources` with absolute `paths` |
 | `saveAs` | `destination` with the selected absolute `path` |
-| `open`, `reveal`, `launch`, `copy`, `insert` | `ok`. Resolve launch tokens with `moke_file_bytes`. Insert into the original input target without a return. |
+| `open`, `reveal`, `launch`, `copy`, `insert` | `ok`. Resolve launch tokens with `moke_file_bytes`. Before sending `insert`, return keyboard focus to the terminal. Insert into the original input target without a return. |
 
 Honor `cancelNative` where possible. Report a completed move even after
 cancellation. For a drop, start a drag interaction before sending `drop`

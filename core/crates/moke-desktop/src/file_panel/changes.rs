@@ -288,17 +288,7 @@ impl Window {
                     if retained.is_none() && result.is_ok() {
                         continue;
                     }
-                    let copy = retained.map(|copy| {
-                        let mut info = events::message(copy.notice(), self.zh);
-                        let path = copy.path.as_os_str();
-                        info["path"] = events::key(path);
-                        if let Some(template) = info["text"].as_str() {
-                            info["text"] = template.replace("{path}", &events::label(path)).into();
-                        }
-                        info["persistent"] = (!copy.confirmed).into();
-                        info["gone"] = json!(message::text("files.copyGone", self.zh));
-                        info
-                    });
+                    let copy = retained.map(|copy| events::retained(copy, self.zh));
                     self.emit(
                         pane,
                         json!({"kind":"item","key":events::key(&name),"name":events::label(&name),

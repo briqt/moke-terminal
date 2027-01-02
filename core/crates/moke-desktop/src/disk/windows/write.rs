@@ -352,10 +352,15 @@ fn replace(stage: &mut Staging<'_>, original: &Item, work: &Work) -> Result<()> 
         &stage.name,
         old,
         staged,
-        Some(work),
+        Destination::Copy(work),
     )?;
     stage.keep = true;
     Ok(())
+}
+
+pub(super) enum Destination<'a> {
+    Copy(&'a Work),
+    Download(&'a mut Option<PathBuf>),
 }
 
 /// The callers verify both entries and pin their directory. The backup
@@ -367,8 +372,12 @@ pub(super) fn replace_files(
     stage_name: &OsStr,
     old: File,
     staged: File,
-    work: Option<&Work>,
+    mut destination: Destination<'_>,
 ) -> Result<()> {
+    let work = match &destination {
+        Destination::Copy(work) => Some(*work),
+        Destination::Download(_) => None,
+    };
     let mut base = match handles::location(root) {
         Ok(path) => path,
         Err(_) => {
@@ -391,6 +400,9 @@ pub(super) fn replace_files(
     let to = path(name)?;
     let saved = path(&backup)?;
     let previous = Snapshot::read(&old)?;
+    if let Destination::Download(left) = &mut destination {
+        **left = Some(directory.join(&backup));
+    }
     let publish = || {
         // ReplaceFile needs to reopen the completed writer exclusively.
         // Keep both names pinned until the last moment. Windows provides
@@ -440,10 +452,11 @@ pub(super) fn replace_files(
         Err(Error::Missing) => Ok(()),
         Err(e) => Err(e),
     };
-    if recovered.is_ok()
-        && let Some(work) = work
-    {
-        work.backup(None);
+    if recovered.is_ok() {
+        match destination {
+            Destination::Copy(work) => work.backup(None),
+            Destination::Download(left) => *left = None,
+        }
     }
     result
 }
@@ -491,10 +504,10 @@ fn overwrite(
             if let Some(mut input) = stream {
                 let out = handles::zone(&target, true)?;
                 let length = input.metadata()?.len();
-                write_contents(&mut input, &out, length, work)?;
+                write_contents(&mut input, &out, length, Some(work), || Ok(()))?;
                 handles::close(out)?;
             }
-            write_contents(&mut source, &target, sealed.size, work)?;
+            write_contents(&mut source, &target, sealed.size, Some(work), || Ok(()))?;
             // Keep access controls, ownership, flags and all other streams.
             let _ = handles::set_modified(&target, sealed.modified);
             handles::close(target)?;
@@ -511,21 +524,31 @@ fn overwrite(
     })
 }
 
-fn write_contents(input: &mut File, mut output: &File, size: u64, work: &Work) -> Result<()> {
+pub(super) fn write_contents(
+    input: &mut File,
+    mut output: &File,
+    size: u64,
+    work: Option<&Work>,
+    mut check: impl FnMut() -> Result<()>,
+) -> Result<()> {
     let mut buffer = vec![0; 256 * 1024];
     let mut written = 0;
     while written < size {
         let limit = (size - written).min(buffer.len() as u64) as usize;
         input.read_exact(&mut buffer[..limit])?;
+        check()?;
         output.write_all(&buffer[..limit])?;
         written += limit as u64;
         #[cfg(test)]
         tests::at("mid_write")?;
         if written.is_multiple_of(SYNC_BYTES) {
             metadata::sync(output)?;
-            work.published_span()?;
+            if let Some(work) = work {
+                work.published_span()?;
+            }
         }
     }
+    check()?;
     output.set_len(written)?;
     metadata::sync(output)?;
     if written != size || output.metadata()?.len() != size {

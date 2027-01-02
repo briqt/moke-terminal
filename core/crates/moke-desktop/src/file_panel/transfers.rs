@@ -578,7 +578,16 @@ impl Window {
         let registry = &self.app.registry;
         match operation {
             "cancel" => {
+                #[cfg(windows)]
+                let writing = self.app.downloads.writing.lock().unwrap();
+                #[cfg(windows)]
+                if writing.contains(task) {
+                    registry.interrupt_task(self.app.run, task);
+                    return Ok(());
+                }
                 jobs.lock().unwrap().cancel(registry, task.into());
+                #[cfg(windows)]
+                drop(writing);
                 self.app.cancelled(task);
                 Ok(())
             }
@@ -669,6 +678,19 @@ impl Window {
             State::Done => "done",
         };
         let error = task.error().map(|e| events::message(e, self.zh));
+        #[cfg(windows)]
+        let error = if task.state == State::Failed {
+            self.app
+                .downloads
+                .failures
+                .lock()
+                .unwrap()
+                .get(&task.id)
+                .cloned()
+                .or(error)
+        } else {
+            error
+        };
         let event = json!({"kind":"transfer","task":task.id,"name":name,"target":target,"upload":task.upload,
             "done":task.done,"total":task.total,"state":state,"error":error,"draining":task.draining});
         let event = if let Some(path) = path

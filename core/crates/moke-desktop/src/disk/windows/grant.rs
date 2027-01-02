@@ -20,11 +20,15 @@ struct Object {
     file: u128,
     created: u64,
 }
-impl From<Identity> for Object {
-    fn from(id: Identity) -> Self {
+impl Object {
+    fn read(file: &File, id: Identity) -> Self {
+        // Some servers derive creation time from mutable timestamps. Even
+        // adding a child may change the reported birth time of its directory.
+        let derived = metadata::remote(file)
+            || handles::filesystem(file).is_some_and(|fs| fs.eq_ignore_ascii_case("9P"));
         Self {
             file: id.file,
-            created: id.generation,
+            created: if derived { 0 } else { id.generation },
         }
     }
 }
@@ -46,6 +50,9 @@ pub(crate) struct Grant {
     name: Vec<u16>,
     selected: Option<Stamp>,
     replace: Option<(Vec<u16>, Stamp)>,
+    /// A private local file, separate from the selected destination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local: Option<(Vec<u16>, Object)>,
 }
 
 fn folder(path: &Path) -> Result<File> {
@@ -69,7 +76,7 @@ fn regular(file: &File) -> Result<Stamp> {
         return Err(Error::Unsupported);
     }
     Ok(Stamp {
-        object: id.into(),
+        object: Object::read(file, id),
         version: Version::read(file, info)?,
         changed: info.ChangeTime,
         attributes: info.FileAttributes,
@@ -101,10 +108,11 @@ impl Grant {
         Ok(Self {
             purpose: if save { Purpose::Save } else { Purpose::Upload },
             parent: parent.as_os_str().encode_wide().collect(),
-            folder: id.into(),
+            folder: Object::read(&root, id),
             name: leaf(name)?,
             selected,
             replace: None,
+            local: None,
         })
     }
 
@@ -112,8 +120,8 @@ impl Grant {
         OsString::from_wide(&self.parent).into()
     }
     fn directory(&self) -> Result<File> {
-        let dir = folder(&self.parent())?;
-        if Object::from(handles::directory(&dir)?) != self.folder {
+        let dir = folder(&self.parent()).map_err(changed)?;
+        if Object::read(&dir, handles::directory(&dir)?) != self.folder {
             return Err(Error::Changed);
         }
         Ok(dir)
@@ -121,8 +129,26 @@ impl Grant {
     fn leaf(&self) -> OsString {
         OsString::from_wide(&self.name)
     }
+    fn stage_folder(&self) -> Result<File> {
+        let Some((directory, expected)) = &self.local else {
+            return self.directory();
+        };
+        let path = PathBuf::from(OsString::from_wide(directory));
+        let root = folder(&path).map_err(changed)?;
+        if Object::read(&root, handles::directory(&root)?) != *expected {
+            return Err(Error::Changed);
+        }
+        Ok(root)
+    }
+
     pub(crate) fn stage_path(&self) -> PathBuf {
-        self.parent().join(self.leaf())
+        self.local
+            .as_ref()
+            .map_or_else(
+                || self.parent(),
+                |(dir, _)| PathBuf::from(OsString::from_wide(dir)),
+            )
+            .join(self.leaf())
     }
     pub(crate) fn path(&self) -> PathBuf {
         self.parent().join(
@@ -142,6 +168,12 @@ impl Grant {
                 .map_err(|_| Error::Invalid)?;
         names::path(&grant.parent())?;
         leaf(&grant.leaf())?;
+        if let Some((dir, _)) = &grant.local {
+            if grant.replace.is_none() {
+                return Err(Error::Invalid);
+            }
+            names::path(Path::new(&OsString::from_wide(dir)))?;
+        }
         if let Some((name, ..)) = &grant.replace {
             leaf(&OsString::from_wide(name))?;
             if grant.purpose != Purpose::Download
@@ -160,10 +192,16 @@ impl Grant {
 
     fn checked(&self, access: u32, sharing: u32) -> Result<(File, Stamp)> {
         let expected = self.selected.ok_or(Error::Changed)?;
-        let root = self.directory()?;
+        let root = self.stage_folder()?;
         let file = child(&root, &self.leaf(), access, sharing)?;
         let data = regular(&file)?;
-        if data.object != expected.object || self.purpose != Purpose::Download && data != expected {
+        if data.object != expected.object
+            || match self.purpose {
+                Purpose::Upload => data.version != expected.version,
+                Purpose::Save => data != expected,
+                Purpose::Download => false,
+            }
+        {
             return Err(Error::Changed);
         }
         if self.purpose == Purpose::Download {
@@ -179,7 +217,8 @@ impl Grant {
             return Err(Error::Denied);
         }
         let access = FILE_READ_DATA | if write { FILE_WRITE_DATA } else { 0 };
-        self.checked(access, FILE_SHARE_READ).map(|(file, _)| file)
+        self.checked(access, if upload { SHARE } else { FILE_SHARE_READ })
+            .map(|(file, _)| file)
     }
     pub(crate) fn inspect(&self) -> Result<(u64, i64)> {
         let v = self.checked(FILE_READ_ATTRIBUTES, SHARE)?.1.version;
@@ -191,7 +230,20 @@ impl Grant {
         Ok((v.size, ns))
     }
 
-    pub(crate) fn download(default: &Path, name: &str, choice: Option<&str>) -> Result<(Self, File)> {
+    #[cfg(test)]
+    pub(crate) fn download(
+        default: &Path,
+        name: &str,
+        choice: Option<&str>,
+    ) -> Result<(Self, File)> {
+        Self::download_with_size(default, name, choice, None)
+    }
+    pub(crate) fn download_with_size(
+        default: &Path,
+        name: &str,
+        choice: Option<&str>,
+        size: Option<u64>,
+    ) -> Result<(Self, File)> {
         let mut grant = if let Some(choice) = choice {
             let mut target = Self::decode(choice)?;
             if target.purpose != Purpose::Save || target.replace.is_some() {
@@ -208,15 +260,44 @@ impl Grant {
             Self {
                 purpose: Purpose::Download,
                 parent: default.as_os_str().encode_wide().collect(),
-                folder: handles::directory(&dir)?.into(),
+                folder: Object::read(&dir, handles::directory(&dir)?),
                 name: download_name(System::Windows, name)
                     .encode_utf16()
                     .collect(),
                 selected: None,
                 replace: None,
+                local: None,
             }
         };
         let root = grant.directory()?;
+        let private = grant.staged() && metadata::wsl(&root, &grant.parent());
+        #[cfg(test)]
+        let private = private || (grant.staged() && tests::at("private_download").is_err());
+        if private {
+            let (dir, local) = crate::windows::storage::copies::downloads()?;
+            if metadata::remote(&local) || metadata::wsl(&local, &dir) {
+                return Err(Error::Unsupported);
+            }
+            if let Some(size) = size {
+                let mut free = 0;
+                let path = names::path(&dir)?;
+                // SAFETY: the absolute path is terminated and free is writable.
+                if unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, null_mut(), null_mut()) }
+                    == 0
+                {
+                    return Err(last());
+                }
+                if size > free {
+                    return Err(Error::Full);
+                }
+            }
+            grant.local = Some((
+                dir.as_os_str().encode_wide().collect(),
+                Object::read(&local, handles::directory(&local)?),
+            ));
+            let file = crate::windows::storage::recovery_file(&grant.stage_path())?;
+            return grant.created(file);
+        }
         let base = grant.leaf();
         for attempt in 0..=u32::MAX {
             if attempt > 0 {
@@ -233,13 +314,19 @@ impl Grant {
                 Err(Error::Exists) if !grant.staged() => continue,
                 Err(e) => return Err(e),
             };
-            grant.selected = Some(regular(&file).inspect_err(|_| {
-                let _ = handles::delete(&file);
-            })?);
-            grant.purpose = Purpose::Download;
-            return Ok((grant, file));
+            return grant.created(file);
         }
         Err(Error::Exists)
+    }
+    fn created(mut self, file: File) -> Result<(Self, File)> {
+        self.selected = Some(regular(&file).inspect_err(|_| {
+            let _ = handles::delete(&file);
+        })?);
+        self.purpose = Purpose::Download;
+        Ok((self, file))
+    }
+    pub(crate) fn private_stage(&self) -> bool {
+        self.local.is_some()
     }
     pub(crate) fn staged(&self) -> bool {
         self.replace.is_some()
@@ -264,6 +351,8 @@ impl Grant {
         }
         match self.checked(DELETE, FILE_SHARE_READ) {
             Ok((file, _)) => handles::delete(&file),
+            // A recovery file belongs to the user once its path was reported.
+            // Removing a task only ever discards the original staging name.
             Err(Error::Missing) => Ok(()),
             Err(e) => Err(e),
         }
@@ -271,13 +360,27 @@ impl Grant {
 
     /// Hold the completed file without write or delete sharing. If the
     /// selected entry changed, publish under a fresh name by handle instead.
+    #[cfg(test)]
     pub(crate) fn publish(&self, expected: u64) -> Result<PathBuf> {
+        self.publish_with(expected, |_| Ok(()), &mut None)
+    }
+
+    pub(crate) fn publish_with(
+        &self,
+        expected: u64,
+        check: impl Fn(bool) -> Result<()>,
+        retained: &mut Option<PathBuf>,
+    ) -> Result<PathBuf> {
         let (original, stamp) = self.replace.as_ref().ok_or(Error::Invalid)?;
         if self.purpose != Purpose::Download {
             return Err(Error::Denied);
         }
         let name = OsString::from_wide(original);
+        check(false)?;
         let root = self.directory()?;
+        if self.local.is_some() {
+            return self.write_back(&root, &name, stamp, expected, check, retained);
+        }
         let (staged, current) = self.checked(
             DELETE | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES,
             FILE_SHARE_READ,
@@ -290,6 +393,7 @@ impl Grant {
         // still agree. Any refusal to replace it leaves the complete file
         // eligible for an exclusive rename alongside it.
         let replace = || -> Result<()> {
+            check(false)?;
             let old = child(&root, &name, DELETE, FILE_SHARE_READ)?;
             if regular(&old)? != *stamp || stamp.attributes & FILE_ATTRIBUTE_READONLY != 0 {
                 return Err(Error::Changed);
@@ -306,7 +410,7 @@ impl Grant {
                 &self.leaf(),
                 old,
                 staged,
-                None,
+                write::Destination::Download(retained),
             )
         };
         if replace().is_ok() {
@@ -315,8 +419,12 @@ impl Grant {
 
         // ReplaceFile can move a name even when it reports an error.
         // Reopen only our unchanged staging file, never an incoming one.
-        let (file, after) = self.checked(DELETE, FILE_SHARE_READ)?;
-        if after.version != current.version {
+        // A failed replacement may have copied the old creation time.
+        check(false)?;
+        let file = child(&root, &self.leaf(), DELETE, FILE_SHARE_READ)?;
+        single(&file)?;
+        let after = regular(&file)?;
+        if after.object.file != current.object.file || after.version != current.version {
             return Err(Error::Changed);
         }
         // Try the chosen spelling first, without replacement. A missing
@@ -325,6 +433,109 @@ impl Grant {
             return Ok(self.path());
         }
         self.save_beside(&root, &file, &name)
+    }
+
+    // A partial write must never turn back into an ordinary resumable
+    // download. Give the complete local file a recovery name on failure.
+    fn recovery_name(&self) -> OsString {
+        let mut name = self.leaf();
+        name.push(".recovery");
+        name
+    }
+
+    fn write_back(
+        &self,
+        root: &File,
+        name: &OsStr,
+        selected: &Stamp,
+        size: u64,
+        check: impl Fn(bool) -> Result<()>,
+        retained: &mut Option<PathBuf>,
+    ) -> Result<PathBuf> {
+        let (mut source, current) =
+            self.checked(FILE_READ_DATA | FILE_WRITE_DATA | DELETE, FILE_SHARE_READ)?;
+        if current.version.size != size {
+            return Err(Error::Changed);
+        }
+        metadata::sync(&source)?;
+        check(false)?;
+        let old = child(root, name, FILE_WRITE_DATA, FILE_SHARE_READ)
+            .ok()
+            .filter(|file| {
+                selected.attributes & FILE_ATTRIBUTE_READONLY == 0
+                    && regular(file).as_ref() == Ok(selected)
+            });
+        // An unavailable or changed original is left alone. Only a new
+        // entry may inherit access from the destination directory.
+        let (target, path, overwrite) = match old {
+            Some(old) => (old, self.path(), true),
+            None => {
+                let (target, path) = self.create_beside(root, name, || check(false))?;
+                (target, path, false)
+            }
+        };
+        let mut touched = false;
+        let result = write::write_contents(&mut source, &target, size, None, || {
+            check(overwrite && !touched)?;
+            touched = true;
+            Ok(())
+        });
+        if result.is_err() && !overwrite {
+            let _ = handles::delete(&target);
+        }
+        let close = handles::close(target);
+        if let Err(error) = result.and(close) {
+            if touched && overwrite {
+                let saved = self.recovery_name();
+                *retained = Some(
+                    if self
+                        .stage_folder()
+                        .and_then(|dir| handles::rename(&source, &dir, &leaf(&saved)?, false))
+                        .is_ok()
+                    {
+                        self.stage_path().with_file_name(saved)
+                    } else {
+                        self.stage_path()
+                    },
+                );
+            }
+            return Err(error);
+        }
+        if handles::delete(&source)
+            .and_then(|_| handles::close(source))
+            .is_err()
+        {
+            *retained = Some(self.stage_path());
+        }
+        Ok(path)
+    }
+
+    fn create_beside(
+        &self,
+        root: &File,
+        name: &OsStr,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<(File, PathBuf)> {
+        for index in 0..=u32::MAX {
+            check()?;
+            let mut target = if index == 0 {
+                leaf(name)?
+            } else {
+                numbered(name, index)?
+            };
+            match handles::create(
+                root,
+                &mut target,
+                false,
+                FILE_WRITE_DATA | DELETE,
+                FILE_SHARE_READ,
+            ) {
+                Ok(file) => return Ok((file, self.parent().join(OsString::from_wide(&target)))),
+                Err(Error::Exists) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(Error::Exists)
     }
 
     fn save_beside(&self, root: &File, file: &File, name: &OsStr) -> Result<PathBuf> {

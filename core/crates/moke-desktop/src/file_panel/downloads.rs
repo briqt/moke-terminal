@@ -16,6 +16,12 @@ type Cleanup = Box<dyn Fn(Grant) + Send + Sync>;
 pub(crate) struct Downloads {
     cleanup: OnceLock<Cleanup>,
     saved: Mutex<HashMap<String, PathBuf>>,
+    // Once an original file may have been written, stopping must leave a
+    // failed task and the complete recovery file, even across shutdown.
+    #[cfg(windows)]
+    pub(super) writing: Mutex<std::collections::HashSet<String>>,
+    #[cfg(windows)]
+    pub(super) failures: Mutex<HashMap<String, serde_json::Value>>,
 }
 
 impl Downloads {
@@ -43,6 +49,8 @@ impl Downloads {
     }
     pub(super) fn forget(&self, id: &str) {
         self.saved.lock().unwrap().remove(id);
+        #[cfg(windows)]
+        self.failures.lock().unwrap().remove(id);
     }
     pub(super) fn path(&self, task: &Task) -> Option<PathBuf> {
         if task.upload {

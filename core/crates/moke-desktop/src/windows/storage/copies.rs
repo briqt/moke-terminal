@@ -11,6 +11,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io,
     os::windows::{
+        ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
@@ -63,6 +64,12 @@ fn pin(path: &Path) -> io::Result<File> {
     )
 }
 
+pub(crate) fn downloads() -> io::Result<(PathBuf, File)> {
+    let path = std::env::temp_dir().join("MokeTerminal-Downloads");
+    let file = pin(&path)?;
+    Ok((path, file))
+}
+
 fn folder(base: Option<&Path>) -> PathBuf {
     base.map(Path::to_owned)
         .unwrap_or_else(std::env::temp_dir)
@@ -79,6 +86,25 @@ impl Copy {
         let id = crate::new_id().map_err(|_| io::ErrorKind::Other)?;
         let dir = parent.join(format!("copy-{id}"));
         let directory = pin(&dir)?;
+        // External viewers may still require a path shorter than MAX_PATH.
+        // Keep the extension, and never split a surrogate pair.
+        let room = 259usize.saturating_sub(dir.as_os_str().encode_wide().count() + 1);
+        let mut units = 0;
+        let suffix = name
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| {
+                units += c.len_utf16();
+                units <= room
+            })
+            .last()
+            .map_or(name.len(), |(i, _)| i);
+        let name = &name[suffix..];
+        if !moke_domain::files::valid_name(moke_domain::files::System::Windows, name) {
+            drop(directory);
+            let _ = fs::remove_dir(dir);
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let path = dir.join(name);
         let file = match private::viewer(&path) {
             Ok(file) => file,
@@ -200,6 +226,11 @@ fn live_and_replaced_copies_are_never_swept_as_abandoned() {
     let dir = std::env::temp_dir().join(format!("moke-preview-{}", crate::new_id().unwrap()));
     fs::create_dir(&dir).unwrap();
     let base = Some(dir.as_path());
+    let (long, output) = Copy::create(base, &format!("{}.png", "a".repeat(210))).unwrap();
+    assert_eq!(long.path().extension().unwrap(), "png");
+    assert!(long.path().as_os_str().encode_wide().count() < 260);
+    drop(output);
+    drop(long);
     let (copy, mut file) = Copy::create(base, "image.png").unwrap();
     let path = copy.path().to_owned();
     file.write_all(b"image").unwrap();

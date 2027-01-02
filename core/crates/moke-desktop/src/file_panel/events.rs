@@ -25,6 +25,18 @@ pub(super) fn label(name: &OsStr) -> String {
     display_name(&name.to_string_lossy())
 }
 
+pub(super) fn retained(copy: RetainedCopy, zh: bool) -> Value {
+    let mut info = message(copy.notice(), zh);
+    let path = copy.path.as_os_str();
+    info["path"] = key(path);
+    if let Some(template) = info["text"].as_str() {
+        info["text"] = template.replace("{path}", &label(path)).into();
+    }
+    info["persistent"] = (!copy.confirmed).into();
+    info["gone"] = json!(message::text("files.copyGone", zh));
+    info
+}
+
 fn path_value(path: &Path) -> Value {
     match path {
         Path::Roots => json!({"roots":true}),
