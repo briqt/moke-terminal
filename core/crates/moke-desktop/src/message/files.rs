@@ -38,6 +38,10 @@ pub(super) const TEXTS: &[Entry] = &[
     Entry(&["files.ui.newFile"], "新建文件", "New File"),
     Entry(&["files.ui.upload"], "上传文件…", "Upload Files…"),
     Entry(&["files.ui.uploadFolder"], "上传目录…", "Upload Folders…"),
+    Entry(&["files.ui.chooseUploads"], "选择要上传的目录", "Choose Folders to Upload"),
+    Entry(&["files.ui.uploadAction"], "上传", "Upload"),
+    Entry(&["files.ui.chooseDownload"], "选择下载位置", "Choose Download Location"),
+    Entry(&["files.ui.downloadHere"], "下载到此处", "Download Here"),
     Entry(&["files.ui.issues"], "查看", "View"),
     Entry(&["files.skipped"], "已跳过。", "Skipped."),
     Entry(
@@ -975,6 +979,16 @@ pub fn transfer(task: &Task, current: bool, zh: bool) -> (String, String) {
             format!("{} · {detail}", display_name(&task.label))
         };
         return (display_name(&task.name), detail);
+    }
+    // A cancelled download may already have discarded its partial
+    // file. Its status stands alone when there is no destination.
+    if task.destination.is_empty() {
+        let host = if current {
+            String::new()
+        } else {
+            display_name(&task.label)
+        };
+        return (display_name(&task.name), host);
     }
     let target = destination(
         task.upload,

@@ -48,7 +48,7 @@ public sealed partial class MainWindow : Window
     private long navigationEpoch;
     private readonly DispatcherTimer elapsed = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool settings => Preferences.Visibility == Visibility.Visible;
-    private bool modal => host.Phase == ClosePhase.Confirming || discardHost != null || backupDialog != null || restartRequested;
+    private bool modal => activeDialog != null || host.Phase == ClosePhase.Confirming || discardHost != null || backupDialog != null || restartRequested;
     private bool offTerminal => settings || browsing;
 
     // Resource lookup may return an untyped WinRT wrapper in a native build.
@@ -441,21 +441,20 @@ public sealed partial class MainWindow : Window
         var attempt = row.State.Number("attempt");
         var edit = TitleEdit.Of(row.State);
         var field = new TextBox { Text = edit.Text, PlaceholderText = edit.Automatic };
-        var dialog = new ContentDialog
+        var dialog = titleDialog = new WindowDialog
         {
-            XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme, Title = Strings.Rename,
+            Title = Strings.Rename,
             Content = field, PrimaryButtonText = Strings.Save, CloseButtonText = Strings.Cancel,
             DefaultButton = ContentDialogButton.Primary
         };
-        dialog.Opened += (_, _) => { field.Focus(FocusState.Programmatic); field.SelectAll(); };
         try
         {
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary && (Splits || row == current) && Alive(row) &&
+            if (await ShowDialog(dialog, () => field) == ContentDialogResult.Primary && (Splits || row == current) && Alive(row) &&
                 host.Phase == ClosePhase.Ready && row.State.Number("attempt") == attempt &&
                 edit.Save(field.Text) is { } title)
                 host.Send("rename", row.Id, new() { ["title"] = title });
         }
-        catch (Exception e) { Native.OutputDebugString($"Edit title {e.HResult}\\n"); }
+        finally { titleDialog = null; }
     }
 
     private bool Switch(SessionRow row, bool opening = false, bool focus = true)
@@ -633,7 +632,7 @@ public sealed partial class MainWindow : Window
         networkTimer?.Stop();
         packageStop?.Cancel();
         updateStop?.Cancel();
-        updatePanel?.Hide();
+        DismissDialog(activeDialog);
         ResetNetworkPage();
         ClearBackupPage();
         ClearHostPassword();

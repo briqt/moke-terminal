@@ -246,18 +246,23 @@ public sealed partial class FileInspector
             if (menu != flyout) return;
             menu = null;
             Send(id, "interaction", new() { ["active"] = false, ["reason"] = "menu" });
-            if (id == view && !window.Modal && !window.OffTerminal) { DrawPath(); FocusList(); }
+            if (id == view && !window.Modal && !window.OffTerminal && !Editing && !Previewing) { DrawPath(); FocusList(); }
         };
         if (at is { } point) flyout.ShowAt(owner, point);
         else flyout.ShowAt(owner);
     }
 
-    private void ShowActions(FrameworkElement owner, bool rows, Point? at = null)
+    private void ShowActions(FrameworkElement owner, bool rows, Point? at = null, bool preview = false)
     {
         var expected = listing;
         var loc = listing.Location;
         var query = Query("menu");
-        query["menu"] = rows ? "rows" : "more";
+        query["menu"] = preview ? "preview" : rows ? "rows" : "more";
+        query["text"] = PreviewText.Visibility == Visibility.Visible;
+        query["wrapped"] = PreviewText.TextWrapping == TextWrapping.Wrap;
+        query["changed"] = !PreviewOpen.IsEnabled;
+        query["editing"] = Editing;
+        query["retryStorage"] = retryStorage;
         query["source"] = loc.Str("source") is { Length: > 0 } source ? source : "unknown";
         query["disconnected"] = listing.Disconnected;
         query["writable"] = loc.Flag("writable");
@@ -269,7 +274,16 @@ public sealed partial class FileInspector
         query["reverse"] = loc.Flag("reverse");
         query["hidden"] = loc.Flag("hidden");
         if (Native.Layout(query).Field("items") is not { ValueKind: JsonValueKind.Array } items) return;
-        ulong revision = listing.Revision;
+        ulong revision = preview ? previewRevision : listing.Revision;
+        var names = preview && previewKey != null ? new[] { previewKey } :
+            rows ? listing.Selection.Select(r => r.Key).ToArray() : [];
+        var targetView = view;
+        void Run(string action, JsonObject? args = null)
+        {
+            args ??= new();
+            args["revision"] = revision;
+            Send(targetView, action, args);
+        }
         MenuFlyoutItemBase Build(JsonElement item)
         {
             string id = item.Str("id"), title = item.Str("title");
@@ -284,17 +298,31 @@ public sealed partial class FileInspector
             MenuFlyoutItem entry = item.Field("checked").ValueKind != JsonValueKind.Undefined
                 ? new ToggleMenuFlyoutItem { IsChecked = item.Flag("checked") } : new MenuFlyoutItem();
             entry.Text = title;
-            entry.IsEnabled = item.Flag("enabled") && id is "name" or "time" or "size" or "hidden" or "copy" or "copyFolder" or "open";
+            entry.IsEnabled = item.Flag("enabled");
             entry.Click += (_, _) =>
             {
-                if (expected != listing || revision != listing.Revision) return;
+                if (expected != listing || targetView != view || preview != Previewing) return;
+                if (id is "rename" or "newFolder" or "newFile" or "preview") FocusList();
                 switch (id)
                 {
                     case "name" or "time" or "size": Configure(id); break;
                     case "hidden": Configure(hidden: !loc.Flag("hidden")); break;
-                    case "copy": CopyPaths(); break;
-                    case "copyFolder": Command("copyPath", new() { ["keys"] = new JsonArray() }); break;
-                    case "open": if (listing.Selection.FirstOrDefault() is { } row) OpenItem(row); break;
+                    case "copy" when names.Length > 2000: Run("copySelection", new() { ["count"] = names.Length }); break;
+                    case "copy" or "copyFolder": Run("copyPath", new() { ["keys"] = Keys(names) }); break;
+                    case "open": Run("enter", new() { ["key"] = Native.FileKey(names[0]) }); break;
+                    case "external": Run("open", new() { ["key"] = Native.FileKey(names[0]) }); break;
+                    case "preview" or "rename": Run(id, new() { ["key"] = Native.FileKey(names[0]) }); break;
+                    case "newFolder" or "newFile": Run("create", new() { ["folder"] = id == "newFolder" }); break;
+                    case "delete" or "deleteRemote": Run("delete", new() { ["keys"] = Keys(names) }); break;
+                    case "insert": Run("insertPath", new() { ["keys"] = Keys(names) }); break;
+                    case "reveal": Run("reveal", new() { ["key"] = names.Length == 0 ? null : Native.FileKey(names[0]) }); break;
+                    case "download" or "save": Run("download", new() { ["keys"] = Keys(names), ["choose"] = id == "save" }); break;
+                    case "upload" or "uploadFolder": Run("import", new() { ["folders"] = id == "uploadFolder" }); break;
+                    case "clear": Run("clearRecords"); break;
+                    case "retry": Run("retryStorage"); break;
+                    case "reload": Run("reload"); break;
+                    case "wrap": SetWrap(PreviewText.TextWrapping != TextWrapping.Wrap); break;
+                    case "find": SearchPreview(); break;
                 }
             };
             return entry;

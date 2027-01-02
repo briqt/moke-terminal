@@ -840,7 +840,11 @@ impl Window {
         } else {
             error.as_ref().and_then(|e| e["text"].as_str())
         };
-        let detail = status.map_or_else(|| target.clone(), |s| format!("{s} · {target}"));
+        let detail = match status {
+            Some(label) if target.is_empty() => label.to_owned(),
+            Some(label) => format!("{label} · {target}"),
+            None => target.clone(),
+        };
         let event = json!({"kind":"transfer","task":task.id,"detail":detail,"buttons":buttons,"name":name,"target":target,"upload":task.upload,
             "done":task.done,"total":task.total,"state":state,"error":error,"draining":task.draining,
             "resume":(task.done > 0 || task.folder.is_some()&&task.state==State::Failed) && task.restart.is_none(),"current":current});

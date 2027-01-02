@@ -288,9 +288,8 @@ public sealed partial class MainWindow
 
     private async Task<bool> BackupConfirm(string title, string message, string label, bool danger)
     {
-        var dialog = new ContentDialog
+        var dialog = new WindowDialog
         {
-            XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme,
             Title = title, PrimaryButtonText = label, CloseButtonText = Strings.Cancel,
             DefaultButton = ContentDialogButton.Close
         };
@@ -301,8 +300,7 @@ public sealed partial class MainWindow
         };
         if (danger) dialog.PrimaryButtonStyle = StyleFor("DestructiveButton");
         backupDialog = dialog;
-        try { return await dialog.ShowAsync() == ContentDialogResult.Primary && !host.Closing; }
-        catch (Exception) { return false; }
+        try { return await ShowDialog(dialog) == ContentDialogResult.Primary && !host.Closing; }
         finally { backupDialog = null; }
     }
 

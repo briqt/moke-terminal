@@ -49,6 +49,7 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial int moke_pointer(nint host, ulong view, in Pointer pointer);
     [LibraryImport(Dll)] internal static partial int moke_command(nint host, ulong id, byte* json, nuint size);
     [LibraryImport(Dll)] internal static partial int moke_cancel(nint host, ulong id);
+    [LibraryImport(Dll)] internal static partial nuint moke_image_pixels();
     [LibraryImport(Dll)] internal static partial int moke_file_bytes(nint host, ulong view, ulong id,
         uint launch, byte* buffer, nuint capacity, out nuint bytes, out uint path);
 

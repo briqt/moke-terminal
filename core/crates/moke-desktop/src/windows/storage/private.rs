@@ -41,6 +41,7 @@ pub(super) enum Grants {
     User,
     Administrators,
     Copy,
+    EmptyCopy,
 }
 
 fn descriptor(grants: Grants) -> io::Result<*mut std::ffi::c_void> {
@@ -77,6 +78,9 @@ fn descriptor(grants: Grants) -> io::Result<*mut std::ffi::c_void> {
             Grants::User => format!("O:{text}D:P(A;OICI;FA;;;{text})"),
             // The creator keeps its initial write handle. Later opens
             // only get read and deletion rights, never execute access.
+            // Only the empty file needs to allow creation of an origin
+            // stream. Seal it before handing the writer to the transfer.
+            Grants::EmptyCopy => format!("O:{text}D:P(A;;FRFWSD;;;{text})"),
             Grants::Copy => format!("O:{text}D:P(A;;FRSD;;;{text})"),
             Grants::Administrators => "O:BAD:P(A;;FA;;;BA)".into(),
         };
@@ -209,7 +213,7 @@ fn create_with(path: &Path, lock: bool, grants: Grants, extra: u32) -> io::Resul
         (FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS)
     } else {
         (
-            if matches!(grants, Grants::Copy) {
+            if matches!(grants, Grants::Copy | Grants::EmptyCopy) {
                 FILE_SHARE_DELETE
             } else {
                 0
@@ -235,8 +239,38 @@ fn create_with(path: &Path, lock: bool, grants: Grants, extra: u32) -> io::Resul
     };
     validate(file, false)
 }
-pub(super) fn viewer(path: &Path) -> io::Result<File> {
-    create(path, false, Grants::Copy)
+pub(super) fn viewer(path: &Path, external: bool) -> io::Result<File> {
+    if external {
+        create_with(path, false, Grants::EmptyCopy, WRITE_DAC | DELETE)
+    } else {
+        create(path, false, Grants::Copy)
+    }
+}
+
+pub(super) fn seal_viewer(file: &File) -> io::Result<()> {
+    let sd = Local(descriptor(Grants::Copy)?);
+    let mut acl = null_mut();
+    let (mut present, mut defaulted) = (0, 0);
+    // SAFETY: the descriptor owns the DACL through SetSecurityInfo.
+    // The original handle has WRITE_DAC. No path is reopened.
+    unsafe {
+        check(GetSecurityDescriptorDacl(sd.0, &mut present, &mut acl, &mut defaulted))?;
+        if present == 0 || acl.is_null() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let status = SetSecurityInfo(
+            file.as_raw_handle(), SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            null_mut(), null_mut(), acl, null_mut(),
+        );
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+    }
+    if access_with(file, Grants::Copy) != super::DirectoryAccess::Private {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
 }
 pub(super) fn image(path: &Path) -> io::Result<File> {
     create(path, false, Grants::User)

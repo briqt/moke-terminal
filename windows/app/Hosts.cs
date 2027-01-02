@@ -347,7 +347,7 @@ public sealed partial class MainWindow
             if (column + span > cardColumns) { line = block.RowDefinitions.Count; column = 0; }
             bool heading = group.Key != "" || groups.Count > 1;
             if (heading)
-                Cell(block, new TextBlock { Text = group.Key, Style = StyleFor("Subtle"),
+                Cell(block, new TextBlock { Text = group.Key == "" ? Strings.Ungrouped : group.Key, Style = StyleFor("Subtle"),
                     TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 0, 0, 0), MinHeight = 16 }, column, line, span);
             int offset = heading ? line + 1 : line;
             int i = 0;

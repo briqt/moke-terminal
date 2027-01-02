@@ -349,8 +349,9 @@ public sealed partial class FileInspector
 
     private void OpenItem(Item item)
     {
-        if (item.Data.Directory && !listing.Disconnected)
-            Navigate("enter", new() { ["key"] = Native.FileKey(item.Key) });
+        if (listing.Disconnected || Editing) return;
+        if (item.Data.Directory) Navigate("enter", new() { ["key"] = Native.FileKey(item.Key) });
+        else Command("preview", new() { ["key"] = Native.FileKey(item.Key) });
     }
 
     private static bool Down(VirtualKey key) =>
@@ -391,6 +392,11 @@ public sealed partial class FileInspector
         bool ctrl = Down(VirtualKey.Control), shift = Down(VirtualKey.Shift), alt = Down(VirtualKey.Menu);
         Action? run = (ctrl, shift, alt, key) switch
         {
+            (false, false, false, VirtualKey.F2) when listing.Location.Flag("writable") && listing.SelectedCount == 1 &&
+                !listing.Disconnected => () => Command("rename", new() { ["key"] = Native.FileKey(listing.Selection.First().Key) }),
+            (false, false, false, VirtualKey.Delete) when listing.Location.Flag("writable") && listing.SelectedCount != 0 &&
+                !listing.Disconnected => () => Command("delete", new() { ["keys"] = Keys(listing.Selection.Select(row => row.Key)) }),
+            (false, false, false, VirtualKey.Space) when cursor != null && !cursor.Data.Directory => () => OpenItem(cursor),
             (true, false, false, VirtualKey.A) => SelectEverything,
             (true, true, false, VirtualKey.C) => CopyPaths,
             (true, false, false, VirtualKey.L) when !listing.Disconnected => EditPath,

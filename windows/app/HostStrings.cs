@@ -7,6 +7,7 @@ internal static partial class Strings
 {
     internal static string Local => Zh ? "本机" : "Local";
     internal static string Hosts => Zh ? "主机" : "Hosts";
+    internal static string Ungrouped => Zh ? "未分组" : "Ungrouped";
     internal static string MyHosts => Zh ? "已保存的主机" : "Saved hosts";
     internal static string Configuration => Zh ? "SSH 配置" : "SSH configuration";
     internal static string SystemConfiguration => Zh ? "系统配置" : "System configuration";

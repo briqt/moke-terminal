@@ -211,6 +211,17 @@ fn transfers_are_bound_to_their_host_and_never_act_while_draining() {
         transfer_buttons(&row, false, false, false)[0].action,
         "remove"
     );
+    // A cancelled download no longer owns its partial file. Do not
+    // announce a destination or a byte count that no longer exists.
+    let mut cancelled = row.clone();
+    cancelled.state = State::Cancelled;
+    cancelled.done = 0;
+    cancelled.total = None;
+    for zh in [false, true] {
+        assert!(text::transfer(&cancelled, true, zh).1.is_empty());
+    }
+    cancelled.destination = "result.txt".into();
+    assert!(text::transfer(&cancelled, true, false).1.contains("result.txt"));
     assert_eq!(choice("cancel", "Cancel")["default"], true);
     for word in ["delete", "overwrite", "restartUpload"] {
         assert_eq!(choice(word, "")["destructive"], true);

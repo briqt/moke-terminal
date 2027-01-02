@@ -8,6 +8,15 @@ pub(crate) use super::handles::open_backup;
 use moke_domain::files::{System, candidate, download_name};
 use serde::{Deserialize, Serialize};
 
+/// Mark a newly created external-viewer copy through its original handle.
+pub(crate) fn mark_remote_copy(file: &File) -> io::Result<()> {
+    use std::io::Write;
+    let mut stream = handles::zone(file, true)
+        .map_err(|_| io::Error::other("cannot open the origin stream"))?;
+    stream.set_len(0)?;
+    stream.write_all(b"[ZoneTransfer]\r\nZoneId=3\r\n")
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 enum Purpose {
     Upload,

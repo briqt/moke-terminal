@@ -225,13 +225,13 @@ internal sealed class Host
         return true;
     }
 
-    internal unsafe void Text(ulong view, string value)
+    internal unsafe bool Text(ulong view, string value)
     {
-        if (Closing) return;
+        if (Closing || value.Length == 0) return false;
         fixed (char* ptr = value)
         {
             int status = Native.moke_text(handle, view, ptr, (nuint)value.Length);
-            if (status != Native.Pass) Check(status);
+            return status != Native.Pass && Check(status);
         }
     }
 

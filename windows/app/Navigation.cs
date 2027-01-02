@@ -108,7 +108,7 @@ public sealed partial class MainWindow
         Toggle.Click += (_, _) => ToggleSidebar();
         Workspace.RegisterPropertyChangedCallback(SplitView.IsPaneOpenProperty, (_, _) =>
         {
-            if (Workspace.IsPaneOpen || narrow || compact || host.Closing) return;
+            if (!themed || Workspace.IsPaneOpen || narrow || compact || host.Closing) return;
             // A pending light-dismiss can clear IsPaneOpen after a change of
             // display mode, without a corresponding PaneClosed in inline mode.
             DispatcherQueue.TryEnqueue(() =>
@@ -360,7 +360,7 @@ public sealed partial class MainWindow
         if (view.BeforeKey(key, down)) return true;
         bool repeat = (key.Flags & (1u << 30)) != 0;
         if (shortcuts.ConsumeRemainder(key.Vk, down, repeat)) return true;
-        if (discardHost != null) return false;
+        if (activeDialog != null) return false;
         if (modal)
         {
             if (restartRequested && host.Phase == ClosePhase.Removing) return true;

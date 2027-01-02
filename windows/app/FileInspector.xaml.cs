@@ -8,7 +8,6 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
 using static MokeTerminal.MainWindow;
 
@@ -35,7 +34,7 @@ public sealed partial class FileInspector : UserControl
     }
 
     internal bool HasFocus { get; private set; }
-    internal bool Busy => menu != null || composing;
+    internal bool Busy => menu != null || composing || Editing || window.Modal;
     internal bool Overlay
     {
         get => Cover.Visibility == Visibility.Visible;
@@ -91,6 +90,9 @@ public sealed partial class FileInspector : UserControl
             Status();
         };
         SetupTable();
+        SetupChanges();
+        SetupTransfers();
+        SetupPreview();
     }
 
     private bool ContainsFocus(DependencyObject element)
@@ -143,6 +145,11 @@ public sealed partial class FileInspector : UserControl
 
     internal void Leave()
     {
+        StopPicks();
+        EndDrop();
+        reports.Clear();
+        DismissPreview(false);
+        ClearChanges();
         menu?.Hide();
         EndPointerSelection();
         SaveAnchor();
@@ -196,7 +203,14 @@ public sealed partial class FileInspector : UserControl
     internal void Receive(ulong id, JsonElement data)
     {
         var kind = data.Str("kind");
+        if (kind == "cancelNative")
+        {
+            operations.GetValueOrDefault((id, data.Number("request")))?.Cancel();
+            return;
+        }
         if (kind == "native") { NativeRequest(id, data); return; }
+        if (TransferEvent(id, data) || ChangeEvent(id, data)) return;
+        if (id == view && id != 0 && id == sent && kind == "preview") { PreviewEvent(data); return; }
         if (kind == "notice")
         {
             if (id == 0 || id == view) ShowIssue(data.Field("reason").Str("text"));
@@ -229,28 +243,9 @@ public sealed partial class FileInspector : UserControl
         if (change.HasFlag(FileListing.Change.Status)) Status();
     }
 
-    private void NativeRequest(ulong id, JsonElement request)
-    {
-        string status = "cancelled";
-        if (id == sent && view == id && request.Str("operation") == "copy")
-        {
-            try
-            {
-                var content = new DataPackage();
-                content.SetText(request.Str("text"));
-                Clipboard.SetContent(content);
-                status = "ok";
-            }
-            catch (Exception) { window.Report("copy", "clipboard"); }
-        }
-        Send(id, "nativeReply", new()
-        {
-            ["request"] = request.Number("request"), ["result"] = new JsonObject { ["status"] = status }
-        });
-    }
-
     private void Status()
     {
+        if (Previewing) return;
         bool error = listing.Error.ValueKind == JsonValueKind.Object;
         var reason = error ? listing.Error : listing.Status;
         string note = reason.Str("text");

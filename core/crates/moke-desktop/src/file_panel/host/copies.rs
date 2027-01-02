@@ -50,11 +50,7 @@ impl Copies {
         token: u64,
         external_name: Option<&str>,
     ) -> io::Result<File> {
-        #[cfg(unix)]
         let (copy, output) = Copy::create(self.home.as_deref(), external_name)?;
-        #[cfg(windows)]
-        let (copy, output) =
-            Copy::create(self.home.as_deref(), external_name.unwrap_or("preview"))?;
         let mut state = self.state.lock().unwrap();
         state
             .reads

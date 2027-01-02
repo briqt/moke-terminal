@@ -510,6 +510,9 @@ MORE gives the byte count without copying. On OK a nonzero path flag denotes
 a UTF-16LE path with no terminator. Use `Native.FilePath` for the path and the
 preview type and encoding for other content. Recheck the result on retry.
 The copy is read-only and lives until the viewer or originating session releases it.
+Use `moke_image_pixels()` for the decoded pixel limit before loading a preview.
+External viewer copies carry an Internet zone marker. A normal download does
+not add that marker. Always present the system application chooser to open a file.
 
 Send the revision of the rows that received the gesture. A refresh keeps
 that revision until the replacement rows arrive. After navigation wait for

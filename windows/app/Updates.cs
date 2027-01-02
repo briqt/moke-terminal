@@ -31,7 +31,7 @@ public sealed partial class MainWindow
     private string updateTag = "", updatePage = "", updateIssue = "";
     private long updateAt;
     private CancellationTokenSource? updateStop;
-    private ContentDialog? updatePanel;
+    private WindowDialog? updatePanel;
     private (string Tag, JsonElement Known) updateDetails;
 
     private void SetUpUpdates()
@@ -250,9 +250,9 @@ public sealed partial class MainWindow
             Grid.SetRow(part, content.Children.Count);
             content.Children.Add(part);
         }
-        var dialog = updatePanel = new ContentDialog
+        var dialog = updatePanel = new WindowDialog
         {
-            XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme, Title = Strings.UpdateTitle(VersionOf(tag)), Content = content
+            Title = Strings.UpdateTitle(VersionOf(tag)), Content = content
         };
         var primary = AddInstallButton(buttons, issue, dialog, tag);
         AutomationProperties.SetAutomationId(dialog, "UpdatePanel");
@@ -279,24 +279,13 @@ public sealed partial class MainWindow
         var stop = new CancellationTokenSource();
         close.Click += (_, _) => dialog.Hide();
         download.Click += (_, _) => { dialog.Hide(); OpenReleasePage(page); };
-        // The dialog starts at its first control, whatever has the focus until then.
-        void Started(object sender, RoutedEventArgs e)
-        {
-            dialog.GotFocus -= Started;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (updatePanel != dialog || host.Closing) return;
-                var target = primary.Visibility == Visibility.Visible && primary.IsEnabled ? primary : download;
-                target.Focus(FocusState.Programmatic);
-            });
-        }
-        dialog.GotFocus += Started;
         void Show(JsonElement known, bool done) => FillUpdate(line, text, body, tag, page, known, done);
         Show(updateDetails.Tag == tag ? updateDetails.Known : default, updateDetails.Tag == tag);
         if (updateDetails.Tag != tag) Load();
-        try { await dialog.ShowAsync(); }
-        // Another dialog of the system can be open already.
-        catch (Exception e) { Native.OutputDebugString($"Update panel {e.HResult}\n"); }
+        try
+        {
+            await ShowDialog(dialog, () => primary.Visibility == Visibility.Visible && primary.IsEnabled ? primary : download);
+        }
         finally
         {
             stop.Cancel();

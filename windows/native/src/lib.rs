@@ -1267,6 +1267,10 @@ pub unsafe extern "C" fn moke_cancel(h: *mut Host, id: u64) -> i32 {
     }
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn moke_image_pixels() -> usize {
+    moke_desktop::paste::MAX_PIXELS
+}
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_file_bytes(
     h: *mut Host,
     view: u64,

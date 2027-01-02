@@ -173,10 +173,8 @@ public sealed partial class MainWindow
         host.Phase = ClosePhase.Removing;
         view.SetFocus(false);
         Shield.Visibility = Visibility.Visible;
-        Confirm.Visibility = Cancel.Visibility = Visibility.Collapsed;
         PackageState("preparing");
-        Question.Text = InstallPlan().Str("action");
-        Consequence.Text = "";
+        InstallStatus.Text = InstallPlan().Str("action");
         try
         {
             if (AnotherWindow()) throw new InvalidOperationException();
@@ -209,7 +207,6 @@ public sealed partial class MainWindow
             if (host.Closing) return;
             bool other = AnotherWindow();
             if (!other) candidate?.Remove();
-            Confirm.Visibility = Cancel.Visibility = Visibility.Visible;
             CancelClose();
             PackageState(other ? "ready" : "installFailed");
             if (other) Notify(NoticeKind.Failure, "otherWindows", Strings.CloseOtherWindows, passes: true);

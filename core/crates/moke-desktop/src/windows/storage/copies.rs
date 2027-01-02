@@ -77,7 +77,8 @@ fn folder(base: Option<&Path>) -> PathBuf {
 }
 
 impl Copy {
-    pub fn create(base: Option<&Path>, name: &str) -> io::Result<(Self, File)> {
+    pub fn create(base: Option<&Path>, external_name: Option<&str>) -> io::Result<(Self, File)> {
+        let name = external_name.unwrap_or("preview");
         if !moke_domain::files::valid_name(moke_domain::files::System::Windows, name) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -106,7 +107,7 @@ impl Copy {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let path = dir.join(name);
-        let file = match private::viewer(&path) {
+        let file = match private::viewer(&path, external_name.is_some()) {
             Ok(file) => file,
             Err(e) => {
                 drop(directory);
@@ -114,6 +115,16 @@ impl Copy {
                 return Err(e);
             }
         };
+        if external_name.is_some()
+            && let Err(error) = crate::disk::grant::mark_remote_copy(&file)
+                .and_then(|_| private::seal_viewer(&file))
+        {
+            let _ = delete(&file);
+            drop(file);
+            drop(directory);
+            let _ = fs::remove_dir(dir);
+            return Err(error);
+        }
         let identity = match identity(&file) {
             Ok(id) => id,
             Err(e) => {
@@ -226,16 +237,19 @@ fn live_and_replaced_copies_are_never_swept_as_abandoned() {
     let dir = std::env::temp_dir().join(format!("moke-preview-{}", crate::new_id().unwrap()));
     fs::create_dir(&dir).unwrap();
     let base = Some(dir.as_path());
-    let (long, output) = Copy::create(base, &format!("{}.png", "a".repeat(210))).unwrap();
+    let (long, output) = Copy::create(base, Some(&format!("{}.png", "a".repeat(210)))).unwrap();
     assert_eq!(long.path().extension().unwrap(), "png");
     assert!(long.path().as_os_str().encode_wide().count() < 260);
     drop(output);
     drop(long);
-    let (copy, mut file) = Copy::create(base, "image.png").unwrap();
+    let (copy, mut file) = Copy::create(base, Some("image.png")).unwrap();
     let path = copy.path().to_owned();
     file.write_all(b"image").unwrap();
     drop(file);
     assert_eq!(fs::read(&path).unwrap(), b"image");
+    let mut zone = path.as_os_str().to_owned();
+    zone.push(":Zone.Identifier");
+    assert_eq!(fs::read(&zone).unwrap(), b"[ZoneTransfer]\r\nZoneId=3\r\n");
     clean(base).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"image");
     assert!(OpenOptions::new().write(true).open(&path).is_err());
@@ -252,7 +266,7 @@ fn live_and_replaced_copies_are_never_swept_as_abandoned() {
     clean(base).unwrap();
     assert!(!abandoned.exists());
     assert_eq!(fs::read(&path).unwrap(), b"replacement");
-    let (copy, file) = Copy::create(base, "preview").unwrap();
+    let (copy, file) = Copy::create(base, None).unwrap();
     let original = copy.path().to_owned();
     drop(copy);
     drop(file);

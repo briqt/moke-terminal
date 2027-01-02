@@ -28,7 +28,28 @@ public sealed partial class MainWindow
     private void EnableFiles()
     {
         if (inspector != null) return;
+        if (filesOpen && !themed)
+        {
+            // Start with the sidebar closed before the first layout decides
+            // whether both panes fit. Avoid an inline close during restore.
+            Workspace.IsPaneOpen = false;
+        }
         inspector = new(this, host);
+        if (filesOpen)
+        {
+            void Restored(SplitView sender, object args)
+            {
+                FileSplit.PaneOpened -= Restored;
+                var row = current;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (row == current && filesOpen && FileAvailable && inspector.Overlay &&
+                        inspector.HasFocus && !inspector.Busy && !host.Closing) FocusTerminal();
+                });
+            }
+            FileSplit.PaneOpened += Restored;
+        }
+        FileProgress.Click += (_, _) => ShowTransfers();
         FileSlot.Children.Add(inspector);
         Describe(FileButton, FileInspector.Word("title") + " (Ctrl+Shift+E)");
         FileButton.Click += (_, _) => ToggleFiles(false);
@@ -93,6 +114,7 @@ public sealed partial class MainWindow
         }
         var row = FileAvailable && filesOpen && Native.IsIconic(hwnd) == 0 && current?.Id == view.Bound ? current : null;
         inspector.Bind(row, retry);
+        UpdateTransferBadge();
     }
 
     private void LayoutFiles(double room, double scale)

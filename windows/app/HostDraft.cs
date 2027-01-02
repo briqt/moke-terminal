@@ -11,7 +11,7 @@ namespace MokeTerminal;
 public sealed partial class MainWindow
 {
     private Func<RemoteHost?, bool, JsonElement>? reviewHost;
-    private ContentDialog? discardHost;
+    private WindowDialog? discardHost;
 
     private static JsonObject? HostValues(RemoteHost? h) => h == null ? null : new()
     {
@@ -88,15 +88,14 @@ public sealed partial class MainWindow
     private async void ConfirmDiscard(Action resume)
     {
         var page = editPage;
-        var dialog = discardHost = new ContentDialog
+        var dialog = discardHost = new WindowDialog
         {
-            XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme, Title = Strings.DiscardHost,
+            Title = Strings.DiscardHost,
             CloseButtonText = Strings.KeepEditing, PrimaryButtonText = Strings.DiscardChanges,
             DefaultButton = ContentDialogButton.Close
         };
-        ContentDialogResult result;
-        try { result = await dialog.ShowAsync(); }
-        catch (Exception e) { Native.OutputDebugString($"Discard changes {e.HResult}\n"); return; }
+        ContentDialogResult? result;
+        try { result = await ShowDialog(dialog); }
         finally { discardHost = null; }
         if (result != ContentDialogResult.Primary || editPage != page || !browsing || host.Closing || hostWrite) return;
         ShowList();

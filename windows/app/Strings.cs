@@ -71,6 +71,7 @@ internal static partial class Strings
     internal static string Ended(string name) => Zh ? $"{name} 已结束。" : $"{name} has exited.";
     internal static string Restart => Zh ? "重新启动" : "Restart";
     internal static string Clean => Zh ? "不加载配置文件启动" : "Start without a profile";
+    internal static string DialogFailed => Zh ? "无法显示对话框。" : "Couldn't display the dialog.";
     internal static string Retry => Zh ? "重试" : "Retry";
     internal static string Details => Zh ? "详情" : "Details";
     internal static string Failed(string name, string reason) =>

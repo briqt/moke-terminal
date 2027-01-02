@@ -20,10 +20,6 @@ public sealed partial class MainWindow
 
     private void SetupClosing()
     {
-        Confirm.Content = Strings.Close;
-        Cancel.Content = Strings.Cancel;
-        Confirm.Click += (_, _) => CommitClose();
-        Cancel.Click += (_, _) => CancelClose();
         undoDeadline.Tick += (_, _) => UpdateUndo();
     }
 
@@ -47,11 +43,11 @@ public sealed partial class MainWindow
     internal void RequestClose(SessionRow? row, bool forceCheck = false)
     {
         if (host.Phase != ClosePhase.Ready || row?.Hidden == true) return;
+        DismissDialog(updatePanel);
+        DismissDialog(titleDialog);
         if (row == null && DeferHostLeave(() => RequestClose(null, forceCheck))) return;
         if (current == null) { if (restartRequested) PrepareUpdate(); else host.Shutdown(); return; }
-        // The question is in the window itself, below any dialog.
         CancelSeparator();
-        updatePanel?.Hide();
         if (row?.Remote is { Command: not 0 } connection)
         {
             // Its result may already be queued. Close that row when it settles.
@@ -69,6 +65,7 @@ public sealed partial class MainWindow
         void Inspected(JsonElement result)
         {
             if (host.Phase != ClosePhase.Checking || inspection != ticket || closeTarget != row) return;
+            ++inspection;
             var data = result.Field("data");
             string message;
             if (remote != null && row != null)
@@ -84,7 +81,7 @@ public sealed partial class MainWindow
                 message = CloseNote([row], "check", data);
                 if (!proof.Ask || message == "")
                 {
-                    CommitClose(requireUndo: !confirmClose && remote.Stage != "disconnected");
+                    DecideClose("", !confirmClose && remote.Stage != "disconnected");
                     return;
                 }
             }
@@ -94,26 +91,16 @@ public sealed partial class MainWindow
                 message = CloseNote([row], row.Remote == null ? "local" : null, data);
                 if ((!forceCheck && !lastVisible && !ask.IsOn) || message == "")
                 {
-                    CommitClose(requireUndo: !forceCheck && !lastVisible);
+                    DecideClose("", !forceCheck && !lastVisible);
                     return;
                 }
             }
             else
             {
                 message = CloseNote(sessions.Where(s => !s.Hidden), "local", result.Ok() ? data : default);
-                if (message == "") { CommitClose(); return; }
+
             }
-            host.Phase = ClosePhase.Confirming;
-            Confirm.Content = disconnect != null ? Strings.Disconnect : Strings.Close;
-            Question.Text = disconnect != null ? Strings.ConfirmDisconnect :
-                row == null ? Strings.ConfirmWindow : Strings.ConfirmSession;
-            Consequence.Text = message;
-            AutomationProperties.SetHelpText(Confirm, Question.Text + " " + message);
-            view.RefusePaste();
-            view.SetFocus(false);
-            Shield.Visibility = Visibility.Visible;
-            Shield.UpdateLayout();
-            Cancel.Focus(FocusState.Keyboard);
+            DecideClose(message);
         }
         if (remote != null && row != null)
         {
@@ -127,7 +114,7 @@ public sealed partial class MainWindow
         else if (row?.Remote != null)
         {
             // A direct connection has no local foreground process to inspect.
-            if (CloseNote([row]) == "") CommitClose();
+            if (CloseNote([row]) == "") DecideClose("");
             else Inspected(default);
         }
         else if (!host.Send("foreground", row?.Id ?? 0, complete: Inspected))
@@ -146,6 +133,8 @@ public sealed partial class MainWindow
     private void CancelClose()
     {
         if (host.Closing) return;
+        DismissCloseDialog();
+        AbandonDecision();
         restartRequested = false;
         Shield.Visibility = Visibility.Collapsed;
         host.Phase = ClosePhase.Ready;
@@ -168,7 +157,7 @@ public sealed partial class MainWindow
         if (host.Phase is not (ClosePhase.Checking or ClosePhase.Confirming)) return;
         host.Phase = ClosePhase.Removing;
         var row = closeTarget;
-        Shield.Visibility = Visibility.Collapsed;
+        DismissCloseDialog();
         if (row == null)
         {
             if (restartRequested) PrepareUpdate();
@@ -191,6 +180,15 @@ public sealed partial class MainWindow
             if (host.Phase != ClosePhase.Removing || closeTarget != row) return;
             host.Phase = ClosePhase.Ready;
             closeTarget = null;
+            if (result.Ok() && result.Field("data").Field("files") is { ValueKind: JsonValueKind.Object } question)
+            {
+                ReopenFiles(row.Id, question.Number("request"));
+                AbandonDecision();
+                RequestClose(row, true);
+                return;
+            }
+            if (!result.Ok()) AbandonDecision();
+            else filePermit = null;
             if (result.Ok())
             {
                 bool other = current != row;
@@ -216,6 +214,8 @@ public sealed partial class MainWindow
         bool cancelled = closeTarget == row;
         if (cancelled)
         {
+            DismissCloseDialog();
+            AbandonDecision();
             disconnect = null;
             Shield.Visibility = Visibility.Collapsed;
             host.Phase = ClosePhase.Ready;
