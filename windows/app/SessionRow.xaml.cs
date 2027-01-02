@@ -234,7 +234,7 @@ public sealed partial class SessionRow : UserControl
 
     internal void RefreshState()
     {
-        var endpoint = State.Str("endpoint");
+        var endpoint = Remote?.EditedHost == null ? State.Str("endpoint") : "";
         Label.Text = tabCaption ?? (endpoint.Length == 0 ? Caption : $"{endpoint} · {Caption}");
         ToolTipService.SetToolTip(ActivateRow, endpoint.Length == 0 && tabCaption == null ? null : Label.Text);
         Label.TextWrapping = Remote?.Pending == true && endpoint.Length == 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;

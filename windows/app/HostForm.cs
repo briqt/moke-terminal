@@ -18,6 +18,41 @@ public sealed partial class MainWindow
     private StackPanel? editPage;
     // Imports and deletion share the host editor surface, but not its navigation.
     private bool hostForm;
+    private (SessionRow Row, ulong Attempt)? editingSession;
+
+    internal void EditFailedHost(SessionRow row, ulong attempt)
+    {
+        bool Current() => Alive(row) && current == row && row.Remote is { Stage: "disconnected", Command: 0 } login &&
+            login.Attempt == attempt && !login.Target.Config && host.Phase == ClosePhase.Ready && !modal;
+        if (!Current() || offTerminal || hostWrite) return;
+        string id = row.Remote!.Target.Id;
+        ShowHosts();
+        if (!browsing || editingHost) return;
+        ReadHosts(error =>
+        {
+            if (!Current() || !browsing || editingHost) return;
+            var target = savedHosts?.Find(h => h.Id == id);
+            if (error.Length != 0 || target == null)
+            {
+                ShowHostIssue(Strings.HostError(error.Length > 0 ? error : "missing"));
+                return;
+            }
+            editingSession = (row, attempt);
+            EditHost(target);
+        });
+    }
+
+    private void ReturnToSession((SessionRow Row, ulong Attempt)? origin, RemoteHost? saved = null)
+    {
+        if (origin is not { } source || !Alive(source.Row) || source.Row.Remote is not { } login ||
+            login.Attempt != source.Attempt || login.Command != 0 || login.Stage != "disconnected") return;
+        if (saved != null)
+        {
+            login.Edited(saved);
+            source.Row.RefreshState();
+        }
+        Switch(source.Row);
+    }
 
     private void ClearHostPassword()
     {
@@ -31,6 +66,7 @@ public sealed partial class MainWindow
         if (hostWrite) return;
         if (networksVisible) CloseNetworkPage();
         bool returning = hostForm;
+        editingSession = null;
         hostForm = false;
         cancelKey = null;
         ClearHostPassword();
@@ -219,8 +255,7 @@ public sealed partial class MainWindow
         var save = new Button { Content = delete ? Strings.Delete : Strings.Save };
         var cancel = new Button { Content = Strings.Cancel };
         var actions = delete ? FormActions(save, cancel) : FormActions(null, connect, save, cancel);
-        fields.Children.Add(actions);
-        editorFocus = delete ? cancel : name;
+        Control initialFocus = delete ? cancel : name;
         connect.Click += (_, _) => Submit(true);
         if (!delete) SubmitOnEnter(fields, () => { if (connect.IsEnabled) Submit(true); });
         save.Click += (_, _) => Submit(false);
@@ -287,7 +322,7 @@ public sealed partial class MainWindow
             if (field == user) userIssue.Children.Add(issue);
             else if (row?.Parent is StackPanel stack)
                 stack.Children.Insert(stack.Children.IndexOf(row) + 1, issue);
-            else fields.Children.Insert(fields.Children.IndexOf(actions), issue);
+            else fields.Children.Add(issue);
             issue.Children.Clear();
             issue.Visibility = Visibility.Visible;
             Grid message;
@@ -401,9 +436,15 @@ public sealed partial class MainWindow
                     }
                     UpdateHostTargets();
                 }
+                var origin = editingSession;
+                if (!andConnect && origin == null && original == null && saved != null)
+                {
+                    ShowSavedHost(saved.Id);
+                    return;
+                }
                 ShowList();
                 ReadHosts();
-                if (!andConnect) return;
+                if (!andConnect) { ReturnToSession(origin, saved); return; }
                 if (saved == null || (original != null && saved.Id != original.Id))
                 {
                     Report("hosts", "conflict", attached: browsing && !editingHost, inPlace: ShowHostIssue);
@@ -424,14 +465,8 @@ public sealed partial class MainWindow
 
         bool entering = !delete && HostList.Visibility == Visibility.Visible;
         hostForm = !delete;
-        HostList.Visibility = Visibility.Collapsed;
-        HostEditor.Visibility = Visibility.Visible;
-        editPage = fields;
-        HostEditor.Content = surface;
-        HostEditor.ChangeView(null, 0, null, true);
-        Root.UpdateLayout();
-        FocusHosts();
+        ShowEditor(surface, fields, initialFocus, new StackPanel { Children = { actions } },
+            entering ? PageMotion.Forward : delete ? PageMotion.Fade : PageMotion.None);
         if (promptPassword) issue.StartBringIntoView();
-        EnterPage(HostEditor, entering ? PageMotion.Forward : delete ? PageMotion.Fade : PageMotion.None);
     }
 }

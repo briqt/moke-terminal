@@ -44,7 +44,8 @@ public sealed partial class MainWindow
     }
 
     // What is to be done with a list stays in view below it, however long it is.
-    private void ShowEditor(FrameworkElement surface, StackPanel fields, Control focus, StackPanel foot)
+    private void ShowEditor(FrameworkElement surface, StackPanel fields, Control focus, StackPanel foot,
+        PageMotion motion = PageMotion.Fade)
     {
         foot.MaxWidth = 720;
         foot.Spacing = 10;
@@ -67,7 +68,7 @@ public sealed partial class MainWindow
         HostEditor.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         HostEditor.Content = page;
         Root.UpdateLayout();
-        EnterPage(HostEditor);
+        EnterPage(HostEditor, motion);
         FocusHosts();
     }
 
@@ -171,7 +172,7 @@ public sealed partial class MainWindow
         }
         // Keep the import page disabled for the whole batch. Only keys
         // that still need a decision belong on the next page.
-        async Task ReadKeys(List<KeyFile> needed, HashSet<string> agreed, int hosts)
+        async Task ReadKeys(List<KeyFile> needed, HashSet<string> agreed, int hosts, string firstHost)
         {
             var pending = new List<KeyFile>();
             JsonElement saved = default;
@@ -213,9 +214,12 @@ public sealed partial class MainWindow
                 progress.Visibility = Visibility.Collapsed;
                 Busy(false);
             }
-            ReadHosts();
-            if (pending.Count == 0) ShowList();
-            else ChooseKeys(pending, hosts, agreed.Count > 0, saved);
+            if (pending.Count == 0) ShowSavedHost(firstHost);
+            else
+            {
+                ReadHosts();
+                ChooseKeys(pending, hosts, agreed.Count > 0, saved, firstHost);
+            }
         }
 
         import.Click += (_, _) =>
@@ -239,7 +243,7 @@ public sealed partial class MainWindow
                 string[] List(JsonElement values) => values.EnumerateArray().Select(v => v.GetString()!).ToArray();
                 var needed = data.Field("keys").EnumerateArray().Select(k =>
                     new KeyFile(k.Str("name"), k.Str("path"), List(k.Field("hosts")), List(k.Field("names")))).ToList();
-                await ReadKeys(needed, agreed, data.Int("added") + data.Int("updated"));
+                await ReadKeys(needed, agreed, data.Int("added") + data.Int("updated"), data.Str("firstHost"));
             }
             Busy(true);
             if (!host.Send("import", args: args, complete: Imported))
@@ -370,14 +374,14 @@ public sealed partial class MainWindow
     }
 
     // Every private key of the configuration is chosen once for all the hosts that use it, and saved at once.
-    private void ChooseKeys(List<KeyFile> needed, int count, bool finishWhenResolved, JsonElement keys)
+    private void ChooseKeys(List<KeyFile> needed, int count, bool finishWhenResolved, JsonElement keys, string firstHost)
     {
         var secrets = new List<PasswordBox>();
         void Leave()
         {
             if (hostWrite) return;
             foreach (var box in secrets) box.Password = "";
-            ShowList();
+            ShowSavedHost(firstHost);
         }
         var (surface, fields, back) = FormPage(Strings.KeysTitle, Leave);
         fields.Children.Add(new TextBlock { Text = Strings.KeysHint(count, needed.Count), Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap });

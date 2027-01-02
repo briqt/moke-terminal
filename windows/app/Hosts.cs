@@ -26,6 +26,7 @@ public sealed partial class MainWindow
     private bool? expandedConfiguration;
     private sealed record CardControls(string Source, string Id, Button Open, Button? More, Action Update);
     private readonly List<CardControls> hostCards = [];
+    private string drawnSearch = "";
 
     private void SetupHostPage()
     {
@@ -43,7 +44,10 @@ public sealed partial class MainWindow
         var importFile = new MenuFlyoutItem { Text = Strings.ImportFile };
         importFile.Click += (_, _) => ImportFromFile();
         AddHost.Flyout = new MenuFlyout { Items = { importFile } };
-        HostSearch.TextChanged += (_, _) => DrawCards();
+        HostSearch.TextChanged += (_, _) =>
+        {
+            if (HostSearch.Text.Trim() != drawnSearch) DrawCards();
+        };
         HostPage.SizeChanged += (_, e) =>
         {
             double width = e.NewSize.Width;
@@ -287,7 +291,7 @@ public sealed partial class MainWindow
     {
         Cards.Children.Clear();
         hostCards.Clear();
-        string search = HostSearch.Text.Trim();
+        string search = drawnSearch = HostSearch.Text.Trim();
         bool Matches(string text) => text.Contains(search, StringComparison.CurrentCultureIgnoreCase);
         void HeadingFor(string title) => Cards.Children.Add(new TextBlock
         {
@@ -429,6 +433,44 @@ public sealed partial class MainWindow
             column += span;
         }
         Cards.Children.Add(block);
+    }
+
+    private void ShowSavedHost(string id)
+    {
+        ShowList();
+        var search = HostSearch.Text;
+        // The authoritative list can put a new host in a different row.
+        // Wait for it before taking the keyboard away from search.
+        ReadHosts(_ =>
+        {
+            if (HostSearch.Text == search && HostSearch.FocusState != FocusState.Unfocused)
+                RevealHost(id);
+        });
+    }
+
+    private void RevealHost(string id)
+    {
+        if (id.Length == 0 || !browsing || editingHost || modal || host.Closing ||
+            savedHosts?.Exists(h => h.Id == id) != true) return;
+        Button? Entry() => hostCards.Find(c => c.Source == "saved" && c.Id == id)?.Open;
+        if (Entry() == null && HostSearch.Text.Length != 0)
+        {
+            HostSearch.Text = "";
+            DrawCards();
+        }
+        // Clearing a filter rebuilds the cards. Wait for the new extent
+        // before positioning the whole card, not just its top edge.
+        var search = HostSearch.Text;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (host.Closing || !browsing || editingHost || modal || HostSearch.Text != search ||
+                HostSearch.FocusState == FocusState.Unfocused || Entry() is not { } button) return;
+            Root.UpdateLayout();
+            var top = button.TransformToVisual(HostList).TransformPoint(default).Y;
+            double center = HostList.VerticalOffset + top + (button.ActualHeight - HostList.ViewportHeight) / 2;
+            HostList.ChangeView(null, Math.Clamp(center, 0, HostList.ScrollableHeight), null, true);
+            button.Focus(FocusState.Keyboard);
+        });
     }
 
     private void UpdateHostTargets()

@@ -827,7 +827,7 @@ impl Hub {
             }
             Op::Open if job.args.get("host").is_some() => return self.request(kernel, job).await,
             Op::Restart
-                if self.index(view).is_some_and(|i| {
+                if job.args.get("host").is_some() || self.index(view).is_some_and(|i| {
                     self.views[i].login.is_some() || self.views[i].deferred_host().is_some()
                         || self.views[i].item.get("default").is_some()
                 }) =>
