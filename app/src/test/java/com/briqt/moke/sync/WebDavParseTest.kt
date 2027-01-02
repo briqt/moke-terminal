@@ -10,6 +10,22 @@ class WebDavParseTest {
     private val name = "moke_20261115-143005_%E6%88%91%E7%9A%84%E6%89%8B%E6%9C%BA_android_0.2.2.mokesync"
 
     @Test
+    fun sharedDirectoryResponses() {
+        val directory = "https://dav.example.com/base/moke/".toHttpUrl()
+        java.io.File("../core/crates/moke-sync/tests/fixtures/webdav.tsv").forEachLine { line ->
+            val (case, expected, xml) = line.split('\t')
+            val actual = try {
+                WebDavClient.parseMultistatus(xml, directory).joinToString(",") { file ->
+                    listOf(file.name, file.size, file.modifiedMillis ?: "-", file.etag ?: "-").joinToString("|")
+                }.ifEmpty { "-" }
+            } catch (e: WebDavException) {
+                "${e.failure.name}:${e.status}"
+            }
+            assertEquals(case, expected, actual)
+        }
+    }
+
+    @Test
     fun `路径形式的 href：跳过目录本身、子目录和非备份文件，名称解码`() {
         val xml = """<?xml version="1.0"?>
 <d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">

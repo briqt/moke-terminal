@@ -1,0 +1,19 @@
+empty	-	<multistatus xmlns="DAV:"/>
+root	PROTOCOL:0	<d:error xmlns:d="DAV:"/>
+namespace	PROTOCOL:0	<multistatus xmlns="urn:other"/>
+unbound	PROTOCOL:0	<d:multistatus/>
+broken	PROTOCOL:0	<d:multistatus xmlns:d="DAV:"><d:response></d:multistatus>
+doctype	PROTOCOL:0	<!DOCTYPE multistatus [<!ENTITY value "sample">]><multistatus xmlns="DAV:"><response><href>&value;</href></response></multistatus>
+unknown	PROTOCOL:0	<multistatus xmlns="DAV:"><response><href>&missing;</href></response></multistatus>
+refused	FORBIDDEN:403	<d:multistatus xmlns:d="DAV:"><d:response><d:href>a.mokesync</d:href></d:response><d:response><d:href>/base/moke/</d:href><d:status>HTTP/1.1 403 Forbidden</d:status></d:response></d:multistatus>
+directory	AUTH:401	<multistatus xmlns="DAV:"><response><href>https://dav.example.com/base/moke</href><propstat><status>HTTP/1.1 404 Not Found</status></propstat><propstat><status>HTTP/1.1 401 Unauthorized</status></propstat></response></multistatus>
+missing	NOT_FOUND:404	<multistatus xmlns="DAV:"><response><href>./</href><status>HTTP/1.1 404 Not Found</status></response></multistatus>
+mixed	-	<multistatus xmlns="DAV:"><response><href>/base/moke</href><propstat><status>HTTP/1.1 200 OK</status></propstat><propstat><status>HTTP/1.1 403 Forbidden</status></propstat></response></multistatus>
+optional	-	<multistatus xmlns="DAV:"><response><href>/base/moke/</href><propstat><status>HTTP/1.1 404 Not Found</status></propstat></response></multistatus>
+partial	lost.mokesync|-1|-|-	<multistatus xmlns="DAV:"><response><href>lost.mokesync</href><status>HTTP/1.1 423 Locked</status></response></multistatus>
+collection	-	<multistatus xmlns="DAV:"><response><href>dir.mokesync</href><propstat><prop><resourcetype><collection/></resourcetype></prop></propstat></response><response><href>notes.txt</href></response></multistatus>
+escaped	-	<multistatus xmlns="DAV:"><response><href>%2Fmoke%2Ftest.mokesync</href></response></multistatus>
+metadata	我的 1.mokesync|1234|1794724205000|"5f-1"	<?xml version="1.0" encoding="UTF-8"?><Z:multistatus xmlns:Z="DAV:"><Z:response><Z:href>https://dav.example.com/base/moke/%E6%88%91%E7%9A%84%201.mokesync</Z:href><Z:propstat><Z:prop><Z:getcontentlength>1234</Z:getcontentlength><Z:getlastmodified>Sun, 15 Nov 2026 06:30:05 GMT</Z:getlastmodified><Z:getetag> &quot;5f-1&quot; </Z:getetag></Z:prop><Z:status>HTTP/1.1 200 OK</Z:status></Z:propstat></Z:response></Z:multistatus>
+weak	a+b.mokesync|-1|-|-	<multistatus xmlns="DAV:"><response><href>a+b.mokesync</href><propstat><prop><getetag>W/"7"</getetag><getcontentlength>bad</getcontentlength><getlastmodified>?</getlastmodified></prop></propstat></response></multistatus>
+entities	a&b'c<d>"e.mokesync|4|-|-	<multistatus xmlns="DAV:"><response><href>a&amp;b&apos;c&lt;d&gt;&quot;&#x65;.mokesync</href><propstat><prop><getcontentlength>&#52;</getcontentlength><getetag>"a&#10;b"</getetag></prop></propstat></response></multistatus>
+scope	old.mokesync|5|-|"v2",b.mokesync|-1|-|-	<d:multistatus xmlns:d="DAV:"><d:response xmlns:d="urn:other"><d:href>no.mokesync</d:href></d:response><d:response><d:href><![CDATA[old.mokesync]]></d:href><x:propstat xmlns:x="DAV:"><x:prop><x:getcontentlength>9</x:getcontentlength></x:prop><x:status>HTTP/1.1 404 Not Found</x:status></x:propstat><d:propstat><d:prop><d:getcontentlength>5</d:getcontentlength><d:getetag>"v2"</d:getetag></d:prop></d:propstat></d:response><d:response><d:href>b.mokesync</d:href></d:response></d:multistatus>
