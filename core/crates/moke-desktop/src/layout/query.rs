@@ -121,7 +121,8 @@ impl Titles {
     fn new(v: &Value) -> Result<Self> {
         let content = bounds(v)?;
         let height = coordinate(&v["strip"])?;
-        if height <= 0 {
+        // A toolbar that floats over the content contributes zero height.
+        if height < 0 {
             return Err(Error::Invalid);
         }
         let top = content.top.checked_sub(height).ok_or(Error::Invalid)?;

@@ -204,8 +204,14 @@ fn toolbar_bounds_follow_the_result_of_split_and_resize() {
         "scale":2,"strip":52,"cell":[12,26],"chrome":[48,100]});
     let normal = query(&q);
     assert_eq!(normal["bounds"], json!([0, -52, 1162, 700]));
+    // An overlay toolbar lends no height to the top row.
+    q["strip"] = 0.into();
+    assert_eq!(query(&q)["bounds"], q["bounds"]);
     q["ask"] = "resize".into();
     q["divider"] = 0.into();
+    q["delta"] = (-10).into();
+    assert_eq!(query(&q)["bounds"], q["bounds"]);
+    q["strip"] = 52.into();
     q["delta"] = 10.into();
     assert_eq!(query(&q)["bounds"][1], 0);
     q["tree"] = json!(one);
@@ -216,6 +222,9 @@ fn toolbar_bounds_follow_the_result_of_split_and_resize() {
     q["zone"] = "right".into();
     q["ask"] = "place".into();
     assert_eq!(query(&q)["highlight"][1], -52);
+    q["strip"] = 0.into();
+    assert_eq!(query(&q)["highlight"][1], 0);
+    q["strip"] = 52.into();
     q["bounds"][2] = 1160.into();
     assert_eq!(query(&q)["highlight"][1], 0);
     q["bounds"][3] = 200.into();
@@ -226,7 +235,13 @@ fn toolbar_bounds_follow_the_result_of_split_and_resize() {
 fn header_keeps_the_host_and_uses_the_actual_available_width() {
     let mut v = json!({"ask":"paneTitle","title":"work","host":"East","user":"dev","directory":"~/work",
         "width":400,"available":236,"multiple":true,"active":true});
+    let quiet = query(&v);
+    assert_eq!(quiet["buttons"], json!([]));
+    v["active"] = false.into();
+    v["showButtons"] = true.into();
     let full = query(&v);
+    assert_eq!(quiet["captions"], full["captions"]);
+    assert_eq!(quiet["directory"], full["directory"]);
     assert_eq!(
         full["captions"],
         json!(["work · dev@East", "work · East", "East"])
@@ -249,8 +264,14 @@ fn header_keeps_the_host_and_uses_the_actual_available_width() {
     }
     v["zoom"] = true.into();
     assert_eq!(query(&v)["buttons"], json!(["zoom"]));
-    v["active"] = false.into();
-    assert_eq!(query(&v)["buttons"], json!([]));
+    v["showButtons"] = false.into();
+    v["width"] = 480.into();
+    v["available"] = 480.into();
+    assert_eq!(query(&v)["buttons"], json!(["zoom"]));
+    v["zoom"] = false.into();
+    v["multiple"] = false.into();
+    v["active"] = true.into();
+    assert_eq!(query(&v)["buttons"], json!(["split", "more", "close"]));
 }
 
 #[test]

@@ -39,22 +39,21 @@ pub(super) fn header(v: &Value) -> Result<Value> {
     let width = v["width"].as_f64().ok_or(Error::Invalid)?;
     let room = v["available"].as_f64().unwrap_or(width);
     let zoom = v["zoom"] == true;
+    let multiple = v["multiple"] == true;
+    let show = v["showButtons"] == true || (!multiple && v["active"] == true);
+    let full = show && width >= 320.0 && room >= 236.0;
     let mut buttons = Vec::new();
-    if v["active"] == true {
-        let compact = width < 320.0 || room < 236.0;
-        let more = width >= 200.0 && room >= 104.0;
-        if !compact {
-            buttons.push("split");
-        }
-        if zoom || (!compact && v["multiple"] == true) {
-            buttons.push("zoom");
-        }
-        if more {
-            buttons.push("more");
-        }
-        if !compact {
-            buttons.push("close");
-        }
+    if full {
+        buttons.push("split");
+    }
+    if zoom || (full && multiple) {
+        buttons.push("zoom");
+    }
+    if show && width >= 200.0 && room >= 104.0 {
+        buttons.push("more");
+    }
+    if full {
+        buttons.push("close");
     }
     let dir = text(v, "directory");
     let directory = if width >= 400.0 && dir != text(v, "title") {
