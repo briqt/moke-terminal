@@ -175,7 +175,7 @@ impl Window {
     }
 
     /// After each frame, when the rows are in their places.
-    pub(super) fn follow(&self) {
+    pub(super) fn follow(self: &Rc<Self>) {
         let side = &self.sidebar;
         let Some(place) = self.list.adjustment() else {
             return;
@@ -194,7 +194,9 @@ impl Window {
             let top = place.value() + f64::from(bounds.y());
             place.clamp_page(top, top + f64::from(bounds.height()));
         }
-        side.scrolled.set(place.value());
+        if side.scrolled.replace(place.value()) != place.value() {
+            self.sidebar_scrolled();
+        }
     }
 
     /// Only the session on show is selected, and none while a page is in its place.
@@ -308,6 +310,9 @@ impl Window {
         self.sidebar.undo.set(!snapshot["undo"].is_null());
         self.sidebar.members.replace(members);
         self.sidebar.revision.set(Some(revision));
+        if let Some(d) = &self.deck {
+            d.motion.new_revision();
+        }
     }
 
     pub(super) fn tab(&self, view: u64) -> Option<Rc<Tab>> {
@@ -520,6 +525,12 @@ impl Window {
                         pane.display();
                     }
                 }
+                let in_block = tabs.contains_key(&pane.view);
+                if in_block {
+                    pane.row.add_css_class("joined-pane");
+                } else {
+                    pane.row.remove_css_class("joined-pane");
+                }
                 pane.row.set_visible(visible);
                 lines.push(pane.row.clone().upcast());
             }
@@ -617,5 +628,85 @@ impl Window {
             }
             self.arrange();
         }
+    }
+}
+
+impl Window {
+    pub(super) fn sidebar_slot(
+        &self,
+        root: &gtk::Overlay,
+        bounds: moke_desktop::layout::Rect,
+        view: u64,
+        point: moke_desktop::layout::Point,
+    ) -> Option<moke_desktop::layout::drag::Insertion> {
+        use moke_desktop::layout::{
+            Layout,
+            drag::{Group, Row, Sidebar},
+        };
+        let scale = root.scale_factor() as f64;
+        let span = |w: &gtk::Widget| {
+            if !w.is_mapped() {
+                return None;
+            }
+            let r = w.compute_bounds(root)?;
+            Some([
+                (r.y() as f64 * scale).round() as i32,
+                ((r.y() + r.height()) as f64 * scale).round() as i32,
+            ])
+        };
+        let sidebar = &self.sidebar;
+        let folded = sidebar.folded.borrow();
+        let mut groups = sidebar
+            .headings
+            .borrow()
+            .iter()
+            .filter_map(|(host, item)| {
+                Some(Group {
+                    host: host.clone(),
+                    name: item.name.text().to_string(),
+                    header: span(item.row.upcast_ref())?,
+                    folded: folded.contains(host),
+                })
+            })
+            .collect::<Vec<_>>();
+        groups.sort_unstable_by_key(|g| g.header[0]);
+        let members = sidebar.members.borrow();
+        let mut sources = members
+            .iter()
+            .filter(|(id, t)| **id == t.first)
+            .map(|(_, t)| t)
+            .collect::<Vec<_>>();
+        sources.sort_unstable_by_key(|t| t.index);
+        let tabs = sources
+            .iter()
+            .map(|t| Layout::from_value(&t.tree).ok())
+            .collect::<Option<Vec<_>>>()?;
+        let rows = self
+            .panes
+            .borrow()
+            .iter()
+            .map(|pane| {
+                let name = if let Some(host) = &pane.group {
+                    self.host_name(host).unwrap_or_else(|| pane.address.clone())
+                } else {
+                    tr("Local", "本机").to_owned()
+                };
+                Row {
+                    view: pane.view,
+                    host: pane.group.clone().unwrap_or_default(),
+                    name,
+                    span: span(pane.row.upcast_ref()),
+                }
+            })
+            .collect::<Vec<_>>();
+        Sidebar {
+            tabs: &tabs,
+            rows: &rows,
+            groups: &groups,
+            bounds,
+            scale,
+            zh: chinese(),
+        }
+        .insertion(view, point)
     }
 }

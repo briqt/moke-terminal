@@ -54,7 +54,9 @@ impl Title {
         // The line reserves permanent controls only. Temporary actions
         // shrink its clipping rectangle, leaving the text in place.
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        line.append(&caption);
+        // The overlay sits above the window header. Give the caption
+        // its own native handle for a tab with a single pane.
+        line.append(&gtk::WindowHandle::builder().child(&caption).build());
         let space = gtk::WindowHandle::builder().hexpand(true).build();
         line.append(&space);
         let clip = gtk::Overlay::builder()
@@ -70,8 +72,8 @@ impl Title {
         });
         bar.append(&clip);
 
-        // Claim pane presses before the window manager sees them. Only
-        // blank space in the system title bar belongs to the window.
+        // Split panes own primary clicks on their captions. A secondary
+        // click always belongs to the pane menu.
         let click = gtk::GestureClick::builder().button(0).build();
         click.set_propagation_phase(gtk::PropagationPhase::Capture);
         let menu = Rc::new(Cell::new(false));
@@ -93,7 +95,9 @@ impl Title {
                 return;
             }
             let button = click.current_button();
-            if !matches!(button, gdk::BUTTON_PRIMARY | gdk::BUTTON_SECONDARY) {
+            if button != gdk::BUTTON_SECONDARY
+                && (button != gdk::BUTTON_PRIMARY || !ui.multiple_panes(id))
+            {
                 return;
             }
             click.set_state(gtk::EventSequenceState::Claimed);
@@ -151,6 +155,9 @@ impl Title {
         {
             let button = gtk::Button::builder()
                 .icon_name(symbol)
+                // On re-entry a button may be visible for a frame before
+                // allocation. Its old icon must not intercept the pane title.
+                .overflow(gtk::Overflow::Hidden)
                 .css_classes(["flat"])
                 .tooltip_text(text)
                 .margin_start(2)
@@ -199,6 +206,10 @@ impl Title {
             rect: Cell::new(Rectangle::new(0, 0, 0, 0)),
             attention: Cell::default(),
         }
+    }
+
+    pub(super) fn drag_source(&self, hit: &gtk::Widget) -> bool {
+        self.name == *hit || self.icon == *hit
     }
 
     pub(super) fn set_paper(&self, lower: bool, paper: Option<[u8; 3]>) -> bool {
@@ -333,6 +344,10 @@ pub(super) fn fit<'a>(widget: &impl IsA<gtk::Widget>, choices: &'a Value, width:
 }
 
 impl Window {
+    pub(super) fn multiple_panes(&self, id: u64) -> bool {
+        self.tab(id).is_some_and(|t| t.views.len() > 1)
+    }
+
     fn title_menu(self: &Rc<Self>, id: u64, anchor: &impl IsA<gtk::Widget>, x: f64, y: f64) {
         let menu = context::Menu::new();
         self.session_actions(&menu, id, anchor.upcast_ref(), None);
@@ -355,6 +370,10 @@ impl Window {
     pub(super) fn install_headers(self: &Rc<Self>, d: &deck::Deck) {
         let style = gtk::CssProvider::new();
         style.load_from_string(".pane-head.light-paper, .pane-head.light-paper button {color:#202020;} .pane-head.dark-paper, .pane-head.dark-paper button {color:#fafafa;}
+        .pane-drop { color:@accent_bg_color; }
+        .drop-hint { padding:5px 10px; border-radius:8px; }
+        row.joined-pane:not(:selected) { background-color:alpha(@window_fg_color,0.06); }
+        row.joined-pane:not(:selected):hover { background-color:alpha(@window_fg_color,0.10); }
         .pane-head { padding:0; min-height:0; } .pane-head button { min-height:22px; min-width:24px; padding:0; margin:0; } .pane-head button label { padding:0 5px; } .tab-fold { min-width:18px; min-height:22px; padding:0; } .tab-member { border-left:1px solid alpha(@window_fg_color, 0.30); margin:0 8px; }");
         gtk::style_context_add_provider_for_display(
             &d.area.display(),

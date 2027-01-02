@@ -1263,3 +1263,289 @@ fn cursor_edges(ui: &Window, pane: &PaneView, dir: &Path, filled: bool) {
     assert_ne!(ink, pixel(0), "the cursor outline must be visible");
     assert_eq!(pixel(cursor.x() + cursor.width() / 2) == ink, filled);
 }
+
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn drag_panes() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let ui = sidebar::window(&dir);
+    let d = ui.deck.as_ref().unwrap();
+    let first = sidebar::shell(&ui, true, "");
+    let second = sidebar::shell(&ui, false, "");
+    let third = sidebar::shell(&ui, false, "");
+    // The previous frame can still fit its old allocation after undo.
+    // Pick the title and the drop point only once GTK has placed both.
+    let placed = |widget: &gtk::Box, rect: gdk::Rectangle| {
+        widget.compute_bounds(&d.area).is_some_and(|b| {
+            (b.x() as i32, b.y() as i32, widget.width(), widget.height())
+                == (rect.x(), rect.y(), rect.width(), rect.height())
+        })
+    };
+    let allocated = || {
+        let layout = d.layout.borrow();
+        let Some(layout) = layout.as_ref() else {
+            return false;
+        };
+        ui.views().iter().all(|v| {
+            layout
+                .body(v.focus.get().view)
+                .is_some_and(|r| placed(&v.body, r))
+        }) && d
+            .titles
+            .borrow()
+            .iter()
+            .all(|t| placed(&t.bar, t.rect.get()))
+    };
+    let focused = |id, n| {
+        until("selected pane", || {
+            ui.pane().focus.get().view == id
+                && ui.views().len() == n
+                && (n == 1 || allocated())
+                && d.edits.borrow().is_empty()
+                && ui.views().iter().all(|v| v.bound() && v.screen.fitted())
+                && ui.pane().screen.has_focus()
+        });
+    };
+    let row = |view| {
+        ui.panes
+            .borrow()
+            .iter()
+            .find(|p| p.view == view)
+            .unwrap()
+            .row
+            .clone()
+    };
+    let mut mouse = Mouse::new();
+    full(&ui);
+    mouse.go(&ui, (1100, 540));
+    assert!(ui.select(first));
+    focused(first, 1);
+    until("fullscreen content", || {
+        d.area.height() > 840 && ui.tab(third).is_some()
+    });
+    let down_at = |m: &mut Mouse, widget: &gtk::Widget| {
+        m.go(&ui, middle(widget));
+        m.button(LEFT, true);
+        until("press", || d.motion.tracking().is_some());
+    };
+    let action = |kind: &str| {
+        until(kind, || {
+            d.motion
+                .tracking()
+                .is_some_and(|(drag, action)| drag && action.is_some_and(|a| a["kind"] == kind))
+        })
+    };
+    let title = |id| {
+        let titles = d.titles.borrow();
+        let title = titles.iter().find(|t| t.id == id).unwrap();
+        find_widget::<gtk::Image>(title.bar.upcast_ref(), &|item| {
+            title.drag_source(item.upcast_ref())
+        })
+        .unwrap()
+    };
+    // A lone pane has no other destination in this tab. The title must
+    // still receive a native title bar press (move or double-click).
+    reveal_header(&ui, &mut mouse);
+    let name = |id| {
+        let titles = d.titles.borrow();
+        let title = titles.iter().find(|t| t.id == id).unwrap();
+        find_widget::<gtk::Label>(title.bar.upcast_ref(), &|item| {
+            title.drag_source(item.upcast_ref())
+        })
+        .unwrap()
+    };
+    let label = name(first);
+    until("single title", || {
+        label.is_mapped() && label.width() > 0 && middle(&label).1 > 0
+    });
+    let received = Rc::new(Cell::new(false));
+    let handle = label
+        .ancestor(gtk::WindowHandle::static_type())
+        .expect("native title bar");
+    let press = gtk::EventControllerLegacy::new();
+    press.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let reached = received.clone();
+    press.connect_event(move |_, event| {
+        if event.event_type() == gdk::EventType::ButtonPress {
+            reached.set(true);
+        }
+        Propagation::Proceed
+    });
+    handle.add_controller(press.clone());
+    mouse.go(&ui, middle(&label));
+    mouse.button(LEFT, true);
+    until("native press", || {
+        received.get() || d.motion.tracking().is_some()
+    });
+    assert!(received.get() && d.motion.tracking().is_none());
+    mouse.button(LEFT, false);
+    handle.remove_controller(&press);
+    mouse.button(RIGHT, true);
+    mouse.button(RIGHT, false);
+    until("title menu", || menus(&ui).len() == 1);
+    menus(&ui)[0].popdown();
+    until("title menu closed", || menus(&ui).is_empty());
+    mouse.go(&ui, (1100, 540));
+    focused(first, 1);
+    capture(&ui, &dir, "01-tabs.png");
+    down_at(&mut mouse, row(second).upcast_ref());
+    let before = ui.pane().screen.output();
+    send_key("x");
+    until("key on press", || ui.pane().screen.output() != before);
+    assert_eq!(ui.pane().focus.get().view, first);
+    mouse.go(&ui, (1550, 410));
+    action("merge");
+    assert_eq!(ui.views().len(), 1);
+    capture(&ui, &dir, "02-merge.png");
+    // A new virtual keyboard can first take focus away from the window.
+    // Exercise cancellation while the pointer still has its grab.
+    assert!(ui.drag_key(gdk::Key::x));
+    assert!(ui.drag_key(gdk::Key::Escape));
+    until("cancel drag", || d.motion.tracking().is_none());
+    mouse.button(LEFT, false);
+    focused(first, 1);
+    down_at(&mut mouse, row(second).upcast_ref());
+    mouse.go(&ui, (1550, 410));
+    action("merge");
+    mouse.button(LEFT, false);
+    focused(second, 2);
+    capture(&ui, &dir, "03-merged.png");
+
+    // Move one pane below the other. Undo restores the same selection
+    // and pane count, so wait for the actual change in placement.
+    let stacked = || d.slot(second).y() > d.slot(first).y();
+    down_at(&mut mouse, name(second).upcast_ref());
+    mouse.go(&ui, (580, 860));
+    action("move");
+    assert!(!stacked());
+    mouse.button(LEFT, false);
+    until("stacked", || stacked() && ui.can_undo_layout());
+    focused(second, 2);
+    assert!(ui.edit_layout(second, "undo", json!({})));
+    until("beside", || d.slot(second).x() > d.slot(first).x());
+    focused(second, 2);
+    down_at(&mut mouse, title(second).upcast_ref());
+    mouse.go(&ui, middle(&ui.pane_for(first).unwrap().screen));
+    action("swap");
+    capture(&ui, &dir, "04-swap.png");
+    mouse.button(LEFT, false);
+    until("swapped", || ui.first_view(first) == second);
+    focused(second, 2);
+    capture(&ui, &dir, "05-swapped.png");
+    down_at(&mut mouse, title(first).upcast_ref());
+    mouse.go(&ui, (116, 635));
+    action("detach");
+    capture(&ui, &dir, "06-sidebar.png");
+    mouse.button(LEFT, false);
+    focused(first, 1);
+    until("undo offered", || ui.can_undo_layout());
+    capture(&ui, &dir, "07-detached.png");
+    let undo = find_widget::<gtk::Button>(ui.headers.side.upcast_ref(), &|b| {
+        b.label().as_deref() == Some(tr("Undo", "撤销"))
+    })
+    .unwrap();
+    undo.emit_clicked();
+    focused(second, 2);
+    capture(&ui, &dir, "08-undo.png");
+    down_at(&mut mouse, row(first).upcast_ref());
+    mouse.go(&ui, middle(&row(third)));
+    action("detach");
+    mouse.button(LEFT, false);
+    focused(first, 1);
+    arrive(&ui, &mut mouse, &row(third));
+    mouse.button(LEFT, true);
+    mouse.button(LEFT, false);
+    focused(third, 1);
+    mouse.button(LEFT, true);
+    mouse.button(LEFT, false);
+    until("rename on double click", || {
+        ui.panes
+            .borrow()
+            .iter()
+            .any(|p| p.view == third && gtk::prelude::WidgetExt::is_visible(&p.editor))
+    });
+    let editor = ui
+        .panes
+        .borrow()
+        .iter()
+        .find(|p| p.view == third)
+        .unwrap()
+        .editor
+        .clone();
+    until("editor focused", || {
+        editor.is_mapped() && editor.focus_child().is_some()
+    });
+    editor.set_text("Checks");
+    editor.emit_activate();
+    until("renamed", || {
+        row(third).title() == "Checks" && ui.pane().screen.has_focus()
+    });
+    down(&ui, &mut mouse, &row(first));
+    mouse.button(RIGHT, false);
+    until("context menu", || menus(&ui).len() == 1);
+    menus(&ui)[0].popdown();
+    until("closed", || menus(&ui).is_empty());
+    assert!(ui.edit_layout(third, "undo", json!({})));
+    focused(second, 2);
+    ui.fold_tab(ui.first_view(second));
+    assert!(ui.select(third));
+    focused(third, 1);
+    let folded = if row(second).is_mapped() {
+        second
+    } else {
+        first
+    };
+    down_at(&mut mouse, row(folded).upcast_ref());
+    mouse.go(&ui, (1550, 410));
+    action("merge");
+    capture(&ui, &dir, "09-folded.png");
+    mouse.button(LEFT, false);
+    focused(folded, 3);
+    capture(&ui, &dir, "10-whole.png");
+
+    // Keep the pointer still at the bottom of the list. Scrolling must
+    // move the insertion point too, even without another motion event.
+    for _ in 0..20 {
+        ui.open_pane(None);
+    }
+    let place = ui.list.adjustment().unwrap();
+    until("long list", || {
+        ui.panes
+            .borrow()
+            .iter()
+            .all(|p| p.session["stage"] == "ready" && ui.tab(p.view).is_some())
+            && place.upper() > place.page_size() + 120.
+    });
+    assert!(ui.select(third));
+    focused(third, 3);
+    place.set_value(0.);
+    until("back at the top", || {
+        title(third).is_mapped()
+            && title(third).width() > 0
+            && row(third)
+                .compute_bounds(&ui.list.parent().unwrap())
+                .is_some_and(|r| r.y() >= 0.)
+    });
+    down_at(&mut mouse, title(third).upcast_ref());
+    let scroller = ui
+        .list
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .unwrap();
+    let (x, y) = middle(&scroller);
+    mouse.go(&ui, (x, y + scroller.height() as u32 / 2 - 6));
+    action("detach");
+    let insertion = || d.motion.tracking().and_then(|(_, a)| a?["at"].as_u64());
+    let initial = insertion().unwrap();
+    let last = ui.panes.borrow().last().unwrap().view;
+    let end = ui.tab(last).unwrap().index as u64 + 1;
+    assert!(initial < end, "first insertion {initial}, end {end}");
+    until("autoscroll", || {
+        place.value() + place.page_size() >= place.upper() && insertion() == Some(end)
+    });
+    assert!(ui.drag_key(gdk::Key::Escape));
+    mouse.button(LEFT, false);
+    focused(third, 3);
+    assert!(d.motion.tracking().is_none());
+    ui.shutdown();
+    until("stopped", || ui.host.drained());
+}

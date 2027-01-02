@@ -10,6 +10,7 @@ mod controls;
 mod deck;
 mod defaults;
 mod dividers;
+mod drag;
 mod editor;
 mod files;
 mod find;
@@ -428,6 +429,7 @@ impl Window {
             move |window| {
                 owner.clipboard_visibility();
                 if !window.is_active() {
+                    owner.cancel_pane_drag();
                     owner.cancel_drag();
                 }
                 for pane in owner.views() {

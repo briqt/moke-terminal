@@ -507,7 +507,11 @@ impl Window {
             main.set_content(Some(&body))
         }
         self.split.set_content(Some(main));
-        self.window.set_content(Some(&self.split));
+        if let Some(deck) = &self.deck {
+            self.install_pane_drag(deck);
+        } else {
+            self.window.set_content(Some(&self.split));
+        }
         self.install_header_tracking();
         context::keep_menus_clear(&self.window);
         self.window.connect_move_focus(glib::clone!(
@@ -536,6 +540,9 @@ impl Window {
             Propagation::Proceed,
             move |_, key, code, state| {
                 use gdk::{Key, ModifierType as M};
+                if ui.drag_key(key) {
+                    return Propagation::Stop;
+                }
                 if ui.window.visible_dialog().is_some()
                     || ui
                         .pane()

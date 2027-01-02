@@ -9,6 +9,7 @@ pub(super) struct Edit {
     pub navigation: u64,
     pub reveal: Option<u64>,
     pub retried: bool,
+    pub dropped: Option<String>,
 }
 
 pub(super) struct Deck {
@@ -25,6 +26,7 @@ pub(super) struct Deck {
     pub titles: RefCell<Vec<Title>>,
     pub layout: RefCell<Option<Layout>>,
     pub drag: RefCell<Option<dividers::Drag>>,
+    pub motion: drag::Motion,
     pub folded: RefCell<HashSet<u64>>,
     pub edits: RefCell<HashMap<u64, Edit>>,
     pub restore: RefCell<Option<(u64, Vec<u64>)>>,
@@ -50,6 +52,7 @@ impl Deck {
                 .overflow(gtk::Overflow::Hidden)
                 .build(),
             header: gtk::Overlay::new(),
+            motion: drag::Motion::new(),
             lines: layer(),
             edges: layer(),
             paper: layer(),
@@ -72,6 +75,7 @@ impl Deck {
     }
 
     pub fn navigated(&self) {
+        self.motion.clear();
         self.navigation.set(self.navigation.get() + 1);
     }
     pub fn opening_split(&self) -> bool {
@@ -191,6 +195,7 @@ impl Window {
             return;
         }
         if d.measures.get() != self.metrics(d) {
+            self.cancel_pane_drag();
             self.cancel_drag();
             self.measure(d);
             self.update_titles();
@@ -394,6 +399,10 @@ impl Window {
         let fresh = ok && data["revision"].as_u64() >= self.sidebar.revision.get();
         if fresh {
             self.tabs(data);
+            if current && let Some(description) = edit.dropped {
+                self.moved_notice(description);
+                self.restore_page_focus();
+            }
         }
         if current
             && let Some(view) = edit.reveal

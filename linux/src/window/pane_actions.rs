@@ -39,20 +39,35 @@ impl Window {
         args["kind"] = kind.into();
         args["view"] = view.into();
         args["revision"] = revision.max(retry.unwrap_or_default()).into();
-        if let Some(id) = self.request(args) {
-            d.edits.borrow_mut().insert(
-                id,
-                deck::Edit {
-                    navigation: d.generation(),
-                    reveal: reveal.then_some(view),
-                    retried: retry.is_some(),
-                },
-            );
-            true
-        } else {
+        self.submit_edit(d, args, reveal.then_some(view), retry.is_some(), None)
+    }
+
+    pub(super) fn submit_edit(
+        &self,
+        d: &deck::Deck,
+        command: Value,
+        reveal: Option<u64>,
+        retried: bool,
+        dropped: Option<String>,
+    ) -> bool {
+        let id = self.next();
+        let status = self.host.command(id, command.to_string().as_bytes());
+        if status == protocol::BUSY {
             self.error(message("busy"));
-            false
         }
+        if !self.submitted(status) {
+            return false;
+        }
+        d.edits.borrow_mut().insert(
+            id,
+            deck::Edit {
+                navigation: d.generation(),
+                reveal,
+                retried,
+                dropped,
+            },
+        );
+        true
     }
 
     pub(super) fn zoom(&self, view: u64) -> bool {
