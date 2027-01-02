@@ -15,7 +15,7 @@ pub(super) enum Pending {
     Discard(String),
     Preview,
     ConfirmImage,
-    Export,
+    Export(Option<u64>),
     Launch(u64),
     Transfer(Box<Admission>),
 }
@@ -196,13 +196,13 @@ impl Window {
                     self.preview_effect(pane, effect);
                 }
             }
-            (Pending::Export, reply @ (Some(Reply::Export(_)) | None)) => {
+            (Pending::Export(handler), reply @ (Some(Reply::Export(_)) | None)) => {
                 let result = match reply {
                     Some(Reply::Export(result)) => result,
                     _ => Err("files.requestEnded"),
                 };
                 if let Some(effect) = self.copies.received(&self.browser, id, result) {
-                    self.copy_effect(pane, effect);
+                    self.copy_effect(pane, effect, handler);
                 }
             }
             (Pending::Launch(original), reply @ (Some(Reply::Native(_)) | None)) => {
@@ -210,7 +210,7 @@ impl Window {
                     .copies
                     .launched(original, matches!(reply, Some(Reply::Native(Ok(())))))
                 {
-                    self.copy_effect(pane, effect);
+                    self.copy_effect(pane, effect, None);
                 }
             }
             (Pending::Discard(uri), Some(Reply::Discarded(result))) => {

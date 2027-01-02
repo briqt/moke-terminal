@@ -141,7 +141,7 @@ fn rejected_rename_cannot_leave_an_editor_in_the_next_directory() {
 fn opening_a_copy_outlives_navigation_growth_and_disconnect_until_remove() {
     for grow in [false, true] {
         let mut w = remote();
-        let d = command(&mut w, json!({"action":"open","key":"log"}));
+        let d = command(&mut w, json!({"action":"open","key":"log","handler":42}));
         let [Work::Export { id, .. }] = d.work.as_slice() else {
             panic!()
         };
@@ -160,7 +160,7 @@ fn opening_a_copy_outlives_navigation_growth_and_disconnect_until_remove() {
         let [
             Work::Native {
                 id,
-                action: Native::Launch(83),
+                action: Native::Launch(83, Some(42)),
                 ..
             },
         ] = d.work.as_slice()

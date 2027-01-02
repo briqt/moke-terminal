@@ -438,3 +438,6 @@
 
 "viewer.source" = "源码";
 "viewer.incomplete" = "未加载外部内容。";
+
+"file.defaultApplication" = "%@（默认）";
+"file.otherApplication" = "其他…";

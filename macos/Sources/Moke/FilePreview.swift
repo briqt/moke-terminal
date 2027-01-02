@@ -179,9 +179,9 @@ private enum PreviewBody: Sendable {
         icon(external,"arrow.up.forward.square","external")
         icon(more,"ellipsis","more")
         back.invoke = { [weak self] in self?.backToList() }
-        external.invoke = { [weak self] in self?.open() }
-        launch.invoke = external.invoke
-        openOther.invoke = external.invoke
+        external.invoke = { [weak self] in self?.open(self?.external) }
+        launch.invoke = { [weak self] in self?.open(self?.launch) }
+        openOther.invoke = { [weak self] in self?.open(self?.openOther) }
         openOther.controlSize = .small
         incomplete.font = .systemFont(ofSize:11)
         incomplete.textColor = .secondaryLabelColor
@@ -474,8 +474,9 @@ private enum PreviewBody: Sendable {
         text.textContainer?.widthTracksTextView = wrapped
         text.setFrameSize(NSSize(width:width,height:max(1,scroller.contentSize.height)))
     }
-    private func open() {
-        if let key, external.isEnabled { panel?.send("open",["key":key.value],pane:pane,revision:revision) }
+    private func open(_ sender:NSButton?) {
+        guard let sender, let key, let pane, let panel, external.isEnabled else { return }
+        panel.applications(for:key,view:pane,revision:revision).popUp(positioning:nil,at:.zero,in:sender)
     }
     private func save(_ choose:Bool) {
         if let key, download.isEnabled {

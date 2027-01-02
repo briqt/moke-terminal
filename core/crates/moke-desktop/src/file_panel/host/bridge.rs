@@ -95,7 +95,7 @@ impl<S: Sink> Bridge<S> {
                 binding, action, ..
             } => {
                 self.seen.get(&pane).is_some_and(|s| s.binding == *binding)
-                    && (matches!(action, Native::Launch(_)) || self.showing == Some(pane))
+                    && (matches!(action, Native::Launch(..)) || self.showing == Some(pane))
             }
             Task::Trash { .. } => self
                 .seen
@@ -128,7 +128,7 @@ impl<S: Sink> Bridge<S> {
         let trash = matches!(job.work, Task::Trash { .. });
         let check = match &job.work {
             Task::Native {
-                action: Native::Open(item),
+                action: Native::Open(item, _),
                 ..
             } => Some(item.clone()),
             _ => None,

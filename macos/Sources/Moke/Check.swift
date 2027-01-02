@@ -29,6 +29,15 @@ import Network
         catch { log("Check failed \(error)"); exit(1) }
     }
 
+    // The marker must come from the foreground program itself. Seeing a
+    // shell's printf says nothing about whether it has executed cat yet.
+    static func catCommand(_ text: String, in home: URL) throws -> String {
+        let file = home.appendingPathComponent(UUID().uuidString)
+        try Data(text.utf8).write(to: file, options: .withoutOverwriting)
+        let path = file.path.replacingOccurrences(of: "'", with: "'\\''")
+        return "/bin/cat '\(path)' -"
+    }
+
     private static func checkKeys(_ input: TerminalView, alternate: Bool = false) throws {
         let send = input.sendKey
         let text = input.sendText
@@ -854,7 +863,7 @@ import Network
         workspace.select(original)
         try wait("original ready") { workspace.pane.terminal.image != nil }
         log("Six distinct rows, rename, restore and stable copy numbers passed")
-        command("sh -c 'printf \"foreground %s\\n\" running; exec cat'")
+        command(try catCommand("foreground running\n", in: home))
         try wait("foreground") { text.contains("foreground running") }
         workspace.closeCurrent()
         try wait("running asks") { workspace.awaitingConfirmation }
@@ -904,9 +913,9 @@ import Network
         try wait("close background copy") { !workspace.rows.contains { $0 === duplicate } }
         try require(workspace.current === original && page != nil && page === workspace.hostsPage, "keep the host editor")
         workspace.select(original)
-        try checkExitDuringClose(workspace) { text.contains("closing running") }
+        try checkExitDuringClose(workspace, home) { text.contains("closing running") }
         workspace.select(original)
-        try checkPasteQuestion(workspace, directory) { text }
+        try checkPasteQuestion(workspace, directory, home) { text }
         try checkRestart(workspace, directory, home) { text }
         workspace.closeCurrent()
         try wait("idle closes") { workspace.rows.count == 1 }
@@ -1683,7 +1692,7 @@ import Network
         try require(workspace.pane.terminal.acceptsInput, "return from login")
     }
 
-    private static func checkExitDuringClose(_ workspace: Workspace, running: () -> Bool) throws {
+    private static func checkExitDuringClose(_ workspace: Workspace, _ home: URL, running: () -> Bool) throws {
         let host = workspace.host
         guard let previous = workspace.rows.last(where: { $0.hostID == nil }) else { throw Failure.failed("remaining session") }
         defer { workspace.cancelledQuit = nil }
@@ -1694,7 +1703,8 @@ import Network
             var cancelled = false
             workspace.cancelledQuit = { cancelled = true }
             if confirming {
-                workspace.pane.terminal.sendText?("test \"${PWD##*/}\" = test-cwd && sh -c 'printf \"closing %s\\n\" running; exec cat'", false)
+                let cat = try catCommand("closing running\n", in: home)
+                workspace.pane.terminal.sendText?("test \"${PWD##*/}\" = test-cwd && " + cat, false)
                 workspace.pane.terminal.sendKey?(36, 13, 0)
                 try wait("busy shell", until: running)
                 workspace.requestClose()
@@ -1713,9 +1723,9 @@ import Network
     }
 
     /// Whatever takes the question about a paste away, the terminal takes keys again.
-    private static func checkPasteQuestion(_ workspace: Workspace, _ directory: URL, text: () -> String) throws {
+    private static func checkPasteQuestion(_ workspace: Workspace, _ directory: URL, _ home: URL, text: () -> String) throws {
         guard let row = workspace.current else { throw Failure.failed("paste target") }
-        workspace.pane.terminal.sendText?("sh -c 'printf \"reads %s\\n\" lines; exec cat'", false)
+        workspace.pane.terminal.sendText?(try catCommand("reads lines\n", in: home), false)
         workspace.pane.terminal.sendKey?(36, 13, 0)
         try wait("reads lines") { text().contains("reads lines") }
         func key(_ code: UInt16, _ character: String) throws {

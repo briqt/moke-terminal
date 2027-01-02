@@ -219,7 +219,9 @@ extension FileInspector: NSMenuDelegate {
                     item.keyEquivalent = "c"
                     item.keyEquivalentModifierMask = [.command,.option]
                 }
-                if let children = entry["items"] as? [Payload] {
+                if id == "external", item.isEnabled, let row = selectedEntries.first, let current {
+                    item.submenu = applications(for:row.key,view:current,revision:list.revision)
+                } else if let children = entry["items"] as? [Payload] {
                     let submenu = NSMenu()
                     add(children,to:submenu)
                     item.submenu = submenu
@@ -240,7 +242,7 @@ extension FileInspector: NSMenuDelegate {
             case "name","time","size": configureView(sort:id)
             case "hidden": configureView(hidden:!hidden)
             case "newFolder","newFile": send("create",["folder":id == "newFolder"],pane:view,revision:revision)
-            case "upload": send("import",pane:view,revision:revision)
+            case "upload","uploadFolder": send("import",["folders":id == "uploadFolder"],pane:view,revision:revision)
             case "reveal": send("reveal",pane:view,revision:revision)
             case "copyFolder": send("copyPath",["keys":[]],pane:view,revision:revision)
             case "retry": transfers.canRetry = false; send("retryStorage",pane:view,revision:revision)
@@ -261,7 +263,6 @@ extension FileInspector: NSMenuDelegate {
             let one = ["key":first.key.value]
             switch id {
             case "preview","open": act("enter",one)
-            case "external": act("open",one)
             case "reveal": act("reveal",one)
             case "rename": act("rename",one)
             case "download","save": act("download",["keys":selected.map(\.key.value),"choose":id == "save"])

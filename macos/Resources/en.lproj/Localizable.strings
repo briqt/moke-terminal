@@ -438,3 +438,6 @@
 
 "viewer.source" = "Source";
 "viewer.incomplete" = "External content was blocked.";
+
+"file.defaultApplication" = "%@ (Default)";
+"file.otherApplication" = "Other…";

@@ -203,6 +203,7 @@ import AppKit
         scroll.leave()
         sheets.dismiss()
         native.leave()
+        transfers.leave()
         inputBinding = nil
         editor.reset()
         activity.leave()
@@ -337,12 +338,7 @@ import AppKit
         case .copy(let request,let text):
             var ok = false
             if view == current && visible {
-                #if DEBUG
-                if let isolatedCopy { isolatedCopy(text); ok = true }
-                else { ok = copy(text) }
-                #else
                 ok = copy(text)
-                #endif
             }
             reply(["action":"nativeReply","request":request,"result":["status":ok ? "ok" : "cancelled"]],view:view)
         case .listing(let kind,let next):
@@ -386,7 +382,10 @@ import AppKit
         }
     }
 
-    private func copy(_ text: String) -> Bool {
+    @discardableResult func copy(_ text: String) -> Bool {
+        #if DEBUG
+        if let isolatedCopy { isolatedCopy(text); return true }
+        #endif
         let board = NSPasteboard.general
         board.clearContents()
         return board.setString(text,forType:.string)

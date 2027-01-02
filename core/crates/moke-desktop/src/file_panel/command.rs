@@ -110,6 +110,8 @@ pub(super) enum Command {
     Back,
     Open {
         key: Name,
+        /// Opaque application choice retained by the native file picker.
+        handler: Option<u64>,
     },
     Reveal {
         key: Option<Name>,

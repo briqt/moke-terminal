@@ -92,13 +92,14 @@ impl Job {
                     Native::Insert(text) => {
                         (Kind::Action, json!({"operation":"insert","text":text}))
                     }
-                    Native::Open(item) => (
+                    Native::Open(item, handler) => (
                         Kind::Action,
-                        json!({"operation":"open","path":events::key(item.directory().path().join(item.name()).as_os_str())}),
+                        json!({"operation":"open","handler":handler,"path":events::key(item.directory().path().join(item.name()).as_os_str())}),
                     ),
-                    Native::Launch(token) => {
-                        (Kind::Action, json!({"operation":"launch","token":token}))
-                    }
+                    Native::Launch(token, handler) => (
+                        Kind::Action,
+                        json!({"operation":"launch","token":token,"handler":handler}),
+                    ),
                     Native::Reveal(path) => (
                         Kind::Action,
                         json!({"operation":"reveal","path":events::key(path.as_os_str())}),
