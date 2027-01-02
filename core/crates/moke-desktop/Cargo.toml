@@ -21,7 +21,7 @@ libc.workspace = true
 aes-gcm.workspace = true
 
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 moke-pty = { path = "../moke-pty" }
 moke-vt = { path = "../moke-vt" }
 
