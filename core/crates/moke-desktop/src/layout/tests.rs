@@ -232,6 +232,21 @@ fn toolbar_bounds_follow_the_result_of_split_and_resize() {
 }
 
 #[test]
+fn transient_controls_follow_the_menu_then_pointer_and_keyboard() {
+    let mut q = json!({"ask":"paneButtons","foreground":true,"views":[1,2,3],
+        "current":1,"pointer":3,"keyboard":2});
+    assert_eq!(query(&q)["views"], json!([2, 3]));
+    q["touch"] = true.into();
+    assert_eq!(query(&q)["views"], json!([1, 2]));
+    q["reader"] = true.into();
+    assert_eq!(query(&q)["views"], json!([1, 2, 3]));
+    q["menu"] = 3.into();
+    assert_eq!(query(&q)["views"], json!([3]));
+    q["foreground"] = false.into();
+    assert_eq!(query(&q)["views"], json!([]));
+}
+
+#[test]
 fn header_keeps_the_host_and_uses_the_actual_available_width() {
     let mut v = json!({"ask":"paneTitle","title":"work","host":"East","user":"dev","directory":"~/work",
         "width":400,"available":236,"multiple":true,"active":true});
@@ -271,7 +286,17 @@ fn header_keeps_the_host_and_uses_the_actual_available_width() {
     v["zoom"] = false.into();
     v["multiple"] = false.into();
     v["active"] = true.into();
-    assert_eq!(query(&v)["buttons"], json!(["split", "more", "close"]));
+    let single = query(&v);
+    assert_eq!(single["buttons"], json!(["split", "more", "close"]));
+    assert_eq!(single["pinned"], single["buttons"]);
+    v["multiple"] = true.into();
+    v["zoom"] = true.into();
+    for show in [true, false] {
+        v["showButtons"] = show.into();
+        assert_eq!(query(&v)["pinned"], json!(["zoom"]));
+    }
+    v["zoom"] = false.into();
+    assert_eq!(query(&v)["pinned"], json!([]));
 }
 
 #[test]

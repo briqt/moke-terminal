@@ -33,6 +33,51 @@ fn captions(row: &Value, include_user: bool) -> Vec<String> {
     choices
 }
 
+/// Which visible titles should reveal their transient controls.
+/// The caller keeps the last pointer target during a drag. Persistent
+/// controls (a single pane or the restore action) are handled by header.
+#[derive(Default, serde::Deserialize)]
+pub struct PaneButtons {
+    pub foreground: bool,
+    pub current: u64,
+    pub menu: Option<u64>,
+    pub pointer: Option<u64>,
+    #[serde(default)]
+    pub touch: bool,
+    pub keyboard: Option<u64>,
+    #[serde(default)]
+    pub reader: bool,
+}
+
+impl PaneButtons {
+    pub fn shows(&self, view: u64) -> bool {
+        if !self.foreground {
+            return false;
+        }
+        if let Some(menu) = self.menu {
+            return menu == view;
+        }
+        let target = if self.touch {
+            Some(self.current)
+        } else {
+            self.pointer
+        };
+        self.reader || self.keyboard == Some(view) || target == Some(view)
+    }
+}
+
+pub(super) fn buttons(v: &Value) -> Result<Value> {
+    let state: PaneButtons = serde_json::from_value(v.clone()).map_err(|_| Error::Invalid)?;
+    let mut shown = Vec::new();
+    for entry in v["views"].as_array().ok_or(Error::Invalid)? {
+        let view = id(entry)?;
+        if state.shows(view) {
+            shown.push(view);
+        }
+    }
+    Ok(json!({"views":shown}))
+}
+
 /// Widths here are logical UI units. Slot and available width may differ
 /// where the system lays out controls within the top toolbar.
 pub(super) fn header(v: &Value) -> Result<Value> {
@@ -55,13 +100,23 @@ pub(super) fn header(v: &Value) -> Result<Value> {
     if full {
         buttons.push("close");
     }
+    // Reserve the same text width before and after hover.
+    let pinned: &[&str] = if !multiple {
+        &buttons
+    } else if zoom {
+        &["zoom"]
+    } else {
+        &[]
+    };
     let dir = text(v, "directory");
     let directory = if width >= 400.0 && dir != text(v, "title") {
         dir
     } else {
         ""
     };
-    Ok(json!({"buttons":buttons, "captions":captions(v, true), "directory":directory}))
+    Ok(
+        json!({"buttons":buttons, "pinned":pinned, "captions":captions(v, true), "directory":directory}),
+    )
 }
 
 /// Rows are supplied in the tab's member order, with the host identity

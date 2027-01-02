@@ -9,6 +9,7 @@ mod query;
 #[cfg(test)]
 mod tests;
 mod titles;
+pub use titles::PaneButtons;
 
 use moke_app::workspace::valid_view;
 pub use moke_app::workspace::{Change, Edit, Error, Frame, Outcome, Workspace};

@@ -156,6 +156,7 @@ impl Titles {
 
 fn answer(value: &Value) -> Result<Value> {
     match value["ask"].as_str() {
+        Some("paneButtons") => return titles::buttons(value),
         Some("paneTitle") => return titles::header(value),
         Some("tabRows") => return titles::rows(value),
         _ => {}
