@@ -46,7 +46,7 @@ import CMoke
     private var paneSettings = Payload()
     private var paper: UInt32 = 0
     private var pendingSplit: (view: UInt64, navigation: UInt64)?
-    private var pendingReopen: (view: UInt64, navigation: UInt64)?
+    private var pendingSelection: (view: UInt64, navigation: UInt64)?
     private var waitingForTabs: (() -> Void)?
     let feedback = Notice()
     private var inactive = false
@@ -473,8 +473,8 @@ import CMoke
 
     func reconcilePanes() {
         guard Self.splits, canOperate, hostsPage == nil else { return }
-        if let next = pendingReopen, tabs.tab(next.view) != nil {
-            pendingReopen = nil
+        if let next = pendingSelection, tabs.tab(next.view) != nil {
+            pendingSelection = nil
             if next.navigation == navigation, let row = rows.first(where: { $0.id == next.view }) {
                 select(row)
                 return
@@ -658,7 +658,7 @@ import CMoke
             if Self.splits && hostsPage == nil {
                 // The reopened event can precede the new tree. Never bind
                 // the restored pane as a full-window session in between.
-                pendingReopen = (row.id, navigation)
+                pendingSelection = (row.id, navigation)
                 if tabs.tab(view) != nil { reconcilePanes() }
             } else if !checking && hostsPage == nil { select(row) }
             else { updateSidebar() }
@@ -692,7 +692,7 @@ import CMoke
             }
             if let picker = remotePopup?.contentViewController?.view as? RemotePicker, picker.source === row { remotePopup?.close() }
             if pendingSplit?.view == view { pendingSplit = nil }
-            if pendingReopen?.view == view { pendingReopen = nil }
+            if pendingSelection?.view == view { pendingSelection = nil }
             panes.first { $0.session === row }?.detach()
             let next = neighbor(of: row, change: value)
             rows.removeAll { $0 === row }
@@ -706,7 +706,14 @@ import CMoke
                     let interrupted = checking
                     inspection = nil
                     checking = false
-                    select(next)
+                    if Self.splits && tabs.visible(next.id) == view {
+                        // The removal arrived before the snapshot clearing zoom.
+                        // Keep the successor but do not zoom it in the old tree.
+                        current = next
+                        pendingSelection = (next.id, navigation)
+                    } else {
+                        select(next)
+                    }
                     if interrupted { cancelledQuit?() }
                 } else { finish() }
             }

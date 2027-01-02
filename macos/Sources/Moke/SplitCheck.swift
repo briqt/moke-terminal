@@ -37,6 +37,14 @@ extension Check {
                 w.zoom(row)
                 try wait("restore siblings") { w.panes.count == 4 && w.panes.allSatisfy { $0.session?.stage == "ready" } }
                 try require(w.panes.map(\.frame) == saved, "saved proportions")
+                w.zoom(row)
+                try wait("zoom before closing") { w.panes.count == 1 && w.current === row }
+                w.closeSession(row)
+                try wait("closing the zoomed pane selects a visible sibling") {
+                    w.panes.count == 3 && w.current != nil && w.current !== row &&
+                    w.pane.session === w.current && w.pane.terminal.keyboardFocus
+                }
+                try firstInput(w, after:"closing the zoomed pane")
             } else {
                 try exercisePanes(w, directory, settings:data, saved:&saved)
             }
