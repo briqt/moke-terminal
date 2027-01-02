@@ -304,6 +304,53 @@ fn above(ui: &Window) -> (usize, usize) {
     )
 }
 
+// Exercise the normal window as well as the split workspace. In particular
+// Ctrl+F6 must never strand focus on a hidden button.
+fn check_fullscreen_access(ui: &Rc<Window>) {
+    let main = &ui.headers.main;
+    let side = &ui.headers.side;
+    let hidden =
+        || !main.reveals_top_bars() && !side.reveals_top_bars() && main.top_bar_height() == 0;
+    let shown = || main.reveals_top_bars() && side.reveals_top_bars() && main.top_bar_height() > 0;
+    until("bars hidden in full screen", hidden);
+    for sidebar in [false, true] {
+        ui.split.set_show_sidebar(sidebar);
+        until("sidebar settled", || {
+            (main.width() < ui.split.width()) == sidebar && ui.pane().screen.fitted()
+        });
+        ui.pane().focus_terminal();
+        assert!(
+            std::process::Command::new("wtype")
+                .args(["-M", "ctrl", "-k", "F6", "-m", "ctrl"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        until("visible keyboard destination", || {
+            shown()
+                && gtk::prelude::GtkWindowExt::focus(&ui.window).is_some_and(|w| {
+                    w.is_mapped() && (w.is_ancestor(side) || w.is_ancestor(&ui.headers.bar))
+                })
+        });
+        send_key("F6");
+        until("terminal hides the bars", || {
+            hidden() && ui.pane().screen.has_focus()
+        });
+    }
+    let gesture = ui
+        .window
+        .observe_controllers()
+        .iter::<glib::Object>()
+        .filter_map(|item| item.ok()?.downcast::<gtk::GestureClick>().ok())
+        .find(|tap| tap.is_touch_only())
+        .unwrap();
+    let tap = |y: f64| gesture.emit_by_name::<()>("pressed", &[&1i32, &400.0f64, &y]);
+    tap(5.);
+    until("touch the top edge", shown);
+    tap(180.);
+    until("touch the terminal", hidden);
+}
+
 /// What a widget is for is told over everything, also over a menu that was opened from it.
 #[test]
 #[ignore = "requires an isolated Wayland session"]
@@ -318,6 +365,7 @@ fn nothing_covers_an_open_menu() {
     let ui = sidebar::window(&dir);
     sidebar::shell(&ui, true, "");
     full(&ui);
+    check_fullscreen_access(&ui);
     let mut mouse = Mouse::new();
     // GTK tells nothing while a button is down. A hand holds it for a moment.
     let click = |mouse: &mut Mouse, button: u32| {

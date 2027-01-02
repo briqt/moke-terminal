@@ -3,13 +3,14 @@
 
 use super::*;
 use gdk::Rectangle;
-use moke_desktop::layout::query;
+use moke_desktop::layout::{PaneButtons, query};
 
 pub(super) struct Title {
     pub id: u64,
     pub bar: gtk::Box,
     pub rect: Cell<Rectangle>,
     pub buttons: Vec<gtk::Button>,
+    reserved: Rc<Cell<i32>>,
     name: gtk::Label,
     space: gtk::WindowHandle,
     icon: gtk::Image,
@@ -50,8 +51,8 @@ impl Title {
         caption.append(&icon);
         caption.append(&name);
         caption.append(&path);
-        // Allocate the label across the whole title. Only its clipping
-        // rectangle shrinks when the buttons cover the end of the line.
+        // The line reserves permanent controls only. Temporary actions
+        // shrink its clipping rectangle, leaving the text in place.
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         line.append(&caption);
         let space = gtk::WindowHandle::builder().hexpand(true).build();
@@ -61,8 +62,11 @@ impl Title {
             .overflow(gtk::Overflow::Hidden)
             .build();
         clip.add_overlay(&line);
-        clip.connect_get_child_position(|clip, _| {
-            Some(Rectangle::new(0, 0, clip.parent()?.width(), clip.height()))
+        let reserved = Rc::new(Cell::new(0));
+        let fixed = reserved.clone();
+        clip.connect_get_child_position(move |clip, _| {
+            let width = (clip.parent()?.width() - fixed.get()).max(0);
+            Some(Rectangle::new(0, 0, width, clip.height()))
         });
         bar.append(&clip);
 
@@ -184,6 +188,7 @@ impl Title {
             id,
             bar,
             buttons,
+            reserved,
             name,
             space,
             path,
@@ -213,6 +218,8 @@ impl Title {
 
     fn actions(&self, ui: &Window, answer: &Value, zoom: bool) {
         let actions = answer["buttons"].as_array().map_or(&[][..], Vec::as_slice);
+        let pinned = answer["pinned"].as_array().map_or(&[][..], Vec::as_slice);
+        let mut width = 0;
         for (i, k) in ["split", "zoom", "more", "close"].iter().enumerate() {
             let b = &self.buttons[i];
             let visible = actions.iter().any(|x| x == k);
@@ -237,7 +244,11 @@ impl Title {
                 b.set_tooltip_text(Some(text));
                 b.update_property(&[gtk::accessible::Property::Label(text)]);
             }
+            if pinned.iter().any(|x| x == k) {
+                width += b.measure(gtk::Orientation::Horizontal, -1).1;
+            }
         }
+        self.reserved.set(width);
     }
 
     fn update(&self, ui: &Window, row: &Pane, slot: Rectangle, rect: Rectangle) {
@@ -261,7 +272,7 @@ impl Title {
         let answer = query(&args);
         self.actions(ui, &answer, zoom);
         // Icon, its margins, then room for label spacing and glyph overhang.
-        let room = rect.width() - (PAD + 16 + 8 + 15);
+        let room = rect.width() - self.reserved.get() - (PAD + 16 + 8 + 15);
         let title = fit(&self.name, &answer["captions"], room);
         let full = answer["captions"][0].as_str().unwrap_or_default();
         let dir = answer["directory"].as_str().unwrap_or_default();
@@ -300,6 +311,8 @@ impl Title {
             } else {
                 row.row.title().to_string()
             };
+            self.bar
+                .update_property(&[gtk::accessible::Property::Label(&label)]);
             pane.screen
                 .update_property(&[gtk::accessible::Property::Label(&label)]);
             self.accessible.replace(label);
@@ -511,17 +524,20 @@ impl Window {
                 })
                 .map(|t| t.id)
         });
+        let state = PaneButtons {
+            foreground: focused,
+            current: active,
+            menu: d.menu.get(),
+            pointer: hit,
+            touch: d.touch.get(),
+            keyboard: titles
+                .iter()
+                .find(|t| t.bar.has_focus() || t.bar.focus_child().is_some())
+                .map(|t| t.id),
+            reader: d.reader.get(),
+        };
         for t in titles.iter() {
-            let show = focused
-                && (if let Some(menu) = d.menu.get() {
-                    menu == t.id
-                } else if d.touch.get() {
-                    t.id == active
-                } else {
-                    hit == Some(t.id)
-                } || t.bar.has_focus()
-                    || t.bar.focus_child().is_some()
-                    || d.reader.get());
+            let show = state.shows(t.id);
             if t.shown.replace(show) == show {
                 continue;
             }

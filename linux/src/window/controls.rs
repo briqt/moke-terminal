@@ -368,12 +368,12 @@ impl Window {
         self.install_keys();
         self.install_hosts();
         self.install_network_picker();
-        let side = adw::ToolbarView::new();
+        let side = &self.headers.side;
         let header = adw::HeaderBar::new();
         header.set_title_widget(Some(&adw::WindowTitle::new(tr("Sessions", "会话"), "")));
         side.add_top_bar(&header);
-        let bar = adw::HeaderBar::new();
-        self.install_settings(&bar);
+        let bar = &self.headers.bar;
+        self.install_settings(bar);
         bar.set_title_widget(Some(&self.title));
         let menu = self.controls.news.button.clone();
         menu.set_tooltip_text(Some(tr("Show sessions", "显示会话")));
@@ -383,7 +383,7 @@ impl Window {
             move |_| ui.split.set_show_sidebar(true)
         ));
         bar.pack_start(&menu);
-        for (head, sidebar) in [(&header, true), (&bar, false)] {
+        for (head, sidebar) in [(&header, true), (bar, false)] {
             let buttons = gtk::Box::new(Horizontal, 0);
             let add = self.launcher();
             let ssh = gtk::Button::from_icon_name("network-server-symbolic");
@@ -425,7 +425,7 @@ impl Window {
             .child(&self.list)
             .build();
         side.set_content(Some(&scroll));
-        self.split.set_sidebar(Some(&side));
+        self.split.set_sidebar(Some(side));
         let c = &self.controls;
         c.buttons.set_halign(gtk::Align::End);
         let cancel = gtk::Button::with_label(tr("Cancel", "取消"));
@@ -491,19 +491,19 @@ impl Window {
         content.append(&c.form);
         self.pane().install();
         self.install_modifiers();
-        let main = adw::ToolbarView::new();
+        let main = &self.headers.main;
         if let Some(deck) = &self.deck {
-            self.install_deck(deck, &bar);
+            self.install_deck(deck, bar);
             main.add_top_bar(&deck.header);
             content.append(&deck.area);
         } else {
-            main.add_top_bar(&bar);
+            main.add_top_bar(bar);
             content.append(&self.pane().body);
         }
         main.set_content(Some(&self.with_toasts(&content)));
-        self.split.set_content(Some(&main));
+        self.split.set_content(Some(main));
         self.window.set_content(Some(&self.split));
-        self.install_header_tracking(side, main);
+        self.install_header_tracking();
         context::keep_menus_clear(&self.window);
         self.window.connect_move_focus(glib::clone!(
             #[weak(rename_to=ui)]

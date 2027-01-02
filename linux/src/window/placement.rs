@@ -117,6 +117,9 @@ impl Window {
     }
 
     pub(super) fn update_split(self: &Rc<Self>) {
+        if !self.window.is_fullscreen() && self.headers.docking() {
+            return;
+        }
         let width = self.split.width();
         let narrow = width
             < self.split.min_sidebar_width() as i32
