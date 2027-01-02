@@ -208,6 +208,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 && let Err(code) = outcome
                 && !matches!(code, "closed" | "cancelled" | "no_text" | "stale")
             {
+                let code = match code {
+                    "interrupted" => "paste.interrupted",
+                    code => code,
+                };
                 self.shared.events.notify(view, "error", json!(code));
             }
             let Some(work) = pending.nth(next.skip) else {
@@ -338,10 +342,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         tokio::spawn(async move {
             let prepared = async {
                 let (mut text, image) = content.prepare(flag.clone()).await?;
-                let revision = session.turn(|d| d.encoding_revision()).await;
-                let revision = revision.map_err(|_| "closed")?;
                 let text = std::mem::take(&mut *text);
-                let prepared = session.prepare_paste(text, revision, context).await;
+                let prepared = session.prepare_paste(text, context).await;
                 prepared.map(|paste| (paste, image)).map_err(|_| "stale")
             }
             .await;
@@ -408,7 +410,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let sent = if t.cancel.load(Ordering::Acquire) {
             Err("stale")
         } else {
-            match self.send_paste(f, paste) {
+            match self.send_paste(f, paste.approve()) {
                 Ok(()) => return Ok(()),
                 refused => refused,
             }
@@ -429,13 +431,17 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let revoked = Flag::default();
-            let sent = crate::transfer::send(paste, cancel.clone(), revoked, opened).await;
-            if sent.is_ok()
-                && let Some(image) = image
-            {
-                image.retain();
-            }
-            let _ = tx.send(Work::Pasted(f, cancel, sent)).await;
+            let work = match crate::transfer::send(paste, cancel.clone(), revoked, opened).await {
+                Ok(Some(paste)) => Work::Prepared(f, cancel, Ok((paste, image))),
+                Ok(None) => {
+                    if let Some(image) = image {
+                        image.retain();
+                    }
+                    Work::Pasted(f, cancel, Ok(()))
+                }
+                Err(code) => Work::Pasted(f, cancel, Err(code)),
+            };
+            let _ = tx.send(work).await;
         });
         Ok(())
     }
@@ -458,11 +464,10 @@ mod tests {
             };
             pane.show(true, 1, INITIAL_SIZE).await;
             let (session, context) = (pane.session.clone(), pane.context);
-            // The shell still sets up its terminal, which makes one that is prepared too early stale.
+            // The session takes text once the shell has started.
             let prepared = async {
                 loop {
-                    let revision = session.turn(|d| d.encoding_revision()).await.unwrap();
-                    let paste = session.prepare_paste("text".into(), revision, context);
+                    let paste = session.prepare_paste("text".into(), context);
                     if let Ok(paste) = paste.await {
                         break paste;
                     }

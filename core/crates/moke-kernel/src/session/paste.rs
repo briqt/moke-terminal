@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Prepare terminal text once. A decision authorizes only that text on
-//! that session, with the input modes and visibility it was prepared for.
+//! that session, in the place it was prepared for. Whether the program takes
+//! a paste as a whole can change at any time, so that is only decided as the
+//! text leaves, together with the writer.
 use super::*;
 use moke_vt::engine::VtInput;
-use std::sync::atomic::AtomicBool;
+use std::sync::{OnceLock, atomic::AtomicBool};
 use zeroize::Zeroizing;
 
 const OPEN: &str = "\x1b[200~";
@@ -14,8 +16,21 @@ const CLOSE: &str = "\x1b[201~";
 pub struct Paste {
     session: Session,
     expected: Context,
-    revision: i64,
-    encoded: Zeroizing<String>,
+    /// What the program gets, without the brackets around it.
+    text: Zeroizing<String>,
+    /// Whether each line of it would be a command, as far as is known.
+    asks: bool,
+    approved: bool,
+}
+
+/// Why not all of a paste was sent.
+pub enum Unsent {
+    /// Nothing was. The program now takes each line as a command, which the
+    /// user has to agree to first.
+    Asks(Box<Paste>),
+    /// The program stopped taking the paste as a whole in the middle of it.
+    Interrupted,
+    Refused(InputResult),
 }
 
 pub struct PastePreview {
@@ -36,7 +51,7 @@ impl Session {
             if d.insert
                 .as_ref()
                 .and_then(|i| i.paste.as_ref())
-                .is_some_and(|p| Arc::ptr_eq(&p.cancelled, &cancelled))
+                .is_some_and(|p| p.cancelled_by(&cancelled))
                 && let Some(queued) = d.insert.take()
             {
                 d.queue.withdraw_paste(d.context);
@@ -55,7 +70,6 @@ impl Session {
     pub async fn prepare_paste(
         &self,
         mut text: String,
-        revision: i64,
         expected: Context,
     ) -> Result<Paste, InputResult> {
         // A terminal may interpret other C0 bytes as editing commands.
@@ -63,7 +77,7 @@ impl Session {
         if text.is_empty() {
             return Err(InputResult::Stale);
         }
-        let encoded = self
+        let text = self
             .turn(move |d| {
                 if d.stage != Stage::Ready
                     || !expected.visible
@@ -72,6 +86,7 @@ impl Session {
                 {
                     return None;
                 }
+                let revision = d.encoding_revision();
                 d.terminal()
                     .encode_input(revision, VtInput::Paste { text })
                     .ok()
@@ -80,28 +95,36 @@ impl Session {
             .await
             .map_err(|_| InputResult::Closed)?
             .ok_or(InputResult::Stale)?;
+        let encoded = Zeroizing::new(String::from_utf8(text).map_err(|_| InputResult::Stale)?);
+        // The encoder strips embedded escape characters before adding its own.
+        let whole = encoded
+            .strip_prefix(OPEN)
+            .and_then(|text| text.strip_suffix(CLOSE));
+        let text = Zeroizing::new(whole.unwrap_or(&encoded).to_owned());
         Ok(Paste {
             session: self.clone(),
             expected,
-            revision,
-            encoded: Zeroizing::new(String::from_utf8(encoded).map_err(|_| InputResult::Stale)?),
+            asks: whole.is_none() && text.contains('\r'),
+            approved: false,
+            text,
         })
     }
 }
 
 impl Paste {
-    // The encoder strips embedded escape characters before adding its own.
-    fn bracketed(&self) -> bool {
-        self.encoded.starts_with(OPEN) && self.encoded.ends_with(CLOSE)
+    /// The user saw the preview and agreed to each of its lines.
+    pub fn approve(mut self) -> Self {
+        self.approved = true;
+        self
     }
 
     /// No preview is necessary for bracketed input or a single line with
     /// no return. A final return submits the last line, even an empty one.
     pub fn preview(&self) -> Option<PastePreview> {
-        if self.bracketed() || !self.encoded.contains('\r') {
+        if !self.asks || self.approved {
             return None;
         }
-        let rows = self.encoded.split_terminator('\r');
+        let rows = self.text.split_terminator('\r');
         let first = rows
             .clone()
             .take(3)
@@ -127,32 +150,34 @@ impl Paste {
         })
     }
 
-    /// Consume after approval. Short bracketed pastes are one write. For
-    /// longer ones the owner must close the bracket on completion or abort
-    /// if the writer took the opener. Never split a scalar or a delimiter.
+    /// Consume after approval. Short pastes are one write. For longer ones
+    /// the owner must close the bracket on completion or abort if the writer
+    /// took the opener. Never split a scalar or a delimiter.
     pub async fn send(
-        self,
+        mut self,
         cancelled: Arc<AtomicBool>,
         revoked: Arc<AtomicBool>,
         opened: Arc<AtomicBool>,
-    ) -> InputResult {
+    ) -> Result<(), Unsent> {
         const PART: usize = 2048;
-        let split = self.encoded.len() > PART && self.bracketed();
-        let mut rest = if split {
-            &self.encoded[..self.encoded.len() - CLOSE.len()]
-        } else {
-            &self.encoded
-        };
-        let mut first = true;
-        while !rest.is_empty() {
-            let (part, next) = rest.split_at(rest.floor_char_boundary(PART));
+        let refusal = Arc::new(OnceLock::new());
+        let (mut sent, length) = (0, self.text.len());
+        while sent < length {
+            let rest = &self.text[sent..];
+            let part = &rest[..rest.floor_char_boundary(PART)];
+            let first = sent == 0;
+            sent += part.len();
             let input = Input::Bytes(part.as_bytes().to_vec());
             let guard = Guard {
-                revision: self.revision,
                 cancelled: cancelled.clone(),
                 revoked: revoked.clone(),
-                opener: (first && split).then(|| opened.clone()),
+                refusal: refusal.clone(),
+                opener: first.then(|| Opener {
+                    commands: !self.approved && self.text.contains('\r'),
+                    rest: (sent < length).then(|| opened.clone()),
+                }),
             };
+            let opened = opened.clone();
             let (tx, rx) = oneshot::channel();
             let expected = self.expected;
             if self
@@ -162,7 +187,8 @@ impl Paste {
                         let _ = tx.send(InputResult::Stale);
                         return;
                     }
-                    if d.insert.is_some() || d.queue.paste_open() != (split && !first) {
+                    let open = !first && opened.load(Ordering::Acquire);
+                    if d.insert.is_some() || d.queue.paste_open() != open {
                         let _ = tx.send(InputResult::Busy);
                         return;
                     }
@@ -174,33 +200,92 @@ impl Paste {
                 .await
                 .is_err()
             {
-                return InputResult::Closed;
+                return Err(Unsent::Refused(InputResult::Closed));
             }
             match rx.await.unwrap_or(InputResult::Closed) {
                 InputResult::Accepted => (),
-                other => return other,
+                other => {
+                    return Err(match refusal.get() {
+                        Some(Refusal::Commands) => {
+                            self.asks = true;
+                            Unsent::Asks(self.into())
+                        }
+                        Some(Refusal::Closed) => Unsent::Interrupted,
+                        None => Unsent::Refused(other),
+                    });
+                }
             }
-            first = false;
-            rest = next;
-            if !rest.is_empty() {
+            if sent < length {
                 tokio::time::sleep(Duration::from_millis(4)).await;
             }
         }
-        InputResult::Accepted
+        Ok(())
     }
 }
 
+/// The program is still there, but does not take this part as it is.
+enum Refusal {
+    Commands,
+    Closed,
+}
+
+/// What only the first part of a paste has to settle.
+struct Opener {
+    /// Each line would be a command without the brackets, and nobody agreed to that.
+    commands: bool,
+    /// More parts follow. The bracket then stays open, which this tells the owner.
+    rest: Option<Arc<AtomicBool>>,
+}
+
 pub(super) struct Guard {
-    revision: i64,
     cancelled: Arc<AtomicBool>,
     revoked: Arc<AtomicBool>,
-    pub(super) opener: Option<Arc<AtomicBool>>,
+    refusal: Arc<OnceLock<Refusal>>,
+    opener: Option<Opener>,
 }
 impl Guard {
-    pub(super) fn current(&self, d: &Display) -> bool {
+    pub(super) fn cancelled_by(&self, cancelled: &Arc<AtomicBool>) -> bool {
+        Arc::ptr_eq(&self.cancelled, cancelled)
+    }
+
+    /// Whether this part can leave the bracket open behind it.
+    pub(super) fn opens(&self) -> bool {
+        self.opener.as_ref().is_some_and(|o| o.rest.is_some())
+    }
+
+    fn current(&self, d: &Display) -> bool {
         d.stage == Stage::Ready
-            && d.encoding_revision() == self.revision
             && !self.cancelled.load(Ordering::Acquire)
             && !self.revoked.load(Ordering::Acquire)
+    }
+
+    /// Asked as the part leaves. Other modes do not change what a paste means. An open bracket
+    /// belongs to the one request of the program that it was opened for.
+    pub(super) fn admits(&self, d: &Display) -> bool {
+        if !self.current(d) {
+            return false;
+        }
+        let asked = d.terminal.paste_request();
+        let refusal = match &self.opener {
+            Some(opener) if asked.is_none() && opener.commands => Refusal::Commands,
+            None if d.queue.paste_abandoned(asked) => Refusal::Closed,
+            _ => return true,
+        };
+        let _ = self.refusal.set(refusal);
+        false
+    }
+
+    /// Adds the brackets that the program asks for now to the part that leaves.
+    pub(super) fn enclose(self, d: &mut Display, text: &mut Vec<u8>, sample: u64) {
+        let Some((opener, request)) = self.opener.zip(d.terminal.paste_request()) else {
+            return;
+        };
+        text.splice(..0, OPEN.bytes());
+        if let Some(opened) = opener.rest {
+            d.queue.reserve_paste_end(sample, request);
+            opened.store(true, Ordering::Release);
+        } else {
+            text.extend(CLOSE.bytes());
+        }
     }
 }

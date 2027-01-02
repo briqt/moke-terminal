@@ -35,7 +35,6 @@ pub struct Shell {
     size: Size,
     #[cfg(test)]
     pub resizes: usize,
-    pub encoding_revision: i64,
     context: Context,
     foreground: bool,
     pub(crate) visibility_owner: Arc<()>,
@@ -206,7 +205,6 @@ impl Shell {
             #[cfg(test)]
             resizes: 0,
             size,
-            encoding_revision: 0,
             context: Context::default(),
             foreground: true,
             visibility_owner: Default::default(),
@@ -476,7 +474,6 @@ pub struct PasteTarget {
     question: u64,
     answered: Arc<AtomicU64>,
     session: Session,
-    revision: i64,
     context: Context,
 }
 impl Shell {
@@ -490,7 +487,6 @@ impl Shell {
             question: self.question,
             answered: self.answered.clone(),
             session: self.session.clone(),
-            revision: self.encoding_revision,
             context: self.context,
         }
     }
@@ -512,7 +508,6 @@ impl PasteTarget {
                     if cancel.load(Ordering::Acquire)
                         || revoked.load(Ordering::Acquire)
                         || opening.is_some_and(|flag| flag.load(Ordering::Acquire))
-                        || d.encoding_revision() != self.revision
                     {
                         return Err("cancelled");
                     }
@@ -528,7 +523,7 @@ impl PasteTarget {
                 .map_err(|_| "closed")?;
         }
         self.session
-            .prepare_paste(std::mem::take(&mut *text), self.revision, self.context)
+            .prepare_paste(std::mem::take(&mut *text), self.context)
             .await
             .map(Some)
             .map_err(|_| "cancelled")

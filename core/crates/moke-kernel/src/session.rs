@@ -41,7 +41,7 @@ pub use moke_vt::{
 use moke_vt::{Size, engine::Mutation};
 pub use moke_telnet::{Backspace as TelnetBackspace, Charset as TelnetCharset};
 pub use mosh::{MoshOptions, MoshText};
-pub use paste::{Paste, PastePreview};
+pub use paste::{Paste, PastePreview, Unsent};
 pub(crate) use ssh::{Incoming, Outgoing, SendRoute};
 pub use ssh::{SshOptions, Start};
 pub(crate) use ssh::{address, command};
@@ -970,7 +970,7 @@ async fn serve(
                 }
                 initial_size = false;
             }
-            if let Write::Data(_, Source::Attachment(expected)) = item {
+            if let Write::Data(text, Source::Attachment(expected)) = &mut item {
                 let Some(display::Insert { receipt, paste }) = d.insert.take() else {
                     continue;
                 };
@@ -988,7 +988,7 @@ async fn serve(
                     let stopped = inbox.cancel.borrow();
                     !*stopped
                         && expected.sample == place.pane
-                        && paste.as_ref().is_none_or(|p| p.current(d))
+                        && paste.as_ref().is_none_or(|p| p.admits(d))
                         && claim.as_ref().is_none_or(|c| d.foreground && c.claim())
                 };
                 if !accepted {
@@ -998,11 +998,8 @@ async fn serve(
                 if receipt.send(InputResult::Accepted).is_err() && claim.is_none() {
                     continue;
                 }
-                if let Some(open) = paste.and_then(|p| p.opener) {
-                    if let Some(request) = d.terminal.paste_request() {
-                        d.queue.reserve_paste_end(expected.sample, request);
-                    }
-                    open.store(true, Ordering::Release);
+                if let Some(paste) = paste {
+                    paste.enclose(d, text, expected.sample);
                 }
             }
             if let Write::Data(bytes, source) = &item {

@@ -2124,15 +2124,14 @@ async fn a_late_insert_goes_only_where_nothing_was_put_since() {
             assert_eq!(late(place).await, InputResult::Stale);
         }
         let place = session.place().await;
-        let current = session.turn(|d| (d.encoding_revision(), d.context)).await;
-        let (revision, context) = current.unwrap();
+        let context = session.turn(|d| d.context).await.unwrap();
         let paste = session
-            .prepare_paste("text".into(), revision, context)
+            .prepare_paste("text".into(), context)
             .await
             .ok()
             .unwrap();
-        let sent = paste.send(Arc::default(), Arc::default(), Arc::default());
-        assert_eq!(sent.await, InputResult::Accepted);
+        let sending = paste.send(Arc::default(), Arc::default(), Arc::default());
+        assert_eq!(sent(sending.await), InputResult::Accepted);
         assert_eq!(late(place).await, InputResult::Stale);
 
         // A covered window cannot insert now. Returning to the same
@@ -3535,6 +3534,16 @@ async fn only_the_plain_shell_releases_the_pending_login_once() {
     .await;
 }
 
+/// What became of a paste that the program did not turn down itself.
+fn sent(result: Result<(), paste::Unsent>) -> InputResult {
+    match result {
+        Ok(()) => InputResult::Accepted,
+        Err(paste::Unsent::Refused(result)) => result,
+        Err(paste::Unsent::Asks(_)) => panic!("asked"),
+        Err(paste::Unsent::Interrupted) => panic!("interrupted"),
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn paste_previews_the_actual_unbracketed_lines_and_sends_only_the_prepared_text() {
     bounded(async {
@@ -3545,14 +3554,12 @@ async fn paste_previews_the_actual_unbracketed_lines_and_sends_only_the_prepared
             epoch: 1,
             ..Default::default()
         };
-        let revision = session
-            .turn(move |d| {
-                d.context(visible, 1).unwrap();
-                d.encoding_revision()
-            })
+        session
+            .turn(move |d| d.context(visible, 1))
             .await
+            .unwrap()
             .unwrap();
-        let prepare = |text: &str| session.prepare_paste(text.into(), revision, visible);
+        let prepare = |text: &str| session.prepare_paste(text.into(), visible);
         assert!(prepare("single").await.unwrap().preview().is_none());
         assert!(prepare("\x03\x1b\u{9b}\x7f").await.is_err());
         for eol in ["\r", "\n", "\r\n"] {
@@ -3575,12 +3582,11 @@ async fn paste_previews_the_actual_unbracketed_lines_and_sends_only_the_prepared
         assert!(line.ends_with('…') && !line.contains('\u{202e}') && line.chars().count() <= 161);
         assert_eq!(session.turn(|d| d.queue.pending()).await.unwrap(), 0);
         fake.hold(false);
-        assert_eq!(
+        let sending =
             paste
-                .send(Default::default(), Default::default(), Default::default())
-                .await,
-            InputResult::Accepted
-        );
+                .approve()
+                .send(Default::default(), Default::default(), Default::default());
+        assert_eq!(sent(sending.await), InputResult::Accepted);
         assert_eq!(
             release(&port, 1, &fake, &session, 1).await,
             [Write::Data(
@@ -3606,15 +3612,13 @@ async fn paste_checks_mode_visibility_and_withdrawal_at_dequeue() {
             };
             fake.output(b"$ \x1b[?2004h");
             fake.consumed(1).await;
-            let rev = session
-                .turn(move |d| {
-                    d.context(visible, 1).unwrap();
-                    d.encoding_revision()
-                })
+            session
+                .turn(move |d| d.context(visible, 1))
                 .await
+                .unwrap()
                 .unwrap();
             let paste = session
-                .prepare_paste("a\r\nb".into(), rev, visible)
+                .prepare_paste("a\r\nb".into(), visible)
                 .await
                 .unwrap();
             assert!(paste.preview().is_none());
@@ -3633,12 +3637,6 @@ async fn paste_checks_mode_visibility_and_withdrawal_at_dequeue() {
                 1 => {
                     fake.output(b"\x1b[?2004l\x1b[?2004h");
                     fake.consumed(2).await;
-                    assert!(
-                        session
-                            .prepare_paste("old".into(), rev, visible)
-                            .await
-                            .is_err()
-                    );
                 }
                 2 => cancel.store(true, Ordering::Release),
                 3 => lost.store(true, Ordering::Release),
@@ -3667,8 +3665,8 @@ async fn paste_checks_mode_visibility_and_withdrawal_at_dequeue() {
                 _ => (),
             }
             fake.hold(false);
-            let result = sending.await;
-            if case == 5 {
+            let result = sent(sending.await);
+            if matches!(case, 1 | 5) {
                 assert_eq!(result, InputResult::Accepted);
                 assert_eq!(
                     release(&port, case, &fake, &session, 1).await,
@@ -3714,15 +3712,13 @@ async fn paste_keeps_other_input_out_until_its_closing_delimiter() {
             epoch: 1,
             ..Default::default()
         };
-        let rev = session
-            .turn(move |d| {
-                d.context(visible, 1).unwrap();
-                d.encoding_revision()
-            })
+        session
+            .turn(move |d| d.context(visible, 1))
             .await
+            .unwrap()
             .unwrap();
         let text = format!("{}\nnext", "x".repeat(2048));
-        let paste = session.prepare_paste(text, rev, visible).await.unwrap();
+        let paste = session.prepare_paste(text, visible).await.unwrap();
         assert!(paste.preview().is_none());
         let stop = Arc::<AtomicBool>::default();
         let open = Arc::<AtomicBool>::default();
@@ -3750,7 +3746,7 @@ async fn paste_keeps_other_input_out_until_its_closing_delimiter() {
             .attach_insert("file".into(), visible, claim.clone())
             .await;
         let between = other().await.unwrap();
-        assert_eq!(sending.await, InputResult::Accepted);
+        assert_eq!(sent(sending.await), InputResult::Accepted);
         let last = other().await.unwrap();
         assert_eq!(session.end_paste(stop, open).await, InputResult::Accepted);
         press(&session, 3).await;
@@ -3759,8 +3755,8 @@ async fn paste_keeps_other_input_out_until_its_closing_delimiter() {
         assert_eq!(
             writes,
             [
-                chunk(format!("\x1b[200~{}", "x".repeat(2042)).into_bytes()),
-                chunk(b"xxxxxx\rnext".into()),
+                chunk(format!("\x1b[200~{}", "x".repeat(2048)).into_bytes()),
+                chunk(b"\rnext".into()),
                 Write::Data(b"\x1b[201~".into(), Source::User),
                 Write::Data(b"login\r".into(), Source::Login),
                 typed(3),
@@ -3785,15 +3781,13 @@ async fn paste_can_stop_after_the_first_chunk_without_splitting_utf8() {
             epoch: 1,
             ..Default::default()
         };
-        let rev = session
-            .turn(move |d| {
-                d.context(visible, 1).unwrap();
-                d.encoding_revision()
-            })
+        session
+            .turn(move |d| d.context(visible, 1))
             .await
+            .unwrap()
             .unwrap();
         let paste = session
-            .prepare_paste("字".repeat(70_000), rev, visible)
+            .prepare_paste("字".repeat(70_000), visible)
             .await
             .unwrap();
         let stop = Arc::new(AtomicBool::new(false));
@@ -3802,12 +3796,12 @@ async fn paste_can_stop_after_the_first_chunk_without_splitting_utf8() {
         let sending = tokio::spawn(paste.send(stop.clone(), Default::default(), open.clone()));
         let first = fake.wait_writes(2).await;
         stop.store(true, Ordering::Release);
-        assert_eq!(sending.await.unwrap(), InputResult::Stale);
+        assert_eq!(sent(sending.await.unwrap()), InputResult::Stale);
         assert!(open.load(Ordering::Acquire));
         assert_eq!(
             first[1],
             Write::Data(
-                format!("\x1b[200~{}", "字".repeat(680)).into_bytes(),
+                format!("\x1b[200~{}", "字".repeat(682)).into_bytes(),
                 Source::Attachment(visible)
             )
         );
@@ -3835,31 +3829,21 @@ async fn paste_follows_the_observed_pane_only_after_rebinding() {
             ..Default::default()
         };
         session.publish_pane(old.sample);
-        let rev = session
-            .turn(move |d| {
-                d.context(old, 1).unwrap();
-                d.encoding_revision()
-            })
+        session
+            .turn(move |d| d.context(old, 1))
             .await
+            .unwrap()
             .unwrap();
-        let batch = session
-            .prepare_paste("one\n".into(), rev, old)
-            .await
-            .unwrap();
+        let batch = session.prepare_paste("one\n".into(), old).await.unwrap();
         assert!(batch.preview().is_some());
         session.publish_pane(5);
-        assert!(
-            session
-                .prepare_paste("late\n".into(), rev, old)
-                .await
-                .is_err()
-        );
-        assert_eq!(
+        assert!(session.prepare_paste("late\n".into(), old).await.is_err());
+        let send = |batch: paste::Paste| {
             batch
+                .approve()
                 .send(Default::default(), Default::default(), Default::default())
-                .await,
-            InputResult::Stale
-        );
+        };
+        assert_eq!(sent(send(batch).await), InputResult::Stale);
         let current = Context { sample: 5, ..old };
         session
             .turn(move |d| d.context(current, 1))
@@ -3867,16 +3851,11 @@ async fn paste_follows_the_observed_pane_only_after_rebinding() {
             .unwrap()
             .unwrap();
         let batch = session
-            .prepare_paste("two\n".into(), rev, current)
+            .prepare_paste("two\n".into(), current)
             .await
             .unwrap();
         fake.hold(false);
-        assert_eq!(
-            batch
-                .send(Default::default(), Default::default(), Default::default())
-                .await,
-            InputResult::Accepted
-        );
+        assert_eq!(sent(send(batch).await), InputResult::Accepted);
         assert_eq!(
             release(&port, 1, &fake, &session, 1).await,
             [Write::Data(b"two\r".into(), Source::Attachment(current))]
@@ -3907,7 +3886,7 @@ async fn paste_closes_only_the_original_bracket_even_if_input_is_full() {
                 .await
                 .unwrap();
             let paste = session
-                .prepare_paste("x".repeat(4096), rev, visible)
+                .prepare_paste("x".repeat(4096), visible)
                 .await
                 .unwrap();
             let stop = Arc::new(AtomicBool::new(false));
@@ -3916,7 +3895,7 @@ async fn paste_closes_only_the_original_bracket_even_if_input_is_full() {
             let blocked = Arc::downgrade(&fake);
             fake.taking
                 .set(Box::new(move |n| {
-                    if n == 2048 {
+                    if n == 2048 + 6 {
                         blocked.upgrade().unwrap().hold(true);
                     }
                 }))
@@ -3950,13 +3929,14 @@ async fn paste_closes_only_the_original_bracket_even_if_input_is_full() {
                 _ => (),
             }
             stop.store(true, Ordering::Release);
-            assert_eq!(sending.await.unwrap(), InputResult::Stale);
+            // The next part may already wait behind the blocked one.
             for _ in 0..2 {
                 assert_eq!(
                     session.end_paste(stop.clone(), open.clone()).await,
                     InputResult::Accepted
                 );
             }
+            assert_eq!(sent(sending.await.unwrap()), InputResult::Stale);
             match case {
                 3 => {
                     fake.output(b"\x1b[?2004l");
@@ -3999,6 +3979,256 @@ async fn paste_closes_only_the_original_bracket_even_if_input_is_full() {
                 usize::from(case <= 2)
             );
         }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn paste_takes_the_form_that_the_program_asks_for_as_it_leaves() {
+    bounded(async {
+        const ON: &[u8] = b"\x1b[?2004h";
+        const OFF: &[u8] = b"\x1b[?2004l";
+        const AGAIN: &[u8] = b"\x1b[?2004l\x1b[?2004h";
+        const KEYS: &[u8] = b"\x1b[?1h\x1b[?1000h";
+        let port = port();
+        let visible = Context {
+            visible: true,
+            epoch: 1,
+            ..Default::default()
+        };
+        let mut serial = 0;
+        // What is written, or nothing if the user has to agree to the lines first.
+        for (before, after, text, written) in [
+            (OFF, ON, "one", Some("\x1b[200~one\x1b[201~")),
+            (ON, OFF, "one", Some("one")),
+            (ON, AGAIN, "a\nb", Some("\x1b[200~a\rb\x1b[201~")),
+            (ON, KEYS, "a\nb", Some("\x1b[200~a\rb\x1b[201~")),
+            (OFF, KEYS, "one", Some("one")),
+            (ON, OFF, "a\nb", None),
+        ] {
+            // It changes before the paste is queued, or while that waits for the writer.
+            for queued in [false, true] {
+                serial += 1;
+                let (fake, session) = held(&port, serial).await;
+                fake.output(before);
+                fake.consumed(1).await;
+                let context = session.turn(move |d| d.context(visible, 1)).await;
+                context.unwrap().unwrap();
+                let paste = session.prepare_paste(text.into(), visible).await;
+                let paste = paste.ok().unwrap();
+                assert!(paste.preview().is_none());
+                let mut sending =
+                    Box::pin(paste.send(Arc::default(), Arc::default(), Arc::default()));
+                if queued {
+                    let waker = std::task::Waker::noop();
+                    let mut cx = std::task::Context::from_waker(waker);
+                    assert!(sending.as_mut().poll(&mut cx).is_pending());
+                    assert!(session.turn(|d| d.insert.is_some()).await.unwrap());
+                }
+                fake.output(after);
+                fake.consumed(2).await;
+                fake.hold(false);
+                let mut form = written;
+                match sending.await {
+                    Ok(()) => assert!(written.is_some()),
+                    Err(paste::Unsent::Asks(paste)) => {
+                        assert_eq!(written, None);
+                        assert_eq!(fake.writes().len(), 1);
+                        assert_eq!(paste.preview().unwrap().first, ["a", "b"]);
+                        // One answer is enough, whatever the program asks for by then.
+                        let paste = paste.approve();
+                        assert!(paste.preview().is_none());
+                        if queued {
+                            fake.output(ON);
+                            fake.consumed(3).await;
+                        }
+                        form = Some(if queued {
+                            "\x1b[200~a\rb\x1b[201~"
+                        } else {
+                            "a\rb"
+                        });
+                        let again = paste.send(Arc::default(), Arc::default(), Arc::default());
+                        assert_eq!(sent(again.await), InputResult::Accepted);
+                    }
+                    Err(_) => panic!("{text:?} is lost"),
+                }
+                assert_eq!(
+                    release(&port, serial, &fake, &session, 1).await,
+                    [Write::Data(
+                        form.unwrap().into(),
+                        Source::Attachment(visible)
+                    )]
+                );
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_bracket_that_the_program_closes_interrupts_a_long_paste() {
+    bounded(async {
+        let port = port();
+        let visible = Context {
+            visible: true,
+            epoch: 1,
+            ..Default::default()
+        };
+        for (serial, (before, change, interrupted)) in [
+            ("\x1b[?2004h", "\x1b[?1h\x1b[?1000h", false),
+            ("\x1b[?2004l", "\x1b[?1h\x1b[?1000h", false),
+            // Each line was agreed to, and none of them needs the brackets.
+            ("\x1b[?2004l", "\x1b[?2004h", false),
+            ("\x1b[?2004h", "\x1b[?2004l", true),
+            // That is another program, which never saw the opening bracket.
+            ("\x1b[?2004h", "\x1b[?2004l\x1b[?2004h", true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let serial = serial as u64 + 1;
+            let (fake, session) = held(&port, serial).await;
+            fake.output(before.as_bytes());
+            fake.consumed(1).await;
+            let context = session.turn(move |d| d.context(visible, 1)).await;
+            context.unwrap().unwrap();
+            let text = "0123456789abcde\n".repeat(512);
+            let paste = session.prepare_paste(text.clone(), visible).await;
+            let paste = paste.ok().unwrap().approve();
+            let (stop, open) = (Arc::default(), Arc::default());
+            // The first part stays in the link until the program has changed its modes.
+            let blocked = Arc::downgrade(&fake);
+            let hold = move |n| {
+                if n >= 2048 {
+                    blocked.upgrade().unwrap().hold(true);
+                }
+            };
+            fake.taking.set(Box::new(hold)).ok().unwrap();
+            fake.hold(false);
+            let sending =
+                tokio::spawn(paste.send(Arc::clone(&stop), Arc::default(), Arc::clone(&open)));
+            fake.wait_writes(2).await;
+            fake.output(change.as_bytes());
+            fake.consumed(2).await;
+            fake.hold(false);
+            let result = loop {
+                if sending.is_finished() {
+                    break sending.await.unwrap();
+                }
+                fake.hold(false);
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            };
+            assert_eq!(
+                matches!(result, Err(paste::Unsent::Interrupted)),
+                interrupted
+            );
+            assert!(interrupted || result.is_ok());
+            assert_eq!(session.end_paste(stop, open).await, InputResult::Accepted);
+            press(&session, 3).await;
+            fake.hold(false);
+            let bracketed = before.ends_with('h');
+            let count = if interrupted {
+                2
+            } else {
+                5 + usize::from(bracketed)
+            };
+            let mut writes = Vec::new();
+            for write in release(&port, serial, &fake, &session, count).await {
+                let Write::Data(bytes, _) = write else {
+                    panic!("{write:?}")
+                };
+                writes.extend(bytes);
+            }
+            let mut expected = text.replace('\n', "\r");
+            if interrupted {
+                expected.truncate(2048);
+            }
+            if bracketed {
+                expected.insert_str(0, "\x1b[200~");
+                if !interrupted {
+                    expected.push_str("\x1b[201~");
+                }
+            }
+            let typed = writes.split_off(expected.len());
+            assert_eq!(String::from_utf8(writes).unwrap(), expected);
+            assert_eq!(typed, [3]);
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn text_that_is_queued_in_one_step_outlasts_every_mode() {
+    bounded(async {
+        use moke_vt::engine::VtInput;
+        let port = port();
+        let (fake, session) = held(&port, 1).await;
+        let visible = Context {
+            visible: true,
+            epoch: 1,
+            ..Default::default()
+        };
+        let context = session.turn(move |d| d.context(visible, 1)).await;
+        context.unwrap().unwrap();
+        fake.output(b"\x1b[?2004h");
+        fake.consumed(1).await;
+        let paste = |text: &str| Input::Encode(VtInput::Paste { text: text.into() }, 1);
+        let input = paste("a\nb");
+        let queued = session.turn(move |d| d.input(input, Source::User)).await;
+        assert_eq!(queued, Ok(InputResult::Accepted));
+        let mut inserting =
+            Box::pin(session.attach_insert("file".into(), visible, AttachClaim::new()));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(inserting.as_mut().poll(&mut cx).is_pending());
+        for (n, modes) in [b"\x1b[?2004l\x1b[?2004h", b"\x1b[?1000h\x1b[?2004h"]
+            .into_iter()
+            .enumerate()
+        {
+            fake.output(modes);
+            fake.consumed(n + 2).await;
+        }
+        fake.hold(false);
+        assert_eq!(inserting.await, InputResult::Accepted);
+        assert_eq!(
+            release(&port, 1, &fake, &session, 2).await,
+            [
+                Write::Data(b"\x1b[200~a\rb\x1b[201~".into(), Source::User),
+                Write::Data(
+                    b"\x1b[200~file\x1b[201~".into(),
+                    Source::Attachment(visible)
+                ),
+            ]
+        );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_return_beyond_the_first_part_still_has_to_be_agreed_to() {
+    bounded(async {
+        let port = port();
+        let visible = Context {
+            visible: true,
+            epoch: 1,
+            ..Default::default()
+        };
+        let (fake, session) = held(&port, 1).await;
+        let context = session.turn(move |d| d.context(visible, 1)).await;
+        context.unwrap().unwrap();
+        fake.output(b"\x1b[?2004h");
+        fake.consumed(1).await;
+        let text = format!("{}\nx\n", "y".repeat(3000));
+        let paste = session.prepare_paste(text, visible).await.ok().unwrap();
+        assert!(paste.preview().is_none());
+        fake.output(b"\x1b[?2004l");
+        fake.consumed(2).await;
+        fake.hold(false);
+        let sent = paste.send(Arc::default(), Arc::default(), Arc::default());
+        let Err(paste::Unsent::Asks(paste)) = sent.await else {
+            panic!("sent unasked")
+        };
+        assert_eq!(paste.preview().unwrap().lines, 2);
+        assert!(release(&port, 1, &fake, &session, 0).await.is_empty());
     })
     .await;
 }

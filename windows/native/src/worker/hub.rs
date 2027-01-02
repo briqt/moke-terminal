@@ -1388,8 +1388,6 @@ mod tests {
                     .await
                     .unwrap();
                 super::super::tests::wait_for_line(&mut v, "READY").await;
-                let revision = session.turn(|d| d.encoding_revision()).await.unwrap();
-                assert_eq!(v.shell.as_ref().unwrap().encoding_revision, revision);
 
                 // A temporary loss of keyboard focus does not revoke
                 // the surface that accepted an earlier paste.
@@ -1469,15 +1467,6 @@ mod tests {
 
     #[test]
     fn blur_after_a_sent_paste_must_not_submit_the_line_without_the_second_paste() {
-        lost_part_of_a_paste(false);
-    }
-
-    #[test]
-    fn mode_change_during_a_paste_invalidates_enter_waiting_in_the_channel() {
-        lost_part_of_a_paste(true);
-    }
-
-    fn lost_part_of_a_paste(mode_change: bool) {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
             tokio::time::timeout(Duration::from_secs(15), async {
@@ -1499,22 +1488,14 @@ mod tests {
                 )
                 .await
                 .unwrap();
-                if !mode_change {
-                    v.action(&kernel, stroke(86, 47, 9)).await.unwrap();
-                    assert_eq!(v.early.len(), 1);
-                }
-                // Hold Enter outside the view until the transfer or snapshot wins.
+                v.action(&kernel, stroke(86, 47, 9)).await.unwrap();
+                assert_eq!(v.early.len(), 1);
+                // Hold Enter outside the view until the transfer wins.
                 assert!(tx.send(stroke(13, 28, 0)).is_ok());
-                if mode_change {
-                    let mut snapshot = session.turn(|d| d.snapshot(0)).await.unwrap();
-                    snapshot.update.encoding_revision += 1;
-                    v.update(&kernel, snapshot).await;
-                } else {
-                    let result = transfer::next(&mut v.transfer).await;
-                    assert_eq!(result, Ok(moke_desktop::transfer::Delivery::Inline));
-                    v.revoked.store(true, Ordering::Release);
-                    v.resume_input(&kernel, End::Complete(result)).await;
-                }
+                let result = transfer::next(&mut v.transfer).await;
+                assert_eq!(result, Ok(moke_desktop::transfer::Delivery::Inline));
+                v.revoked.store(true, Ordering::Release);
+                v.resume_input(&kernel, End::Complete(result)).await;
                 assert!(!v.pasting() && v.early.is_empty());
                 let before = session.place().await.unwrap();
                 hub.send_local(&kernel, rx.try_recv().unwrap()).await;
@@ -1623,7 +1604,7 @@ mod tests {
     }
 
     #[test]
-    fn typing_behind_either_paste_decision_keeps_its_place() {
+    fn typing_before_and_after_a_paste_decision_keeps_its_place() {
         use super::super::tests::{RETURNS, TYPED, prompt};
         with_sample_hub(async |kernel, hub| {
             let clock = hub.shared.input_epoch.clone();
@@ -1640,12 +1621,19 @@ mod tests {
                 )
                 .await
                 .unwrap();
-                for i in r.replies {
+                let mut before = String::new();
+                let mut token = 0;
+                for (n, i) in r.replies.into_iter().enumerate() {
+                    // The last one reaches the worker after the question, before anybody saw it.
+                    if n == 2 {
+                        token = prompt(v).await["token"].as_u64().unwrap();
+                    }
+                    before.push_str(&i.to_string());
                     v.action(kernel, Message::Text(i.to_string().into(), clock.stamp()))
                         .await
                         .unwrap();
                 }
-                let token = prompt(v).await["token"].as_u64().unwrap();
+                assert!(v.waiting_for_paste() && TYPED.with_borrow(String::is_empty));
                 // The decision and the next word are already in the channel.
                 let (tx, mut rx) = mpsc::unbounded_channel();
                 assert!(tx.send(decision(hub, token, r.accept)).is_ok());
@@ -1668,9 +1656,44 @@ mod tests {
                     v.resume_input(kernel, End::Complete(outcome)).await;
                 }
                 got.push((TYPED.take(), RETURNS.get()));
-                expected.push((r.after, 1));
+                let before = if r.accept { before } else { String::new() };
+                expected.push((before + &r.after, 1));
             }
             assert_eq!(got, expected);
+        });
+    }
+
+    #[test]
+    fn a_paste_that_was_cut_off_says_so_in_a_window_without_the_keyboard() {
+        with_sample_hub(async |kernel, hub| {
+            let v = &mut hub.views[0];
+            let size = v.size;
+            for (code, minimized, told) in [
+                ("interrupted", false, &["paste.interrupted"][..]),
+                ("interrupted", true, &["paste.interrupted"]),
+                // None of this one arrived.
+                ("busy", false, &[]),
+            ] {
+                v.start_transfer(Action::Text("b".to_owned().into()), 0, Default::default())
+                    .await
+                    .unwrap();
+                v.revoked.store(true, Ordering::Release);
+                v.action(kernel, Message::Focus(None)).await.unwrap();
+                if minimized {
+                    let gone = Message::Size(Size::default(), v.generation);
+                    v.action(kernel, gone).await.unwrap();
+                }
+                crate::tests::drain(&v.shared.events);
+                v.resume_input(kernel, End::Complete(Err(code))).await;
+                let events = crate::tests::drain(&v.shared.events);
+                let errors = events.iter().filter(|e| e["event"] == "error");
+                let codes: Vec<_> = errors.map(|e| e["code"].as_str().unwrap()).collect();
+                assert_eq!(codes, told, "{code}, minimized {minimized}");
+                let back = Message::Size(size, v.generation);
+                v.action(kernel, back).await.unwrap();
+                let focus = Message::Focus(Some(Default::default()));
+                v.action(kernel, focus).await.unwrap();
+            }
         });
     }
 
@@ -1891,6 +1914,118 @@ mod tests {
                 }
             });
         }
+    }
+
+    /// The program sets its modes back, and the view hears of it.
+    async fn reset(kernel: &Kernel, v: &mut View) {
+        let session = v.shell.as_ref().unwrap().session.clone();
+        let before = session.turn(|d| d.encoding_revision()).await;
+        let reset = session.turn(|d| d.control(moke_vt::engine::Mutation::Reset));
+        reset.await.unwrap().unwrap();
+        assert_ne!(session.turn(|d| d.encoding_revision()).await, before);
+        let snapshot = session.turn(|d| d.snapshot(0)).await.unwrap();
+        v.update(kernel, snapshot).await;
+    }
+
+    #[test]
+    fn a_mode_change_keeps_a_paste_its_question_and_the_enter_behind_it() {
+        use super::super::tests::{RETURNS, prompt};
+        with_sample_hub(async |kernel, hub| {
+            for (id, text) in ["part", "b\nc"].into_iter().enumerate() {
+                RETURNS.set(0);
+                let v = &mut hub.views[0];
+                v.start_transfer(Action::Text(text.to_owned().into()), 0, Default::default())
+                    .await
+                    .unwrap();
+                if id == 1 {
+                    let token = prompt(v).await["token"].as_u64().unwrap();
+                    reset(kernel, v).await;
+                    assert!(v.waiting_for_paste());
+                    v.decide_paste(token, true).await.unwrap();
+                }
+                reset(kernel, v).await;
+                assert!(v.pasting());
+                hub.send_local(kernel, stroke(13, 28, 0)).await;
+                assert_eq!(RETURNS.get(), 0);
+                let v = &mut hub.views[0];
+                let outcome = advance(v).await.unwrap();
+                assert_eq!(outcome, Ok(moke_desktop::transfer::Delivery::Inline));
+                v.resume_input(kernel, End::Complete(outcome)).await;
+                assert_eq!(RETURNS.get(), 1, "{text:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_mode_change_during_a_foreground_lookup_keeps_the_paste_behind_it() {
+        use super::super::tests::{COPIED, RETURNS};
+        with_sample_hub(async |kernel, hub| {
+            RETURNS.set(0);
+            COPIED.with(|text| text.replace("pasted".into()));
+            hub.send_local(kernel, stroke(13, 28, input::SHIFT)).await;
+            hub.send_local(kernel, stroke(86, 47, 9)).await;
+            hub.send_local(kernel, stroke(13, 28, 0)).await;
+            let v = &mut hub.views[0];
+            reset(kernel, v).await;
+            assert!(v.shift_enter.is_some());
+            assert_eq!(v.early.len(), 2);
+            v.sampled(kernel, v.look.epoch, Default::default()).await;
+            assert!(v.pasting());
+            assert_eq!(RETURNS.get(), 1);
+            let outcome = advance(v).await.unwrap();
+            assert_eq!(outcome, Ok(moke_desktop::transfer::Delivery::Inline));
+            v.resume_input(kernel, End::Complete(outcome)).await;
+            assert_eq!(RETURNS.get(), 2);
+        });
+    }
+
+    #[test]
+    fn a_paste_asks_if_the_program_no_longer_takes_it_as_a_whole() {
+        use super::super::tests::{prompt, shown};
+        use std::task::{Context, Waker};
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let output = b"\x1b[?2004hready".to_vec();
+                let mut v = shown(async |size| Shell::sample(&kernel, 1, size, output).await).await;
+                let session = v.shell.as_ref().unwrap().session.clone();
+                while session.turn(|d| d.terminal().paste_request()).await == Ok(None) {
+                    tokio::task::yield_now().await;
+                }
+                v.start_transfer(
+                    Action::Text("b\nc".to_owned().into()),
+                    0,
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+                // Hold the session until both its preparation and the change wait there in order.
+                let mut cx = Context::from_waker(Waker::noop());
+                let (go, held) = std::sync::mpsc::channel::<()>();
+                let mut hold = Box::pin(session.turn(move |_| held.recv().unwrap()));
+                assert!(hold.as_mut().poll(&mut cx).is_pending());
+                let task = &mut v.transfer.as_mut().unwrap().task;
+                assert!(task.as_mut().poll(&mut cx).is_pending());
+                let change = session.turn(|d| d.control(moke_vt::engine::Mutation::Reset));
+                let mut change = Box::pin(change);
+                assert!(change.as_mut().poll(&mut cx).is_pending());
+                assert!(!v.waiting_for_paste());
+                go.send(()).unwrap();
+                hold.await.unwrap();
+                change.await.unwrap().unwrap();
+                let asked = prompt(&mut v).await;
+                assert_eq!(asked["lines"], 2);
+                v.decide_paste(asked["token"].as_u64().unwrap(), true)
+                    .await
+                    .unwrap();
+                let outcome = advance(&mut v).await;
+                assert_eq!(outcome, Some(Ok(moke_desktop::transfer::Delivery::Inline)));
+                v.finish_input(End::Complete(outcome.unwrap())).await;
+                v.close(&kernel).await;
+            })
+            .await
+            .unwrap();
+        });
     }
 
     #[test]

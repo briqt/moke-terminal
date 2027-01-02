@@ -816,6 +816,11 @@ const TEXTS: &[Entry] = &[
         "Couldn't paste from the clipboard.",
     ),
     Entry(
+        &["paste.interrupted"],
+        "粘贴中断，部分内容未发送。",
+        "Paste interrupted. Some of the text wasn't sent.",
+    ),
+    Entry(
         &["drop.clipboard"],
         "文件路径无效，未插入。",
         "Invalid file path. Nothing was inserted.",

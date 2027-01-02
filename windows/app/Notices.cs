@@ -44,6 +44,8 @@ public sealed partial class MainWindow
         Action<string>? inPlace = null, bool? attached = null)
     {
         if (host.Closing) return;
+        // Part of this paste is in the terminal, whichever window has the keyboard by now.
+        if (place == "paste" && code == "interrupted") attached = null;
         var route = Native.Notice(place, code, attached ?? (row == null || Alive(row)));
         if (route == NoticeRoute.Silent) return;
         message ??= Strings.Notice(place, code);

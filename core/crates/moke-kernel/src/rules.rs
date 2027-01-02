@@ -216,6 +216,14 @@ impl Writes {
     pub(crate) fn paste_open(&self) -> bool {
         self.paste_end.is_some()
     }
+    /// Whether the program no longer makes the request that the open bracket answers.
+    #[cfg(feature = "vt")]
+    pub(crate) fn paste_abandoned(&self, asked: Option<u64>) -> bool {
+        matches!(
+            self.paste_end,
+            Some(Write::Data(_, Source::PasteEnd { request, .. })) if Some(request) != asked
+        )
+    }
     #[cfg(feature = "vt")]
     pub(crate) fn finish_paste(&mut self) {
         if let Some(end) = self.paste_end.take() {

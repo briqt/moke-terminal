@@ -773,7 +773,7 @@ impl Display {
                 .insert
                 .as_ref()
                 .and_then(|i| i.paste.as_ref())
-                .is_some_and(|p| p.opener.is_some())
+                .is_some_and(|p| p.opens())
     }
     pub fn input(&mut self, input: Input, source: Source) -> InputResult {
         if self.pasting() && source != Source::Reply {

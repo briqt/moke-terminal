@@ -4,7 +4,7 @@
 use crate::catalog::Result;
 use moke_kernel::{
     rules::InputResult,
-    session::{Paste, Session},
+    session::{Paste, Session, Unsent},
 };
 use std::sync::{
     Arc,
@@ -68,19 +68,22 @@ pub fn release<T>(
     }
 }
 
-/// Keep the bracket owner with the original session on every exit path.
+/// Keep the bracket owner with the original session on every exit path. A
+/// paste that is returned has not been sent, and has to be asked about first.
 pub async fn send(
     paste: Paste,
     cancel: Arc<AtomicBool>,
     revoked: Arc<AtomicBool>,
     opened: Arc<AtomicBool>,
-) -> Result<()> {
+) -> Result<Option<Paste>> {
     match paste.send(cancel, revoked, opened).await {
-        InputResult::Accepted => Ok(()),
-        InputResult::Busy => Err("busy"),
-        InputResult::TooLarge => Err("too_large"),
-        InputResult::Closed => Err("closed"),
-        InputResult::NotReady | InputResult::Stale => Err("cancelled"),
+        Ok(()) | Err(Unsent::Refused(InputResult::Accepted)) => Ok(None),
+        Err(Unsent::Asks(paste)) => Ok(Some(*paste)),
+        Err(Unsent::Interrupted) => Err("interrupted"),
+        Err(Unsent::Refused(InputResult::Busy)) => Err("busy"),
+        Err(Unsent::Refused(InputResult::TooLarge)) => Err("too_large"),
+        Err(Unsent::Refused(InputResult::Closed)) => Err("closed"),
+        Err(Unsent::Refused(InputResult::NotReady | InputResult::Stale)) => Err("cancelled"),
     }
 }
 

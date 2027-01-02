@@ -77,7 +77,6 @@ pub(super) async fn wait_for_line(view: &mut View, expected: &str) -> i32 {
         let snapshot = session::next(Some(shell)).await.unwrap();
         assert!(!snapshot.stage.terminal());
         shell.through = snapshot.through;
-        shell.encoding_revision = snapshot.update.encoding_revision;
         view.refresh().await.unwrap();
         let frame = view.frame.as_ref().unwrap();
         if let Some(index) = frame.rows.iter().position(|row| {
@@ -126,7 +125,6 @@ pub(super) async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>
     loop {
         let snapshot = session::next(Some(&shell)).await.unwrap();
         shell.through = snapshot.through;
-        shell.encoding_revision = snapshot.update.encoding_revision;
         assert!(!snapshot.stage.terminal());
         if session::ready(&snapshot) {
             break;

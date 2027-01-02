@@ -262,13 +262,14 @@ fn switching_after_the_first_chunk_closes_the_bracket_without_enter() {
 fn partial_paste(bracketed: bool) {
     with_shell(async |w, ui, rx, f| {
         let session = w.panes[&1].session.clone();
-        let (mode, count, opening, closing) = if bracketed {
-            ("h", 7, "\x1b[200~", "\x1b[201~")
+        let (mode, opening, closing) = if bracketed {
+            ("h", "\x1b[200~", "\x1b[201~")
         } else {
-            ("l", 1, "", "")
+            ("l", "", "")
         };
+        let (part, count) = (2048 + opening.len(), closing.len() + 1);
         let command = format!(
-            r#"stty raw -echo; printf '\033[?2004{mode}rea%s\n' dy; head -c 2048 > first; printf 'par%s\n' t; head -c {count} > tail; printf 'fin%s\n' ished; exec cat"#
+            r#"stty raw -echo; printf '\033[?2004{mode}rea%s\n' dy; head -c {part} > first; printf 'par%s\n' t; head -c {count} > tail; printf 'fin%s\n' ished; exec cat"#
         );
         w.write(f, None, Some(command.into())).await.unwrap();
         w.write(f, Some(enter()), None).await.unwrap();
@@ -306,7 +307,7 @@ fn partial_paste(bracketed: bool) {
         let home = w.isolated_home.as_ref().unwrap();
         assert_eq!(
             std::fs::read(home.join("first")).unwrap(),
-            format!("{opening}{}", "x".repeat(2048 - opening.len())).as_bytes()
+            format!("{opening}{}", "x".repeat(2048)).as_bytes()
         );
         assert_eq!(
             std::fs::read(home.join("tail")).unwrap(),
@@ -461,12 +462,17 @@ async fn record(w: &mut Window<'_, Bell>, f: Focus) {
     output(&session, "ready").await;
 }
 
+/// Ends what is compared. No key and no bracket has it.
+const END: char = '¶';
+
 async fn wire(w: &mut Window<'_, Bell>, f: Focus) -> String {
-    w.write(f, None, Some("~".to_owned().into())).await.unwrap();
+    w.write(f, None, Some(END.to_string().into()))
+        .await
+        .unwrap();
     let path = w.isolated_home.as_ref().unwrap().join("wire");
     loop {
         if let Ok(mut bytes) = std::fs::read_to_string(&path)
-            && bytes.ends_with('~')
+            && bytes.ends_with(END)
         {
             bytes.pop();
             return bytes;
@@ -880,5 +886,269 @@ async fn exercise_questions(
         } else if acts.len() == 0 && ended.is_none() {
             return;
         }
+    }
+}
+
+const ON: &str = "\x1b[?2004l\x1b[?2004h";
+const OFF: &str = "\x1b[?2004h\x1b[?2004l";
+
+/// The program repeats all it gets, so that it sets the modes that it is sent.
+async fn repeat(w: &mut Window<'_, Bell>, f: Focus) -> Session {
+    let session = w.panes[&f.view].session.clone();
+    let reader = r#"stty raw -echo; printf 'rea%s\n' dy; exec tee wire"#;
+    w.write(f, None, Some(reader.to_owned().into()))
+        .await
+        .unwrap();
+    w.write(f, Some(enter()), None).await.unwrap();
+    output(&session, "ready").await;
+    session
+}
+
+/// Like a reply of the terminal, this also gets between the parts of a paste.
+async fn set(session: &Session, modes: &'static str) {
+    use moke_kernel::{rules::Source, session::Input};
+    let before = session.turn(|d| d.encoding_revision()).await.unwrap();
+    let sent = session.turn(|d| d.input(Input::Bytes(modes.into()), Source::Reply));
+    assert_eq!(sent.await, Ok(InputResult::Accepted));
+    while session.turn(|d| d.encoding_revision()).await.unwrap() == before {
+        tokio::task::yield_now().await;
+    }
+}
+
+fn errors(ui: &Host<Bell>) -> Vec<String> {
+    let (mut data, mut n) = ([0; 8192], 0);
+    let mut codes = vec![];
+    while ui.poll(&mut data, &mut n) == OK {
+        let event: serde_json::Value = serde_json::from_slice(&data[..n]).unwrap();
+        if event["event"] == "error" {
+            codes.push(event["code"].as_str().unwrap().to_owned());
+        }
+    }
+    codes
+}
+
+#[test]
+fn a_program_that_changes_its_modes_gets_the_paste_and_the_typing_behind_it() {
+    const KEYS: &str = "\x1b[?1l\x1b[?1h";
+    with_shell(async |w, ui, rx, f| {
+        let session = repeat(w, f).await;
+        let mut expected = String::new();
+        for (before, after, text, got) in [
+            (OFF, ON, "one", "\x1b[200~one\x1b[201~"),
+            (ON, OFF, "one", "one"),
+            (ON, ON, "a\nb", "\x1b[200~a\rb\x1b[201~"),
+            (ON, KEYS, "a\nb", "\x1b[200~a\rb\x1b[201~"),
+        ] {
+            set(&session, before).await;
+            assert_eq!(ui.text(f, text, true), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            let prepared = rx.recv().await.unwrap();
+            set(&session, after).await;
+            assert_eq!(ui.text(f, "typed", false), OK);
+            w.handle(prepared).await;
+            settle(w, rx).await;
+            expected.extend([before, after, got, "typed"]);
+        }
+        assert_eq!(wire(w, f).await, expected);
+        assert!(errors(ui).is_empty());
+    });
+}
+
+#[test]
+fn lines_that_would_run_one_by_one_after_all_wait_for_an_answer() {
+    with_shell(async |w, ui, rx, f| {
+        let session = repeat(w, f).await;
+        for refused in [false, true] {
+            set(&session, ON).await;
+            assert_eq!(ui.text(f, "a\nb", true), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            let prepared = rx.recv().await.unwrap();
+            if refused {
+                question(ui, f, 3);
+                w.handle(rx.try_recv().unwrap()).await;
+            }
+            set(&session, OFF).await;
+            w.handle(prepared).await;
+            // The attempt to send it comes back with it.
+            w.handle(rx.recv().await.unwrap()).await;
+            assert_eq!(w.panes[&1].asks(), !refused);
+            if !refused {
+                let asked = &w.panes[&1].transfer.as_ref().unwrap().asked;
+                let token = asked.as_ref().unwrap().0;
+                let yes = json!({"op":"pasteDecision","view":1,"token":token,"accept":true});
+                assert_eq!(ui.command(2, yes.to_string().as_bytes()), OK);
+                w.handle(rx.try_recv().unwrap()).await;
+            }
+            assert_eq!(ui.text(f, "typed", false), OK);
+            settle(w, rx).await;
+        }
+        let expected = [ON, OFF, "a\rb", "typed", ON, OFF, "typed"].concat();
+        assert_eq!(wire(w, f).await, expected);
+    });
+}
+
+#[test]
+fn a_paste_that_the_program_cuts_off_says_so_and_takes_the_return_along() {
+    with_shell(async |w, ui, rx, f| {
+        let session = w.panes[&1].session.clone();
+        let command = r#"stty raw -echo; printf '\033[?2004hrea%s\n' dy; head -c 2054 > first; printf '\033[?2004lpar%s\n' t; exec cat > wire"#;
+        w.write(f, None, Some(command.to_owned().into()))
+            .await
+            .unwrap();
+        w.write(f, Some(enter()), None).await.unwrap();
+        output(&session, "ready").await;
+        assert_eq!(ui.text(f, &"x\n".repeat(5000), true), OK);
+        w.handle(rx.try_recv().unwrap()).await;
+        let Work::Prepared(_, cancel, Ok((paste, _))) = rx.recv().await.unwrap() else {
+            panic!()
+        };
+        let opened = w.panes[&1].transfer.as_ref().unwrap().opened.clone();
+        let sending = crate::transfer::send(paste, cancel.clone(), Flag::default(), opened);
+        let mut sending = Box::pin(sending);
+        // Let the program see the first part, and close the bracket, before the next one.
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(sending.as_mut().poll(&mut cx).is_pending());
+        output(&session, "part").await;
+        assert_eq!(ui.key(f, enter()), OK);
+        w.handle(rx.try_recv().unwrap()).await;
+        let sent = sending.await.map(|back| assert!(back.is_none()));
+        assert_eq!(sent, Err("interrupted"));
+        w.handle(Work::Pasted(f, cancel, sent)).await;
+        assert_eq!(errors(ui), ["paste.interrupted"]);
+        assert_eq!(ui.text(f, "new", false), OK);
+        settle(w, rx).await;
+        assert_eq!(wire(w, f).await, "new");
+    });
+}
+
+/// The modes change before a paste leaves, while the window asks about it, and between its parts.
+/// The program must get each paste in the form that it asked for as that left, with the keys that
+/// were typed behind it, or nothing at all if the user did not agree.
+#[test]
+fn random_modes_never_lose_a_paste_or_send_its_lines_unasked() {
+    /// The bracketed paste that was on before stays the same one.
+    const SAME: &str = "\x1b[?2004h\x1b[?1l\x1b[?1h";
+    const KEYS: &str = "\x1b[?1l\x1b[?1h";
+    const PART: usize = 2048;
+    for seed in [7, 149, 303] {
+        with_shell(async |w, ui, rx, f| {
+            let session = repeat(w, f).await;
+            let mut dice = model::Dice(seed);
+            let mut rounds = vec![];
+            for id in 0..60 {
+                let mut expected = String::new();
+                // Another mode, and whether the program then takes a paste as a whole.
+                let change = |dice: &mut model::Dice, whole: bool| match dice.roll(5) {
+                    0 => (ON, true),
+                    1 | 2 => (OFF, false),
+                    3 => (SAME, true),
+                    _ => (KEYS, whole),
+                };
+                let (before, mut whole) = [(ON, true), (ON, true), (OFF, false)][dice.roll(3)];
+                set(&session, before).await;
+                expected.push_str(before);
+                // The return of the last one is beyond its first part.
+                let long = "0123456789abcdef".repeat(300);
+                let rows = format!("{long}\nx\n");
+                let text = ["p", "q\nr", "s\n", "t\r\nu\nv", &long, &rows][dice.roll(6)];
+                let plain = text.replace("\r\n", "\r").replace('\n', "\r");
+                let lines = plain.contains('\r');
+                assert_eq!(ui.text(f, text, true), OK);
+                w.handle(rx.try_recv().unwrap()).await;
+                let prepared = rx.recv().await.unwrap();
+                let behind = dice.roll(2) == 0;
+                if behind {
+                    assert_eq!(ui.text(f, "k", false), OK);
+                    assert_eq!(ui.key(f, enter()), OK);
+                    while let Ok(work) = rx.try_recv() {
+                        w.handle(work).await;
+                    }
+                }
+                let at_once = lines && !whole;
+                if dice.roll(4) != 0 {
+                    let modes;
+                    (modes, whole) = change(&mut dice, whole);
+                    set(&session, modes).await;
+                    expected.push_str(modes);
+                }
+                let asks = at_once || lines && !whole;
+                let (mut arrives, mut cut) = (true, false);
+                let form = |whole| match whole {
+                    true => format!("\x1b[200~{plain}\x1b[201~"),
+                    false => plain.clone(),
+                };
+                let mut got = form(whole);
+                if asks {
+                    w.handle(prepared).await;
+                    if !at_once {
+                        // The attempt to send it comes back with it.
+                        w.handle(rx.recv().await.unwrap()).await;
+                    }
+                    assert!(w.panes[&1].asks(), "round {id}");
+                    if dice.roll(2) == 0 {
+                        let modes;
+                        (modes, whole) = change(&mut dice, whole);
+                        set(&session, modes).await;
+                        expected.push_str(modes);
+                        assert!(w.panes[&1].asks(), "round {id}");
+                    }
+                    let asked = &w.panes[&1].transfer.as_ref().unwrap().asked;
+                    let token = asked.as_ref().unwrap().0;
+                    let answer = dice.roll(5);
+                    arrives = answer < 2;
+                    match answer {
+                        3 => assert_eq!(ui.key(f, enter()), OK),
+                        4 => assert_eq!(ui.key(f, interrupt()), OK),
+                        n => {
+                            let c =
+                                json!({"op":"pasteDecision","view":1,"token":token,"accept":n < 2});
+                            assert_eq!(ui.command(id + 1, c.to_string().as_bytes()), OK);
+                        }
+                    }
+                    w.handle(rx.try_recv().unwrap()).await;
+                    got = form(whole);
+                } else if plain.len() <= PART {
+                    w.handle(prepared).await;
+                } else {
+                    let Work::Prepared(_, cancel, Ok((paste, _))) = prepared else {
+                        panic!()
+                    };
+                    let opened = w.panes[&1].transfer.as_ref().unwrap().opened.clone();
+                    let sending =
+                        crate::transfer::send(paste, cancel.clone(), Flag::default(), opened);
+                    let mut sending = Box::pin(sending);
+                    // The first part leaves. The program sees it before the next one.
+                    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+                    assert!(sending.as_mut().poll(&mut cx).is_pending());
+                    let (modes, _) = change(&mut dice, whole);
+                    set(&session, modes).await;
+                    cut = whole && matches!(modes, ON | OFF);
+                    let head = got.find(&plain).unwrap() + PART;
+                    got.insert_str(head, modes);
+                    if cut {
+                        got.truncate(head + modes.len());
+                    }
+                    let sent = sending.await.map(|back| assert!(back.is_none()));
+                    assert_eq!(sent.is_err(), cut, "round {id}: {sent:?}");
+                    w.handle(Work::Pasted(f, cancel, sent)).await;
+                }
+                settle(w, rx).await;
+                if arrives {
+                    expected.push_str(&got);
+                }
+                if arrives && !cut && behind {
+                    expected.push_str("k\r");
+                }
+                assert_eq!(errors(ui), vec!["paste.interrupted"; usize::from(cut)]);
+                assert_eq!(ui.text(f, "|", false), OK);
+                settle(w, rx).await;
+                rounds.push(expected);
+            }
+            let got = wire(w, f).await;
+            assert_eq!(got.matches('|').count(), rounds.len());
+            for (id, (got, expected)) in got.split('|').zip(&rounds).enumerate() {
+                assert_eq!(got, expected, "round {id}");
+            }
+        });
     }
 }

@@ -44,7 +44,6 @@ pub(super) struct Transfer {
     id: u64,
     token: u64,
     reply: Rc<RefCell<Option<oneshot::Sender<()>>>>,
-    pub(super) revision: i64,
     destination: Option<Destination>,
     keep_selection: bool,
     pub(super) cancel: Arc<AtomicBool>,
@@ -114,19 +113,12 @@ impl View {
             self.finish_input(End::Boundary).await;
             return Ok(());
         }
-        if !self.can_paste()
-            || t.cancel.load(Ordering::Acquire)
-            || t.destination != self.input()
-            || self
-                .shell
-                .as_ref()
-                .is_none_or(|s| s.encoding_revision != t.revision)
-        {
+        if !self.can_paste() || t.cancel.load(Ordering::Acquire) || t.destination != self.input() {
             self.finish_input(End::Stop("cancelled")).await;
             return Err("stale");
         }
+        // What was typed before the question follows the paste in order.
         let reply = t.reply.take().ok_or("stale")?;
-        self.finish_input(End::Approved).await;
         self.shared.events.notify(
             self.id,
             "pasteConfirm",
@@ -219,7 +211,6 @@ impl View {
         let opening = self.opening.as_ref().map(|(_, flag)| flag.clone());
         let flag = cancel.clone();
         let revoked = self.departed.clone();
-        let revision = shell.encoding_revision;
         let destination = self.input();
         let attempt = destination.map_or(0, |d| d.attempt);
         let sample = destination.map_or(0, |d| d.sample);
@@ -261,13 +252,22 @@ impl View {
             if value.is_empty() || revoked.load(Ordering::Acquire) || flag.load(Ordering::Acquire) {
                 return Err("cancelled");
             }
-            let Some(paste) = work
+            let Some(mut paste) = work
                 .prepare(value, flag.clone(), revoked.clone(), opening)
                 .await?
             else {
                 return Ok(Delivery::Inline);
             };
-            if let Some(preview) = paste.preview() {
+            // One that did not have to ask can still have to when it is sent.
+            loop {
+                let Some(preview) = paste.preview() else {
+                    let (flag, revoked, open) = (flag.clone(), revoked.clone(), open.clone());
+                    match moke_desktop::transfer::send(paste, flag, revoked, open).await? {
+                        Some(back) => paste = back,
+                        None => break,
+                    }
+                    continue;
+                };
                 if revoked.load(Ordering::Acquire) || flag.load(Ordering::Acquire) {
                     return Err("cancelled");
                 }
@@ -288,8 +288,8 @@ impl View {
                     }),
                 );
                 rx.await.map_err(|_| "cancelled")?;
+                paste = paste.approve();
             }
-            moke_desktop::transfer::send(paste, flag, revoked, open).await?;
             if let Some(file) = image {
                 file.retain();
             }
@@ -300,7 +300,6 @@ impl View {
             id,
             token,
             reply,
-            revision,
             destination,
             cancel,
             selection,
@@ -358,8 +357,6 @@ pub(super) enum End {
     Boundary,
     /// Keep an active transfer. Nothing queued behind it may follow.
     Blur,
-    /// Discard keys held before the answer, keeping the approved paste.
-    Approved,
     /// The paste was rejected or replay stopped before its last key.
     Missed,
     /// The shell or a foreground lookup that held the keyboard is ready.
@@ -422,7 +419,7 @@ impl View {
         let (outcome, current) = match end {
             End::Resume => (Ok(Delivery::Inline), true),
             End::Missed => (Err("cancelled"), false),
-            End::Blur | End::Approved => (Ok(Delivery::Inline), false),
+            End::Blur => (Ok(Delivery::Inline), false),
             End::Stop(_) | End::Boundary | End::Complete(_) => {
                 let completed = matches!(end, End::Complete(_));
                 let delivery = match end {
@@ -458,9 +455,7 @@ impl View {
                         current = current
                             && (apart || self.can_paste())
                             && self.input() == t.destination
-                            && self.shell.as_ref().is_some_and(|s| {
-                                !s.answer_submitted() && s.encoding_revision == t.revision
-                            });
+                            && self.shell.as_ref().is_some_and(|s| !s.answer_submitted());
                     }
                     if result.is_ok()
                         && !t.keep_selection
@@ -477,7 +472,9 @@ impl View {
                     } else if let Err(code) = result
                         && !matches!(code, "closed" | "cancelled")
                         && (t.selection.is_some()
-                            || self.can_paste() && self.input() == t.destination)
+                            || self.can_paste() && self.input() == t.destination
+                            // Part of it is in the terminal, whoever has the keyboard by now.
+                            || code == "interrupted" && self.still_at(t.destination))
                     {
                         let place = if t.selection.is_some() {
                             "copy"
@@ -508,13 +505,18 @@ impl View {
         let overflowed = !matches!(end, End::Missed)
             && (active || !matches!(end, End::Complete(_)))
             && std::mem::take(&mut self.overflowed);
-        if matches!(end, End::Boundary | End::Approved) {
+        if matches!(end, End::Boundary) {
             self.discarded = None;
         } else if next.discard_queued(pending.len(), overflowed) {
             self.discarded = Some(self.shared.input_epoch.cut());
         }
         pending.drain(..next.skip);
         pending
+    }
+    /// The session and the pane are the same, also without the keyboard or in a minimized window.
+    fn still_at(&self, destination: Option<Destination>) -> bool {
+        let pane = |d: Destination| (d.attempt, d.sample);
+        self.shell.is_some() && self.input().map(pane) == destination.map(pane)
     }
     pub(super) fn pasting(&self) -> bool {
         self.transfer

@@ -476,22 +476,12 @@ impl View {
         self.program_copy(clipboard).await;
         self.observe(&snapshot);
         if self.pasting()
-            && (!matches!(
+            && !matches!(
                 snapshot.stage,
                 moke_kernel::rules::Stage::Ready | moke_kernel::rules::Stage::Asking
-            ) || self
-                .transfer
-                .as_ref()
-                .is_some_and(|t| t.revision != snapshot.update.encoding_revision))
+            )
         {
             self.finish_input(End::Stop("cancelled")).await;
-        } else if self.shift_enter.is_some()
-            && self
-                .shell
-                .as_ref()
-                .is_some_and(|s| s.encoding_revision != snapshot.update.encoding_revision)
-        {
-            self.finish_input(End::Blur).await;
         }
         if self.login.is_some() {
             use moke_kernel::rules::Stage::*;
@@ -515,7 +505,6 @@ impl View {
         let shell = self.shell.as_mut().unwrap();
         shell.question = snapshot.question;
         shell.through = snapshot.through;
-        shell.encoding_revision = snapshot.update.encoding_revision;
         if self.login.is_none() && session::ready(&snapshot) && shell.control.is_none() {
             shell.control = shell
                 .session
@@ -677,20 +666,14 @@ impl View {
     async fn dispatch_input(&mut self, _kernel: &Kernel, msg: Message) -> Result<()> {
         let interrupt = matches!(&msg, Message::Key(k, _) if !k.up() && k.interrupt());
         let paste = begins_paste(&msg);
+        // Keys that still come were typed before the window showed the question. They wait
+        // with those in front of them.
         if self.waiting_for_paste() {
-            if let Message::Key(k, _) = &msg
-                && k.up()
-            {
-                self.consumed.remove(&k.vk);
-            }
             if interrupt {
                 self.finish_input(End::Boundary).await;
                 return Ok(());
             }
-            if matches!(
-                msg,
-                Message::Key(..) | Message::Text(..) | Message::Compose(_) | Message::Pointer(..)
-            ) {
+            if matches!(msg, Message::Compose(_) | Message::Pointer(..)) {
                 return Ok(());
             }
         }

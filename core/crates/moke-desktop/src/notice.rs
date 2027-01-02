@@ -186,6 +186,7 @@ mod tests {
                 "telnet",
                 "windowsServer",
                 "uploading",
+                "interrupted",
             ],
             Float,
             Silent,

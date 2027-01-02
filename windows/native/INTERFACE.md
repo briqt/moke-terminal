@@ -575,7 +575,13 @@ The host checks the clipboard sequence when opening the clipboard, reads it
 once and prepares one batch. CRLF and LF become CR. Other control characters
 except tab are removed. When the terminal requests bracketed paste the host
 sends the batch directly with one pair of delimiters. Otherwise any CR,
-including a single final return, needs an explicit decision.
+including a single final return, needs an explicit decision. Which of the two
+applies is settled as the batch is written, so the prompt can also appear
+after a program has just turned bracketed paste off. An accepted batch is
+sent either way. A long batch stops with `paste.interrupted` if the program
+ends the bracketed paste in the middle of it. Other mode changes have no effect.
+Show that notice as long as the session and its pane are there, even if the
+window has lost the keyboard. Other paste failures need the keyboard.
 
 ~~~json
 {"event":"pasteConfirm","view":2,"value":{"token":7,"attempt":0,"paneSample":0,"lines":4,"first":["one","","three"],"top":64}}
@@ -593,8 +599,10 @@ store or send the preview back.
 
 Send pasteDecision for the displayed token on Enter or Paste, with accept
 false on Escape or Cancel. Unrelated, late and duplicate replies cannot
-authorize a batch. A decision acknowledges only the answer. A menu paste
-keeps its own command ID until completion, cancellation or failure.
+authorize a batch. A decision acknowledges only the answer. Input from before
+the prompt follows an accepted batch in order and is dropped with a refused
+one. A menu paste keeps its own command ID until completion, cancellation or
+failure.
 Send token 0 with accept false when a question of the window is about to
 take the keyboard, before moke_focus. It withdraws the prompt, or keeps a
 paste that is still being prepared from showing one. Input from before is
@@ -604,8 +612,8 @@ for this view. Keep a pending paste and its preview through window
 deactivation and minimization. Only accept a decision in the foreground.
 
 Changing the current view, detaching or rebinding its surface, changing connection, switching
-the observed remote pane, changing input modes or closing the view invalidates
-pending input. Ctrl+C interrupts a long paste. If the opener reached the
+the observed remote pane or closing the view invalidates pending input.
+Ctrl+C interrupts a long paste. If the opener reached the
 writer, the matching pane still receives one closing delimiter while the
 same bracketed-paste request is active. Bytes already handed to the connection
 cannot be recalled.
