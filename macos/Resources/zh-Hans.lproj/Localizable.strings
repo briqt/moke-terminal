@@ -105,6 +105,9 @@
 "clearedPin" = "主机指纹已清除。请重新连接并核实主机密钥。";
 "configuration" = "SSH 配置";
 "configDetails" = "SSH 主机详情";
+"configMatch" = "1 台与已保存的主机相同";
+"configMatches" = "%llu 台与已保存的主机相同";
+"configOrigin" = "SSH 配置中的 %@";
 "configReadOnly" = "只读显示 SSH 配置。文件变更后自动更新列表。";
 "importReadingKeys" = "正在读取私钥 %d/%d…";
 "localOnly" = "需本机 ssh";

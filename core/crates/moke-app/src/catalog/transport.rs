@@ -89,7 +89,20 @@ impl Control {
         link: &sessions::Link,
         mut seed: Seed,
     ) -> Result<Session> {
-        let port = login.port()?;
+        let local = match login.host.config.as_deref() {
+            Some(ConfigLogin::Local(launch)) => {
+                let start = launch.lock().unwrap().take().ok_or("stale")?;
+                let (notice, connector) = start(login.catalog.chinese.load(Ordering::Relaxed))?;
+                seed.text.connecting = notice;
+                Some(connector)
+            }
+            _ => None,
+        };
+        let port = if local.is_some() {
+            kernel.port.clone()
+        } else {
+            login.port()?
+        };
         let op = OperationId {
             instance: port.instance(),
             serial: login.attempt,
@@ -114,7 +127,15 @@ impl Control {
             .transpose()?;
         let recover = host.uses_mosh() && !seed.forwards.is_empty();
         self.register(login.clone());
-        let result = if let Some(coding) = telnet {
+        let result = if let Some(connector) = local {
+            port.open_session(
+                op,
+                seed,
+                moke_kernel::session::Membership::Absent,
+                connector,
+            )
+            .await
+        } else if let Some(coding) = telnet {
             let (member, connector) = TelnetOptions {
                 coding,
                 suppress_login: false,
@@ -222,6 +243,9 @@ impl Login {
 
     pub fn open_failure(&self, key: &str, error: Option<&moke_ssh::SshError>) -> &'static str {
         use super::login::Failure;
+        if self.host.local_ssh() {
+            return "launch.start";
+        }
         let failure = if key == "RemoteUnsupported" {
             Failure::RemoteUnsupported
         } else if !self.host.uses_mosh() {

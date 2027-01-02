@@ -133,11 +133,58 @@ import Network
                 delete["revision"] = changed.data.string("revision")
                 try require(try call(delete).ok, "delete")
                 try require((try call(["op":"hosts"]).data["hosts"] as? [Payload])?.isEmpty == true, "empty after delete")
+                let key = try call(["op":"saveKey", "method":"ed25519", "name":"Backup"])
+                try require(key.ok, "saved key for import")
+                try checkConfigImport(host, profile, key.data.string("id"))
             }
             host.shutdown()
             try wait("profile closed") { stopped }
         }
         log("Save, unavailable key, reopen, edit and delete passed")
+    }
+
+    private static func checkConfigImport(_ host: Host, _ home: URL, _ keyID: String) throws {
+        let ssh = home.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let config = "Host web\n  HostName web.invalid\n  User dev\n  IdentityFile ~/.ssh/missing\n"
+        try config.write(to: ssh.appendingPathComponent("config"), atomically: true, encoding: .utf8)
+        let page = HostsView(host: host)
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 580),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        parent.contentView?.addSubview(page)
+        page.frame = parent.contentView!.bounds
+        defer { page.retire() }
+        let panel = ConfigImport(host: host, only: nil, paths: [])
+        parent.beginSheet(panel)
+        var left = false
+        panel.start { left = true; page.reload() }
+        guard let view = panel.contentView else { throw Failure.failed("import view") }
+        try wait("import choice") { panel.defaultButtonCell?.isEnabled == true }
+        (panel.defaultButtonCell?.controlView as? HostButton)?.invoke()
+        try wait("manual key choice") { find(NSSecureTextField.self, in: view) != nil }
+        guard let pass = find(NSSecureTextField.self, in: view),
+              let picker = find(NSPopUpButton.self, in: view),
+              let done = find(HostButton.self, in: view, { $0.title == label("importFinish") }) else {
+            throw Failure.failed("key controls")
+        }
+        try require(picker.selectedItem?.representedObject == nil, "no automatic key choice")
+        pass.stringValue = "entered"
+        done.invoke()
+        try wait("file error") { left || done.isEnabled }
+        try require(!left && find(NSTextField.self, in: view, { $0.stringValue == hostError("keyFile") }) != nil,
+                    "Done tried the file and kept the sheet open")
+        picker.selectItem(at: picker.indexOfItem(withRepresentedObject: keyID))
+        _ = picker.sendAction(picker.action, to: picker.target)
+        done.invoke()
+        try wait("key attached") { left && page.cards?.first?.string("keyId") == keyID }
+        guard let matches = find(HostButton.self, in: page, { $0.title == label("configMatch") }) else {
+            throw Failure.failed("all SSH entries represented")
+        }
+        matches.invoke()
+        page.layoutSubtreeIfNeeded()
+        try require(page.configured.isEmpty && find(NSTextField.self, in: page, {
+            !$0.isHidden && $0.stringValue.contains("web  →  web")
+        }) != nil, "expand the saved host mapping")
     }
 
     @MainActor private final class WindowCheck {

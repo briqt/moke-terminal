@@ -21,6 +21,7 @@ mod defaults;
 pub mod editor;
 mod import;
 mod keys;
+mod system_ssh;
 pub mod upload;
 pub use answer::{CommandSecrets, split_secrets};
 pub(crate) use defaults::listed_default;

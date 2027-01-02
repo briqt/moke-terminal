@@ -606,6 +606,7 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             assert_eq!(saved("web")["address"], place.address);
             assert_eq!(saved("hop")["jump"]["address"], place.address);
             assert_eq!(saved("hop")["port"], 2222);
+            assert_eq!(done["firstHost"], saved("hop")["id"]);
             // One entry for each host: the saved one, which also answers to the names in the file.
             assert_eq!(list["represented"], 2);
             assert_eq!(saved("web")["aliases"], json!(["web", "www"]));
@@ -683,5 +684,109 @@ fn an_entry_is_headed_by_the_path_of_its_file_however_many_it_holds() {
         ];
         assert_eq!(heads.collect::<Vec<_>>(), want);
         desktop.catalog.finish().await;
+    });
+}
+
+#[test]
+fn local_ssh_defaults_and_restoration_are_bound_to_the_original_host() {
+    use crate::window::{Action, Open, Pane, Remote, Window};
+    let profile = Profile::new();
+    let bin = profile.home.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/bin/sh", bin.join("ssh")).unwrap();
+    #[cfg(windows)]
+    fs::write(bin.join("ssh.exe"), []).unwrap();
+    let path = profile.ssh.join("config");
+    fs::write(
+        &path,
+        "Host alias\n PKCS11Provider test\nHost refused\n RefuseConnection no\n",
+    )
+    .unwrap();
+    let desktop = profile.desktop();
+    desktop.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let list = desktop.catalog.list().await.unwrap();
+            let card = &list["config"][0];
+            assert_eq!(card["localSsh"], true, "{card}");
+            assert!(!card.to_string().contains("bin/ssh"));
+            let mut refused = list["config"][1].clone();
+            refused["mode"] = "local".into();
+            refused["localSsh"] = true.into();
+            assert_eq!(
+                desktop.catalog.resolve(&refused).await.err(),
+                Some("unsupported")
+            );
+            let host = desktop
+                .catalog
+                .resolve_default(&json!({"sshConfig":"alias"}))
+                .await
+                .unwrap();
+            assert!(host.local_ssh());
+            assert!(host.config.as_ref().unwrap().hop(false).is_none());
+            let link = desktop.sessions.first(host).await.unwrap();
+            let saved = Remote::capture(&link);
+            let pane = Pane {
+                open: Open::Host(saved.clone()),
+                title: String::new(),
+                dir: String::new(),
+            };
+            let window = Window::ordered(2, [(1, pane.clone()), (2, pane)]);
+            let rows = window.startup(&desktop.catalog).await;
+            assert_eq!(rows[0].action, Action::OnSelect);
+            assert_eq!(rows[1].action, Action::Start);
+            let restored = saved.resolve(&desktop.catalog).await.unwrap();
+            assert!(restored.local_ssh());
+            assert_eq!(restored.card["id"], card["id"]);
+            let mut changed = desktop.catalog.config_changes();
+            fs::write(
+                path,
+                "Host alias\n HostName changed.example\n PKCS11Provider other\n",
+            )
+            .unwrap();
+            changed.changed().await.unwrap();
+            assert_eq!(desktop.catalog.resolve(card).await.err(), Some("conflict"));
+            assert_eq!(
+                saved.resolve(&desktop.catalog).await.err(),
+                Some("conflict")
+            );
+            desktop.sessions.close(&link).await;
+            desktop.catalog.finish().await;
+        })
+        .await
+        .unwrap()
+    })
+}
+
+#[test]
+fn missing_key_lines_only_name_explicit_private_files_of_the_requested_hop() {
+    let p = Profile::new();
+    let text = concat!(
+        "Host app\n ProxyJump gw\n IdentityFile ~/.ssh/absent\n IdentityFile ~/.ssh/absent\n",
+        " IdentityFile ~/.ssh/present\n IdentityFile ~/.ssh/public.pub\n",
+        "Host gw\n IdentityFile ~/.ssh/gateway\n",
+        "Host implicit\n User user\nHost disabled\n IdentityFile none\n",
+    );
+    fs::write(p.ssh.join("config"), text).unwrap();
+    let path = p.ssh.join("present");
+    fs::write(&path, "not a key").unwrap();
+    #[cfg(unix)]
+    unix::mode(&path, 0o600);
+    jump::run(p.desktop(), async |d| {
+        let host = jump::resolve(d, "app").await;
+        let config = host.config.unwrap();
+        assert_eq!(
+            config.missing_key_notice(true, true),
+            "未找到私钥 ~/.ssh/gateway"
+        );
+        assert_eq!(
+            config.missing_key_notice(false, false),
+            "Private key not found: ~/.ssh/absent"
+        );
+        assert!(!host.card.to_string().contains("absent"));
+        for name in ["implicit", "disabled"] {
+            let entry = jump::resolve(d, name).await;
+            assert_eq!(entry.config.unwrap().missing_key_notice(false, false), "");
+        }
     });
 }

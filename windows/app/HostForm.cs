@@ -401,7 +401,6 @@ public sealed partial class MainWindow
                     }
                     UpdateHostTargets();
                 }
-                HostSearch.Text = "";
                 ShowList();
                 ReadHosts();
                 if (!andConnect) return;

@@ -35,11 +35,22 @@ pub(crate) fn io_error(err: io::Error) -> &'static str {
 impl Roots {
     /// Check the actual paths on the blocking worker only when a card is
     /// opened. No key or host record is read to list a card.
+    #[cfg(test)]
     pub fn check_credentials(
         &self,
         keys: &moke_ssh::local::Identities,
         known: &moke_ssh::known_hosts::KnownHosts,
     ) -> Result<Arc<Approved>> {
+        self.credentials(keys, known, &mut Vec::new())
+    }
+
+    pub fn credentials(
+        &self,
+        keys: &moke_ssh::local::Identities,
+        known: &moke_ssh::known_hosts::KnownHosts,
+        missing: &mut Vec<String>,
+    ) -> Result<Arc<Approved>> {
+        let explicit = keys.files.is_some();
         let mut scan = Scan::default();
         let keys = keys.files.as_ref().unwrap_or(&keys.defaults);
         if keys.len() + known.files.len() > 256 {
@@ -48,18 +59,26 @@ impl Roots {
         for path in keys {
             let root = self.candidate(path, false)?;
             let public = path.extension().is_some_and(|ext| ext == "pub");
-            scan.check_path(
+            let present = scan.check_path(
                 path,
                 root,
                 if public { Role::Public } else { Role::Private },
             )?;
+            // Only the named identity counts. Default keys, public companions,
+            // certificates and known-hosts files are optional.
+            if explicit && !public && !present {
+                let name = self.display(text(path)?);
+                if !missing.contains(&name) {
+                    missing.push(name);
+                }
+            }
             let suffix = |base: &Path, tail: &str| {
                 let mut name = base.as_os_str().to_owned();
                 name.push(tail);
                 PathBuf::from(name)
             };
             if !public {
-                scan.check_path(&suffix(path, ".pub"), root, Role::Public)?
+                scan.check_path(&suffix(path, ".pub"), root, Role::Public)?;
             }
             let base = if public {
                 path.with_extension("")
@@ -248,6 +267,7 @@ impl Snapshot {
         Ok(Self {
             roots,
             system_failure,
+            ssh: None,
             files,
             context,
             changes,

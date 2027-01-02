@@ -235,6 +235,8 @@ pub struct SshConfigImported {
     /// Includes the jump hosts that came along.
     pub added: Vec<String>,
     pub updated: Vec<String>,
+    /// First addition not used as a jump host in this batch, or the first update.
+    pub first_host: Option<String>,
     /// The private keys they still need, one for each file.
     pub keys: Vec<SshConfigKeyUse>,
 }

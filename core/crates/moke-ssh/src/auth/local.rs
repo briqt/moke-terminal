@@ -177,7 +177,7 @@ impl Authentication {
         let mut latest = within(&mut left, handle.authenticate_none(peer.user)).await?;
         let mut action = next(&latest, methods, true);
         if action != Next::Key {
-            return finish(action, handle, peer, &mut left, false, false).await;
+            return finish(action, handle, peer, left, false, false, ids.login_notice).await;
         }
         let certs = self.certificates(&ids, &report, open_file.as_ref()).await?;
         let (mut client, agents) = match ids.agent.identities(handle.agent_session_binding()).await
@@ -316,7 +316,16 @@ impl Authentication {
         if action == Next::Key && methods.is_some() {
             action = next(&latest, methods, false);
         }
-        finish(action, handle, peer, &mut left, needs_input, exhausted).await
+        finish(
+            action,
+            handle,
+            peer,
+            left,
+            needs_input,
+            exhausted,
+            ids.login_notice,
+        )
+        .await
     }
 }
 
@@ -324,13 +333,15 @@ async fn finish<H: Handler>(
     action: Next,
     handle: &mut Handle<H>,
     peer: &Peer<'_>,
-    left: &mut Duration,
+    left: Duration,
     needs_input: bool,
     exhausted: bool,
+    notice: String,
 ) -> Result<(), SshError> {
     let methods = peer.hooks.configured_auth(peer.hop);
     let text = methods.unwrap_or_default().text;
-    let mut turn = Turn::new(*left);
+    let mut turn = Turn::new(left);
+    turn.notice = notice;
     if exhausted {
         turn.retry = text.wrong_passphrase;
     }
@@ -341,7 +352,7 @@ async fn finish<H: Handler>(
             let untried = methods.is_some_and(|a| a.password);
             for attempt in 0..LOGIN_PROMPTS {
                 if attempt != 0 {
-                    turn = Turn::new(*left);
+                    turn = Turn::new(left);
                     turn.retry = text.denied;
                 }
                 let result = talk(handle, peer, None, untried, &mut turn).await;

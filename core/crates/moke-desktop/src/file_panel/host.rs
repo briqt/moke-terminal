@@ -390,7 +390,9 @@ impl<S: Sink> Bridge<S> {
                 login,
                 disconnected: false,
                 ready,
-            } if !login.host.target.host.telnet => (*ready, login.host.epoch),
+            } if !login.host.target.host.telnet && !login.host.local_ssh() => {
+                (*ready, login.host.epoch)
+            }
             _ => (None, 0),
         };
         let same = self
@@ -408,6 +410,7 @@ impl<S: Sink> Bridge<S> {
                 host: host.into(),
                 link: LinkState::Disconnected,
             },
+            Source::Remote { login, .. } if login.host.local_ssh() => Binding::LocalSsh,
             Source::Remote { login, .. } if login.host.target.host.telnet => Binding::Telnet,
             Source::Remote {
                 login,

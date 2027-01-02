@@ -62,7 +62,7 @@ impl Settings {
                     if let Some(at) = times.and_then(|t| t[id].as_i64()).filter(|t| *t > 0) {
                         card["last"] = at.into();
                     }
-                    if card["mode"] != "native" || card["hidden"] == true {
+                    if !crate::catalog::config::can_open(card) || card["hidden"] == true {
                         continue;
                     }
                     let Some(name) = card["name"].as_str() else {

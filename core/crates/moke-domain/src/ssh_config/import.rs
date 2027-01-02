@@ -754,7 +754,22 @@ pub fn import_ssh_config(
         import.ids.insert(index, id);
     }
     let (added, updated) = import.run()?;
-    let mut out = SshConfigImported::default();
+    // The saved order includes jump hosts brought along by a destination.
+    // Keep that order, but do not focus a new jump host instead of its destination.
+    let jumps: HashSet<_> = added
+        .iter()
+        .chain(&updated)
+        .map(|host| host.jump_host_id.as_str())
+        .filter(|id| !id.is_empty())
+        .collect();
+    let mut out = SshConfigImported {
+        first_host: added
+            .iter()
+            .find(|host| !jumps.contains(host.id.as_str()))
+            .or_else(|| updated.first())
+            .map(|host| host.id.clone()),
+        ..Default::default()
+    };
     for next in updated {
         let id = next.id.clone();
         let next = Stored {

@@ -67,6 +67,7 @@ struct Turn {
     prompt: Option<crate::hooks::PasswordPrompt>,
     // A method change must not reset the budget for rejected answers.
     retries_left: u32,
+    notice: String,
 }
 
 impl Turn {
@@ -77,6 +78,18 @@ impl Turn {
             again: MethodSet::empty(),
             prompt: None,
             retries_left: LOGIN_PROMPTS - 1,
+            notice: String::new(),
+        }
+    }
+
+    fn lead(&mut self, text: String) -> String {
+        let notice = std::mem::take(&mut self.notice);
+        if notice.is_empty() {
+            text
+        } else if text.trim().is_empty() {
+            notice
+        } else {
+            format!("{notice}\n{text}")
         }
     }
 
@@ -483,7 +496,7 @@ async fn give_password<H: Handler>(
                 timeout(ANSWER_TIMEOUT, prompt(attempts != 0)).await??
             } else {
                 let question = Question {
-                    lead: lead.into(),
+                    lead: turn.lead(lead.into()),
                     prompt: text.password.into(),
                     echo: false,
                 };
@@ -531,16 +544,7 @@ async fn talk<H: Handler>(
     let mut answered = false;
     let signed_in = async {
         loop {
-            match converse(
-                handle,
-                peer,
-                password,
-                &mut answered,
-                &mut turn.left,
-                turn.retry,
-            )
-            .await?
-            {
+            match converse(handle, peer, password, &mut answered, turn).await? {
                 Talk::Accepted => return Ok(()),
                 Talk::Refused {
                     methods,
@@ -601,11 +605,10 @@ async fn converse<H: Handler>(
     peer: &Peer<'_>,
     password: Option<&Zeroizing<String>>,
     answered: &mut bool,
-    left: &mut Duration,
-    retry: &str,
+    turn: &mut Turn,
 ) -> Result<Talk, SshError> {
     let start = handle.authenticate_keyboard_interactive_start(peer.user, None);
-    let mut request = within(left, start).await?;
+    let mut request = within(&mut turn.left, start).await?;
     let (mut password_rounds, mut question_rounds, mut asked) = (0, 0, false);
     // With another answer in the conversation, that may be what counted.
     let proven = |password_rounds: usize, asked: bool| {
@@ -646,8 +649,8 @@ async fn converse<H: Handler>(
         if password_rounds > PASSWORD_ROUNDS || question_rounds > QUESTION_ROUNDS {
             return Err(SshError::AuthFailed);
         }
-        if !asked && !retry.is_empty() && lead.trim().is_empty() {
-            lead = retry.to_owned();
+        if !asked && !turn.retry.is_empty() && lead.trim().is_empty() {
+            lead = turn.retry.to_owned();
         }
         let mut answers = Vec::with_capacity(prompts.len());
         for prompt in prompts {
@@ -656,7 +659,7 @@ async fn converse<H: Handler>(
                 continue;
             }
             let question = Question {
-                lead: std::mem::take(&mut lead),
+                lead: turn.lead(std::mem::take(&mut lead)),
                 prompt: prompt.prompt,
                 echo: prompt.echo,
             };
@@ -665,7 +668,7 @@ async fn converse<H: Handler>(
         }
         *answered |= !answers.is_empty();
         if !answers.is_empty() && peer.hooks.asks() {
-            *left = ANSWERED_TIMEOUT;
+            turn.left = ANSWERED_TIMEOUT;
         }
         if !answers.is_empty() && peer.hooks.configured_auth(peer.hop).is_some() {
             peer.hooks.before_local_auth(peer.hop).await?;
@@ -674,7 +677,7 @@ async fn converse<H: Handler>(
             peer.disclosed.store(true, Ordering::Release);
         }
         let respond = handle.authenticate_keyboard_interactive_respond(hand_over(answers));
-        request = within(left, respond).await?;
+        request = within(&mut turn.left, respond).await?;
     }
 }
 
