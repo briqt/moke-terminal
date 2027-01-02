@@ -55,6 +55,7 @@
 "searchHosts" = "搜索主机";
 "back" = "返回";
 "addHost" = "添加主机";
+"hostUpdated" = "主机设置已更新。";
 "editHost" = "编辑主机";
 "deleteHost" = "删除主机";
 "deleteNote" = "删除此主机？现有连接将保留。此操作无法撤销。";

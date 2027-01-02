@@ -55,6 +55,7 @@
 "searchHosts" = "Search hosts";
 "back" = "Back";
 "addHost" = "Add Host";
+"hostUpdated" = "Host settings updated.";
 "editHost" = "Edit Host";
 "deleteHost" = "Delete Host";
 "deleteNote" = "Delete this host? Open sessions will stay connected. This can't be undone.";

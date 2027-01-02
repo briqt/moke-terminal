@@ -426,6 +426,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     var open: ((Payload?) -> Void)?
     var openShell: ((String) -> Void)?
     var back: (() -> Void)?
+    var returnToSession: ((Payload?) -> Void)?
 
     init(host: Host) {
         self.host = host
@@ -509,6 +510,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         open = nil
         openShell = nil
         back = nil
+        returnToSession = nil
         removeFromSuperview()
     }
     func suspendRequests() {
@@ -652,7 +654,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         scroll.reflectScrolledClipView(clip)
     }
 
-    func reload() {
+    func reload(editing id: String? = nil) {
         if search.superview !== document { installList() }
         abandonShells()
         if cards == nil && initialLoad == nil {
@@ -718,7 +720,11 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                     configured = list
                 } else { configError = "read" }
             }
+            // The failed session may carry an old revision or just the host ID.
+            if let id, let entry = saved.first(where: { $0.string("id") == id }) { edit(entry); return }
+            returnToSession = nil
             populate()
+            if id != nil { status.stringValue = label("deletedHost"); needsLayout = true }
         }
     }
     func controlTextDidChange(_ obj: Notification) {
@@ -932,7 +938,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
     private func cancelHost() {
         guard canRequestQuit, review?(nil, true)?["ask"] as? Bool != true else { return }
-        reload()
+        if let returnToSession {
+            review = nil
+            returnToSession(nil)
+        } else { reload() }
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -1399,6 +1408,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 guard let self, let credentials, self.credentials === credentials else { return }
                 if reply.ok && reply.data.isSavedHost {
                     if connect { self.launcher?.refresh(); self.review = nil; self.open?(reply.data) }
+                    else if let finish = self.returnToSession { self.review = nil; finish(reply.data) }
                     else { self.reload() }
                 } else {
                     setFormEnabled(true)
