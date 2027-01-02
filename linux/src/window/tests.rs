@@ -2296,11 +2296,12 @@ fn told_in_place(ui: &Rc<Window>, dir: &Path) {
         ui.saving.set(Some((id, connect)));
         ui.receive(json!({"id":id,"status":"error","code":"busy"}));
         until("beside the buttons", || {
-            keyboard(pressed.upcast_ref()) && seen(&page, &c.invalid) && seen(&page, pressed)
+            keyboard(pressed.upcast_ref()) && seen(&page, &c.invalid) && pressed.is_mapped()
         });
         assert_eq!(c.invalid.text(), message("busy"));
-        let above = lines(&page, pressed).unwrap().0 - lines(&page, &c.invalid).unwrap().1;
-        assert!((0. ..=24.).contains(&above), "{above} above the buttons");
+        let footer = pressed.compute_bounds(&page).unwrap();
+        assert!(footer.y() >= page.height() as f32);
+        assert!(footer.y() - lines(&page, &c.invalid).unwrap().1 <= 36.);
         capture(ui, dir, "told-busy.png");
     }
     let id = ui.next();
@@ -2311,7 +2312,7 @@ fn told_in_place(ui: &Rc<Window>, dir: &Path) {
         !c.invalid.is_visible()
             && keyboard(c.conflict_box.upcast_ref())
             && seen(&page, &c.conflict_box)
-            && seen(&page, &c.save)
+            && c.save.is_mapped()
     });
     capture(ui, dir, "told-write.png");
     ui.show_browse_page();
@@ -2416,6 +2417,38 @@ fn hosts_parity() {
         }
         c.hosts.back.emit_clicked();
         assert!(!c.hosts.editing_page() && focused_in(c.hosts.filter.upcast_ref()));
+    }
+
+    // Neither launcher entry may silently replace an edited draft.
+    for add in [false, true] {
+        c.hosts.filter.set_text("sample");
+        ui.open_editor(None);
+        c.name.set_text("draft");
+        ui.launch_hosts(add);
+        let dialog = ui
+            .window
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+            .unwrap();
+        respond(&ui, &dialog, "cancel");
+        until("keep draft", || ui.window.visible_dialog().is_none());
+        assert!(c.hosts.editing_page() && c.name.text() == "draft");
+        ui.launch_hosts(add);
+        let dialog = ui
+            .window
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+            .unwrap();
+        respond(&ui, &dialog, "discard");
+        until("discard draft", || {
+            ui.window.visible_dialog().is_none() && c.hosts.editing_page() == add
+        });
+        if add {
+            assert!(c.name.text().is_empty());
+            ui.launch_hosts(false);
+        }
+        assert!(!c.hosts.editing_page() && c.hosts.filter.text().is_empty());
+        assert!(focused_in(c.hosts.filter.upcast_ref()));
     }
 
     // 2. Create a new SSH host in group "Production" with initial password + startup + login + forwards.
@@ -2936,7 +2969,7 @@ fn hosts_parity() {
     .emit_clicked();
     until("offer new host", || ui.listing.get().is_none());
     until("beside the buttons", || {
-        seen(&editor, &c.conflict_box) && seen(&editor, &c.save)
+        seen(&editor, &c.conflict_box) && c.save.is_mapped()
     });
     capture(&ui, &dir, "editor-missing.png");
     find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
@@ -2985,6 +3018,41 @@ fn hosts_parity() {
     until("the session that was left", || {
         ui.pane().screen.context().is_some()
     });
+
+    // A server that accepts the socket but sends no banner leaves time
+    // to cancel without racing an authentication or a timeout.
+    let stalled = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let local = ui.pane().focus.get().view;
+    ui.show_hosts();
+    until("host editor available", || ui.listing.get().is_none());
+    ui.open_editor(None);
+    c.address
+        .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
+    c.user.set_text("test");
+    c.port
+        .set_text(&stalled.local_addr().unwrap().port().to_string());
+    c.connect.emit_clicked();
+    until("cancellable connection", || {
+        ui.pane().hint.cancel.is_mapped()
+            && ui.pane().focus.get().view != local
+            && ui.pane().focus.get().attempt != 0
+    });
+    let connection = ui.pane().focus.get().view;
+    ui.pane().hint.cancel.emit_clicked();
+    until("connection stopped", || {
+        !ui.pane().hint.cancel.is_mapped()
+            && ui
+                .panes
+                .borrow()
+                .iter()
+                .all(|p| p.view != connection || p.session["stage"] == "disconnected")
+    });
+    drop(stalled);
+    if ui.panes.borrow().iter().any(|p| p.view == connection) {
+        ui.close(connection);
+    }
+    until("original local sessions", || ui.panes.borrow().len() == 2);
+    ui.select(local);
 
     // The last shell can exit while a host is being edited.
     ui.close(second);

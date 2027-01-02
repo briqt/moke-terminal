@@ -30,6 +30,7 @@ impl Files {
                 "local" => Source::Local,
                 "remote" => Source::Remote,
                 "telnet" => Source::Telnet,
+                "localSsh" => Source::LocalSsh,
                 _ => Source::Unknown,
             },
             disconnected: list.disconnected(),

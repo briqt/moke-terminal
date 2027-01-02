@@ -3,6 +3,22 @@
 
 use super::*;
 
+pub(super) fn connectable(card: &Value) -> bool {
+    card["source"] != "config" || configured(card)
+}
+
+pub(super) fn configured(card: &Value) -> bool {
+    card["mode"] == "native" || (card["mode"] == "local" && card["localSsh"] == true)
+}
+
+pub(super) fn menu_label(card: &Value) -> String {
+    if card["menuShowAddress"] == true || card["name"].as_str().is_none_or(str::is_empty) {
+        label(card)
+    } else {
+        hosts::host_name(card).to_owned()
+    }
+}
+
 pub(super) fn target(card: &Value) -> Value {
     if card["source"] == "config" {
         json!({"sshConfig":card["name"]})
