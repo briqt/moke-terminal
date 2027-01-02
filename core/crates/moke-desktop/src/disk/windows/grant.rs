@@ -82,6 +82,13 @@ fn regular(file: &File) -> Result<Stamp> {
         attributes: info.FileAttributes,
     })
 }
+fn measured(v: Version) -> Result<(u64, i64)> {
+    let ns = v
+        .modified
+        .checked_sub(116_444_736_000_000_000)
+        .and_then(|n| n.checked_mul(100));
+    Ok((v.size, ns.ok_or(Error::Invalid)?))
+}
 fn single(file: &File) -> Result<()> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the open file and the fixed-size result live through this call.
@@ -221,13 +228,31 @@ impl Grant {
             .map(|(file, _)| file)
     }
     pub(crate) fn inspect(&self) -> Result<(u64, i64)> {
-        let v = self.checked(FILE_READ_ATTRIBUTES, SHARE)?.1.version;
-        let ns = v
-            .modified
-            .checked_sub(116_444_736_000_000_000)
-            .and_then(|n| n.checked_mul(100))
-            .ok_or(Error::Invalid)?;
-        Ok((v.size, ns))
+        measured(self.checked(FILE_READ_ATTRIBUTES, SHARE)?.1.version)
+    }
+    /// The length of the file this download created and its time of change
+    /// now, in nanoseconds.
+    pub(crate) fn measure(&self) -> Result<(u64, i64)> {
+        if self.purpose != Purpose::Download || self.staged() {
+            return Err(Error::Invalid);
+        }
+        self.inspect()
+    }
+    /// Delete that file if it still has this length and time. Otherwise it
+    /// stays, and they are returned as they are now.
+    pub(crate) fn discard(&self, left: (u64, i64)) -> Result<Option<(u64, i64)>> {
+        if self.purpose != Purpose::Download || self.staged() {
+            return Err(Error::Invalid);
+        }
+        // Nothing else can write to it or rename it while it is held.
+        let (file, now) = self.checked(DELETE, FILE_SHARE_READ)?;
+        let now = measured(now.version)?;
+        if now != left {
+            return Ok(Some(now));
+        }
+        handles::delete(&file)?;
+        handles::close(file)?;
+        Ok(None)
     }
 
     #[cfg(test)]

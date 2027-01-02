@@ -4,6 +4,7 @@
 use super::*;
 use crate::disk::grant::Grant;
 use files::Key;
+use moke_kernel::files::queue::{Discarded, Leftover};
 use panel::{Input, Native, NativeResult, Reply, Source};
 use serde_json::{Value, json};
 
@@ -209,15 +210,35 @@ impl<S: Sink> Bridge<S> {
                 let shared = self.shared.clone();
                 let queue = self.queue.clone();
                 let files = self.provider.registry.clone();
-                let app = self.app.clone();
+                let (app, provider) = (self.app.clone(), self.provider.clone());
                 tokio::spawn(async move {
+                    // What ended only just now still lets go of its file.
+                    let mut changes = files.changes();
+                    let quiet = changes.wait_for(|_| {
+                        files.transfer_status(queue.run).is_none_or(|s| {
+                            let rows = &s.snapshot.rows;
+                            !rows
+                                .iter()
+                                .any(|r| !r.active() && s.draining.contains(&r.id))
+                        })
+                    });
+                    let _ = tokio::time::timeout(Duration::from_secs(5), quiet).await;
                     if let Some(snapshot) = files.snapshot(queue.run) {
-                        for (id, kind) in snapshot.leftovers {
-                            if kind == moke_kernel::files::queue::Leftover::Owned {
-                                queue.discard(id).await;
+                        let mut kept = vec![];
+                        for row in &snapshot.rows {
+                            let stays = match snapshot.leftovers.get(&row.id) {
+                                Some(Leftover::Owned) => matches!(
+                                    queue.discard(row.id.clone()).await,
+                                    Discarded::Kept | Discarded::Failed
+                                ),
+                                other => other.is_some(),
+                            };
+                            if stays {
+                                kept.push(row.uri.as_str());
                             }
                         }
                         files.clear_records(queue.run);
+                        provider.kept(kept.into_iter());
                         if let Some(after) = files.snapshot(queue.run) {
                             for row in snapshot.rows {
                                 if !after.rows.iter().any(|r| r.id == row.id) {

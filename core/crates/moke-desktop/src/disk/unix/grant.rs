@@ -33,6 +33,14 @@ impl Persistent {
     }
 }
 
+fn measured(info: &Stat) -> Result<(u64, i64)> {
+    let modified = info
+        .modified
+        .checked_mul(1_000_000_000)
+        .and_then(|s| s.checked_add(info.mtime_nsec));
+    Ok((info.size, modified.ok_or(Error::Invalid)?))
+}
+
 fn numbered(original: &[u8], index: u32) -> Vec<u8> {
     if index == 0 {
         return original.to_vec();
@@ -153,13 +161,43 @@ impl Grant {
         Ok(file)
     }
     pub(crate) fn inspect(&self) -> Result<(u64, i64)> {
-        let info = self.check(&self.checked()?)?;
-        let modified = info
-            .modified
-            .checked_mul(1_000_000_000)
-            .and_then(|s| s.checked_add(info.mtime_nsec))
-            .ok_or(Error::Invalid)?;
-        Ok((info.size, modified))
+        measured(&self.check(&self.checked()?)?)
+    }
+    /// The file this download created, if that is what has its name now.
+    fn partial(&self) -> Result<(File, Stat)> {
+        let (id, _) = self.selected.ok_or(Error::Invalid)?;
+        if self.usage != Use::Download || self.staged() {
+            return Err(Error::Invalid);
+        }
+        let dir = self.checked()?;
+        let info = stat(&dir, Some(&self.leaf()?))?;
+        id.verify(&info)?;
+        if info.kind() != EntryKind::Regular || info.links != 1 {
+            return Err(Error::Changed);
+        }
+        Ok((dir, info))
+    }
+    /// Its length and time of change now, in nanoseconds.
+    pub(crate) fn measure(&self) -> Result<(u64, i64)> {
+        measured(&self.partial()?.1)
+    }
+    /// Delete that file if it still has this length and time. Otherwise it
+    /// stays, and they are returned as they are now.
+    pub(crate) fn discard(&self, left: (u64, i64)) -> Result<Option<(u64, i64)>> {
+        let (dir, info) = self.partial()?;
+        let name = self.leaf()?;
+        // While it is open, no other file can get its number.
+        let file = at(&dir, &name, libc::O_RDONLY)?;
+        let opened = stat(&file, None)?;
+        opened.verify(info.id)?;
+        let now = measured(&opened)?;
+        if now != left {
+            return Ok(Some(now));
+        }
+        verify(&dir, &name, info.id)?;
+        // SAFETY: one terminated name under its verified parent.
+        mutate::status(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) })?;
+        Ok(None)
     }
     pub(crate) fn download(
         default: &Path,

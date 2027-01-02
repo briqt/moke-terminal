@@ -1336,7 +1336,7 @@ mod transfers {
 
     #[test]
     fn undo_releases_the_pane_and_exit_can_proceed_with_unsaved_downloads() {
-        use moke_kernel::files::queue::{Discarded, Storage};
+        use moke_kernel::files::queue::Storage;
         let (b, s) = remote();
         let (reg, mut jobs) = queue();
         for exit in [false, true] {
@@ -1391,17 +1391,51 @@ mod transfers {
                 ..
             }
         )));
-        assert!(matches!(
-            Jobs::discarded(Discarded::Kept),
-            Some(TransferEvent::Notice("files.partialKept"))
-        ));
-        assert!(matches!(
-            Jobs::discarded(Discarded::Failed),
-            Some(TransferEvent::Notice("files.removeFailed"))
-        ));
         jobs.reopen(&exit);
         jobs.upload(&reg, &b, plan(&b, s, "after"), Decision::Skip, 0)
             .unwrap();
+    }
+
+    #[test]
+    fn a_file_that_a_cancelled_download_leaves_is_named_once() {
+        use moke_kernel::files::queue::{Command, Leftover};
+        let (b, s) = remote();
+        let (reg, mut jobs) = queue();
+        let file = Download {
+            id: "d".into(),
+            name: key("a b"),
+            tree: String::new(),
+        };
+        jobs.download(&reg, &b, s, &connection(), vec![file], 0)
+            .unwrap();
+        let mut heard = |left: Option<Leftover>, draining: bool| {
+            let mut status = reg.transfer_status(1).unwrap();
+            status.snapshot.rows[0].uri = "file:d".into();
+            status.snapshot.leftovers = left.map(|kind| ("d".into(), kind)).into_iter().collect();
+            if draining {
+                status.draining.insert("d".into());
+            }
+            let events = jobs.update(&reg, &status, Duration::ZERO).into_iter();
+            let named = events.filter_map(|e| match e {
+                TransferEvent::Kept(uri) => Some(uri),
+                _ => None,
+            });
+            named.collect::<Vec<_>>()
+        };
+        let cancel = || reg.command(1, Command::Cancel { id: "d".into() });
+        assert!(heard(None, false).is_empty());
+        cancel();
+        // What it is before the writer has closed may still change.
+        assert!(heard(Some(Leftover::Kept), true).is_empty());
+        assert!(heard(Some(Leftover::Deleting), true).is_empty());
+        assert_eq!(heard(Some(Leftover::Kept), false), ["file:d"]);
+        assert!(heard(Some(Leftover::Kept), false).is_empty());
+        let c = connection();
+        let stamp = moke_kernel::files::transfer::stamp(c.binding, &c.target, c.epoch);
+        reg.retry(1, "d", None, stamp);
+        assert!(heard(None, false).is_empty());
+        cancel();
+        assert_eq!(heard(Some(Leftover::Kept), false), ["file:d"]);
     }
 
     #[test]

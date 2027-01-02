@@ -1340,6 +1340,59 @@ fn a_resumed_download_pins_both_original_objects_and_never_adopts_a_link() {
 }
 
 #[test]
+fn an_unfinished_download_is_deleted_only_as_the_task_left_it() {
+    use grant::Grant;
+    use std::io::Write;
+    let temp = Scratch::new();
+    let dir = temp.path();
+    let path = dir.join("log.txt");
+    let begin = || {
+        let (file, mut output) = Grant::download(dir, "log.txt", None).unwrap();
+        assert_eq!(file.path(), path);
+        output.write_all(b"part").unwrap();
+        drop(output);
+        // As after a restart.
+        let file = Grant::decode(&file.encode().unwrap()).unwrap();
+        let left = file.measure().unwrap();
+        (file, left)
+    };
+    let (file, left) = begin();
+    assert_eq!(left.0, 4);
+    assert_eq!(file.discard(left), Ok(None));
+    assert!(!path.exists());
+    assert_eq!(file.measure(), Err(Error::Missing));
+    assert_eq!(file.discard(left), Err(Error::Missing));
+
+    let (file, left) = begin();
+    let mut other = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    other.write_all(b"s").unwrap();
+    // A program still has it open to write.
+    assert!(file.discard(left).is_err());
+    drop(other);
+    let now = file.discard(left).unwrap().unwrap();
+    assert_eq!(now.0, 5);
+    assert_eq!(fs::read(&path).unwrap(), b"parts");
+
+    let moved = dir.join("moved.txt");
+    fs::rename(&path, &moved).unwrap();
+    assert_eq!(file.discard(now), Err(Error::Missing));
+    fs::write(&path, b"parts").unwrap();
+    assert_eq!(file.measure(), Err(Error::Changed));
+    assert_eq!(file.discard(now), Err(Error::Changed));
+    fs::remove_file(&path).unwrap();
+    fs::hard_link(&moved, &path).unwrap();
+    assert_eq!(file.discard(now), Err(Error::Changed));
+    assert_eq!(fs::read(&moved).unwrap(), b"parts");
+
+    fs::write(&path, b"local").unwrap();
+    let save = Grant::capture(&path, true).unwrap().encode().unwrap();
+    let (staged, _) = Grant::download(dir, "log.txt", Some(&save)).unwrap();
+    assert_eq!(staged.measure(), Err(Error::Invalid));
+    assert_eq!(staged.discard((0, 0)), Err(Error::Invalid));
+    assert!(staged.stage_path().exists());
+}
+
+#[test]
 fn staged_downloads_publish_only_over_an_unchanged_selection() {
     use grant::Grant;
     use std::io::Write;

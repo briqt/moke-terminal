@@ -490,8 +490,8 @@ pub(super) const TEXTS: &[Entry] = &[
     ),
     Entry(
         &["files.partialKept"],
-        "已移除传输记录，未删除本机文件。",
-        "Transfer record removed. The local file was kept.",
+        "无法安全删除未完成的下载，文件已保留。",
+        "Couldn't safely delete the unfinished download. The file was kept.",
     ),
     Entry(
         &["files.removeFailed"],
@@ -935,6 +935,24 @@ pub(crate) fn publish_failed(path: &std::path::Path, zh: bool) -> String {
         format!("无法保存下载的文件。请检查临时文件「{path}」。")
     } else {
         format!("Couldn’t save the download. Check the temporary file at “{path}”.")
+    }
+}
+
+/// `path` is that of the first of them.
+#[cfg(any(unix, windows))]
+pub(crate) fn partial_kept(path: &std::path::Path, count: usize, zh: bool) -> String {
+    let path = display_name(&path.to_string_lossy());
+    match (zh, count) {
+        (true, 1) => format!("无法安全删除未完成的下载，文件已保留。请检查「{path}」。"),
+        (true, n) => {
+            format!("无法安全删除 {n} 个未完成的下载，文件已保留。请检查「{path}」等文件。")
+        }
+        (false, 1) => format!(
+            "Couldn’t safely delete the unfinished download. The file was kept. Check “{path}”."
+        ),
+        (false, n) => format!(
+            "Couldn’t safely delete {n} unfinished downloads. The files were kept. Check “{path}” and the others."
+        ),
     }
 }
 

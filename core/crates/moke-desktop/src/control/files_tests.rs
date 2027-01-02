@@ -592,7 +592,7 @@ fn a_deletion_runs_to_its_end_after_its_request_has_closed() {
     let running = Arc::downgrade(&guard);
     let root = id(&d, 711);
     let queue = d
-        .start_files(root, "item:".into(), move |_, request, _| {
+        .start_files(root, "item:", move |_, request, _| {
             let (entered, mut gate) = (entered.clone(), gate.clone());
             let guard = guard.clone();
             async move {
@@ -653,4 +653,88 @@ fn a_deletion_runs_to_its_end_after_its_request_has_closed() {
         assert_eq!(end, moke_kernel::files::queue::Discarded::Deleted);
     });
     d.shutdown(Instant::now() + LIMIT);
+}
+
+/// Nothing keeps a record of a cancelled download, so its file must not outlive the app either.
+#[test]
+fn a_cancelled_download_takes_its_own_file_along_also_when_the_app_quits_at_once() {
+    use moke_kernel::files::queue::{Command, Leftover, Own, Version};
+    for quits in [false, true] {
+        let home = Scratch::new();
+        let mut d = home.open(4);
+        let (entered, mut ready) = tokio::sync::mpsc::unbounded_channel();
+        let deleted = Arc::new(std::sync::Mutex::new(vec![]));
+        let log = deleted.clone();
+        let root = id(&d, 711);
+        let own = Own::File(|uri| uri.starts_with("file:"));
+        let queue = d
+            .start_files(root, own, move |_, request, _| {
+                let (entered, log) = (entered.clone(), log.clone());
+                async move {
+                    match request {
+                        HostRequest::Transfer {
+                            call: TransferCall::Attempt { uri, .. },
+                        } => {
+                            entered.send(uri).unwrap();
+                            std::future::pending().await
+                        }
+                        HostRequest::Transfer {
+                            call: TransferCall::Measure { uri },
+                        } => HostAnswer::Stat {
+                            size: None,
+                            length: Some(7),
+                            modified: Some(if uri == "file:mine" { 1 } else { 2 }),
+                        },
+                        HostRequest::Transfer {
+                            call: TransferCall::Discard { uri, .. },
+                        } => {
+                            log.lock().unwrap().push(uri);
+                            HostAnswer::Done
+                        }
+                        request => localize(request),
+                    }
+                }
+            })
+            .unwrap();
+        let run = queue.run;
+        d.handle().block_on(async {
+            timeout(LIMIT, loaded(&d, run)).await.unwrap();
+            for name in ["mine", "changed"] {
+                let uri = format!("file:{name}");
+                let row = Row {
+                    uri: uri.clone(),
+                    left: Some(Version {
+                        length: 7,
+                        modified: 1,
+                    }),
+                    ..named(name)
+                };
+                d.files.enqueue(run, vec![(row, None)], None).unwrap();
+                let started = timeout(LIMIT, ready.recv()).await.unwrap();
+                assert_eq!(started, Some(uri));
+                d.files.command(run, Command::Cancel { id: name.into() });
+                if quits {
+                    break;
+                }
+                let status = when(&d, run, ended).await;
+                let row = status.snapshot.rows.iter().find(|r| r.id == name).unwrap();
+                assert_eq!(row.state, CheckpointState::Cancelled);
+                let left = status.snapshot.leftovers.get(name);
+                if name == "mine" {
+                    assert_eq!((row.uri.as_str(), row.done, left), ("", 0, None));
+                } else {
+                    assert_eq!(row.uri, "file:changed");
+                    assert_eq!(left, Some(&Leftover::Kept));
+                }
+            }
+            if !quits {
+                d.files.retry(run, "mine", None, None);
+                let started = timeout(LIMIT, ready.recv()).await.unwrap();
+                assert_eq!(started.as_deref(), Some(""));
+            }
+            assert!(timeout(LIMIT, d.finish_files()).await.unwrap());
+        });
+        d.shutdown(Instant::now() + LIMIT);
+        assert_eq!(*deleted.lock().unwrap(), ["file:mine"]);
+    }
 }

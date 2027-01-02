@@ -5,7 +5,7 @@ use super::*;
 use moke_domain::CheckpointState as State;
 use moke_kernel::{
     files::{
-        queue::{Command, Row, Storage},
+        queue::{Command, Own, Row, Storage},
         transfer::Transfers,
     },
     platform::{HostAnswer, HostRequest},
@@ -16,7 +16,7 @@ impl Desktop {
     pub fn start_files<F>(
         &mut self,
         root: OperationId,
-        downloads: String,
+        own: impl Into<Own>,
         answer: impl Fn(u64, HostRequest, u64) -> F + Send + Sync + 'static,
     ) -> Option<Arc<Transfers>>
     where
@@ -29,7 +29,7 @@ impl Desktop {
             return None;
         }
         self.control.file_host(answer);
-        let transfers = Transfers::start(&self.kernel, root, downloads)?;
+        let transfers = Transfers::start(&self.kernel, root, own)?;
         self.transfers = Some(transfers.clone());
         Some(transfers)
     }

@@ -54,6 +54,35 @@ struct Output {
     result: OnceLock<disk::Result<u64>>,
 }
 
+fn refused(error: disk::Error) -> Answer {
+    Answer::Refused {
+        reason: match error {
+            disk::Error::Denied | disk::Error::ReadOnly | disk::Error::NotPermitted => {
+                LocalRefusal::Denied
+            }
+            disk::Error::Missing => LocalRefusal::Missing,
+            disk::Error::Busy | disk::Error::InUse => LocalRefusal::Busy,
+            disk::Error::Changed | disk::Error::Offline => LocalRefusal::Unreadable,
+            _ => LocalRefusal::Other,
+        },
+    }
+}
+/// What is known of an unfinished download: what it is like now, or that it
+/// is gone. Another file in its place has nothing of it.
+fn partial(result: disk::Result<Option<(u64, i64)>>) -> Answer {
+    let (length, modified) = match result {
+        Ok(None) => return Answer::Done,
+        Ok(Some((length, modified))) => (length, Some(modified)),
+        Err(disk::Error::Changed) => (0, None),
+        Err(error) => return refused(error),
+    };
+    Answer::Stat {
+        size: None,
+        length: Some(length),
+        modified,
+    }
+}
+
 impl Provider {
     pub(super) fn new(
         d: &Desktop,
@@ -360,9 +389,21 @@ impl Provider {
                 }
                 Answer::Done
             }
-            // An ordinary Unix pathname is not a non-reusable system
-            // download ID. The kernel retains such files on record removal.
-            TransferCall::Measure { .. } | TransferCall::Discard { .. } => Answer::Failed,
+            TransferCall::Measure { uri } => {
+                partial(Grant::decode(&uri).and_then(|file| file.measure().map(Some)))
+            }
+            TransferCall::Discard {
+                uri,
+                length,
+                modified,
+            } => partial(Grant::decode(&uri).and_then(|file| file.discard((length, modified)))),
+        }
+    }
+
+    /// Name the unfinished downloads that stay though their records go.
+    pub(super) fn kept<'a>(&self, uris: impl Iterator<Item = &'a str>) {
+        if let Some(reason) = panel::events::kept(uris, self.zh) {
+            (self.notice)(serde_json::json!({"kind":"notice","reason":reason}));
         }
     }
 
@@ -543,19 +584,7 @@ impl Provider {
                     },
                 }
             }
-            other => self
-                .local(source, other, start)
-                .unwrap_or_else(|error| Answer::Refused {
-                    reason: match error {
-                        disk::Error::Denied | disk::Error::ReadOnly | disk::Error::NotPermitted => {
-                            LocalRefusal::Denied
-                        }
-                        disk::Error::Missing => LocalRefusal::Missing,
-                        disk::Error::Busy | disk::Error::InUse => LocalRefusal::Busy,
-                        disk::Error::Changed | disk::Error::Offline => LocalRefusal::Unreadable,
-                        _ => LocalRefusal::Other,
-                    },
-                }),
+            other => self.local(source, other, start).unwrap_or_else(refused),
         }
     }
     pub(super) async fn reply(self: Arc<Self>, source: u64, request: Call) -> Answer {

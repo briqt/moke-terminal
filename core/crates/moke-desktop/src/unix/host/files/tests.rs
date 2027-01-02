@@ -394,6 +394,76 @@ fn gated_panel_runs_in_an_isolated_shell() {
     hidden_panes_leave_the_keyboard_and_disk_alone();
     opening_a_panel_is_independent_of_surface_delivery();
     a_locked_record_store_leaves_time_for_shell_exit();
+    unfinished_downloads_go_with_their_records();
+}
+
+/// Without a server: what the records and the files say decides alone.
+fn unfinished_downloads_go_with_their_records() {
+    use crate::disk::grant::Grant;
+    use moke_kernel::files::queue::{Row, Version};
+    use std::io::Write;
+    let home = Home::new();
+    let dir = home.0.join("Downloads");
+    let mut shell = Shell::start(&home);
+    shell.open(1, None);
+    shell.show_panel();
+    let begin = |shell: &mut Shell, name: &str| {
+        let (file, mut output) = Grant::download(&dir, name, None).unwrap();
+        output.write_all(b"part").unwrap();
+        drop(output);
+        let (length, modified) = file.measure().unwrap();
+        shell.host.shared.files.get().unwrap().enqueue(Row {
+            id: name.into(),
+            host: "host".into(),
+            label: "host".into(),
+            upload: false,
+            path: format!("/{name}"),
+            name: name.into(),
+            uri: file.encode().unwrap(),
+            tree: String::new(),
+            actual_tree: Some(String::new()),
+            total: Some(8),
+            done: 4,
+            state: moke_domain::CheckpointState::Queued,
+            error: None,
+            size: Some(8),
+            modified: None,
+            verified: Some(true),
+            uid: None,
+            gid: None,
+            append: true,
+            created: 0,
+            destination: None,
+            server: None,
+            folder: None,
+            restart: None,
+            left: Some(Version { length, modified }),
+        });
+        // There is no connection to go on with.
+        shell.wait(|v| v["value"]["task"] == name && v["value"]["state"] == "failed");
+    };
+    let notice = |v: &Value| v["value"]["reason"]["code"] == "files.partialKept";
+    begin(&mut shell, "removed");
+    shell.panel(json!({"action":"transfer","task":"removed","operation":"remove"}));
+    shell.wait(|v| v["value"]["kind"] == "removeTransfer");
+    assert!(!dir.join("removed").exists());
+
+    begin(&mut shell, "cleared");
+    begin(&mut shell, "changed");
+    let changed = dir.join("changed");
+    let mut other = fs::OpenOptions::new().append(true).open(&changed).unwrap();
+    other.write_all(b"mine").unwrap();
+    assert!(!shell.events.iter().any(notice));
+    shell.panel(json!({"action":"clearRecords"}));
+    let said = shell.wait(notice);
+    let text = said["value"]["reason"]["text"].as_str().unwrap();
+    assert!(text.contains(changed.to_str().unwrap()), "{text}");
+    for _ in 0..2 {
+        shell.wait(|v| v["value"]["kind"] == "removeTransfer");
+    }
+    assert!(!dir.join("cleared").exists());
+    assert_eq!(fs::read(&changed).unwrap(), b"partmine");
+    shell.finish();
 }
 
 impl Shell {
@@ -943,6 +1013,9 @@ fn confirmed_save_as_cleans_up_or_publishes_without_losing_the_original() {
                 }
             }
         }
+        // The hidden copy is cleared away without a word.
+        let kept = |v: &Value| v["value"]["reason"]["code"] == "files.partialKept";
+        assert!(!s.events.iter().any(kept), "{scenario}");
         s.finish();
         assert_eq!(
             count(),
@@ -1059,5 +1132,129 @@ impl Shell {
         let id = self.send(json!({"op":"files","view":self.view,"action":"show"}));
         assert_eq!(self.wait(|v| v["id"] == id)["code"], "files.stale");
         assert_eq!(self.disk().reads.load(Ordering::SeqCst), reads);
+    }
+}
+
+#[test]
+#[ignore = "requires a throttled loopback SSH server with a big fixture file"]
+fn an_unfinished_download_goes_with_its_task_unless_somebody_changed_it() {
+    // What happens to the file before the task goes, and whether it stays then.
+    for (ends, named, change, stays) in [
+        ("cancel", false, "", false),
+        ("cancel", true, "", false),
+        ("remove", false, "", false),
+        ("remove", true, "", false),
+        ("clear", false, "", false),
+        ("reopen", false, "", false),
+        ("remove", false, "written", true),
+        ("clear", false, "written", true),
+        ("reopen", false, "written", true),
+        ("remove", false, "swapped", true),
+        ("clear", false, "swapped", true),
+        // It is somebody's own by then, and they know where.
+        ("remove", false, "renamed", false),
+    ] {
+        let case = format!("{ends} {named} {change}");
+        let home = Home::new();
+        let other = home.0.join("other");
+        fs::create_dir(&other).unwrap();
+        let path = if named {
+            other.join("chosen")
+        } else {
+            home.0.join("Downloads/big")
+        };
+        let mut s = Shell::persisted(&home);
+        s.ssh(1);
+        s.show_panel();
+        s.panel(json!({"action":"download","keys":["big"],"choose":named}));
+        if named {
+            s.native("saveAs", json!({"status":"destination","path":path}));
+        }
+        let row = |v: &Value, state: &str| {
+            v["event"] == "files"
+                && v["value"]["kind"] == "transfer"
+                && v["value"]["state"] == state
+        };
+        let begun =
+            |v: &Value| row(v, "running") && v["value"]["done"].as_u64().is_some_and(|n| n > 0);
+        let task = s.wait(begun)["value"]["task"].clone();
+        let failed = |s: &mut Shell| {
+            let last = s.wait(|v| row(v, "failed") && v["value"]["task"] == task);
+            if last["value"]["draining"] == true {
+                s.wait(|v| v["value"]["kind"] == "drained" && v["value"]["task"] == task);
+            }
+        };
+        let transfer = |s: &mut Shell, operation: &str| {
+            s.panel(json!({"action":"transfer","task":task,"operation":operation}));
+        };
+        if ends == "cancel" {
+            // Once more from the start, as nothing is left to go on from.
+            for again in [true, false] {
+                assert!(path.exists(), "{case}");
+                transfer(&mut s, "cancel");
+                // Shown once more when its file is gone, without any progress.
+                s.wait(|v| {
+                    row(v, "cancelled")
+                        && v["value"]["draining"] == false
+                        && v["value"]["done"] == 0
+                });
+                assert!(!path.exists(), "{case}");
+                if again {
+                    s.events.retain(|v| v["value"]["task"] != task);
+                    transfer(&mut s, "retry");
+                    let first = s.wait(|v| row(v, "running"));
+                    assert_eq!(first["value"]["done"], 0, "{case}");
+                    s.wait(begun);
+                }
+            }
+        } else {
+            let request = s.panel(json!({"action":"prepareClose","exit":false}))["request"].clone();
+            s.panel(json!({"action":"confirmClose","request":request}));
+            s.panel(json!({"action":"reopen","request":request}));
+            failed(&mut s);
+            // It can still be resumed.
+            assert!(fs::metadata(&path).unwrap().len() > 0, "{case}");
+            if ends == "reopen" {
+                s.finish();
+                s = Shell::persisted(&home);
+                s.open(1, None);
+                s.show_panel();
+                failed(&mut s);
+            }
+            let moved = other.join("moved");
+            match change {
+                "written" => {
+                    use std::io::Write;
+                    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+                    file.write_all(b"mine").unwrap();
+                }
+                "swapped" => {
+                    fs::rename(&path, &moved).unwrap();
+                    fs::write(&path, b"mine").unwrap();
+                }
+                "renamed" => fs::rename(&path, &moved).unwrap(),
+                _ => (),
+            }
+            s.events.clear();
+            if ends == "clear" {
+                s.panel(json!({"action":"clearRecords"}));
+            } else {
+                transfer(&mut s, "remove");
+            }
+            s.wait(|v| v["value"]["kind"] == "removeTransfer" && v["value"]["task"] == task);
+            assert_eq!(moved.exists(), ["swapped", "renamed"].contains(&change));
+        }
+        let notice = |v: &Value| v["value"]["reason"]["code"] == "files.partialKept";
+        if stays {
+            let said = s.wait(notice);
+            let text = said["value"]["reason"]["text"].as_str().unwrap();
+            assert!(text.contains(path.to_str().unwrap()), "{case}: {text}");
+            assert!(fs::read(&path).unwrap().ends_with(b"mine"), "{case}");
+        }
+        assert_eq!(path.exists(), stays, "{case}");
+        s.panel(json!({"action":"refresh"}));
+        assert!(!s.events.iter().any(notice), "{case}");
+        s.finish();
+        assert_eq!(path.exists(), stays, "{case}");
     }
 }

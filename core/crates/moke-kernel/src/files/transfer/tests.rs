@@ -807,7 +807,11 @@ async fn an_older_record_goes_on_only_where_everything_it_says_still_holds() {
                 for mut row in rows {
                     assert_eq!(row.verified, said, "{case}");
                     row.uri = format!("{DOWNLOADS}21");
-                    assert_eq!(leftover(&row, DOWNLOADS), Some(Leftover::Kept), "{case}");
+                    assert_eq!(
+                        leftover(&row, &DOWNLOADS.into()),
+                        Some(Leftover::Kept),
+                        "{case}"
+                    );
                 }
             }
         }
@@ -2451,7 +2455,7 @@ async fn a_file_that_anything_else_wrote_to_is_not_deleted_with_its_task() {
             f.path = dir.join("1");
             let list = |before, rows| {
                 f.files.stop_queue(before);
-                let run = f.files.start_queue(&format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR)).unwrap();
+                let run = f.files.start_queue(format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR)).unwrap();
                 let mut book = f.files.book.lock().unwrap();
                 book.queue.restore(run, rows, None, false);
                 run

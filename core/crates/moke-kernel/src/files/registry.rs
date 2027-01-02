@@ -272,8 +272,8 @@ impl Registry {
     pub fn running(&self, run: u64) -> bool {
         self.book.lock().unwrap().queue.live(run)
     }
-    /// `downloads` is the URI prefix of entries in system downloads.
-    pub fn start_queue(&self, downloads: &str) -> Option<u64> {
+    /// `own` is what shows that a file is the one a download created.
+    pub fn start_queue(&self, own: impl Into<super::queue::Own>) -> Option<u64> {
         let mut b = self.book.lock().unwrap();
         if b.queue.live(b.queue.run) {
             return None;
@@ -281,7 +281,7 @@ impl Registry {
         let run = b.queue.run + 1;
         b.queue = Queue {
             run,
-            downloads: downloads.into(),
+            own: own.into(),
             ..Queue::default()
         };
         self.notify();

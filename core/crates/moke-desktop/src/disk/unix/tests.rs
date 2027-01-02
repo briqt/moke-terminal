@@ -1330,6 +1330,78 @@ fn transfers_preserve_native_names_and_reopen_only_the_granted_file() {
 }
 
 #[test]
+fn an_unfinished_download_is_deleted_only_as_the_task_left_it() {
+    use grant::Grant;
+    use std::io::Write;
+    let home = Scratch::new();
+    let dir = home.path().join("folder");
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("log");
+    let begin = || {
+        let (file, mut output) = Grant::download(&dir, "log", None).unwrap();
+        assert_eq!(file.path(), path);
+        output.write_all(b"part").unwrap();
+        drop(output);
+        // As after a restart.
+        let file = Grant::decode(&file.encode().unwrap()).unwrap();
+        let left = file.measure().unwrap();
+        (file, left)
+    };
+    let (file, left) = begin();
+    assert_eq!(left.0, 4);
+    assert_eq!(file.discard(left), Ok(None));
+    assert!(!path.exists());
+    assert_eq!(file.measure(), Err(Error::Missing));
+    assert_eq!(file.discard(left), Err(Error::Missing));
+
+    // Somebody wrote to it: longer, or only later.
+    let (file, left) = begin();
+    let mut other = OpenOptions::new().append(true).open(&path).unwrap();
+    other.write_all(b"s").unwrap();
+    let now = file.discard(left).unwrap().unwrap();
+    assert_eq!(now.0, 5);
+    let later = fs::metadata(&path).unwrap().modified().unwrap() + Duration::from_secs(1);
+    other.set_modified(later).unwrap();
+    assert_eq!(file.discard(now), file.measure().map(Some));
+    assert_eq!(fs::read(&path).unwrap(), b"parts");
+    drop(other);
+
+    // It has another name now, and something else may have its own.
+    let moved = dir.join("moved");
+    fs::rename(&path, &moved).unwrap();
+    let now = (now.0, file.measure().map_or(now.1, |n| n.1));
+    assert_eq!(file.discard(now), Err(Error::Missing));
+    fs::write(&path, b"parts").unwrap();
+    assert_eq!(file.measure(), Err(Error::Changed));
+    assert_eq!(file.discard(now), Err(Error::Changed));
+    fs::remove_file(&path).unwrap();
+    symlink("moved", &path).unwrap();
+    assert_eq!(file.discard(now), Err(Error::Changed));
+    fs::remove_file(&path).unwrap();
+    // Or a second one.
+    fs::hard_link(&moved, &path).unwrap();
+    assert_eq!(file.measure(), Err(Error::Changed));
+    fs::remove_file(&path).unwrap();
+    assert_eq!(fs::read(&moved).unwrap(), b"parts");
+
+    // Its folder is not there, as on a disk that was removed.
+    let (file, left) = begin();
+    fs::rename(&dir, home.path().join("old")).unwrap();
+    assert_eq!(file.discard(left), Err(Error::Changed));
+    fs::create_dir(&dir).unwrap();
+    fs::write(&path, b"part").unwrap();
+    assert_eq!(file.discard(left), Err(Error::Changed));
+    assert_eq!(fs::read(&path).unwrap(), b"part");
+
+    // The hidden copy for a replacement goes on its own way.
+    let save = Grant::capture(&path, true).unwrap().encode().unwrap();
+    let (staged, _) = Grant::download(&dir, "log", Some(&save)).unwrap();
+    assert_eq!(staged.measure(), Err(Error::Invalid));
+    assert_eq!(staged.discard((0, 0)), Err(Error::Invalid));
+    assert!(staged.stage_path().exists());
+}
+
+#[test]
 fn staging_cleanup_never_removes_the_original_or_a_substitution() {
     use grant::Grant;
     use std::io::Write;

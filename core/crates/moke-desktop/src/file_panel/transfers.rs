@@ -47,6 +47,12 @@ impl Application {
     pub(super) fn status(&self) -> Result<TransferStatus> {
         self.registry.transfer_status(self.run).ok_or(STALE)
     }
+    /// A download as an earlier run left it.
+    #[cfg(all(test, unix))]
+    pub(super) fn enqueue(&self, row: moke_kernel::files::queue::Row) {
+        let rows = vec![(row, None)];
+        self.registry.enqueue(self.run, rows, None).unwrap();
+    }
     pub(super) fn take_cleanup(&self) -> bool {
         !self.cleanup.swap(true, Ordering::AcqRel)
     }
@@ -604,7 +610,7 @@ impl Window {
                 }
                 match status.snapshot.leftovers.get(task) {
                     Some(Leftover::Owned) => {
-                        let id = self.register(pane, Pending::Discard);
+                        let id = self.register(pane, Pending::Discard(row.uri.clone()));
                         self.work(Work::Discard {
                             id,
                             run: self.app.run,
@@ -619,7 +625,7 @@ impl Window {
                             return Ok(());
                         }
                         if other.is_some() {
-                            self.discarded(pane, Discarded::Kept);
+                            self.kept(pane, &row.uri);
                         }
                         Ok(())
                     }
@@ -655,9 +661,11 @@ impl Window {
         }
     }
 
-    pub(super) fn discarded(&mut self, pane: PaneId, outcome: Discarded) {
-        if let Some(TransferEvent::Notice(code)) = Jobs::discarded(outcome) {
-            self.notice(pane, code);
+    pub(super) fn discarded(&mut self, pane: PaneId, uri: &str, outcome: Discarded) {
+        match outcome {
+            Discarded::Deleted | Discarded::Unchanged => (),
+            Discarded::Kept => self.kept(pane, uri),
+            Discarded::Failed => self.notice(pane, "files.removeFailed"),
         }
     }
     fn row(&mut self, task: &Task) {
@@ -766,6 +774,7 @@ impl Window {
                 TransferEvent::Refresh{pane,directory}=>{
                     if self.browser.scope(*pane).and_then(|s|self.browser.directory(s)).is_some_and(|dir|matches!(dir,files::Directory::Remote{directory:d,..} if &d.path==directory)){self.refresh(*pane);}
                 }
+                TransferEvent::Kept(uri)=>self.kept(0,uri),
                 TransferEvent::Notice(code)|TransferEvent::Storage{notice:Some(code),..}=>self.notice(0,code),
                 TransferEvent::Storage{notice:None,..}=>()
             }

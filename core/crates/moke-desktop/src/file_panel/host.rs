@@ -11,7 +11,7 @@ mod provider;
 
 use crate::{
     control::Desktop,
-    disk,
+    disk::{self, grant::Grant},
     file_panel::{self as panel, Application, Job, NativeRequest, Panel, Work as Task},
     local_shell::PasteShell,
     protocol::{Events, Wake},
@@ -21,7 +21,7 @@ pub use moke_app::files::Content;
 use moke_app::files::{self, Binding, Connection, Context, Link as LinkState, Path, Scope};
 use moke_kernel::{
     control::OperationId,
-    files::{Registry, transfer::Transfers},
+    files::{Registry, queue::Own, transfer::Transfers},
     session::Session,
 };
 use provider::Provider;
@@ -108,6 +108,10 @@ impl Data {
     }
     pub fn copy(&self, view: u64, token: u64) -> Option<PathBuf> {
         self.copies.path(view, token)
+    }
+    #[cfg(all(test, unix))]
+    pub(crate) fn enqueue(&self, row: moke_kernel::files::queue::Row) {
+        self.app.enqueue(row);
     }
 }
 
@@ -228,7 +232,10 @@ impl<S: Sink> Bridge<S> {
             instance: d.port.instance(),
             serial: provider.next(),
         };
-        let queue = d.start_files(root, String::new(), move |source, request, _| {
+        // A grant names the file it created by more than its path. What is
+        // downloaded to replace another one goes its own way.
+        let own = Own::File(|uri| Grant::decode(uri).is_ok_and(|file| !file.staged()));
+        let queue = d.start_files(root, own, move |source, request, _| {
             callback.clone().reply(source, request)
         })?;
         let app = Application::new(d.files.clone(), queue.run);

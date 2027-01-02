@@ -10,7 +10,8 @@ use super::{
     fault::{network_lost, refused},
     local::{CreateKind, HostFiles, OpenMode, Opened},
     queue::{
-        Discard, Discarded, Failure, Hold, Job, Miss, Removal, Row, Sent, Storage, Ticket, Version,
+        Discard, Discarded, Failure, Hold, Job, Miss, Own, Removal, Row, Sent, Storage, Ticket,
+        Version,
     },
     registry::Stamp,
     remote::{Connector, Dialer, Pace, Remote, RemoteFile, SshHandshake, Stop, connect_expecting},
@@ -63,17 +64,17 @@ pub enum TransferCall {
     },
     DrainPipes,
     Drain,
-    /// The length now of an entry the queue created in system downloads, and
-    /// when its file last changed, in nanoseconds. Refused as missing when
-    /// the entry is gone.
+    /// The length now of a file the queue created, and when it last changed,
+    /// in nanoseconds. Refused as missing when it is gone. Without a time if
+    /// another file is there, or none can be found out.
     Measure {
         uri: String,
     },
-    /// Delete that entry if its file still has `length` and last changed at
+    /// Delete that file if it still has `length` and last changed at
     /// `modified`. The host measures it again right before deleting, which
     /// catches a change since the last measurement but not a program writing
-    /// at that very moment. Done once the entry is gone, answered with the
-    /// new measurement when it differs, refused while the entry is still
+    /// at that very moment. Done once the file is gone, answered with the
+    /// new measurement when it differs, refused while the file is still
     /// there after trying. A plain failure means that the request ended
     /// before anything was tried.
     Discard {
@@ -149,12 +150,13 @@ pub struct Transfers {
     finished: watch::Sender<bool>,
     bulk: Owner,
     blocks: TransferBlocks,
-    downloads: String,
+    own: Own,
 }
 impl Transfers {
-    pub fn start(kernel: &Kernel, root: OperationId, downloads: String) -> Option<Arc<Self>> {
+    pub fn start(kernel: &Kernel, root: OperationId, own: impl Into<Own>) -> Option<Arc<Self>> {
+        let own = own.into();
         let blocks = kernel.store.transfer_blocks()?;
-        let run = kernel.files.start_queue(&downloads)?;
+        let run = kernel.files.start_queue(own.clone())?;
         let this = Arc::new(Self {
             port: kernel.port.clone(),
             files: kernel.files.clone(),
@@ -168,7 +170,7 @@ impl Transfers {
             finished: watch::Sender::new(false),
             bulk: Owner::default(),
             blocks,
-            downloads,
+            own,
         });
         let worker = this.clone();
         kernel.handle().spawn(async move {
@@ -244,10 +246,10 @@ impl Transfers {
         match reply {
             StoreReply::Missing { .. } => Ok(checkpoint::Loaded::default()),
             StoreReply::Present { bytes, version } => {
-                let downloads = self.downloads.clone();
+                let own = self.own.clone();
                 let loaded = self
                     .rows(bytes.as_ref().len(), move |_, _| {
-                        checkpoint::decode(bytes.as_ref(), &downloads)
+                        checkpoint::decode(bytes.as_ref(), own.downloads())
                     })
                     .await
                     .ok_or(Miss::default())?;
@@ -438,6 +440,7 @@ impl Transfers {
         let files = &self.files;
         let mut signal = files.changes();
         let mut tasks = tokio::task::JoinSet::new();
+        let mut removals = tokio::task::JoinSet::new();
         loop {
             signal.borrow_and_update();
             if !files.book.lock().unwrap().queue.live(self.run) {
@@ -448,13 +451,27 @@ impl Transfers {
             {
                 tasks.spawn(acquire(self.clone(), job));
             }
+            self.forsake(&mut removals);
             tokio::select! {
                 _=signal.changed()=>(),
                 Some(result)=tasks.join_next(),if !tasks.is_empty()=>{result.expect("transfer worker failed");}
+                Some(result)=removals.join_next(),if !removals.is_empty()=>{result.expect("file removal failed");}
             }
         }
         while let Some(result) = tasks.join_next().await {
             result.expect("transfer worker failed");
+        }
+        while let Some(result) = removals.join_next().await {
+            result.expect("file removal failed");
+        }
+    }
+    /// Delete the files of cancelled downloads that nothing holds any more.
+    fn forsake(&self, removals: &mut tokio::task::JoinSet<()>) {
+        while let Some(discard) = self.files.claim_cancelled(self.run) {
+            let (files, port, root) = (self.files.clone(), self.port.clone(), self.root);
+            removals.spawn(async move {
+                delete(&files, &port, root, discard).await;
+            });
         }
     }
 }
@@ -2019,12 +2036,8 @@ impl Attempt<'_> {
             e.row.gid = source.gid;
         };
         if !existing {
-            self.update(|e| {
-                e.row.uri = uri.clone();
-                e.row.append = can_position(&output);
-                e.row.actual_tree.clone_from(&output.actual_tree);
-                verified(e);
-            })?;
+            // Noted before the row leads to it: a row that is cancelled right
+            // then needs this to show which file may go with it.
             let written = self.written.clone();
             let created = uri.clone();
             output = self
@@ -2038,6 +2051,12 @@ impl Attempt<'_> {
                     Ok(output)
                 })
                 .await?;
+            self.update(|e| {
+                e.row.uri = uri.clone();
+                e.row.append = can_position(&output);
+                e.row.actual_tree.clone_from(&output.actual_tree);
+                verified(e);
+            })?;
         }
         self.destination().await?;
         if !remote

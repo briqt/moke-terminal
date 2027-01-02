@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::disk::grant::Grant;
 use moke_domain::files::{Icon, Sort, display_name};
 use std::ffi::OsStr;
 
@@ -35,6 +36,20 @@ pub(super) fn retained(copy: RetainedCopy, zh: bool) -> Value {
     info["persistent"] = (!copy.confirmed).into();
     info["gone"] = json!(message::text("files.copyGone", zh));
     info
+}
+
+/// Where unfinished downloads are that were not deleted. The hidden copy of
+/// one that was to replace a file is no such download, and goes separately.
+pub(super) fn kept<'a>(uris: impl Iterator<Item = &'a str>, zh: bool) -> Option<Value> {
+    let files = uris.map(|uri| Grant::decode(uri).ok());
+    let files: Vec<_> = files
+        .filter(|file| !file.as_ref().is_some_and(Grant::staged))
+        .collect();
+    let mut reason = (!files.is_empty()).then(|| message("files.partialKept", zh))?;
+    if let Some(file) = files.iter().flatten().next() {
+        reason["text"] = text::partial_kept(&file.path(), files.len(), zh).into();
+    }
+    Some(reason)
 }
 
 fn path_value(path: &Path) -> Value {
@@ -115,6 +130,11 @@ fn block(block: Block, window: &Window, scope: Scope) -> Value {
 impl Window {
     pub(super) fn emit(&mut self, pane: PaneId, value: Value) {
         self.out.events.push((pane, value));
+    }
+    pub(super) fn kept(&mut self, pane: PaneId, uri: &str) {
+        if let Some(reason) = kept([uri].into_iter(), self.zh) {
+            self.emit(pane, json!({"kind":"notice","reason":reason}));
+        }
     }
     pub(super) fn notice(&mut self, pane: PaneId, code: &str) {
         self.emit(

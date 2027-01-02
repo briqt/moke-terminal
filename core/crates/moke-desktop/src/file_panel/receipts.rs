@@ -11,7 +11,8 @@ pub(super) enum Pending {
     Trash(Item, Duration),
     Verify(u64, Key, bool),
     Native,
-    Discard,
+    /// The file of the row that is to go.
+    Discard(String),
     Preview,
     ConfirmImage,
     Export,
@@ -212,8 +213,10 @@ impl Window {
                     self.copy_effect(pane, effect);
                 }
             }
-            (Pending::Discard, Some(Reply::Discarded(result))) => self.discarded(pane, result),
-            (Pending::Discard, None) => self.notice(pane, "files.requestEnded"),
+            (Pending::Discard(uri), Some(Reply::Discarded(result))) => {
+                self.discarded(pane, &uri, result)
+            }
+            (Pending::Discard(_), None) => self.notice(pane, "files.requestEnded"),
             (Pending::Native, Some(Reply::Native(result))) => {
                 if let Err(code) = result {
                     self.notice(pane, code);

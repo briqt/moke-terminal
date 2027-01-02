@@ -12,7 +12,7 @@ use moke_kernel::{
     control::OperationId,
     files::{
         Registry, page,
-        queue::{Command, Discarded, Failure, Hold, Row, Storage, TransferStatus},
+        queue::{Command, Failure, Hold, Leftover, Row, Storage, TransferStatus},
         registry::Refusal,
         transfer::{TransferCall, stamp},
     },
@@ -272,6 +272,8 @@ impl Task {
 pub enum TransferEvent {
     Row(Box<Task>),
     Remove(String),
+    /// A cancelled download whose file, by its URI, was not deleted.
+    Kept(String),
     /// Only availability changed. Never replay the completion notice.
     Drained(String),
     Refresh {
@@ -350,6 +352,8 @@ pub struct Jobs {
     shown: HashMap<String, Shown>,
     storage: Option<(Storage, Option<Hold>)>,
     discarded: (bool, Option<u64>),
+    /// Cancelled tasks of which the user heard that their file stays.
+    kept: HashSet<String>,
     order: Vec<String>,
     deadline: Option<Duration>,
 }
@@ -364,6 +368,7 @@ impl Jobs {
             shown: HashMap::new(),
             storage: None,
             discarded: (false, None),
+            kept: HashSet::new(),
             order: vec![],
             deadline: None,
         }
@@ -701,14 +706,6 @@ impl Jobs {
         CloseState::Ready
     }
 
-    pub fn discarded(result: Discarded) -> Option<TransferEvent> {
-        match result {
-            Discarded::Deleted | Discarded::Unchanged => None,
-            Discarded::Kept => Some(TransferEvent::Notice("files.partialKept")),
-            Discarded::Failed => Some(TransferEvent::Notice("files.removeFailed")),
-        }
-    }
-
     pub fn show(&self) -> impl Iterator<Item = &Task> {
         self.order
             .iter()
@@ -767,7 +764,16 @@ impl Jobs {
         });
         self.owners
             .retain(|id, _| live.contains(id) || status.draining.contains(id));
+        self.kept.retain(|id| live.contains(id));
         for row in &status.snapshot.rows {
+            let stays = row.state == State::Cancelled
+                && !status.draining.contains(&row.id)
+                && status.snapshot.leftovers.get(&row.id) == Some(&Leftover::Kept);
+            if !stays {
+                self.kept.remove(&row.id);
+            } else if self.kept.insert(row.id.clone()) {
+                result.push(TransferEvent::Kept(row.uri.clone()));
+            }
             let item = Task {
                 id: row.id.clone(),
                 host: row.host.clone(),
