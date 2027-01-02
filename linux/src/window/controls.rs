@@ -529,7 +529,14 @@ impl Window {
         keys.connect_key_released(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_, _, code, _| ui.released(code)
+            move |_, key, code, _| {
+                if matches!(key, gdk::Key::Delete | gdk::Key::space)
+                    && let Some(files) = &ui.files
+                {
+                    files.release_key(Some(key));
+                }
+                ui.released(code)
+            }
         ));
         keys.connect_key_pressed(glib::clone!(
             #[weak(rename_to=ui)]

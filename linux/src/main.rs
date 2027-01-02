@@ -4,6 +4,7 @@
 mod fonts;
 mod input;
 mod paint;
+mod picture;
 mod storage;
 mod terminal;
 mod window;
@@ -17,6 +18,9 @@ fn register_icons() {
 }
 
 fn main() -> glib::ExitCode {
+    if let Some(code) = picture::worker() {
+        return code;
+    }
     fonts::register();
     register_icons();
     glib::set_application_name("Moke Terminal");

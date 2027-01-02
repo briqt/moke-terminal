@@ -662,6 +662,14 @@ impl Window {
             };
             let cmd = json!({"op":"close","view":view,"attempt":attempt,"closeToken":token});
             let note = self.close_note(view, &json!({ "check": data }));
+            if self.close_with_files(
+                view,
+                if data["action"] == "close" { "" } else { &note },
+                cmd.clone(),
+                !force,
+            ) {
+                return true;
+            }
             if data["action"] == "close" || note.is_empty() {
                 if force {
                     self.request(cmd);

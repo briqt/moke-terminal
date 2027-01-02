@@ -219,3 +219,318 @@ pub(in crate::window) fn exercise(ui: &Rc<Window>, dir: &Path) {
     files.show(false);
     assert_eq!(files.sent.get(), 0);
 }
+
+pub(in crate::window) fn actions(ui: &Rc<Window>, dir: &Path) {
+    use gdk::{Key, ModifierType};
+    let p = ui.files.as_ref().unwrap();
+    let first = ui.pane().focus.get().view;
+    // Replaying geometry (including another window's saved layout)
+    // does not install a second entry point.
+    let button = p.toggle.clone();
+    let parent = button.parent().unwrap();
+    let items = parent.observe_children();
+    let n = items.n_items();
+    for width in [280, 560, 340] {
+        p.restore(&json!({"filesOpen":false,"filesWidth":width}));
+        assert_eq!(items.n_items(), n);
+        assert_eq!(button.parent(), Some(parent.clone()));
+    }
+    let root = dir.join("Project");
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::write(root.join("notes.txt"), b"Hello\nsource text\nmore").unwrap();
+    fs::write(root.join("readme.txt"), b"more").unwrap();
+    fs::write(root.join("roll.txt"), b"another").unwrap();
+    let bytes = (0..240)
+        .flat_map(|y| (0..480).flat_map(move |x| [x as u8, y as u8, 180]))
+        .collect::<Vec<_>>();
+    gdk::MemoryTexture::new(
+        480,
+        240,
+        gdk::MemoryFormat::R8g8b8,
+        &glib::Bytes::from_owned(bytes),
+        480 * 3,
+    )
+    .save_to_png(root.join("colors.png"))
+    .unwrap();
+    fs::write(root.join("broken.png"), b"\x89PNG\r\n\x1a\ninvalid").unwrap();
+    let compact = format!("{}ab🙂cd\r\n{}", "x".repeat(4094), "y".repeat(8000));
+    fs::write(root.join("compact.txt"), compact.as_bytes()).unwrap();
+    let plain = |key| p.key(ui, key, ModifierType::empty());
+    p.show(true);
+    until("home", || p.model.borrow().complete);
+    p.send("navigate", json!({"path":root}));
+    let index = |name: &str| p.model.borrow().index(&json!(name));
+    until("project", || {
+        p.model.borrow().complete && index("notes.txt").is_some()
+    });
+    let select = |name: &str| {
+        let i = index(name).unwrap();
+        until("mapped rows", || p.list.is_mapped() && p.list.width() > 100);
+        p.focus();
+        p.list.scroll_to(i, gtk::ListScrollFlags::FOCUS, None);
+        p.selection.select_item(i, true);
+        until("selected file focused", || {
+            p.cursor().is_some_and(|v| v.1 == name)
+        });
+        until("selection reply", || {
+            p.selecting.get().is_none() && p.selected.borrow().contains(&json!(name))
+        });
+    };
+    select("notes.txt");
+    assert!(plain(Key::r));
+    assert_eq!(p.cursor().unwrap().1, "readme.txt");
+    assert!(plain(Key::r));
+    assert_eq!(p.cursor().unwrap().1, "roll.txt");
+    select("notes.txt");
+    assert!(plain(Key::space));
+    until("text", || {
+        p.preview.active() && p.preview.text.buffer().char_count() == 22
+    });
+    assert!(plain(Key::space));
+    assert!(!p.pending.borrow().values().any(|op| op.action == "back"));
+    p.release_key(Some(Key::space));
+    capture(ui, dir, "11-text.png");
+    p.preview.wrap();
+    assert_eq!(p.preview.text.wrap_mode(), gtk::WrapMode::WordChar);
+    p.preview.find();
+    p.preview.search.set_text("more");
+    until("found", || p.preview.text.buffer().has_selection());
+    p.preview.close_search();
+    ui.open_pane(None);
+    until("other shell", || {
+        ui.pane().focus.get().view != first && ui.pane().screen.context().is_some()
+    });
+    ui.select(first);
+    until("restore preview", || {
+        p.preview.active() && p.preview.text.buffer().char_count() == 22
+    });
+    assert!(ui.pane().screen.has_focus());
+    crate::window::tests::enter(ui, "echo a-restored-'tab'");
+    until("keyboard still in terminal", || {
+        ui.pane().screen.output().contains("a-restored-tab")
+    });
+    p.preview.focus();
+    assert!(plain(Key::Escape));
+    until("back", || !p.preview.active() && p.model.borrow().complete);
+    select("notes.txt");
+    ui.pane().focus_terminal();
+    ui.pane()
+        .screen
+        .context()
+        .unwrap()
+        .emit_by_name::<()>("commit", &[&"printf 'inserted<%s>\\n' "]);
+    p.focus();
+    p.row_action("insert");
+    until("path inserted", || {
+        ui.pane().screen.has_focus() && ui.pane().screen.output().contains("notes.txt")
+    });
+    assert!(!ui.pane().screen.output().contains("inserted</"));
+    crate::window::tests::enter(ui, "");
+    until("quoted path", || {
+        ui.pane()
+            .screen
+            .output()
+            .contains(&format!("inserted<{}>", root.join("notes.txt").display()))
+    });
+    select("compact.txt");
+    p.row_action("preview");
+    let preview = &p.preview;
+    until("bounded paragraphs", || {
+        preview.is_text() && preview.text.buffer().line_count() >= 4
+    });
+    preview.find();
+    preview.search.set_text("ab🙂cd");
+    let buffer = preview.text.buffer();
+    until("find across a display break", || buffer.has_selection());
+    let (a, b) = buffer.selection_bounds().unwrap();
+    assert_eq!(buffer.text(&a, &b, false), "ab🙂cd");
+    preview.close_search();
+    let (a, b) = buffer.bounds();
+    buffer.select_range(&a, &b);
+    preview.text.emit_by_name::<()>("copy-clipboard", &[]);
+    let copied = Rc::new(RefCell::new(None));
+    let result = copied.clone();
+    preview
+        .text
+        .clipboard()
+        .read_text_async(gio::Cancellable::NONE, move |v| {
+            result.replace(v.unwrap());
+        });
+    until("copy source", || copied.borrow().is_some());
+    assert!(copied.borrow().as_deref() == Some(compact.as_str()));
+    assert!(plain(Key::Escape));
+    until("return from long paragraph", || !preview.active());
+    select("colors.png");
+    assert!(plain(Key::space));
+    p.release_key(Some(Key::space));
+    until("image", || p.preview.showing("image"));
+    assert_eq!(
+        p.preview.picture.paintable().unwrap().intrinsic_width(),
+        480
+    );
+    capture(ui, dir, "14-image.png");
+    assert!(plain(Key::Return));
+    assert!(!p.preview.picture.can_shrink());
+    assert!(plain(Key::Escape));
+    until("return from image", || !p.preview.active());
+    select("broken.png");
+    assert!(plain(Key::space));
+    p.release_key(Some(Key::space));
+    until("decode failed", || {
+        p.preview.message.label() == label("imageError")
+    });
+    assert!(p.preview.showing("info"));
+    assert!(plain(Key::Escape));
+    until("return from info", || !p.preview.active());
+    select("notes.txt");
+    assert!(plain(Key::F2));
+    until("inline field", || p.editor.held());
+    p.editor.field.set_text("discard.txt");
+    assert!(plain(Key::Escape));
+    until("cancel edit", || {
+        !p.editor.active() && p.pending.borrow().is_empty()
+    });
+    assert!(!root.join("discard.txt").exists());
+    assert!(plain(Key::F2));
+    until("rename", || p.editor.active() && p.editor.held());
+    assert_eq!(p.editor.field.selection_bounds(), Some((0, 5)));
+    p.editor.field.set_text("readme.txt");
+    p.editor.field.emit_activate();
+    until("duplicate", || p.editor.error.is_visible());
+    capture(ui, dir, "12-duplicate.png");
+    ui.pane().focus_terminal();
+    p.editor.field.grab_focus();
+    ui.pane().focus_terminal();
+    assert!(!p.pending.borrow().values().any(|op| op.action == "submit"));
+    p.editor.field.grab_focus();
+    p.editor.field.set_text("renamed.txt");
+    p.editor.field.emit_activate();
+    until("renamed", || {
+        !p.editor.active() && index("renamed.txt").is_some()
+    });
+    assert_eq!(fs::read(root.join("readme.txt")).unwrap(), b"more");
+    p.action("newFolder", &p.target(presentation::Menu::More));
+    until("create", || p.editor.active() && p.editor.held());
+    p.editor.field.set_text("assets");
+    p.editor.field.emit_activate();
+    until("created", || index("assets").is_some());
+    let input = dir.join("sample.txt");
+    fs::write(&input, b"copy").unwrap();
+    let y = f64::from(index("assets").unwrap() * HEIGHT) + 10.;
+    assert_eq!(p.drag_at(45., y), gdk::DragAction::COPY);
+    assert!(p.activity.drag.label().contains("Project"));
+    assert!(!p.activity.drag.label().contains("assets"));
+    capture(ui, dir, "15-drop.png");
+    assert!(p.deliver(vec![json!(input)]));
+    until("drop", || index("sample.txt").is_some());
+    assert_eq!(fs::read(root.join("sample.txt")).unwrap(), b"copy");
+    select("sample.txt");
+    assert!(plain(Key::Delete));
+    assert!(plain(Key::Delete));
+    assert_eq!(
+        p.pending
+            .borrow()
+            .values()
+            .filter(|v| v.action == "delete")
+            .count(),
+        1
+    );
+    p.release_key(Some(Key::Delete));
+    until("trash", || index("sample.txt").is_none());
+    assert!(input.exists());
+    assert!(!root.join("sample.txt").exists());
+    p.open(index("assets").unwrap());
+    until("empty directory", || {
+        p.model.borrow().complete && p.model.borrow().rows.is_empty() && p.status.is_visible()
+    });
+    capture(ui, dir, "10-empty.png");
+    assert!(p.list.is_mapped());
+    assert!(p.drop_area.is_mapped() && p.drop_area.height() > 100);
+    assert_eq!(p.drag_at(45., 44.), gdk::DragAction::COPY);
+    assert!(p.activity.drag.label().contains("assets"));
+    assert!(p.deliver(vec![json!(input)]));
+    until("copy to empty directory", || index("sample.txt").is_some());
+    let many = root.join("Many");
+    for i in 0..220 {
+        fs::create_dir_all(many.join(format!("{i:04}"))).unwrap();
+    }
+    let deep = many.join("0200");
+    for i in 0..240 {
+        fs::write(deep.join(format!("{i:04}.txt")), b"x").unwrap();
+    }
+    p.send("navigate", json!({"path":many}));
+    until("long directory", || {
+        p.model.borrow().complete && index("0200").is_some()
+    });
+    select("0200");
+    until("bottom of list", || p.scroll.vadjustment().value() > 3000.);
+    p.open(index("0200").unwrap());
+    until("child", || {
+        p.model.borrow().complete && index("0239.txt").is_some()
+    });
+    capture(ui, dir, "13-enter.png");
+    assert!(p.scroll.vadjustment().value() < 1.);
+    let focused = p.list.focus_child().unwrap();
+    assert!(
+        p.bound.borrow().keys().any(|slot| slot.position() == 0
+            && slot.child().and_then(|w| w.parent()).as_ref() == Some(&focused)),
+        "new folder starts on the first row"
+    );
+    assert!(plain(Key::BackSpace));
+    until("parent", || {
+        p.model.borrow().complete && index("0200").is_some()
+    });
+    capture(ui, dir, "16-parent.png");
+    assert!(p.scroll.vadjustment().value() < 1.);
+    select("0200");
+    until("scrolled down", || p.scroll.vadjustment().value() > 3000.);
+    p.remember();
+    let top = p.top().unwrap();
+    p.show(false);
+    p.show(true);
+    until("replayed", || {
+        p.model.borrow().complete && index("0200").is_some()
+    });
+    capture(ui, dir, "17-restored.png");
+    assert_eq!(p.top(), Some(top.clone()));
+    let top_index = p.model.borrow().index(&top.0).unwrap();
+    assert!(
+        p.bound.borrow().iter().any(|(item, cell)| {
+            item.position() == top_index
+                && cell
+                    .as_ref()
+                    .is_some_and(|cell| cell.name.is_mapped() && cell.name.label() == text(&top.0))
+        }),
+        "anchored row has a visible name"
+    );
+    p.activity.check_stop(p);
+    fs::remove_file(root.join("colors.png")).unwrap();
+    fs::remove_file(root.join("broken.png")).unwrap();
+    p.show(false);
+    let dialog = || {
+        ui.window
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+    };
+    let close = || {
+        assert!(ui.close_with_files(
+            first,
+            "Foreground process",
+            json!({"op":"close","view":first}),
+            false
+        ));
+        until("close confirmation", || dialog().is_some());
+        dialog().unwrap()
+    };
+    crate::window::tests::respond(ui, &close(), "cancel");
+    until("abort close", || !ui.confirming.get() && dialog().is_none());
+    assert_eq!(ui.pane().focus.get().view, first);
+    ui.request_close(first);
+    until("close session", || {
+        ui.last_closed() == Some(first) && !ui.confirming.get()
+    });
+    ui.request(json!({"op":"undo","view":first}));
+    until("undo", || {
+        ui.pane().focus.get().view == first && ui.last_closed().is_none()
+    });
+}

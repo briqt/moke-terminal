@@ -30,7 +30,7 @@ cleanup() {
 trap cleanup EXIT
 
 # A name that matches nothing would pass.
-scenarios=(desktop_session backup_session file_inspector multiplex_session upload_clipboard session_rows hosts_parity terminal_keys terminal_symbols)
+scenarios=(desktop_session backup_session file_inspector file_actions multiplex_session upload_clipboard session_rows hosts_parity terminal_keys terminal_symbols)
 "$tests" --list --ignored --format terse >"$work/tests"
 pointer=(a_menu_opens_where_the_click_ends nothing_covers_an_open_menu a_mouse_that_is_pulled_out_opens_no_menu a_gliding_list_stops_for_the_session_on_show split_terminals drag_panes)
 cases=("${scenarios[@]/#/window::tests::}" "${pointer[@]/#/window::tests::pointer::}" window::tests::sidebar::current_session_in_view window::tests::sidebar::session_sections window::network::tests::deleting_the_network_of_the_last_session_keeps_the_result_visible)
@@ -74,7 +74,9 @@ session() {
   wtype -s 240000 -k Shift_L &
   keyboard=$!
   timeout 15 bash -c 'until swaymsg -t get_inputs -r | grep -q keyboard; do sleep 0.1; done'
-  if [[ $2 == window::tests::file_inspector ]]; then export MOKE_FILES=1; fi
+  if [[ $2 == window::tests::file_inspector || $2 == window::tests::file_actions ]]; then
+    export MOKE_FILES=1 HOME="$MOKE_TEST_HOME" XDG_DATA_HOME="$MOKE_TEST_HOME/data"
+  fi
   if [[ $2 == window::tests::pointer::split_terminals || $2 == window::tests::pointer::drag_panes ]]; then export MOKE_SPLITS=1; fi
   local command=("$1" "$2" --ignored --exact --test-threads=1)
   if [[ $2 == window::network::* ]]; then

@@ -431,6 +431,9 @@ impl Window {
                 if !window.is_active() {
                     owner.cancel_pane_drag();
                     owner.cancel_drag();
+                    if let Some(files) = &owner.files {
+                        files.release_key(None)
+                    }
                 }
                 for pane in owner.views() {
                     pane.set_focus(window.is_active());
@@ -1303,6 +1306,9 @@ impl Window {
             return;
         }
         if !force && view > 0 && !self.should_confirm() {
+            if self.close_with_files(view, "", json!({"op":"close","view":view}), true) {
+                return;
+            }
             self.unconfirmed_close(view, json!({"op":"close","view":view}));
             return;
         }
@@ -1318,7 +1324,10 @@ impl Window {
         }
         let id = self.next();
         if self.host.command(id, command.to_string().as_bytes()) != protocol::OK {
-            self.confirm_close(view, &self.close_note(view, &json!({"local":null})));
+            let note = self.close_note(view, &json!({"local":null}));
+            if !self.close_with_files(view, &note, json!({"op":"close","view":view}), false) {
+                self.confirm_close(view, &note);
+            }
             return;
         }
         self.checking.set(Some((id, view, force)));
@@ -1379,6 +1388,14 @@ impl Window {
 
     fn decide_close(self: &Rc<Self>, view: u64, force: bool, question: &Value) {
         let note = self.close_note(view, question);
+        if self.close_with_files(
+            view,
+            &note,
+            json!({"op":"close","view":view}),
+            !force && view > 0 && self.panes.borrow().len() > 1,
+        ) {
+            return;
+        }
         if !note.is_empty() {
             self.confirm_close(view, &note);
         } else if !force && view > 0 && self.panes.borrow().len() > 1 {
@@ -1417,6 +1434,9 @@ impl Window {
         }
         self.transport.take();
         self.stop_backups();
+        if let Some(panel) = &self.files {
+            panel.stop()
+        }
         self.stop_network_panel();
         self.checking.take();
         for v in self.views() {

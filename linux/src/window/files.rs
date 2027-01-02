@@ -3,14 +3,21 @@
 
 //! The file browser follows the selected view. Operations identify a row
 //! by its original key and the revision on which the gesture started.
+mod actions;
+mod activity;
+mod closing;
 mod controls;
+mod drag;
+mod editor;
 mod listing;
 mod model;
+mod native;
+mod preview;
 mod table;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::exercise;
+pub(super) use tests::{actions, exercise};
 
 use super::*;
 use listing::{Change, Listing};
@@ -39,11 +46,22 @@ pub(super) struct Files {
     arranging: Cell<bool>,
     current: Cell<u64>,
     sent: Cell<u64>,
+    announced: Cell<u64>,
     visible_call: Cell<Option<(u64, u64, bool)>>,
     composing: Cell<bool>,
     cursor_target: RefCell<Option<(u32, Value)>>,
     pending: RefCell<HashMap<u64, Sent>>,
     panel: gtk::Box,
+    editor: editor::Editor,
+    actions: actions::Actions,
+    closing: RefCell<Option<Rc<closing::Decision>>>,
+    preview: preview::Preview,
+    pages: gtk::Stack,
+    activity: activity::Activity,
+    drag: RefCell<Option<drag::Target>>,
+    drop_area: gtk::Box,
+    layer: gtk::Overlay,
+    new_folder: Cell<bool>,
     crumbs: gtk::Box,
     path: gtk::Entry,
     submission: Cell<Option<u64>>,
@@ -156,15 +174,42 @@ impl Files {
             .vexpand(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .build();
-        panel.append(&bar);
-        panel.append(&filter);
-        panel.append(&status);
-        panel.append(&scroll);
+        let browse = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        browse.append(&bar);
+        browse.append(&filter);
+        let drop_area = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .vexpand(true)
+            .build();
+        drop_area.append(&status);
+        let layer = gtk::Overlay::builder().child(&scroll).vexpand(true).build();
+        drop_area.append(&layer);
+        browse.append(&drop_area);
+        let pages = gtk::Stack::builder()
+            .vexpand(true)
+            .hhomogeneous(false)
+            .vhomogeneous(false)
+            .build();
+        pages.add_named(&browse, Some("browse"));
+        let preview = preview::Preview::new();
+        pages.add_named(&preview.page, Some("preview"));
+        panel.append(&pages);
+        let activity = activity::Activity::new(&panel);
         let files = Rc::new(Self {
             ui,
             split,
             toggle,
             panel,
+            editor: editor::Editor::new(),
+            preview,
+            pages,
+            activity,
+            actions: Default::default(),
+            closing: Default::default(),
+            drag: Default::default(),
+            drop_area,
+            layer: layer.clone(),
+            new_folder: Default::default(),
             crumbs,
             path,
             filter,
@@ -183,6 +228,7 @@ impl Files {
             shown: Default::default(),
             current: Default::default(),
             sent: Default::default(),
+            announced: Default::default(),
             visible_call: Default::default(),
             composing: Default::default(),
             cursor_target: Default::default(),
@@ -203,11 +249,21 @@ impl Files {
         });
         files.install_table();
         files.controls();
+        files.editor.mount(&layer, &files);
+        files.preview.install(&files);
+        files.activity.install(&files);
+        files.setup_drop();
         files
     }
 
     pub fn install(self: &Rc<Self>, ui: &Rc<Window>, bar: &adw::HeaderBar, body: &gtk::Overlay) {
         bar.pack_end(&self.toggle);
+        ui.headers.side.add_bottom_bar(&self.activity.sidebar);
+        ui.window.connect_visible_dialog_notify(glib::clone!(
+            #[weak(rename_to=p)]
+            self,
+            move |_| p.next_question()
+        ));
         self.split.set_content(Some(body));
         ui.headers.main.set_content(Some(&self.split));
         self.toggle.connect_clicked(glib::clone!(
@@ -264,6 +320,7 @@ impl Files {
     }
 
     pub fn allocated(self: &Rc<Self>) {
+        self.activity.resize(self.panel.height());
         if !self.split.shows_sidebar() {
             return;
         }
@@ -282,6 +339,10 @@ impl Files {
         self.panel.focus_child().is_some() || self.panel.has_focus()
     }
     fn focus(&self) {
+        if self.preview.active() {
+            self.preview.focus();
+            return;
+        }
         if !self.list.grab_focus() {
             self.search.grab_focus();
         }
@@ -321,6 +382,7 @@ impl Files {
         let view = ui.pane().focus.get().view;
         let available = view != 0 && !ui.controls.form.is_visible();
         let show = available && self.shown.get();
+        self.activity.show_sidebar(show);
         let wanted = if show && !ui.sight.covered() { view } else { 0 };
         self.toggle.set_visible(available);
         if self.toggle.is_active() != show {
@@ -337,8 +399,11 @@ impl Files {
             self.current.set(view);
             self.breadcrumbs();
         }
-        let previous = self.sent.get();
-        if previous == wanted {
+        // Visibility is a window flag. The host can replay the new pane
+        // before an older command has even been acknowledged.
+        self.sent.set(wanted);
+        let previous = self.announced.get();
+        if (previous == 0) == (wanted == 0) {
             return;
         }
         let view = if wanted != 0 { wanted } else { previous };
@@ -346,7 +411,7 @@ impl Files {
         let command = json!({"op":"files","action":"visible","view":view,"visible":wanted!=0});
         match ui.host.command(request, command.to_string().as_bytes()) {
             protocol::OK => {
-                self.sent.set(wanted);
+                self.announced.set(wanted);
                 self.visible_call.set(Some((request, previous, retry)));
                 self.pending.borrow_mut().insert(
                     request,
@@ -375,6 +440,9 @@ impl Files {
     }
 
     fn leave(self: &Rc<Self>) {
+        self.leave_actions();
+        self.pages.set_visible_child_name("browse");
+        self.new_folder.set(false);
         let menu = self.menu.borrow().clone();
         if let Some(menu) = menu {
             menu.popdown()
@@ -421,6 +489,9 @@ impl Files {
 
     fn send(&self, action: &'static str, mut args: Value) -> Option<u64> {
         args["revision"] = self.model.borrow().revision.into();
+        if matches!(action, "enter" | "preview") && !self.inside() {
+            self.focus()
+        }
         if matches!(
             action,
             "enter" | "navigate" | "parent" | "home" | "follow" | "refresh"
@@ -435,10 +506,19 @@ impl Files {
     }
 
     pub fn completed(self: &Rc<Self>, id: u64, event: &Value) -> bool {
+        if self.close_reply(id, event) {
+            return true;
+        }
         let Some(sent) = self.pending.borrow_mut().remove(&id) else {
             return false;
         };
         let ok = event["status"] == "ok";
+        if !ok && sent.action == "drop" {
+            self.end_drag(sent.view)
+        }
+        if !ok && sent.action == "submit" && sent.view == self.sent.get() {
+            self.editor.failed()
+        }
         let code = error_code(event);
         if let Some((_, previous, retry)) = self
             .visible_call
@@ -447,7 +527,7 @@ impl Files {
         {
             self.visible_call.take();
             if !ok {
-                self.sent.set(previous);
+                self.announced.set(previous);
                 if matches!(code, "busy" | "files.stale") {
                     if retry {
                         self.retry_sync()
@@ -468,6 +548,8 @@ impl Files {
                 self.selecting.take();
                 self.apply_selection();
             } else if !ok
+                // The host posts one notice for a stale row or directory.
+                && !matches!(code, "files.stale" | "files.itemChanged")
                 && !matches!(
                     sent.action,
                     "select" | "selectAll" | "anchor" | "interaction" | "visible" | "nativeReply"
@@ -482,29 +564,40 @@ impl Files {
 
     pub fn receive(self: &Rc<Self>, view: u64, mut data: Value) {
         let kind = text(&data["kind"]).to_owned();
-        if kind == "native" {
-            let ok = view == self.sent.get() && data["operation"] == "copy";
-            if ok {
-                self.list.clipboard().set_text(text(&data["text"]))
+        match kind.as_str() {
+            "native" => return self.native(view, data),
+            "cancelNative" => {
+                if let Some(id) = data["request"].as_u64()
+                    && let Some(job) = self.actions.jobs.borrow_mut().remove(&id)
+                {
+                    job.handle.abort()
+                }
+                return;
             }
-            self.issue(
-                view,
-                "nativeReply",
-                json!({"request":data["request"],"result":{"status":if ok{"ok"}else{"cancelled"}}}),
-            );
-            return;
+            "dismiss" => {
+                self.dismiss(data["request"].as_u64());
+                return;
+            }
+            "ask" => return self.answer_later(view, data),
+            "transfer" | "transfers" | "removeTransfer" | "resetTransfers" | "drained" | "item"
+            | "result" | "progress" => return self.activity.receive(self, view, &data),
+            _ => (),
         }
         if kind == "notice" {
-            if let Some(ui) = self
-                .ui
-                .upgrade()
-                .filter(|_| view == 0 || view == self.current.get())
-            {
-                ui.error(text(&data["reason"]["text"]))
+            if view == 0 || view == self.current.get() {
+                self.file_notice(&data["reason"])
             }
             return;
         }
         if view == 0 || view != self.sent.get() || self.current.get() != view {
+            return;
+        }
+        if kind == "edit" {
+            self.editor.display(self, view, &data["field"]);
+            return;
+        }
+        if kind == "preview" {
+            self.preview.receive(self, view, data);
             return;
         }
         let anchor = self.top();
@@ -515,6 +608,13 @@ impl Files {
         if matches!(change, Change::Skip) {
             self.cursor_target.replace(cursor);
             return;
+        }
+        if moved {
+            // Only a refresh of the same folder may retain the old keyboard row.
+            if let Some(timer) = self.anchor.take() {
+                timer.remove()
+            }
+            self.new_folder.set(true);
         }
         if kind == "location" {
             let filter = text(&self.model.borrow().location["filter"]).to_owned();
@@ -541,9 +641,24 @@ impl Files {
         }
 
         self.render(change, anchor, &data);
-        if let Some((pos, key)) = cursor {
-            self.restore_cursor(pos, key);
+        if self.new_folder.get() {
+            if kind == "end" {
+                self.new_folder.set(false);
+                if (self.list.focus_child().is_some() || self.list.has_focus())
+                    && self.selection.n_items() > 0
+                {
+                    let pos = self
+                        .model
+                        .borrow()
+                        .index(&data["anchor"]["key"])
+                        .unwrap_or(0);
+                    self.list.scroll_to(pos, gtk::ListScrollFlags::FOCUS, None);
+                }
+            }
+        } else if let Some((pos, key)) = cursor {
+            self.restore_cursor(pos, key)
         }
+        self.editor.position(self);
         if kind == "end"
             && self.accepted.get()
             && self.destination.get() == Some(self.model.borrow().revision)
@@ -578,7 +693,17 @@ impl Files {
         } else {
             gtk::Align::Start
         });
-        self.scroll.set_visible(!center);
+        // The parent is still a keyboard and pointer destination in
+        // an empty folder. Reserve its row above the centered message.
+        let parent_only = center && model.offset() == 1;
+        self.layer.set_visible(!center || parent_only);
+        self.layer.set_vexpand(!parent_only);
+        self.scroll
+            .set_min_content_height(if parent_only { HEIGHT as i32 } else { -1 });
+        if parent_only != self.status.prev_sibling().is_some() {
+            self.drop_area
+                .reorder_child_after(&self.status, parent_only.then_some(&self.layer));
+        }
         let live = !model.disconnected();
         self.follow
             .set_visible(live && model.location["showFollow"] == true);

@@ -3,7 +3,7 @@
 
 use super::*;
 use gdk::{Key, ModifierType as M};
-use presentation::{Menu, Selection, Source};
+use presentation::Menu;
 
 impl Files {
     pub(super) fn divider(self: &Rc<Self>) {
@@ -141,7 +141,7 @@ impl Files {
                 let query = field.text().to_string();
                 if field.is_visible() && *p.query.borrow() != query {
                     p.query.replace(query);
-                    p.configure(None, None)
+                    p.configure(false)
                 }
             }
         ));
@@ -156,7 +156,7 @@ impl Files {
             move |_| {
                 let action = text(&p.model.borrow().status["button"]["action"]).to_owned();
                 match action.as_str() {
-                    "showHidden" => p.configure(None, Some(true)),
+                    "showHidden" => p.configure(true),
                     "clearFilter" => p.clear_filter(),
                     "parent" => {
                         p.send("parent", json!({}));
@@ -182,7 +182,11 @@ impl Files {
             move |_, _, x, y| {
                 if p.crumbs
                     .pick(x, y, gtk::PickFlags::DEFAULT)
-                    .is_none_or(|w| w == p.crumbs || w.is::<gtk::Image>())
+                    .is_none_or(|w| {
+                        w == p.crumbs
+                            || (w.is::<gtk::Label>()
+                                && w.ancestor(gtk::Button::static_type()).is_none())
+                    })
                 {
                     p.edit_path()
                 }
@@ -216,8 +220,20 @@ impl Files {
         ((y + self.scroll.vadjustment().value()) / f64::from(HEIGHT)).max(0.) as u32
     }
 
+    pub fn release_key(&self, key: Option<Key>) {
+        if let Some(key) = key {
+            self.actions.held.borrow_mut().remove(&key);
+        } else {
+            self.actions.held.borrow_mut().clear();
+        }
+    }
+    pub(super) fn pressed(&self, key: Key) -> bool {
+        self.actions.held.borrow_mut().insert(key)
+    }
+
     pub fn key(self: &Rc<Self>, ui: &Window, key: Key, mods: M) -> bool {
-        if self.composing.get()
+        if self.editor.composing.get()
+            || self.composing.get()
             || !self.toggle.is_visible()
             || ui.controls.form.is_visible()
             || ui.pane().login.ask.is_visible()
@@ -247,6 +263,18 @@ impl Files {
             }
             return true;
         }
+        if self.inside() && self.preview.active() {
+            return self.preview.handle(self, key, mods);
+        }
+        if self.editor.held() {
+            if plain && key == Key::Escape {
+                self.editor.reset();
+                self.send("cancelEdit", json!({}));
+                self.focus();
+                return true;
+            }
+            return false;
+        }
         if plain && key == Key::Escape && (self.inside() || self.split.is_collapsed()) {
             if self.inside() && gtk::prelude::WidgetExt::is_visible(&self.path) {
                 self.end_path()
@@ -267,12 +295,27 @@ impl Files {
         if self.model.borrow().disconnected() {
             return false;
         }
-        if ctrl && key.to_lower() == Key::l {
+        if plain && key == Key::F2 {
+            self.row_action("rename")
+        } else if plain && key == Key::Delete {
+            if self.pressed(key) {
+                self.row_action("delete")
+            }
+        } else if plain && key == Key::space {
+            if self.pressed(key) {
+                self.row_action("preview")
+            }
+        } else if ctrl && key.to_lower() == Key::l {
             self.edit_path()
         } else if ctrl && key.to_lower() == Key::f {
             self.toggle_filter()
         } else if command && key.to_lower() == Key::c {
-            self.copy_selected()
+            let count = self.selected.borrow().len();
+            if count > 2000 {
+                self.send("copySelection", json!({"count":count}));
+            } else {
+                self.row_action("copy")
+            }
         } else if ctrl && key.to_lower() == Key::a {
             self.selection.select_all();
         } else if (plain && key == Key::BackSpace) || (mods == M::ALT_MASK && key == Key::Up) {
@@ -294,10 +337,17 @@ impl Files {
             let prefix = ch.to_lowercase().to_string();
             let index = {
                 let model = self.model.borrow();
-                model
-                    .rows
-                    .iter()
-                    .position(|row| text(&row["name"]).to_lowercase().starts_with(&prefix))
+                let count = model.rows.len();
+                let start = self
+                    .cursor()
+                    .map_or(0, |(at, _)| at as usize + 1 - model.offset());
+                (0..count)
+                    .map(|i| (i + start) % count)
+                    .find(|&i| {
+                        text(&model.rows[i]["name"])
+                            .to_lowercase()
+                            .starts_with(&prefix)
+                    })
                     .map(|i| (i + model.offset()) as u32)
             };
             if let Some(i) = index {
@@ -358,37 +408,18 @@ impl Files {
         let active = !self.query.borrow().is_empty();
         self.hide_filter();
         if active {
-            self.configure(None, None)
+            self.configure(false)
         }
         self.focus()
     }
-    fn configure(&self, sort: Option<&str>, hidden: Option<bool>) {
+    fn configure(&self, show_hidden: bool) {
         let list = self.model.borrow();
         let loc = &list.location;
-        let current = text(&loc["sort"]);
-        let reverse = sort.map_or(loc["reverse"] == true, |key| {
-            key == current && loc["reverse"] != true
-        });
         self.send(
             "view",
-            json!({"sort":sort.unwrap_or(current),"reverse":reverse,
-            "filter":self.query.borrow().as_str(),"hidden":hidden.unwrap_or(loc["hidden"]==true)}),
+            json!({"sort":loc["sort"], "reverse":loc["reverse"],
+            "filter":self.query.borrow().as_str(),"hidden":show_hidden || loc["hidden"] == true}),
         );
-    }
-    fn copy_selected(&self) {
-        let selection = self.selected.borrow();
-        if selection.len() > 2000 {
-            self.send("copySelection", json!({"count":selection.len()}));
-        } else if !selection.is_empty() {
-            let list = self.model.borrow();
-            let keys = list
-                .rows
-                .iter()
-                .filter(|r| selection.contains(&r["key"]))
-                .map(|r| &r["key"])
-                .collect::<Vec<_>>();
-            self.send("copyPath", json!({"keys":keys}));
-        }
     }
 
     pub(super) fn breadcrumbs(self: &Rc<Self>) {
@@ -524,46 +555,22 @@ impl Files {
             ));
             actions.add_action(&action);
         }
-        self.present(&menu, &actions, button.upcast_ref(), None);
-    }
-
-    pub(super) fn selection_info(&self) -> Selection {
-        let model = self.model.borrow();
-        let loc = &model.location;
-        let selected = self.selected.borrow();
-        let mut folders = 0;
-        let mut insertable = loc["insertable"] == true;
-        for key in model.positions.keys().filter(|k| selected.contains(k)) {
-            if let Some(i) = model.positions.get(key) {
-                folders += usize::from(model.rows[*i]["directory"] == true);
-                insertable &= model.rows[*i]["insertable"] == true;
-            }
-        }
-        Selection {
-            source: match text(&loc["source"]) {
-                "local" => Source::Local,
-                "remote" => Source::Remote,
-                "telnet" => Source::Telnet,
-                _ => Source::Unknown,
-            },
-            disconnected: model.disconnected(),
-            writable: loc["writable"] == true,
-            has_path: loc["location"].is_object(),
-            count: selected.len(),
-            folders,
-            insertable,
-            sort: text(&loc["sort"]).to_owned(),
-            reverse: loc["reverse"] == true,
-            hidden: loc["hidden"] == true,
-            ..Default::default()
+        // The path buttons may disappear while the popover is tracking.
+        if let Some(rect) = button.compute_bounds(&self.panel) {
+            let x = (rect.x() + rect.width() / 2.) as i32;
+            let y = (rect.y() + rect.height()) as i32;
+            self.present(&menu, &actions, self.panel.upcast_ref(), Some((x, y)));
         }
     }
 
-    fn popup(self: &Rc<Self>, kind: Menu, point: Option<(i32, i32)>) {
-        let items = presentation::menu(kind, &self.selection_info(), chinese());
+    pub(super) fn popup(self: &Rc<Self>, kind: Menu, point: Option<(i32, i32)>) {
+        let target = Rc::new(self.target(kind));
+        let items = presentation::menu(kind, &target.state, chinese());
         let actions = gio::SimpleActionGroup::new();
-        let menu = self.build_menu(&items, &actions);
-        let anchor = if point.is_some() {
+        let menu = self.build_menu(&items, &actions, &target);
+        let anchor = if kind == Menu::Preview {
+            self.preview.more.upcast_ref()
+        } else if point.is_some() {
             self.list.upcast_ref()
         } else {
             self.more.upcast_ref()
@@ -574,6 +581,7 @@ impl Files {
         self: &Rc<Self>,
         items: &[presentation::Item],
         actions: &gio::SimpleActionGroup,
+        target: &Rc<super::actions::Target>,
     ) -> gio::Menu {
         let menu = gio::Menu::new();
         let mut section = gio::Menu::new();
@@ -585,7 +593,7 @@ impl Files {
                     section = gio::Menu::new();
                 }
             } else if !item.items.is_empty() {
-                let sub = self.build_menu(&item.items, actions);
+                let sub = self.build_menu(&item.items, actions, target);
                 section.append_submenu(Some(item.title), &sub);
             } else {
                 let name = format!("item-{id}");
@@ -595,13 +603,8 @@ impl Files {
                 } else {
                     gio::SimpleAction::new(&name, None)
                 };
-                action.set_enabled(
-                    item.enabled
-                        && matches!(
-                            id,
-                            "name" | "time" | "size" | "hidden" | "copy" | "copyFolder" | "open"
-                        ),
-                );
+                action.set_enabled(item.enabled);
+                let target = target.clone();
                 let caption = match item.direction {
                     Some("up") => format!("{} ↑", item.title),
                     Some(_) => format!("{} ↓", item.title),
@@ -611,7 +614,7 @@ impl Files {
                 action.connect_activate(glib::clone!(
                     #[weak(rename_to=p)]
                     self,
-                    move |_, _| p.action(id)
+                    move |_, _| p.action(id, &target)
                 ));
                 actions.add_action(&action);
             }
@@ -621,25 +624,6 @@ impl Files {
         }
         menu
     }
-    fn action(&self, id: &str) {
-        match id {
-            "name" | "size" | "time" => self.configure(Some(id), None),
-            "hidden" => {
-                let hide = self.model.borrow().location["hidden"] != true;
-                self.configure(None, Some(hide))
-            }
-            "copy" => self.copy_selected(),
-            "copyFolder" => {
-                self.send("copyPath", json!({"keys":[]}));
-            }
-            "open" => {
-                let pos = self.selection.selection().minimum();
-                self.open(pos);
-            }
-            _ => (),
-        }
-    }
-
     fn present(
         self: &Rc<Self>,
         menu: &gio::Menu,

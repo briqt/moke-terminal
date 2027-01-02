@@ -3373,3 +3373,14 @@ fn file_inspector() {
     ui.shutdown();
     until("shutdown", || !ui.window.is_mapped());
 }
+
+#[test]
+#[ignore = "requires a disposable desktop with the file inspector enabled"]
+fn file_actions() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let ui = sidebar::window(&dir);
+    sidebar::shell(&ui, true, "");
+    files::actions(&ui, &dir);
+    ui.shutdown();
+    until("shutdown", || !ui.window.is_mapped());
+}

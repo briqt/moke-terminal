@@ -7,7 +7,7 @@ pub(super) struct Cells {
     row: gtk::Box,
     icon: gtk::Image,
     emblem: gtk::Label,
-    name: gtk::Label,
+    pub(super) name: gtk::Label,
     pub(super) time: gtk::Label,
     size: gtk::Label,
 }
@@ -138,7 +138,9 @@ impl Files {
     pub(super) fn install_table(self: &Rc<Self>) {
         let style = gtk::CssProvider::new();
         style.load_from_string("
-            .file-panel {background-color: @window_bg_color;}
+            .file-editor, .file-panel {background-color: @window_bg_color;}
+            .file-editor entry {min-height: 30px;}
+            .files-drop {box-shadow: inset 0 0 0 2px @accent_bg_color; border-radius: 6px;}
             .files-list {background: transparent;}
             .files-list > row {min-height:32px; padding:0; margin:0 6px; border-radius:6px;}
             .files-list > row:not(:selected) .file-detail {opacity:0.65;}
@@ -192,13 +194,20 @@ impl Files {
         ));
         self.scroll
             .vadjustment()
+            .connect_page_size_notify(glib::clone!(
+                #[weak(rename_to=p)]
+                self,
+                move |_| p.refresh_items()
+            ));
+        self.scroll
+            .vadjustment()
             .connect_value_changed(glib::clone!(
                 #[weak(rename_to=p)]
                 self,
                 move |_| {
-                    if !p.syncing.get() {
-                        p.refresh_items();
-                    }
+                    // Restoring an anchor also moves the viewport. Only
+                    // publishing it back to the host is user-specific.
+                    p.refresh_items();
                     if p.syncing.get() || p.anchor.borrow().is_some() {
                         return;
                     }
@@ -310,11 +319,9 @@ impl Files {
         self.list.set_opacity(0.);
         self.list.set_can_target(false);
         self.selection.unselect_all();
-        // Wait until GTK has applied the next size before scrolling to
-        // its first item. Avoid binding a page of obsolete row positions.
-        if self.scroll.vadjustment().value() > 0. {
-            self.list.scroll_to(0, gtk::ListScrollFlags::empty(), None);
-        }
+        // An outstanding ListView::scroll_to(0) can run after the
+        // host has already restored the next page's anchor.
+        self.scroll.vadjustment().set_value(0.);
     }
 
     pub(super) fn render(&self, change: Change, anchor: Option<(Value, i32)>, event: &Value) {
@@ -462,9 +469,6 @@ impl Files {
                 return;
             }
             if let Some(row) = list.row(pos) {
-                if row["directory"] != true {
-                    return;
-                }
                 Some(row["key"].clone())
             } else if pos == 0 && list.offset() == 1 {
                 None

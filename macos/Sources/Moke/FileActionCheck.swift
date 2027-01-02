@@ -104,6 +104,25 @@ extension Check {
         panel.preview.backToList()
         try wait("back") { !panel.preview.isOpen && panel.focused }
         try require(panel.selectedEntries.first?.key == FileKey("preview.md"),"keep selection behind preview")
+        let compact = String(repeating:"x",count:4094) + "ab🙂cd" + String(repeating:"y",count:8000)
+        try Data(compact.utf8).write(to:source)
+        try refresh("preview.md")
+        try run(panel.rowMenu(),"preview")
+        try wait("long paragraph") { panel.preview.text?.string.contains("\n") == true }
+        guard let text = panel.preview.text else { throw Failure.failed("long text") }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        text.selectAll(nil)
+        try require(text.writeSelection(to:pasteboard,types:[.string]) && pasteboard.string(forType:.string) == compact,
+                    "display separators stay out of copied text")
+        text.setSelectedRange(NSRange(location:4094,length:7))
+        pasteboard.clearContents()
+        try require(text.writeSelection(to:pasteboard,types:[.string]) && pasteboard.string(forType:.string) == "ab🙂cd",
+                    "copy part of a long paragraph")
+        panel.preview.backToList()
+        try wait("back after copy") { !panel.preview.isOpen && panel.focused }
+        try Data((sample+"updated").utf8).write(to:source)
+        try refresh("preview.md")
         panel.native.isolated = { _,value in
             native.append(value.string("operation"))
             return ["status":"ok"]

@@ -93,7 +93,12 @@ check() {
       jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "moke-linux").executable')
     [[ -x $tests ]] || fail "Missing Linux window tests"
     install -m 755 "$helper" "$(dirname "$tests")/moke-netbridge"
-    bash scripts/check-linux-window.sh "$tests" "$pictures"
+    # Cargo can put the test executable and the application in different directories.
+    local decoder
+    decoder=$(cargo build --locked --manifest-path linux/Cargo.toml --bin moke-linux --message-format=json-render-diagnostics |
+      jq -r 'select(.reason == "compiler-artifact" and .target.name == "moke-linux" and .executable != null).executable')
+    [[ -x $decoder ]] || fail "Missing Linux application for image previews"
+    MOKE_TEST_IMAGE_BIN="$decoder" bash scripts/check-linux-window.sh "$tests" "$pictures"
   fi
 }
 

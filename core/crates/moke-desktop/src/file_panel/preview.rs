@@ -97,8 +97,14 @@ impl Window {
                 value["note"] = json!(text::preview_note(&content, self.zh));
                 value["type"] = match &content {
                     Content::Text {
-                        encoding, offset, ..
+                        encoding,
+                        offset,
+                        bytes,
                     } => {
+                        let breaks = presentation::display_breaks(bytes, encoding);
+                        if !breaks.is_empty() {
+                            value["breaks"] = json!(breaks);
+                        }
                         value["offset"] = (*offset).into();
                         value["encoding"] =
                             message::text(encoding, self.zh).unwrap_or(encoding).into();

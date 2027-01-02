@@ -6,6 +6,8 @@ pub mod crash;
 pub(crate) mod directory;
 mod discover;
 pub(crate) mod file_copy;
+#[cfg(target_os = "linux")]
+pub mod image_worker;
 mod images;
 pub mod preferences;
 pub mod storage;

@@ -5,13 +5,72 @@ import AppKit
 import CMoke
 import ImageIO
 
+/// The desktop host supplies UTF-8 offsets to bound paragraph layout.
+/// AppKit addresses the selection in UTF-16. Keep the source independent
+/// of these display-only line breaks, including when copying part of a line.
+private struct PreviewDocument: Sendable {
+    let source: String
+    let display: String
+    let separators: [Int]
+
+    init(_ text: String, _ breaks: [Int]) {
+        source = text
+        guard !breaks.isEmpty else {
+            display = text
+            separators = []
+            return
+        }
+        let bytes = text.utf8
+        var start = bytes.startIndex
+        var positions: [Int] = []
+        var result = ""
+        result.reserveCapacity(bytes.count + breaks.count)
+        let bom = bytes.starts(with:[0xef,0xbb,0xbf]) ? 3 : 0
+        var length = 0
+        for offset in breaks {
+            guard let end = bytes.index(bytes.startIndex,offsetBy:offset + bom,limitedBy:bytes.endIndex),
+                  end > start, end < bytes.endIndex, bytes[end] & 0xc0 != 0x80 else { break }
+            let part = String(decoding:bytes[start..<end],as:UTF8.self)
+            result += part
+            length += part.utf16.count
+            positions.append(length)
+            result += "\n"
+            length += 1
+            start = end
+        }
+        result += String(decoding:bytes[start...],as:UTF8.self)
+        display = result
+        separators = positions
+    }
+
+    func original(_ range:NSRange) -> String {
+        let start = range.location - separators.prefix { $0 < range.location }.count
+        let end = NSMaxRange(range) - separators.prefix { $0 < NSMaxRange(range) }.count
+        return (source as NSString).substring(with:NSRange(location:start,length:end-start))
+    }
+}
+
+@MainActor private final class PreviewText: NSTextView {
+    var document: PreviewDocument?
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        document?.separators.isEmpty == false ? [.string] : super.writablePasteboardTypes
+    }
+    override func writeSelection(to board:NSPasteboard,type:NSPasteboard.PasteboardType) -> Bool {
+        guard type == .string, let document, !document.separators.isEmpty else {
+            return super.writeSelection(to:board,type:type)
+        }
+        let selection = selectedRanges.map { document.original($0.rangeValue) }.joined(separator:"\n")
+        return board.setString(selection,forType:type)
+    }
+}
+
 private enum PreviewBody: Sendable {
     private static let fontData = Bundle.moke.url(forResource:"jetbrains_mono",withExtension:"ttf").flatMap { try? Data(contentsOf:$0) }
-    case text(String,Data?,CGFloat)
+    case text(PreviewDocument,Data?,CGFloat)
     case image(CGImage)
     case unreadable
 
-    static func decode(_ bytes:Data,path:Bool,image:Bool,encoding:String,size:CGFloat)->Self {
+    static func decode(_ bytes:Data,path:Bool,image:Bool,encoding:String,breaks:[Int],size:CGFloat)->Self {
         if !image {
             guard !path else { return .unreadable }
             let text: String
@@ -21,7 +80,7 @@ private enum PreviewBody: Sendable {
             } else {
                 text = String(decoding:bytes.dropFirst(bytes.starts(with:[0xef,0xbb,0xbf]) ? 3 : 0),as:UTF8.self)
             }
-            return .text(text,fontData,size)
+            return .text(PreviewDocument(text,breaks),fontData,size)
         }
         let source: CGImageSource?
         if path {
@@ -183,9 +242,10 @@ private enum PreviewBody: Sendable {
         guard let (bytes,path) = owner.host.fileContent(id.uint64Value,view:view) else { return }
         let size = owner.pane.terminal.grid.points
         let encoding = value.string("encoding")
+        let breaks = value["breaks"] as? [Int] ?? []
         Task { [weak self] in
             let decoded = await Task.detached(priority:.userInitiated) {
-                PreviewBody.decode(bytes,path:path,image:type == "image",encoding:encoding,size:size)
+                PreviewBody.decode(bytes,path:path,image:type == "image",encoding:encoding,breaks:breaks,size:size)
             }.value
             guard let self, ticket == generation, self.panel?.current == view,
                   self.panel?.owner?.closing == false, isOpen else { return }
@@ -212,7 +272,8 @@ private enum PreviewBody: Sendable {
         photo = nil
         switch body {
         case .text(let source,let font,let size):
-            let view = NSTextView(frame:scroller.contentView.bounds)
+            let view = PreviewText(frame:scroller.contentView.bounds)
+            view.document = source
             view.isEditable = false
             view.isRichText = false
             view.isSelectable = true
@@ -230,7 +291,7 @@ private enum PreviewBody: Sendable {
             text = view
             scroller.documentView = view
             applyWrap()
-            view.string = source
+            view.string = source.display
             view.setSelectedRange(NSRange(location:0,length:0))
         case .image(let image):
             let size = NSSize(width:image.width,height:image.height)

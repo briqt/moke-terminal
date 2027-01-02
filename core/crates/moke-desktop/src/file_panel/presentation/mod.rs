@@ -7,8 +7,11 @@ use super::*;
 use serde_json::{Value, json};
 
 pub mod closing;
+mod document;
 mod menus;
 mod paths;
+pub(super) use document::display_breaks;
+pub use document::preview_text;
 pub(super) use menus::transfer_buttons;
 pub use menus::{Item, Menu, Selection, Source, TransferButton, menu};
 pub use paths::{Place, Segment, Trail, drop_label, places};
