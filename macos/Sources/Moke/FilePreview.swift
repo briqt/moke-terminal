@@ -4,6 +4,7 @@
 import AppKit
 import CMoke
 import ImageIO
+import WebKit
 
 /// The desktop host supplies UTF-8 offsets to bound paragraph layout.
 /// AppKit addresses the selection in UTF-16. Keep the source independent
@@ -123,13 +124,44 @@ private enum PreviewBody: Sendable {
     private var revision:UInt64 = 0
     private var confirm:UInt64?
     private var kind = ""
+    private(set) var viewer: FileViewer?
+    private(set) var trusted: FileViewer?
+    private var document: (PreviewDocument,Data?,CGFloat)?
+    private var tail = false
+    private var findBar: FindBar?
+    private let incomplete = NSTextField(labelWithString:label("viewer.incomplete"))
+    private let openOther = HostButton(fileLabel("external"))
+    private var canSearch: Bool {
+        text != nil || (viewer?.ready == true && viewer?.source.sandbox == false)
+    }
+
+    func prepareViewer(_ shown:Bool) {
+        if shown {
+            if trusted == nil { trusted = try? FileViewer() }
+        } else {
+            hideViewer()
+            trusted = nil
+        }
+    }
+    private lazy var mode: NSSegmentedControl = {
+        let control = NSSegmentedControl(labels:[fileLabel("preview"),label("viewer.source")],
+                                         trackingMode:.selectOne,target:self,action:#selector(selectMode))
+        control.controlSize = .small
+        control.segmentStyle = .rounded
+        control.sizeToFit()
+        return control
+    }()
     #if DEBUG
+    var sourceText: String? { document?.0.source }
     var showingImage: Bool { photo != nil }
     var showingInfo: Bool { !file.isHidden && !message.isHidden }
     var canReload: Bool { !reload.isHidden && reload.isEnabled }
     #endif
     var isOpen:Bool { superview != nil }
-    var focusTarget:NSView { text ?? self }
+    var focusTarget:NSView {
+        if let viewer, viewer.ready { return viewer.web }
+        return text ?? self
+    }
     override var isFlipped:Bool { true }
     override var acceptsFirstResponder:Bool { true }
 
@@ -149,6 +181,16 @@ private enum PreviewBody: Sendable {
         back.invoke = { [weak self] in self?.backToList() }
         external.invoke = { [weak self] in self?.open() }
         launch.invoke = external.invoke
+        openOther.invoke = external.invoke
+        openOther.controlSize = .small
+        incomplete.font = .systemFont(ofSize:11)
+        incomplete.textColor = .secondaryLabelColor
+        incomplete.lineBreakMode = .byTruncatingTail
+        incomplete.toolTip = incomplete.stringValue
+        incomplete.isHidden = true
+        openOther.isHidden = true
+        addSubview(incomplete)
+        addSubview(openOther)
         download.invoke = { [weak self] in self?.save(false) }
         more.invoke = { [weak self] in self?.options() }
         reload.invoke = { [weak self] in self?.panel?.send("reload") }
@@ -177,6 +219,9 @@ private enum PreviewBody: Sendable {
         if let confirm { panel?.sheets.dismiss(confirm) }
         confirm = nil
         ticket = nil
+        hideViewer()
+        document = nil
+        mode.selectedSegment = 0
         content = nil
         key = nil
         pane = nil
@@ -213,13 +258,19 @@ private enum PreviewBody: Sendable {
             details.stringValue = parts.map { part in
                 guard let raw = part["date"] as? NSNumber else { return part.string("text") }
                 let date = Date(timeIntervalSince1970:raw.doubleValue)
-                return DateFormatter.localizedString(from:date,dateStyle:.short,timeStyle:.short)
+                let formatter = DateFormatter()
+                let chinese = Bundle.moke.preferredLocalizations.first?.hasPrefix("zh") == true
+                formatter.locale = Locale(identifier:chinese ? "zh_Hans_CN" : "en_US")
+                formatter.dateStyle = .short
+                formatter.timeStyle = .short
+                return formatter.string(from:date)
             }.joined(separator:line.string("separator"))
         }
         details.toolTip = details.stringValue
         reload.isHidden = change == nil && failed == nil
         reload.isEnabled = !panel.list.disconnected
         external.isEnabled = change == nil && !panel.list.disconnected && key != nil
+        openOther.isEnabled = external.isEnabled
         launch.isEnabled = external.isEnabled
         download.isEnabled = external.isEnabled
         needsLayout = true
@@ -236,6 +287,7 @@ private enum PreviewBody: Sendable {
         content = id.uint64Value
         let type = value.string("type")
         kind = type
+        tail = value.number("offset") != 0
         let generation = UUID()
         ticket = generation
         guard type != "info" else { showMessage(value.string("note"),actions:true); return }
@@ -254,6 +306,10 @@ private enum PreviewBody: Sendable {
     }
 
     private func showMessage(_ value:String,actions:Bool = false) {
+        hideViewer()
+        text = nil
+        document = nil
+        scroller.documentView = nil
         message.stringValue = value
         scroller.isHidden = true
         file.isHidden = !actions
@@ -265,34 +321,20 @@ private enum PreviewBody: Sendable {
 
     private func display(_ body:PreviewBody) {
         let held = panel?.focused == true
+        if held { window?.makeFirstResponder(self) }
         for view in [message,file,launch,download] { view.isHidden = true }
         scroller.isHidden = false
         original = false
+        hideViewer()
         text = nil
         photo = nil
+        document = nil
+        scroller.documentView = nil
         switch body {
         case .text(let source,let font,let size):
-            let view = PreviewText(frame:scroller.contentView.bounds)
-            view.document = source
-            view.isEditable = false
-            view.isRichText = false
-            view.isSelectable = true
-            view.drawsBackground = false
-            if let font, let provider = CGDataProvider(data:font as CFData), let face = CGFont(provider) {
-                view.font = CTFontCreateWithGraphicsFont(face,size,nil,nil) as NSFont
-            } else { view.font = .monospacedSystemFont(ofSize:size,weight:.regular) }
-            view.textColor = .labelColor
-            view.textContainerInset = NSSize(width:8,height:6)
-            view.usesFindBar = true
-            view.isIncrementalSearchingEnabled = true
-            view.isVerticallyResizable = true
-            view.maxSize = NSSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude)
-            view.layoutManager?.allowsNonContiguousLayout = true
-            text = view
-            scroller.documentView = view
-            applyWrap()
-            view.string = source.display
-            view.setSelectedRange(NSRange(location:0,length:0))
+            document = (source,font,size)
+            selectMode()
+            return
         case .image(let image):
             let size = NSSize(width:image.width,height:image.height)
             let button = NSButton(image:NSImage(cgImage:image,size:size),target:self,action:#selector(zoom))
@@ -309,8 +351,120 @@ private enum PreviewBody: Sendable {
         needsLayout = true
     }
 
+    #if DEBUG
+    func togglePreview() {
+        mode.selectedSegment = 1 - mode.selectedSegment
+        selectMode()
+    }
+    var showingWarning: Bool { !incomplete.isHidden && !openOther.isHidden }
+    #endif
+
+    private func hideViewer() {
+        closeFind()
+        viewer?.hide()
+        viewer = nil
+        mode.removeFromSuperview()
+        incomplete.isHidden = true
+        openOther.isHidden = true
+        details.isHidden = false
+    }
+
+    private func fallback() {
+        guard let (source,font,size) = document else { return }
+        let held = panel?.focused == true
+        if held { window?.makeFirstResponder(self) }
+        if trusted === viewer { trusted = nil }
+        hideViewer()
+        scroller.isHidden = false
+        message.isHidden = true
+        let view = PreviewText(frame:scroller.contentView.bounds)
+        view.document = source
+        view.isEditable = false
+        view.isRichText = false
+        view.isSelectable = true
+        view.drawsBackground = false
+        if let font, let provider = CGDataProvider(data:font as CFData), let face = CGFont(provider) {
+            view.font = CTFontCreateWithGraphicsFont(face,size,nil,nil) as NSFont
+        } else { view.font = .monospacedSystemFont(ofSize:size,weight:.regular) }
+        view.textColor = .labelColor
+        view.textContainerInset = NSSize(width:8,height:6)
+        view.usesFindBar = true
+        view.isIncrementalSearchingEnabled = true
+        view.isVerticallyResizable = true
+        view.maxSize = NSSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude)
+        view.layoutManager?.allowsNonContiguousLayout = true
+        text = view
+        scroller.documentView = view
+        applyWrap()
+        view.string = source.display
+        view.setSelectedRange(NSRange(location:0,length:0))
+        if held { window?.makeFirstResponder(view) }
+        needsLayout = true
+    }
+
+    @objc private func selectMode() {
+        guard let (source,_,size) = document else { return }
+        let name = title.stringValue
+        let suffix = (name as NSString).pathExtension.lowercased()
+        // A tail is an excerpt, never a complete page to run.
+        let html = !tail && ["html","htm"].contains(suffix)
+        let markdown = !tail && ["md","markdown"].contains(suffix)
+        let raw = mode.selectedSegment == 1
+        let dark = effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
+        let held = panel?.focused == true
+        if held { window?.makeFirstResponder(self) }
+        hideViewer()
+        do {
+            let body: FileViewer
+            if html && !raw {
+                body = try FileViewer(html:source.source)
+            } else {
+                if let trusted, !trusted.failed { body = trusted }
+                else {
+                    body = try FileViewer()
+                    trusted = body
+                }
+            }
+            viewer = body
+            let generation = ticket
+            body.finished = { [weak self,weak body] success in
+                guard let self, let body, viewer === body, generation == ticket, isOpen,
+                      panel?.current == pane else { return }
+                guard success else { fallback(); return }
+                body.web.isHidden = false
+                message.isHidden = true
+                if held && window?.firstResponder === self { window?.makeFirstResponder(body.web) }
+            }
+            body.missing = { [weak self,weak body] in
+                guard let self, let body, viewer === body, generation == ticket else { return }
+                details.isHidden = true
+                incomplete.isHidden = false
+                openOther.isHidden = false
+                needsLayout = true
+            }
+            if markdown || html { addSubview(mode) }
+            scroller.isHidden = true
+            body.web.isHidden = !body.source.sandbox
+            addSubview(body.web)
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            if !body.source.sandbox {
+                let paper = panel?.owner?.pane.terminal.shown?.frame.background ?? (dark ? 0x0d0d0d : 0xfcfcfc)
+                body.load(source.source,name:name,markdown:markdown && !raw,dark:dark,size:size,paper:paper,wrap:wrapped)
+            }
+        } catch {
+            fallback()
+        }
+    }
+
+    func appearance(dark:Bool, paper:UInt32, size:CGFloat) {
+        document?.2 = size
+        viewer?.appearance(dark:dark,paper:paper,size:size)
+    }
+
     @objc private func zoom() { original.toggle(); needsLayout = true }
     private func applyWrap() {
+        viewer?.wrap(wrapped)
         guard let text else { return }
         text.isHorizontallyResizable = !wrapped
         text.autoresizingMask = wrapped ? [.width] : []
@@ -328,7 +482,46 @@ private enum PreviewBody: Sendable {
             panel?.send("download",["keys":[key.value],"choose":choose],pane:pane,revision:revision)
         }
     }
+    private func closeFind() {
+        guard let bar = findBar else { return }
+        viewer?.search("") { _ in }
+        findBar = nil
+        bar.removeFromSuperview()
+    }
     private func find() {
+        if let viewer, !viewer.source.sandbox, let pane {
+            if let bar = findBar {
+                window?.makeFirstResponder(bar.field)
+                bar.field.selectText(nil)
+                return
+            }
+            let bar = FindBar(view:pane)
+            bar.field.placeholderString = fileLabel("find")
+            bar.field.setAccessibilityLabel(fileLabel("find"))
+            bar.dismiss = { [weak self] in
+                guard let self else { return }
+                closeFind()
+                window?.makeFirstResponder(focusTarget)
+                needsLayout = true
+            }
+            bar.changed = { [weak viewer,weak bar] query in
+                bar?.reset()
+                viewer?.search(query) { [weak bar] counts in
+                    guard bar?.field.stringValue == query && !query.isEmpty else { return }
+                    bar?.update(counts)
+                }
+            }
+            bar.step = { [weak viewer,weak bar] next in
+                guard let bar, !bar.field.stringValue.isEmpty else { return }
+                viewer?.search(bar.field.stringValue,step:next) { [weak bar] in bar?.update($0) }
+            }
+            findBar = bar
+            addSubview(bar)
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            window?.makeFirstResponder(bar.field)
+            return
+        }
         guard let text else { return }
         let command = NSMenuItem()
         command.tag = NSTextFinder.Action.showFindInterface.rawValue
@@ -336,7 +529,7 @@ private enum PreviewBody: Sendable {
     }
     private func options() {
         guard let panel else { return }
-        let menu = panel.presentedMenu("preview",["text":text != nil,"wrapped":wrapped,
+        let menu = panel.presentedMenu("preview",["text":canSearch,"wrapped":wrapped,
                                                     "changed":!external.isEnabled]) { [weak self] id in
             guard let self else { return }
             switch id {
@@ -353,7 +546,7 @@ private enum PreviewBody: Sendable {
     func handle(_ event:NSEvent,focused:Bool)->Bool {
         guard focused else { return false }
         let flags = event.modifierFlags.intersection([.command,.option,.control,.shift])
-        if flags == .command && event.charactersIgnoringModifiers?.lowercased() == "f" && text != nil {
+        if flags == .command && event.charactersIgnoringModifiers?.lowercased() == "f" && canSearch {
             find()
             return true
         }
@@ -376,6 +569,18 @@ private enum PreviewBody: Sendable {
         reload.frame = NSRect(x:w-right,y:34,width:right-6,height:24)
         details.frame = NSRect(x:12,y:38,width:max(0,w-14-right),height:18)
         scroller.frame = NSRect(x:4,y:62,width:max(0,w-8),height:max(0,h-66))
+        if let viewer {
+            let top:CGFloat = findBar == nil ? 60 : 102
+            findBar?.frame = NSRect(x:6,y:60,width:max(0,w-12),height:40)
+            viewer.web.frame = NSRect(x:0,y:top,width:w,height:max(0,h-top))
+            let openWidth = min(openOther.fittingSize.width+12,w*0.45)
+            openOther.frame = NSRect(x:w-right-openWidth,y:35,width:openWidth,height:22)
+            incomplete.frame = NSRect(x:12,y:38,width:max(0,w-right-openWidth-16),height:18)
+            if mode.superview != nil {
+                mode.setFrameOrigin(NSPoint(x:external.frame.minX - mode.frame.width - 6,y:20-mode.frame.height/2))
+                title.frame.size.width = max(0,mode.frame.minX-title.frame.minX-5)
+            }
+        }
         if let photo, let size = photo.image?.size, size.width > 0 {
             let width = original ? size.width : scroller.contentSize.width
             photo.setFrameSize(NSSize(width:width,height:size.height*width/size.width))

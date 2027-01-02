@@ -71,7 +71,9 @@ def selected(base, head):
         if path.startswith(("app/src/main/res/font/", "app/src/main/assets/notices/",
                             "app/src/test/resources/", ".github/")) or path in BUILD_FILES:
             return None
-        if path.startswith(("app/", "terminal-view/", "core/crates/moke-ffi/", "core/crates/moke-bindgen/")):
+        if path.startswith("app/src/main/assets/viewer/"):
+            jobs |= ANDROID | MAC
+        elif path.startswith(("app/", "terminal-view/", "core/crates/moke-ffi/", "core/crates/moke-bindgen/")):
             jobs |= ANDROID
         elif path.startswith("windows/"):
             jobs |= WINDOWS

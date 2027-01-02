@@ -294,6 +294,7 @@ import CMoke
         content.view.layer?.backgroundColor = color(palette[17]).cgColor
         feedback.refresh(paper: palette[17])
         paper = palette[17]
+        files?.preview.appearance(dark:dark,paper:paper,size:pane.terminal.grid.points)
         for view in panes { view.feedback.refresh(paper: paper) }
     }
 

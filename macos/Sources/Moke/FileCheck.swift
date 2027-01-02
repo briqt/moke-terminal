@@ -20,6 +20,8 @@ extension Check {
             try Data(repeating:0,count:size).write(to:file)
             try FileManager.default.setAttributes([.modificationDate:Date(timeIntervalSinceNow: -Double(size)*6)],ofItemAtPath:file.path)
         }
+        let viewer = CommandLine.arguments.dropFirst(4).first == "viewer"
+        if viewer { try previewSamples(project) }
         let timing = CommandLine.arguments.dropFirst(4).first == "performance"
         if timing {
             for count in [10_000,50_000] {
@@ -102,6 +104,21 @@ extension Check {
         frame(1350)
         w.pane.focusTerminal()
         try require(!files.shown && !shortcut(15,"r",.command),"closed panel does not intercept refresh")
+        if viewer {
+            weak var former: NSView?
+            try autoreleasepool {
+                let showing = DispatchTime.now().uptimeNanoseconds
+                w.toggleFiles()
+                try wait("empty viewer") { files.preview.trusted?.loaded == true }
+                print("empty viewer ready",Double(DispatchTime.now().uptimeNanoseconds-showing)/1e6,"ms")
+                former = files.preview.trusted?.web
+                try wait("initial preview list") { files.list.complete && files.list.indices[FileKey("README.md")] != nil }
+                try checkViewer(w,files,options:options,picture:picture)
+            }
+            try wait("release viewer") { former == nil }
+            print("Preview checks passed")
+            return
+        }
         w.toggleFiles()
         try require(win.firstResponder === w.pane.terminal,"mouse toggle keeps terminal focus")
         try wait("directory from terminal") { files.list.location?.path?.display.hasSuffix("/Atlas") == true && files.list.rows.count == 15 }

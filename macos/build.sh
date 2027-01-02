@@ -66,6 +66,11 @@ cp -R macos/Resources/*.lproj "$resources/"
 install -m 644 macos/Resources/Moke.icns "$resources/"
 bash scripts/verify-bundled-fonts.sh check
 install -m 644 app/src/main/res/font/*.ttf "$resources/"
+bash scripts/verify-webviewer.sh check
+viewer=app/src/main/assets/viewer
+mkdir "$resources/viewer"
+install -m 644 "$viewer"/viewer.{html,css,js} "$resources/viewer/"
+install -m 644 "$viewer/NOTICES.txt" "$licenses/viewer.txt"
 install -m 644 LICENSE "$licenses/"
 shasum -a 256 -c scripts/app-notices.sha256
 sed -n '/^== JetBrains Mono, Noto Sans Symbols 2 ==$/,$p' app/src/main/assets/notices/app.txt |

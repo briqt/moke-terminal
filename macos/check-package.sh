@@ -57,6 +57,10 @@ mac_check_app() {
   for item in app/src/main/res/font/*.ttf; do
     cmp "$item" "$resources/${item##*/}"
   done
+  for item in viewer.html viewer.css viewer.js; do
+    cmp "app/src/main/assets/viewer/$item" "$resources/viewer/$item"
+  done
+  cmp app/src/main/assets/viewer/NOTICES.txt "$resources/licenses/viewer.txt"
   cmp macos/Resources/Moke.icns "$resources/Moke.icns"
   local helper="$app/Contents/Helpers/moke-netbridge" digest
   [[ -x $helper && -f $helper && $(xcrun lipo -archs "$helper") == arm64 &&

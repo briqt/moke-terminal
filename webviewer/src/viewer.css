@@ -93,6 +93,14 @@ html, body {
   display: none !important;
 }
 
+/* Preserve source spelling, including operators in rendered code blocks. */
+#editor-root .cm-content,
+.markdown-body code,
+.markdown-body pre {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+
 /* CodeMirror 6 layout & palette */
 #editor-root .cm-editor {
   height: 100%;
@@ -263,10 +271,37 @@ body[data-editable="true"] #editor-root .cm-activeLineGutter {
   margin-top: 0.25em;
 }
 
+.markdown-body li:has(> input[type="checkbox"]) {
+  list-style: none;
+}
+
 .markdown-body li > input[type="checkbox"] {
-  margin: 0 0.45em 0.1em -1.2em;
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  width: 1em;
+  height: 1em;
+  margin: 0 0.45em 0.1em -1.35em;
   vertical-align: middle;
-  accent-color: var(--moke-ink);
+  border: 1px solid var(--moke-outline);
+  border-radius: 0.24em;
+  background: transparent;
+  font: inherit;
+  opacity: 1;
+}
+
+.markdown-body li > input[type="checkbox"]:checked {
+  background: var(--moke-ink);
+  border-color: var(--moke-ink);
+}
+
+.markdown-body li > input[type="checkbox"]:checked::after {
+  content: "";
+  width: 0.5em;
+  height: 0.25em;
+  border: solid var(--moke-bg);
+  border-width: 0 0 0.12em 0.12em;
+  transform: translateY(-0.07em) rotate(-45deg);
 }
 
 .markdown-body blockquote {

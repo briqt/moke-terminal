@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Content-based webviewer bundle verification. Requires Bash and GNU coreutils; never invokes Node.
+# Content-based webviewer bundle verification. Also runs on macOS with the system Bash. Never invokes Node.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -70,8 +70,12 @@ check() {
   verify_inventory "$OUT_DIR"
   [ -f "$STAMP" ] || fail 'viewer.fingerprint is missing.'
   [ "$(wc -c < "$STAMP")" -le 256 ] || fail 'viewer.fingerprint is invalid.'
-  local -a fields
-  mapfile -t fields < "$STAMP"
+  local line
+  local -a fields=()
+  if IFS= read -r -d '' line < "$STAMP"; then fail 'viewer.fingerprint is invalid.'; fi
+  while IFS= read -r line || [[ -n $line ]]; do
+    fields+=("$line")
+  done < "$STAMP"
   [ "${#fields[@]}" -eq 3 ] || fail 'viewer.fingerprint is invalid.'
   [[ "${fields[0]}" == "$FORMAT" && "${fields[1]}" =~ ^[0-9a-f]{64}$ && "${fields[2]}" =~ ^[0-9a-f]{64}$ ]] \
     || fail 'viewer.fingerprint is invalid.'

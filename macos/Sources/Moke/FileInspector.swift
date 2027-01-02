@@ -186,6 +186,7 @@ import AppKit
         guard let owner else { return }
         if !on && focused { owner.pane.focusTerminal() }
         shown = on
+        preview.prepareViewer(on)
         owner.arrangeFiles()
         owner.placement.changed()
         sync()

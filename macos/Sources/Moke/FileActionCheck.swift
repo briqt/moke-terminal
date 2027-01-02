@@ -89,7 +89,10 @@ extension Check {
         }
         try refresh("preview.md")
         try run(panel.rowMenu(),"preview")
-        try wait("plain source") { panel.preview.text?.string == sample }
+        try wait("rendered sample") { panel.preview.sourceText == sample && panel.preview.viewer?.ready == true }
+        guard let firstViewer = panel.preview.viewer else { throw Failure.failed("viewer") }
+        firstViewer.webViewWebContentProcessDidTerminate(firstViewer.web)
+        try wait("native fallback") { panel.preview.text?.string == sample }
         try require(panel.preview.text?.isEditable == false,"read only")
         try picture("13-text")
         try repeatKey(w,49," ")
@@ -100,7 +103,8 @@ extension Check {
         try wait("changed preview") { panel.preview.canReload }
         try require(panel.preview.text?.string == sample,"keep the old content until reload")
         panel.send("reload")
-        try wait("preview reload") { panel.preview.text?.string == sample+"updated" }
+        try wait("preview reload") { panel.preview.sourceText == sample+"updated" && panel.preview.viewer?.ready == true }
+        try require(panel.focused,"focus remains inside preview after reload")
         panel.preview.backToList()
         try wait("back") { !panel.preview.isOpen && panel.focused }
         try require(panel.selectedEntries.first?.key == FileKey("preview.md"),"keep selection behind preview")
@@ -108,6 +112,9 @@ extension Check {
         try Data(compact.utf8).write(to:source)
         try refresh("preview.md")
         try run(panel.rowMenu(),"preview")
+        try wait("long source") { panel.preview.viewer?.ready == true }
+        guard let longViewer = panel.preview.viewer else { throw Failure.failed("long viewer") }
+        longViewer.webViewWebContentProcessDidTerminate(longViewer.web)
         try wait("long paragraph") { panel.preview.text?.string.contains("\n") == true }
         guard let text = panel.preview.text else { throw Failure.failed("long text") }
         let pasteboard = NSPasteboard.withUniqueName()
@@ -255,7 +262,7 @@ extension Check {
             w.pane.focusTerminal()
             for replay in [false,true] {
                 if replay { try go(other); try go(first) }
-                try wait("file response") { action == "preview" ? panel.preview.text != nil : panel.editor.active }
+                try wait("file response") { action == "preview" ? panel.preview.viewer?.ready == true : panel.editor.active }
                 try require(w.window.firstResponder === w.pane.terminal,"file responses preserve terminal focus")
             }
             if panel.editor.active { panel.editor.cancel() }

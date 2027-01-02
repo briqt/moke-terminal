@@ -108,6 +108,7 @@ class PlanTest(unittest.TestCase):
     def test_platforms_and_shared_crates(self):
         for path, group in [
                 (KOTLIN, ci.ANDROID), ("terminal-view/src/View.kt", ci.ANDROID),
+                ("app/src/main/assets/viewer/viewer.css", ci.ANDROID | ci.MAC),
                 (WINDOW, ci.WINDOWS), ("macos/Sources/App.swift", ci.MAC), ("linux/src/app.rs", ci.LINUX),
                 (SHARED, ci.PR),
                 *[(f"core/crates/moke-{name}/src/lib.rs", ci.DESKTOP) for name in ("desktop", "pty", "app")],

@@ -427,3 +427,6 @@
 "backup.one" = "1 项";
 "backup.refresh" = "刷新";
 "undoMove" = "撤销";
+
+"viewer.source" = "源码";
+"viewer.incomplete" = "未加载外部内容。";

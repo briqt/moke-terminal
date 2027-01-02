@@ -2366,6 +2366,11 @@ import Network
             layer.draw(in: place)
             NSGraphicsContext.restoreGraphicsState()
         }
+        if let (area,image) = viewerImage {
+            let box = area.convert(area.bounds,to:view)
+            image.draw(in:NSRect(x:box.minX,y:view.isFlipped ? view.bounds.height-box.maxY : box.minY,
+                                 width:box.width,height:box.height))
+        }
         NSGraphicsContext.restoreGraphicsState()
         guard let png = picture.representation(using: .png, properties: [:]) else { throw Failure.failed("png") }
         try png.write(to: url)
