@@ -7,3 +7,4 @@ pub mod backup_name;
 pub mod crypto;
 pub mod restore_plan;
 pub mod restore_apply;
+pub mod dav;
