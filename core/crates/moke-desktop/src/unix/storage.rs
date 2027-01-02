@@ -63,7 +63,7 @@ pub(crate) fn at(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-pub(crate) fn check(file: &File, directory: bool) -> io::Result<()> {
+pub(super) fn check(file: &File, directory: bool) -> io::Result<()> {
     let meta = file.metadata()?;
     // SAFETY: geteuid takes no arguments.
     if meta.uid() != unsafe { libc::geteuid() }
@@ -194,7 +194,8 @@ impl Storage {
                 for name in blocks::FILES
                     .map(|(_, n)| n)
                     .into_iter()
-                    .chain([network::NODE])
+                    .filter(|n| *n != blocks::SYNC)
+                    .chain([network::NODE, blocks::SYNC])
                 {
                     if let Some(bytes) = self.read(name)? {
                         existing = Some((name, bytes));
@@ -208,8 +209,13 @@ impl Storage {
             let key = (self.unlock)(seal && proof.is_none())?;
             let cipher =
                 Aes256Gcm::new_from_slice(key.as_ref()).map_err(|_| io::ErrorKind::InvalidInput)?;
-            if let Some((name, bytes)) = proof {
-                let _proof = Zeroizing::new(Self::decrypt(&cipher, name, &bytes)?);
+            // An explicit reconfiguration already saved the unreadable
+            // original. Still require the existing vault key. Any other
+            // profile block takes precedence as proof of that key.
+            if let Some((old, bytes)) = proof
+                && !(name == blocks::SYNC && old == blocks::SYNC)
+            {
+                let _proof = Zeroizing::new(Self::decrypt(&cipher, old, &bytes)?);
             }
             // Do not cache a candidate key until it proves it can open the
             // first block, or until a writer has established a fresh profile.

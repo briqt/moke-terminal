@@ -9,6 +9,8 @@ pub(super) use crate::storage::{Blocks, Round};
 use moke_kernel::store::{StoreCall, StoreReply};
 use std::io;
 
+pub(super) const SYNC: &str = "sync.bin";
+
 impl Storage {
     pub(super) fn dispatch(&self, call: StoreCall, claim: impl FnOnce(u64) -> bool) -> StoreReply {
         self.serve(&self.round, call, claim)
@@ -24,6 +26,12 @@ impl Blocks for Storage {
                 Ok(bytes) => Present {
                     version: version(&cipher),
                     bytes: bytes.into(),
+                },
+                // The kernel treats invalid settings with a physical version
+                // as unreadable but replaceable. Never expose the ciphertext.
+                Err(_) if name == SYNC => Present {
+                    version: version(&cipher),
+                    bytes: Vec::new().into(),
                 },
                 Err(_) => Unreadable,
             },
@@ -43,10 +51,8 @@ impl Blocks for Storage {
         let Ok(_lock) = self.lock() else {
             return Io;
         };
-        match self.snapshot(name) {
-            Present { version, .. } | Missing { version } if version == expected => {}
-            Present { .. } | Missing { .. } => return Conflict,
-            error => return error,
+        if let Err(reply) = self.before_write(name, expected) {
+            return reply;
         }
         if let Some((other, seen)) = dependency {
             let Ok(current) = self.read(other) else {
@@ -85,14 +91,12 @@ impl Blocks for Storage {
     fn remove_sync(&self, name: &str, expected: u64) -> StoreReply {
         use StoreReply::*;
         let Ok(_lock) = self.lock() else { return Io };
-        match self.snapshot(name) {
-            Present { version, .. } if version == expected => match self.remove(name) {
-                Ok(()) => Durable { version: 0 },
-                Err(_) => Io,
-            },
-            Missing { version: 0 } if expected == 0 => Durable { version: 0 },
-            Present { .. } | Missing { .. } => Conflict,
-            error => error,
+        if let Err(reply) = self.before_write(name, expected) {
+            return reply;
+        }
+        match self.remove(name) {
+            Ok(()) => Durable { version: 0 },
+            Err(_) => Io,
         }
     }
 
@@ -142,6 +146,51 @@ fn copy(name: &str) -> String {
 }
 
 impl Storage {
+    /// Check the caller's version under the writer lock. A damaged backup
+    /// configuration stays in place until a byte-for-byte copy is durable.
+    fn before_write(&self, name: &str, expected: u64) -> Result<(), StoreReply> {
+        use StoreReply::*;
+        let bytes = match self.snapshot(name) {
+            Present { version, bytes } if version == expected => bytes,
+            Missing { version } if version == expected => return Ok(()),
+            Present { .. } | Missing { .. } => return Err(Conflict),
+            error => return Err(error),
+        };
+        if name == SYNC {
+            #[derive(serde::Deserialize)]
+            struct Address {
+                url: String,
+            }
+            if !serde_json::from_slice::<Address>(bytes.as_ref())
+                .is_ok_and(|a| !a.url.trim().is_empty())
+            {
+                let Some(cipher) = self.read(name).map_err(|_| Io)? else {
+                    return Err(Conflict);
+                };
+                if version(&cipher) != expected {
+                    return Err(Conflict);
+                }
+                let mut path = copy(name);
+                if let Some(first) = self.read(&path).map_err(|_| Io)? {
+                    if first == cipher {
+                        return Ok(());
+                    }
+                    path = format!("{path}-{expected:016x}");
+                    if let Some(previous) = self.read(&path).map_err(|_| Io)? {
+                        return if previous == cipher {
+                            Ok(())
+                        } else {
+                            Err(Conflict)
+                        };
+                    }
+                }
+                if !self.write(&path, &cipher, || true).map_err(|_| Io)? {
+                    return Err(Io);
+                }
+            }
+        }
+        Ok(())
+    }
     /// Under the store lock. The first copy is the most likely to be whole.
     fn keep(&self, name: &str, cipher: &[u8]) -> io::Result<()> {
         let copy = copy(name);

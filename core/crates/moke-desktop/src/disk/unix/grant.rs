@@ -370,8 +370,22 @@ impl Grant {
     }
 }
 
-/// Publish only a finished, private ciphertext. Unlike a download, this
-/// never adopts the permissions of the destination or chooses another name.
+/// The picker explicitly authorized fetching this one file. Reject devices
+/// before opening and never wait for a pipe substituted in the meantime.
+pub(crate) fn open_backup(path: &Path) -> Result<File> {
+    let parent = folder(path.parent().ok_or(Error::Invalid)?)?;
+    let name = leaf(path.file_name().ok_or(Error::Invalid)?)?;
+    if stat(&parent, Some(&name))?.kind() != EntryKind::Regular {
+        return Err(Error::Unsupported);
+    }
+    let file = at(&parent, &name, libc::O_RDONLY)?;
+    if !file.metadata()?.is_file() {
+        return Err(Error::Changed);
+    }
+    Ok(file)
+}
+
+/// A portable ciphertext inherits the same creation mask as a new document.
 pub(crate) fn save_backup(path: &Path, data: &[u8], overwrite: bool) -> Result<()> {
     use std::io::Write;
     let grant = Grant::capture(path, true)?;
@@ -381,7 +395,7 @@ pub(crate) fn save_backup(path: &Path, data: &[u8], overwrite: bool) -> Result<(
     let dir = grant.checked()?;
     let destination = grant.leaf()?;
     let tmp = CString::new(format!(".moke-{}", crate::new_id().map_err(|_| Error::Io)?)).unwrap();
-    let mut file = at(&dir, &tmp, libc::O_CREAT | libc::O_EXCL | libc::O_WRONLY)?;
+    let mut file = mutate::new_file(&dir, &tmp, libc::O_WRONLY)?;
     let id = stat(&file, None)?.id;
     let check = || {
         grant.checked()?;
@@ -392,7 +406,6 @@ pub(crate) fn save_backup(path: &Path, data: &[u8], overwrite: bool) -> Result<(
         Ok(())
     };
     let result = (|| {
-        crate::unix::storage::check(&file, false)?;
         file.write_all(data)?;
         mutate::sync_file(&file)?;
         check()?;

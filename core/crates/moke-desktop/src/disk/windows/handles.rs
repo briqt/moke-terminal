@@ -80,6 +80,29 @@ enum Open {
     Existing,
     Create(bool),
     PreviewTarget,
+    Backup,
+}
+
+/// Only the selected leaf is allowed to recall content. Pin the original
+/// without delete sharing so it cannot be replaced by a redirect at open.
+pub(crate) fn open_backup(path: &Path) -> Result<File> {
+    let parent = path.parent().ok_or(Error::Invalid)?;
+    let name = path.file_name().ok_or(Error::Invalid)?;
+    let root = open(parent, FILE_TRAVERSE, SHARE & !FILE_SHARE_DELETE, 0)?;
+    let entry = child(
+        &root,
+        name,
+        FILE_READ_ATTRIBUTES,
+        SHARE & !FILE_SHARE_DELETE,
+    )?;
+    if file_kind(&entry, basic(&entry)?.FileAttributes)? != EntryKind::Regular {
+        return Err(Error::Unsupported);
+    }
+    let file = relative(&root, &mut leaf(name)?, FILE_READ_DATA, SHARE, Open::Backup)?;
+    if file_kind(&file, basic(&file)?.FileAttributes)? != EntryKind::Regular {
+        return Err(Error::Unsupported);
+    }
+    Ok(file)
 }
 
 pub(super) fn preview_target(root: &File, name: &OsStr, access: u32) -> Result<File> {
@@ -107,11 +130,12 @@ fn relative(root: &File, units: &mut [u16], access: u32, share: u32, mode: Open)
         Open::Create(true) => (FILE_CREATE, FILE_DIRECTORY_FILE),
         Open::Create(false) => (FILE_CREATE, FILE_NON_DIRECTORY_FILE),
         Open::Existing => (FILE_OPEN, FILE_OPEN_REPARSE_POINT | FILE_OPEN_NO_RECALL),
+        Open::Backup => (FILE_OPEN, FILE_NON_DIRECTORY_FILE),
         Open::PreviewTarget => (FILE_OPEN, FILE_NON_DIRECTORY_FILE | FILE_OPEN_NO_RECALL),
     };
     let mut handle = null_mut();
     // SAFETY: one counted UTF-16 component, no path traversal. All inputs
-    // live through this synchronous call. Only PreviewTarget follows a link.
+    // live through this synchronous call. Backup allows recall on the pinned file.
     unsafe {
         let result = NtCreateFile(
             &mut handle,
