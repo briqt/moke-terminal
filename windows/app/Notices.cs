@@ -115,7 +115,7 @@ public sealed partial class MainWindow
             .Where(n => n.Key != "upload.failed" || n.Row?.Remote?.Stage == "ready")
             .Where(n => n.Kind != NoticeKind.Undo || !settings)
             .Reverse().MinBy(n => n.Kind);
-        bool separate = offTerminal || panes.Count > 1;
+        bool separate = offTerminal || current == null || panes.Count != 1 || panes[0].Session == null;
         pageStrip.Show(separate ? Next(null, true) : null);
         foreach (var pane in panes)
         {

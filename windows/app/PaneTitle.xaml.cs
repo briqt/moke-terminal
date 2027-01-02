@@ -16,6 +16,7 @@ public sealed partial class PaneTitle : UserControl
 {
     internal readonly SessionRow Row;
     internal bool Top;
+    private bool multiplePanes;
     internal bool Keyboard => new[] { Caption, Split, Zoom, More, ClosePane }.Any(b => b.FocusState == FocusState.Keyboard);
     internal event Action<string, FrameworkElement>? Invoked;
 
@@ -55,7 +56,8 @@ public sealed partial class PaneTitle : UserControl
 
     internal IEnumerable<FrameworkElement> Hits()
     {
-        if (Caption.ActualWidth > 0) yield return Caption;
+        // With only one pane the system keeps the entire caption drag area.
+        if (multiplePanes && Caption.ActualWidth > 0) yield return Caption;
         if (Actions.ActualWidth > 0) yield return Actions;
     }
 
@@ -72,6 +74,7 @@ public sealed partial class PaneTitle : UserControl
     internal string Present(double width, double inset, bool active, bool multiple, bool zoom, bool show,
         bool contrast, Brush paper)
     {
+        multiplePanes = multiple;
         var request = PaneLabel(Row);
         request["ask"] = "paneTitle";
         request["width"] = width;
@@ -91,7 +94,7 @@ public sealed partial class PaneTitle : UserControl
         ClosePane.Visibility = Shown(buttons.Contains("close"));
         ZoomGlyph.Glyph = zoom ? "\uE73F" : "\uE740";
         Describe(Zoom, Strings.ZoomPane(zoom));
-        Indicator.BorderThickness = Row.NeedsAttention ? new Thickness(1) : new Thickness(0, active && multiple ? 2 : 0, 0, 0);
+        Indicator.BorderThickness = Row.NeedsAttention ? new Thickness(1) : new Thickness(0, active && multiple && !Top ? 2 : 0, 0, 0);
         Boundary.BorderThickness = contrast ? new Thickness(1) : default;
         Paper.Background = Top ? null : paper;
         Wash.Visibility = Shown(!Top && buttons.Length > 0);

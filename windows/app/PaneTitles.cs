@@ -170,6 +170,9 @@ public sealed partial class MainWindow
             titles.Remove(id);
         }
         ScheduleCaptionHits();
+        bool mark = display && layout != null && current != null &&
+            layout.Slots.TryGetValue(current.Id, out var selectedSlot) && selectedSlot.Top < 0;
+        ActiveCaption.Visibility = mark ? Visibility.Visible : Visibility.Collapsed;
         if (!display || current is not { } selected) return;
         var tab = tabs.Get(selected.Id);
         var visible = panes.Where(p => p.Bound != 0 && p.Session != null && Alive(p.Session)).ToArray();
@@ -212,7 +215,15 @@ public sealed partial class MainWindow
             double pad = layout == null ? 14 : layout.PadWidth / (2 * scale);
             var name = title.Present(width, pad, row == selected, multiple, tab?.Zoom == row.Id,
                 buttons.Contains(row.Id), accessibility.HighContrast, paper);
-            if (tab != null) name = Strings.PaneName(name, Array.IndexOf(tab.Views, row.Id) + 1, tab.Views.Length);
+            if (top && row == selected)
+            {
+                // Reserve system controls for text and buttons only. The
+                // non-interactive top edge spans the complete pane.
+                ActiveCaption.Margin = new Thickness(start + left, 0, 0, 0);
+                ActiveCaption.Width = width;
+            }
+            if (tab is { Views.Length: > 1 })
+                name = Strings.PaneName(name, Array.IndexOf(tab.Views, row.Id) + 1, tab.Views.Length);
             pane.NamePane(name, row == selected && announcedPane != selected.Id);
         }
         announcedPane = selected.Id;

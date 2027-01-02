@@ -37,6 +37,8 @@
 
             <Canvas x:Name="CaptionLines" IsHitTestVisible="False"/>
             <Canvas x:Name="CaptionLayer"/>
+            <Border x:Name="ActiveCaption" Background="{ThemeResource Seal}" Height="2"
+                    VerticalAlignment="Top" HorizontalAlignment="Left" IsHitTestVisible="False" Visibility="Collapsed"/>
             <Button x:Name="FindButton" HorizontalAlignment="Right" Style="{StaticResource Tool}" Visibility="Collapsed">
                 <FontIcon Glyph="&#xE721;" FontSize="15"/>
             </Button>
