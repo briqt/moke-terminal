@@ -21,6 +21,10 @@ extension Dictionary where Key == String, Value == Any {
     var reference: Payload { filter { ["source", "id", "revision"].contains($0.key) } }
     var fromConfig: Bool { string("source") == "config" }
     var aliases: [String] { self["aliases"] as? [String] ?? [] }
+    var configOrigin: String? {
+        guard !fromConfig, !aliases.isEmpty else { return nil }
+        return String(format: label("configOrigin"), aliases.joined(separator: ", "))
+    }
     var isConfigHost: Bool {
         fromConfig && !string("id").isEmpty && !string("revision").isEmpty && !string("route").isEmpty
     }
@@ -247,7 +251,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
         open.isBordered = false
         var descriptions = [detail.stringValue, hint.stringValue].filter { !$0.isEmpty }
-        if let entry, !entry.aliases.isEmpty { descriptions.append(entry.aliases.joined(separator: ", ")) }
+        if let entry, !entry.aliases.isEmpty {
+            descriptions.append(entry.configOrigin ?? entry.aliases.joined(separator: ", "))
+        }
         open.toolTip = descriptions.joined(separator: "\n")
         open.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(open)
@@ -407,6 +413,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private var configStart: Int?
     private let configTitle = NSTextField(labelWithString: label("configuration"))
     private let configHelp = NSTextField(wrappingLabelWithString: "")
+    private var represented: UInt64 = 0
+    private let matchesButton = HostButton("")
+    private let matchesList = NSTextField(wrappingLabelWithString: "")
     private let importButton = HostButton(label("importHosts"))
     private var importPanel: ConfigImport?
     private var filePicker: NSOpenPanel?
@@ -417,6 +426,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     var open: ((Payload?) -> Void)?
     var openShell: ((String) -> Void)?
     var back: (() -> Void)?
+    var returnToSession: ((Payload?) -> Void)?
 
     init(host: Host) {
         self.host = host
@@ -445,6 +455,15 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         returnButton.invoke = { [weak self] in self?.back?() }
         configHelp.textColor = .secondaryLabelColor
         configHelp.font = .systemFont(ofSize: 12)
+        matchesList.font = configHelp.font
+        matchesList.lineBreakMode = .byCharWrapping
+        matchesList.isSelectable = true
+        matchesList.isHidden = true
+        matchesButton.invoke = { [weak self] in
+            guard let self else { return }
+            matchesList.isHidden.toggle()
+            needsLayout = true
+        }
         status.textColor = .secondaryLabelColor
         status.lineBreakMode = .byWordWrapping
     }
@@ -491,6 +510,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         open = nil
         openShell = nil
         back = nil
+        returnToSession = nil
         removeFromSuperview()
     }
     func suspendRequests() {
@@ -634,7 +654,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         scroll.reflectScrolledClipView(clip)
     }
 
-    func reload() {
+    func reload(editing id: String? = nil) {
         if search.superview !== document { installList() }
         abandonShells()
         if cards == nil && initialLoad == nil {
@@ -693,13 +713,18 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             defaultHost = reply.data["default"] as? NSDictionary
             cards = saved
             configured = []
+            represented = reply.data.number("represented")
             configError = reply.data.string("configError")
             if configError.isEmpty, let raw = reply.data["config"] {
                 if let list = raw as? [Payload], list.allSatisfy(\.isConfigHost) {
                     configured = list
                 } else { configError = "read" }
             }
+            // The failed session may carry an old revision or just the host ID.
+            if let id, let entry = saved.first(where: { $0.string("id") == id }) { edit(entry); return }
+            returnToSession = nil
             populate()
+            if id != nil { status.stringValue = label("deletedHost"); needsLayout = true }
         }
     }
     func controlTextDidChange(_ obj: Notification) {
@@ -712,7 +737,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private func clearList() {
         savedStart = nil
         configStart = nil
-        [savedTitle, configTitle, configHelp, configAction, importButton].forEach { $0.removeFromSuperview() }
+        [savedTitle, configTitle, configHelp, configAction, importButton, matchesButton, matchesList]
+            .forEach { $0.removeFromSuperview() }
         groups.forEach { group in
             group.heading.removeFromSuperview()
             group.items.forEach { $0.removeFromSuperview() }
@@ -778,7 +804,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let visible = configured.filter {
             (showHidden || !needle.isEmpty || $0["hidden"] as? Bool != true) && matches($0)
         }
-        if !configError.isEmpty || !visible.isEmpty || (hidden > 0 && needle.isEmpty) {
+        if !configError.isEmpty || !visible.isEmpty || (needle.isEmpty && (hidden > 0 || represented > 0)) {
             configStart = groups.count
             document.addSubview(configTitle)
             document.addSubview(configHelp)
@@ -813,6 +839,15 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             } else {
                 importButton.invoke = { [weak self] in self?.importHosts() }
                 document.addSubview(importButton)
+                if represented > 0 && needle.isEmpty {
+                    matchesButton.title = String(format: label(represented == 1 ? "configMatch" : "configMatches"), represented)
+                    matchesButton.sizeToFit()
+                    matchesList.stringValue = saved.filter { !$0.aliases.isEmpty }.map {
+                        $0.aliases.joined(separator: ", ") + "  →  " + $0.hostName
+                    }.joined(separator: "\n")
+                    document.addSubview(matchesButton)
+                    document.addSubview(matchesList)
+                }
                 if hidden > 0 && needle.isEmpty {
                     configAction.title = String(format: label(showHidden ? "hideConfig" : "showConfig"), hidden)
                     configAction.invoke = { [weak self] in
@@ -903,7 +938,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
     private func cancelHost() {
         guard canRequestQuit, review?(nil, true)?["ask"] as? Bool != true else { return }
-        reload()
+        if let returnToSession {
+            review = nil
+            returnToSession(nil)
+        } else { reload() }
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -1057,7 +1095,16 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             self?.routeCheck?()
             self?.needsLayout = true
         }
-        let basic = HostFormLayout.section("hostSection", [basicGrid, telnetWarning])
+        var fields: [NSView] = [basicGrid, telnetWarning]
+        if let origin = entry?.configOrigin {
+            let source = NSTextField(wrappingLabelWithString: origin)
+            source.font = .systemFont(ofSize: 12)
+            source.textColor = .secondaryLabelColor
+            source.isSelectable = true
+            source.lineBreakMode = .byCharWrapping
+            fields.append(source)
+        }
+        let basic = HostFormLayout.section("hostSection", fields)
         let accessTitle = NSTextField(labelWithString: label("hostAccess"))
         let access = HostFormLayout.section(accessTitle, [credentials, networks, moshJumpNote])
         let session = HostFormLayout.section("hostSession", [sshOptionsGrid, telnetOptionsGrid, loginGrid])
@@ -1361,6 +1408,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 guard let self, let credentials, self.credentials === credentials else { return }
                 if reply.ok && reply.data.isSavedHost {
                     if connect { self.launcher?.refresh(); self.review = nil; self.open?(reply.data) }
+                    else if let finish = self.returnToSession { self.review = nil; finish(reply.data) }
                     else { self.reload() }
                 } else {
                     setFormEnabled(true)
@@ -1499,9 +1547,26 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 col = 0
                 let actionWidth = configAction.superview == nil ? 0 : configAction.frame.width
                 let importWidth = importButton.superview == nil ? 0 : importButton.frame.width + (actionWidth > 0 ? 8 : 0)
-                importButton.frame.origin = NSPoint(x: width - inset - actionWidth - importWidth, y: y)
-                configTitle.frame = NSRect(x: inset, y: y, width: max(0, available - actionWidth - importWidth - 8), height: 26)
+                let titleWidth = configTitle.intrinsicContentSize.width
+                configTitle.frame = NSRect(x: inset, y: y + 4, width: titleWidth, height: 22)
+                let actions = actionWidth + importWidth
+                if titleWidth + 8 + actions > available { y += 30 }
+                importButton.frame.origin = NSPoint(x: width - inset - actions, y: y)
                 configAction.frame.origin = NSPoint(x: width - inset - actionWidth, y: y)
+                if matchesButton.superview != nil {
+                    if titleWidth + 20 + matchesButton.frame.width + actions <= available {
+                        matchesButton.frame.origin = NSPoint(x: configTitle.frame.maxX + 12, y: y)
+                    } else {
+                        y += 30
+                        matchesButton.frame.origin = NSPoint(x: inset, y: y)
+                    }
+                    if !matchesList.isHidden {
+                        matchesList.preferredMaxLayoutWidth = available
+                        let height = matchesList.fittingSize.height
+                        matchesList.frame = NSRect(x: inset, y: y + 30, width: available, height: height)
+                        y += height + 6
+                    }
+                }
                 configHelp.frame = NSRect(x: inset, y: y + 30, width: available, height: 36)
                 y += 72
                 bottom = y

@@ -283,6 +283,121 @@ fn an_open_question_rechecks_the_destination_and_each_credential_source() {
 }
 
 #[test]
+fn an_edited_host_reuses_only_the_same_tmux_destination() {
+    let d = desktop(json!({"node:22":"first"}));
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), check_edited_retry(&d))
+            .await
+            .unwrap();
+    });
+}
+
+async fn check_edited_retry(d: &Desktop) {
+    d.port.tmux_start().await.unwrap();
+    let run = AtomicBool::new(false);
+    let mut args = json!({"address":"node","user":"test","tmux":true});
+    let card = d.catalog.save(&args, &run).await.unwrap();
+    let host = d.catalog.resolve(&card).await.unwrap();
+    let intent = moke_domain::TmuxIntent::Open {
+        target: sessions::tests::object(),
+        take_over: false,
+    };
+    let old = d
+        .sessions
+        .register(
+            host.clone(),
+            intent,
+            Some(moke_ssh::HostKeys {
+                target: "first".into(),
+                jump: None,
+            }),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+    for key in ["source", "id", "revision"] {
+        args[key] = card[key].clone();
+    }
+    args["name"] = "new name".into();
+    let renamed = d.catalog.save(&args, &run).await.unwrap();
+    let retry = Retry::edited(&json!({"host":renamed,"attempt":2}), &card, 2, true).unwrap();
+    let edited = d
+        .catalog
+        .opening(&renamed, Some(&host), retry)
+        .await
+        .unwrap();
+    let same = d
+        .sessions
+        .open_retry(edited, Some(&old), retry)
+        .await
+        .unwrap();
+    assert_eq!(same.intent, old.intent);
+    assert_eq!(same.verified_keys(), old.verified_keys());
+    d.sessions.close(&same).await;
+    let mut launch = host.clone();
+    launch.card["loginCommand"] = "pwd".into();
+    let fresh = d
+        .sessions
+        .open_retry(launch, Some(&old), retry)
+        .await
+        .unwrap();
+    assert!(fresh.pending() && fresh.verified_keys().is_none());
+    d.sessions.close(&fresh).await;
+
+    args["revision"] = renamed["revision"].clone();
+    args["address"] = "elsewhere".into();
+    let moved = d.catalog.save(&args, &run).await.unwrap();
+    assert!(matches!(
+        d.catalog.opening(&renamed, Some(&host), retry).await,
+        Err("conflict")
+    ));
+    let edited = d.catalog.opening(&moved, Some(&host), retry).await.unwrap();
+    let fresh = d
+        .sessions
+        .open_retry(edited, Some(&old), retry)
+        .await
+        .unwrap();
+    assert!(fresh.pending());
+    assert!(fresh.verified_keys().is_none());
+    assert!(fresh.options().unwrap().server.is_none());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let login = Login::new(
+        d.port.clone(),
+        fresh.host.clone(),
+        3,
+        d.catalog.clone(),
+        Default::default(),
+        move |event, data| {
+            if event == "ask" {
+                tx.send(data).unwrap();
+            }
+        },
+    );
+    let verify = HostRequest::Verify {
+        jump: false,
+        algorithm: "ssh-ed25519".into(),
+        fingerprint: "first".into(),
+        legacy: None,
+    };
+    let reply = login.reply(request(d), verify, u64::MAX);
+    tokio::pin!(reply);
+    let ask = tokio::select! {
+        _ = &mut reply => panic!("the new address must ask for trust"),
+        ask = rx.recv() => ask.unwrap(),
+    };
+    assert_eq!(ask["kind"], "trust");
+    assert_eq!(ask["address"], "elsewhere");
+    login
+        .answer(3, ask["ask"].as_u64().unwrap(), Prompt::Trust(false))
+        .unwrap();
+    reply.await;
+    d.sessions.close(&fresh).await;
+    d.sessions.close(&old).await;
+    d.catalog.finish().await;
+}
+
+#[test]
 fn restoring_an_attachment_requires_the_current_pin() {
     use crate::restore::{Attachment, Destination, Remote};
     for pins in [

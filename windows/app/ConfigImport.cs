@@ -6,13 +6,29 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 
 namespace MokeTerminal;
 
 public sealed partial class MainWindow
 {
-    private sealed record KeyFile(string Name, string Path, string[] Hosts, string[] Names);
+    private sealed record KeyFile(string Name, string Path, string[] Hosts, string[] Names, string Error = "");
+
+    private static string KeyError(JsonElement result) => result.Str("code") is { Length: > 0 } code ? code : "busy";
+
+    private static Task<JsonElement> RequestKey(Func<Action<JsonElement>, bool> send)
+    {
+        var reply = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!send(value => reply.TrySetResult(value.Clone()))) reply.TrySetResult(default);
+        return reply.Task;
+    }
+
+    private bool AssignKey(KeyFile file, string key, Action<JsonElement> complete) =>
+        host.Send("useKey", args: new()
+        {
+            ["hosts"] = new JsonArray([.. file.Hosts.Select(h => (JsonNode)h)]), ["keyId"] = key
+        }, complete: complete);
 
     private async void ImportFromFile()
     {
@@ -71,11 +87,17 @@ public sealed partial class MainWindow
         fields.Children.Add(new TextBlock { Text = Strings.ImportHint, Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap });
         fields.Children.Add(errors);
         fields.Children.Add(list);
+        var progress = new TextBlock { Style = StyleFor("Subtle"), Visibility = Visibility.Collapsed,
+            VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetLiveSetting(progress, AutomationLiveSetting.Polite);
+        var actions = Columns(2);
+        actions.ColumnDefinitions[1].Width = GridLength.Auto;
+        Cell(actions, progress, 0);
+        Cell(actions, FormActions(null, import, cancel), 1);
         var foot = new StackPanel { Children =
         {
             new ScrollViewer { MaxHeight = 160, IsTabStop = false, HorizontalScrollMode = ScrollMode.Disabled,
-                Content = new StackPanel { Children = { keys, keyNote } } },
-            FormActions(null, import, cancel)
+                Content = keys }, keyNote, actions
         } };
 
         ImportChoices? choices = null;
@@ -147,6 +169,55 @@ public sealed partial class MainWindow
             }
             if (!host.Send("importPreview", args: Request(), complete: Loaded)) Loaded(default);
         }
+        // Keep the import page disabled for the whole batch. Only keys
+        // that still need a decision belong on the next page.
+        async Task ReadKeys(List<KeyFile> needed, HashSet<string> agreed, int hosts)
+        {
+            var pending = new List<KeyFile>();
+            JsonElement saved = default;
+            var delay = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            int index = 0, total = needed.Count(file => agreed.Contains(file.Path));
+            delay.Tick += (_, _) =>
+            {
+                delay.Stop();
+                if (Active() && index > 0) progress.Visibility = Visibility.Visible;
+            };
+            if (total != 0) delay.Start();
+
+            try
+            {
+                foreach (var file in needed)
+                {
+                    if (!agreed.Contains(file.Path)) { pending.Add(file); continue; }
+                    progress.Text = Strings.ReadingKeys(++index, total);
+                    var result = await RequestKey(done => host.SaveKey("file", file.Name, file.Path, "", false, done, reuse: true));
+                    if (!Active()) return;
+                    if (result.Ok())
+                    {
+                        string key = result.Field("data").Str("id");
+                        result = await RequestKey(done => AssignKey(file, key, done));
+                        if (!Active()) return;
+                    }
+                    if (!result.Ok())
+                        pending.Add(file with { Error = KeyError(result) });
+                }
+                if (pending.Count != 0)
+                {
+                    saved = await RequestKey(done => host.Send("keys", complete: done));
+                    if (!Active()) return;
+                }
+            }
+            finally
+            {
+                delay.Stop();
+                progress.Visibility = Visibility.Collapsed;
+                Busy(false);
+            }
+            ReadHosts();
+            if (pending.Count == 0) ShowList();
+            else ChooseKeys(pending, hosts, agreed.Count > 0, saved);
+        }
+
         import.Click += (_, _) =>
         {
             if (!Active() || hostWrite || choices == null) return;
@@ -154,23 +225,21 @@ public sealed partial class MainWindow
             var agreed = choices.KeysToRead;
             args["revision"] = choices.Revision;
             args["choices"] = choices.Request();
-            void Imported(JsonElement result)
+            async void Imported(JsonElement result)
             {
-                Busy(false);
-                if (!Active()) return;
+                if (!Active()) { Busy(false); return; }
                 if (!result.Ok())
                 {
+                    Busy(false);
                     if (result.Str("code") == "conflict") Load(Strings.ImportOutdated);
                     else Warning(Strings.ImportError(result.Str("code")));
                     return;
                 }
-                ReadHosts();
                 var data = result.Field("data");
                 string[] List(JsonElement values) => values.EnumerateArray().Select(v => v.GetString()!).ToArray();
                 var needed = data.Field("keys").EnumerateArray().Select(k =>
                     new KeyFile(k.Str("name"), k.Str("path"), List(k.Field("hosts")), List(k.Field("names")))).ToList();
-                if (needed.Count == 0) ShowList();
-                else ChooseKeys(needed, data.Int("added") + data.Int("updated"), agreed);
+                await ReadKeys(needed, agreed, data.Int("added") + data.Int("updated"));
             }
             Busy(true);
             if (!host.Send("import", args: args, complete: Imported))
@@ -301,8 +370,7 @@ public sealed partial class MainWindow
     }
 
     // Every private key of the configuration is chosen once for all the hosts that use it, and saved at once.
-    // The files in `agreed` are read right away, the others only when the user asks for them.
-    private void ChooseKeys(List<KeyFile> needed, int count, HashSet<string> agreed)
+    private void ChooseKeys(List<KeyFile> needed, int count, bool finishWhenResolved, JsonElement keys)
     {
         var secrets = new List<PasswordBox>();
         void Leave()
@@ -323,40 +391,51 @@ public sealed partial class MainWindow
             place.Children.Clear();
             if (code == "") return;
             place.Children.Add(Bar(Strings.HostError(code), false));
-            place.StartBringIntoView();
+            if (place.IsLoaded) place.StartBringIntoView();
         }
-        // One request at a time. The next one starts from its result.
-        bool Send(StackPanel place, Func<Action<JsonElement>, bool> send, Action<JsonElement> complete)
+        var pending = new List<Func<Task<Control?>>>();
+        Control? first = null;
+        int open = needed.Count;
+        async void Submit(Func<Task<Control?>>? single = null)
         {
-            if (hostWrite) return false;
+            if (!Active() || hostWrite) return;
             hostWrite = true;
             HostEditor.IsEnabled = false;
-            void Finished(JsonElement result)
+            Control? issue = null;
+            try
+            {
+                if (single != null) issue = await single();
+                else
+                {
+                    // Try every filled row. A failure only holds up leaving
+                    // the page, never the other keys in the batch.
+                    foreach (var save in pending)
+                    {
+                        var problem = await save();
+                        if (!Active()) return;
+                        issue ??= problem;
+                    }
+                }
+            }
+            finally
             {
                 hostWrite = false;
                 HostEditor.IsEnabled = true;
-                if (Active()) complete(result);
             }
-            if (send(Finished)) return true;
-            hostWrite = false;
-            HostEditor.IsEnabled = true;
-            Warning(place, "busy");
-            return false;
-        }
-        var later = new Queue<Action>();
-        int open = needed.Count;
-        // The first field that needs an answer, or else where the user was.
-        Control? asks = null, last = null;
-        void Next()
-        {
-            if (later.TryDequeue(out var run)) { run(); return; }
-            if (agreed.Count > 0 && open == 0) { Leave(); return; }
-            (asks ?? last)?.Focus(FocusState.Programmatic);
-            asks = last = null;
+            if (!Active()) return;
+            ReadHosts();
+            if (issue == null && (single == null || finishWhenResolved && open == 0)) Leave();
+            else if (issue != null)
+            {
+                issue.Focus(FocusState.Programmatic);
+                if (issue is PasswordBox secret) secret.SelectAll();
+                if (issue is TextBox text) text.SelectAll();
+                issue.StartBringIntoView();
+            }
         }
         foreach (var file in needed)
         {
-            string chosen = "";
+            string chosen = "", applied = "";
             var part = new StackPanel { Spacing = 8 };
             part.Children.Add(new TextBlock { Text = file.Name, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
             if (file.Path != "" && file.Path != file.Name)
@@ -364,22 +443,18 @@ public sealed partial class MainWindow
             part.Children.Add(new TextBlock { Text = string.Join(Strings.Separator, file.Names), Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap });
             var errors = new StackPanel();
             part.Children.Add(errors);
-            var row = Columns(2);
-            row.ColumnDefinitions[1].Width = GridLength.Auto;
             var pick = Choices(Strings.PrivateKey);
             pick.PlaceholderText = Strings.NotSelected;
-            Cell(row, pick, 0);
-            // Another key can have the name of the file already.
+            part.Children.Add(pick);
             var name = HostField(Strings.HostName, file.Name, true);
             var pass = FormPassword(Strings.Passphrase);
             name.Visibility = pass.Visibility = Visibility.Collapsed;
             secrets.Add(pass);
-            var read = new Button { Content = Strings.Import, VerticalAlignment = VerticalAlignment.Bottom };
-            AutomationProperties.SetName(read, $"{Strings.Import} {file.Name}");
-            if (file.Path != "") Cell(row, read, 1);
-            part.Children.Add(row);
             part.Children.Add(name);
             part.Children.Add(pass);
+            var read = new Button { Content = Strings.Import, HorizontalAlignment = HorizontalAlignment.Right };
+            AutomationProperties.SetName(read, $"{Strings.Import} {file.Name}");
+            if (file.Path != "") part.Children.Add(read);
             fields.Children.Add(new Border { Style = StyleFor("GroupStyle"), Padding = new Thickness(14), Child = part });
 
             bool drawing = false;
@@ -392,71 +467,78 @@ public sealed partial class MainWindow
                 drawing = false;
             }
             refresh.Add(Show);
-            void Use(string id) => Send(errors, done => host.Send("useKey", args: new()
+            async Task<Control?> Use()
             {
-                ["hosts"] = new JsonArray([.. file.Hosts.Select(h => (JsonNode)h)]), ["keyId"] = id
-            }, complete: done), result =>
-            {
-                Warning(errors, result.Ok() ? "" : result.Str("code"));
-                if (result.Ok())
+                var result = await RequestKey(done => AssignKey(file, chosen, done));
+                if (!Active()) return null;
+                if (!result.Ok())
                 {
-                    if (chosen == "") --open;
-                    chosen = id;
-                    name.Visibility = pass.Visibility = Visibility.Collapsed;
-                    pass.Password = "";
+                    Warning(errors, KeyError(result));
+                    return pick;
                 }
-                Show();
-                ReadHosts();
-                last = pick;
-                Next();
-            });
+                Warning(errors, "");
+                if (applied.Length == 0) --open;
+                applied = chosen;
+                name.Visibility = pass.Visibility = Visibility.Collapsed;
+                pass.Password = "";
+                return null;
+            }
             pick.SelectionChanged += (_, _) =>
             {
-                if (!drawing && pick.SelectedIndex >= 0) Use(saved[pick.SelectedIndex].Id);
+                if (drawing || hostWrite || pick.SelectedIndex < 0) return;
+                chosen = saved[pick.SelectedIndex].Id;
+                Submit(Use);
             };
-            void ReadFile()
+            async Task<Control?> ReadFile()
             {
-                string secret = pass.Password;
-                pass.Password = "";
-                Send(errors, done => host.SaveKey("file", name.Text, file.Path, secret, false, done, reuse: true), result =>
+                var result = await RequestKey(done => host.SaveKey("file", name.Text, file.Path, pass.Password, false, done, reuse: true));
+                if (!Active()) return null;
+                if (result.Ok())
                 {
-                    if (result.Ok())
-                    {
-                        var key = KeyChoice.Read(result.Field("data"));
-                        if (saved.TrueForAll(k => k.Id != key.Id)) saved.Add(key);
-                        foreach (var update in refresh) update();
-                        Use(key.Id);
-                        return;
-                    }
-                    string code = result.Str("code");
-                    Control? field = code is "passphraseRequired" or "wrongPassphrase" ? pass : code is "keyExists" or "keyName" ? name : null;
-                    if (field != null) field.Visibility = Visibility.Visible;
-                    if (field == name) name.SelectAll();
-                    asks ??= field;
-                    last = read;
-                    Warning(errors, code);
-                    Next();
-                });
+                    var key = KeyChoice.Read(result.Field("data"));
+                    chosen = key.Id;
+                    if (saved.TrueForAll(k => k.Id != key.Id)) saved.Add(key);
+                    foreach (var update in refresh) update();
+                    return await Use();
+                }
+                string code = KeyError(result);
+                Control field = code is "passphraseRequired" or "wrongPassphrase" ? pass :
+                    code is "keyExists" or "keyName" ? name : read;
+                field.Visibility = Visibility.Visible;
+                Warning(errors, code);
+                return field;
             }
-            read.Click += (_, _) => ReadFile();
-            SubmitOnEnter(part, ReadFile);
-            if (agreed.Contains(file.Path)) later.Enqueue(ReadFile);
+            pending.Add(() =>
+            {
+                if (chosen != applied) return Use();
+                if (pass.Password.Length != 0 || name.Visibility == Visibility.Visible && name.Text != file.Name)
+                    return ReadFile();
+                return Task.FromResult<Control?>(null);
+            });
+            read.Click += (_, _) => Submit(ReadFile);
+            SubmitOnEnter(part, () => Submit(ReadFile));
+            if (file.Error is "passphraseRequired" or "wrongPassphrase")
+            {
+                pass.Visibility = Visibility.Visible;
+                first ??= pass;
+            }
+            else if (file.Error.Length != 0)
+            {
+                if (file.Error is "keyExists" or "keyName")
+                {
+                    name.Visibility = Visibility.Visible;
+                    name.SelectAll();
+                    first ??= name;
+                }
+                Warning(errors, file.Error);
+            }
         }
         var finish = new Button { Content = Strings.Done, Style = StyleFor("AccentButtonStyle") };
-        finish.Click += (_, _) => Leave();
-        ShowEditor(surface, fields, back, new StackPanel { Children = { FormActions(null, finish) } });
+        finish.Click += (_, _) => Submit();
+        if (keys.Ok()) saved.AddRange(keys.Field("data").Field("keys").EnumerateArray().Select(KeyChoice.Read));
+        else Warning(problems, KeyError(keys));
+        foreach (var update in refresh) update();
+        ShowEditor(surface, fields, first ?? back, new StackPanel { Children = { FormActions(null, finish) } });
         cancelKey = Leave;
-        if (!Send(problems, done => host.Send("keys", complete: done), result =>
-        {
-            if (result.Ok()) saved.AddRange(result.Field("data").Field("keys").EnumerateArray().Select(KeyChoice.Read));
-            else
-            {
-                later.Clear();
-                Warning(problems, result.Str("code"));
-            }
-            foreach (var update in refresh) update();
-            last = back;
-            Next();
-        })) later.Clear();
     }
 }

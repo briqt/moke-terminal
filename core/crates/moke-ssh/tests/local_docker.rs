@@ -118,6 +118,11 @@ fn attempt(
             alias: Some("alias".into()),
         },
         identities: Some(Identities {
+            login_notice: if files.contains(&"agent-only") {
+                "missing key".into()
+            } else {
+                String::new()
+            },
             files: Some(files.iter().map(|name| fixture(name)).collect()),
             certificates: if files.contains(&"detached") {
                 vec![fixture("signed-cert.pub")]
@@ -223,6 +228,23 @@ fn file_order_and_deferred_passphrases() {
         assert_eq!(result, Ok(()), "{file}");
         assert_eq!(state.questions.len(), usize::from(file == "pem-no-pub"));
     }
+}
+
+#[test]
+#[ignore = "requires a disposable server and the public companion of a key held by a private agent"]
+fn an_agent_identity_needs_no_missing_key_prompt() {
+    assert!(!fixture("agent-only").exists());
+    assert!(fixture("agent-only.pub").is_file());
+    let (result, state) = login(
+        &["agent-only"],
+        &["ed"],
+        Agent::Path(fixture("sock")),
+        true,
+        true,
+    );
+    result.unwrap();
+    assert!(state.questions.is_empty());
+    assert_eq!(state.rejected, 0);
 }
 
 #[test]

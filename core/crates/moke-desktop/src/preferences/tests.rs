@@ -441,3 +441,22 @@ fn host_menu_limits_the_list_and_keeps_unvisited_hosts_in_listing_order() {
         {"host":"2"},{"host":"3"},{"host":"4"},{"host":"6"},{"sshConfig":"first"}])
     );
 }
+
+#[test]
+fn local_ssh_uses_the_same_menu_and_default_as_other_configured_hosts() {
+    let mut settings = Settings::default();
+    let mut list = json!({"hosts":[],"config":[
+        {"id":"a","name":"direct","mode":"native"},
+        {"id":"b","name":"client","mode":"local","localSsh":true},
+        {"id":"c","name":"blocked","mode":"blocked","localSsh":true},
+        {"id":"d","name":"hidden","mode":"local","localSsh":true,"hidden":true}
+    ]});
+    settings.shells.default = Target::SshConfig("client".into());
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"sshConfig":"client"},{"sshConfig":"direct"}])
+    );
+    assert_eq!(list["default"], json!({"sshConfig":"client"}));
+    assert_eq!(list["menuAdd"], false);
+}

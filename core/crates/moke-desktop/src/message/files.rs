@@ -226,6 +226,11 @@ pub(super) const TEXTS: &[Entry] = &[
         "The server limits channels on this connection. Close other forwards or transfers, then try again.",
     ),
     Entry(
+        &["files.localSsh"],
+        "此主机由本机 ssh 连接，无法查看文件。",
+        "Files are unavailable for hosts connected through local ssh.",
+    ),
+    Entry(
         &["files.telnet"],
         "Telnet 会话不支持文件传输。",
         "Telnet sessions don't support file transfer.",

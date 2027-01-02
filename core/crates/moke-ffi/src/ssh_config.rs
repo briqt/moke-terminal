@@ -149,6 +149,7 @@ pub struct SshConfigChoice {
 pub struct SshConfigImported {
     pub added: Vec<String>,
     pub updated: Vec<String>,
+    pub first_host: Option<String>,
     pub keys: Vec<SshConfigKeyUse>,
 }
 

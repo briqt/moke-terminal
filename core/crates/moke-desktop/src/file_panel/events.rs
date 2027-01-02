@@ -179,6 +179,7 @@ impl Window {
                         Binding::Local(_) => "local",
                         Binding::Remote { .. } => "remote",
                         Binding::Telnet => "telnet",
+                        Binding::LocalSsh => "localSsh",
                     };
                     let trail =
                         presentation::Trail::new(&path, self.home(scope.pane), binding.system());

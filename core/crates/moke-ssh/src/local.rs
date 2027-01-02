@@ -66,6 +66,8 @@ pub struct LocalSsh {
 
 #[derive(Clone, Default)]
 pub struct Identities {
+    /// For this hop's first login question, never a key passphrase.
+    pub login_notice: String,
     /// None selects the default paths. Some(empty) selects no files.
     pub files: Option<Vec<PathBuf>>,
     pub defaults: Vec<PathBuf>,

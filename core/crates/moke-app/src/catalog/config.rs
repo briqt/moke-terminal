@@ -26,15 +26,20 @@ pub trait Source: Send + Sync {
 #[derive(Clone, PartialEq)]
 pub struct EntryRoute {
     revision: String,
-    native: bool,
+    available: bool,
     pub represented_by: Option<String>,
+}
+
+/// Shared by the host list, the new-session menu, defaults and fresh lookups.
+pub fn can_open(card: &Value) -> bool {
+    card["mode"] == "native" || (card["mode"] == "local" && card["localSsh"] == true)
 }
 
 impl EntryRoute {
     pub fn from_card(card: &Value, represented_by: Option<String>) -> Result<Self> {
         Ok(Self {
             revision: card["revision"].as_str().ok_or("conflict")?.to_owned(),
-            native: card["mode"] == "native",
+            available: can_open(card),
             represented_by,
         })
     }
@@ -42,7 +47,7 @@ impl EntryRoute {
         if reference["revision"] != self.revision {
             return Err("conflict");
         }
-        if !self.native {
+        if !self.available {
             return Err("unsupported");
         }
         Ok(())
@@ -51,6 +56,9 @@ impl EntryRoute {
 
 pub struct Listing<'a>(pub(super) &'a Catalog);
 impl Listing<'_> {
+    pub fn chinese(&self) -> bool {
+        self.0.chinese.load(Ordering::Relaxed)
+    }
     pub fn changes(&self) -> watch::Sender<u64> {
         self.0.changes.clone()
     }
@@ -83,6 +91,8 @@ pub struct ConfigHop {
 }
 
 pub trait Authorization: Send + Sync {
+    /// Explicit identities absent at the same check that authorized the login.
+    fn missing_keys(&self, jump: bool) -> &[String];
     fn login_text(&self, chinese: bool) -> moke_ssh::local::LoginText;
     fn valid(&self) -> bool;
     fn finish(&self);
@@ -90,45 +100,99 @@ pub trait Authorization: Send + Sync {
     fn recheck<'a>(&'a self, host: &'a ConfigHop, jump: Option<&'a ConfigHop>) -> Pending<'a, ()>;
 }
 
+/// A one-use terminal connector. A local client authenticates on its own PTY;
+/// it does not authorize a second connection for files or management.
+pub type Client = Box<dyn FnOnce(bool) -> Result<(String, moke_kernel::session::Connector)> + Send>;
+
 /// A fresh instance for each open or restart. Never send options to the UI.
-pub struct ConfigLogin {
-    host: ConfigHop,
-    jump: Option<ConfigHop>,
-    access: Box<dyn Authorization>,
+pub enum ConfigLogin {
+    Native {
+        host: Box<ConfigHop>,
+        jump: Option<Box<ConfigHop>>,
+        access: Box<dyn Authorization>,
+    },
+    Local(std::sync::Mutex<Option<Client>>),
 }
+
 impl ConfigLogin {
     pub fn new(
         host: ConfigHop,
         jump: Option<ConfigHop>,
         access: impl Authorization + 'static,
     ) -> Self {
-        Self {
-            host,
-            jump,
+        Self::Native {
+            host: Box::new(host),
+            jump: jump.map(Box::new),
             access: Box::new(access),
         }
     }
-    pub fn hop(&self, jump: bool) -> Option<&ConfigHop> {
-        if jump {
-            self.jump.as_ref()
+    pub fn missing_key_notice(&self, jump: bool, chinese: bool) -> String {
+        let Self::Native { access, .. } = self else {
+            return String::new();
+        };
+        let label = if chinese {
+            "未找到私钥 "
         } else {
-            Some(&self.host)
-        }
+            "Private key not found: "
+        };
+        access
+            .missing_keys(jump)
+            .iter()
+            .map(|name| {
+                let mut line = label.to_owned();
+                for c in name.chars() {
+                    if moke_ssh::local::unsafe_for_prompt(c) {
+                        line.extend(c.escape_unicode());
+                    } else {
+                        line.push(c);
+                    }
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
-    pub(super) fn login_text(&self, chinese: bool) -> moke_ssh::local::LoginText {
-        self.access.login_text(chinese)
+    pub fn hop(&self, jump: bool) -> Option<&ConfigHop> {
+        match self {
+            Self::Native { jump: hop, .. } if jump => hop.as_deref(),
+            Self::Native { host, .. } => Some(host),
+            Self::Local(_) => None,
+        }
+    }
+    pub(super) fn login_text(&self, chinese: bool) -> Option<moke_ssh::local::LoginText> {
+        match self {
+            Self::Native { access, .. } => Some(access.login_text(chinese)),
+            Self::Local(_) => None,
+        }
     }
     pub fn valid(&self) -> bool {
-        self.access.valid()
+        match self {
+            Self::Native { access, .. } => access.valid(),
+            Self::Local(_) => true,
+        }
     }
     pub(super) fn finish(&self) {
-        self.access.finish()
+        if let Self::Native { access, .. } = self {
+            access.finish();
+        }
     }
     pub fn open_file(&self, jump: bool, path: &Path) -> io::Result<File> {
-        self.access.open_file(jump, path)
+        match self {
+            Self::Native { access, .. } => access.open_file(jump, path),
+            Self::Local(_) => Err(io::ErrorKind::PermissionDenied.into()),
+        }
     }
     pub async fn recheck(&self) -> Result<()> {
-        self.access.recheck(&self.host, self.jump.as_ref()).await
+        match self {
+            Self::Native { host, jump, access } => access.recheck(host, jump.as_deref()).await,
+            Self::Local(_) => Err("unsupported"),
+        }
+    }
+}
+
+impl Host {
+    pub fn local_ssh(&self) -> bool {
+        matches!(self.config.as_deref(), Some(ConfigLogin::Local(_)))
     }
 }

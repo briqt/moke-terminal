@@ -35,7 +35,7 @@ pub fn default_card<'a>(list: &'a Value, target: &Target) -> Result<&'a Value> {
     if found.next().is_some() {
         return Err("conflict");
     }
-    if key == "config" && card["mode"] != "native" {
+    if key == "config" && !config::can_open(card) {
         return Err("unsupported");
     }
     Ok(card)
