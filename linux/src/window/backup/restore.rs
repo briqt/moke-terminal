@@ -49,9 +49,12 @@ impl Panel {
             self.group("").add(&unhyphenated(row));
         }
         if value_error(data) {
-            self.note(text(&data["message"]));
             if matches!(text(&data["error"]), "PASSWORD_REQUIRED" | "WRONG_PASSWORD") {
-                let field = self.secret(&self.group(""), files::password());
+                let group = self.group("");
+                let field = self.secret(&group, files::password());
+                if data["error"] == "WRONG_PASSWORD" {
+                    files::show_error(&files::feedback(&group), text(&data["message"]));
+                }
                 field.grab_focus();
                 self.button(tr("Unlock", "解锁"), false, move |p| {
                     let pass = Zeroizing::new(field.text().to_string());
@@ -63,6 +66,8 @@ impl Panel {
                         Self::opened,
                     )
                 });
+            } else {
+                self.note(text(&data["message"]))
             }
         } else {
             self.restore(data);
