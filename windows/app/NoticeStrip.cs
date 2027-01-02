@@ -112,7 +112,7 @@ internal sealed class NoticeStrip
     private void Fit(double width, double height)
     {
         if (shownText == null || shown == null) return;
-        bool stack = width < 340 || height < 120;
+        bool stack = width < (buttons.Count > 2 ? 480 : 340) || height < 120;
         if (stack != (compactStrip != null))
         {
             var focused = StripFocus;

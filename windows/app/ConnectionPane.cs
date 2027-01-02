@@ -150,7 +150,13 @@ public sealed partial class PaneView
                 if (current == row && !row.Hidden && host.Phase == ClosePhase.Ready &&
                     login.Command == 0 && login.Stage == "disconnected") window.StartConnection(row);
             }
-            if (!stale && !cleared && login.Command == 0 &&
+            ulong failedAttempt = login.Attempt;
+            void Edit() => window.EditFailedHost(row, failedAttempt);
+            bool editable = !stale && !cleared && !login.Target.Config &&
+                login.Target.Lookup == null && proof.Str("phase") == "failed" && login.Error != "cancelled";
+            if (login.Command == 0 && login.EditedHost != null)
+                NotifySession(row, Strings.HostUpdated, (Strings.EditHost, Edit), (Strings.Reconnect, Restart));
+            else if (!stale && !cleared && login.Command == 0 &&
                 pane.OldKey.Length != 0 && pane.NewKey.Length != 0)
                 OfferFingerprintClear(row, login, message, Restart);
             else if (!stale && login.Command == 0 && row.State.Str("alternative") is "ssh" or "shell")
@@ -168,7 +174,9 @@ public sealed partial class PaneView
             {
                 (string, Action) next = stale ? (Strings.Hosts, window.ShowHosts) :
                     (login.Target.Lookup == null ? Strings.Reconnect : Strings.Retry, Restart);
-                if (!cleared && pane.Detail.Length != 0) NotifyDetails(row, message, pane.Detail, next);
+                if (!cleared && pane.Detail.Length != 0)
+                    NotifyDetails(row, message, pane.Detail, next, edit: editable ? Edit : null);
+                else if (editable) NotifySession(row, message, (Strings.EditHost, Edit), next);
                 else NotifySession(row, message, next, (Strings.ClosePane, () => window.RequestClose(row)));
             }
             else NotifySession(row, message);

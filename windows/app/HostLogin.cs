@@ -343,7 +343,8 @@ public sealed partial class MainWindow
     {
         if (page != editPage || hostWrite || cancelKey != null || host.Closing) return;
         var draft = HostEditor.Content;
-        var offset = HostEditor.VerticalOffset;
+        var scroll = draft is Grid grid && grid.Children.Count > 0 && grid.Children[0] is ScrollViewer body ? body : HostEditor;
+        var offset = scroll.VerticalOffset;
         var form = new StackPanel { MaxWidth = 580, Padding = new Thickness(24), Spacing = 12 };
         form.Children.Add(new TextBlock { Text = Strings.AddKey, FontSize = 20 });
         var name = HostField(Strings.HostName, "", true);
@@ -401,7 +402,8 @@ public sealed partial class MainWindow
             HostEditor.Content = draft;
             editorFocus = key == null ? add : list;
             HostEditor.UpdateLayout();
-            HostEditor.ChangeView(null, offset, null, true);
+            HostEditor.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            scroll.ChangeView(null, offset, null, true);
             FocusHosts();
         }
         file.Click += async (_, _) =>
@@ -447,6 +449,7 @@ public sealed partial class MainWindow
             }
         }
         cancelKey = () => Back();
+        HostEditor.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         HostEditor.Content = surface;
         HostEditor.UpdateLayout();
         HostEditor.ChangeView(null, 0, null, true);

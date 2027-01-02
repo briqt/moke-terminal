@@ -29,6 +29,16 @@ public sealed partial class MainWindow
     internal bool StartConnection(SessionRow row, JsonObject? open = null, string? alternative = null)
     {
         long origin = navigationEpoch;
+        var edit = open == null && alternative == null ? row.Remote?.EditedHost : null;
+        if (edit is { RouteNetwork.Length: > 0 } && !networkReady)
+        {
+            EnsureNetwork(ok =>
+            {
+                if (ok && origin == navigationEpoch && Alive(row) && row.Remote?.EditedHost == edit &&
+                    host.Phase == ClosePhase.Ready) StartConnection(row);
+            });
+            return true;
+        }
         // Restored tabs start on selection and do not pass through Open.
         if (!networkReady && row.Remote is { Deferred: true, Target.RouteNetwork.Length: > 0 } restored)
         {
@@ -44,6 +54,7 @@ public sealed partial class MainWindow
         {
             [alternative == "shell" ? "useShell" : "useSsh"] = true, ["attempt"] = row.Remote!.Attempt
         };
+        if (edit != null) args = new JsonObject { ["host"] = edit.Reference(), ["attempt"] = row.Remote!.Attempt };
         if (!host.SendTracked(open == null ? "restart" : "open", row.Id, args, result =>
         {
             var login = row.Remote!;
@@ -118,7 +129,7 @@ public sealed partial class MainWindow
                 RequestClose(row);
             }
         }, out var id)) return false;
-        row.Remote!.Begin(id);
+        row.Remote!.Begin(id, edit);
         row.RefreshState();
         UpdateHeader();
         return true;

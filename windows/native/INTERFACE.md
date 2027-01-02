@@ -702,6 +702,7 @@ hosts by source, id and revision, never by their display names.
 | `{"op":"duplicateHost","source":"saved","id":"…","revision":"…"}` | Duplicate the saved entry and refresh the list on success. The public `connectCommand` field of a saved card contains only its connection command. |
 | `{"op":"open","view":4,"after":2,"host":{"source":"saved","id":"…","revision":"…"}}` | Open a saved host. Do not include shell, directory, clean or duplicate. Completes when the session is ready. |
 | `{"op":"restart","view":4}` | Reconnect in place using the original host reference. Keep the old screen on failure or cancellation. |
+| `{"op":"restart","view":4,"attempt":7,"host":{"source":"saved","id":"…","revision":"…"}}` | Retry once with the newly saved reference from this disconnected view. Require the same saved host and the current attempt. Resolve the revision again and retain the previous attachment only if its route and launch settings still match. |
 | `{"op":"answer","view":4,"attempt":5,"ask":8,"accept":true}` | Trust the displayed fingerprint. False rejects it. |
 | `{"op":"answer","view":4,"attempt":5,"ask":9,"value":"…"}` | Supply a password or passphrase for this question only. Never store this command or log its contents. |
 
@@ -801,7 +802,7 @@ The startup command is retained but inactive with tmux.
 | `{"op":"saveKey","name":"…","method":"ed25519","remember":false}` | Generate and save a key. Returns one public summary. Also accepts rsa4096, file with path, or import with pem. With `reuse:true` a key that is stored already, by any name, is returned instead of saving it again. |
 
 | `{"op":"importPreview"}` | What importing the SSH configuration would mean for the saved hosts. Add `files` with 1 to 32 paths the user picked to read those instead. |
-| `{"op":"import","revision":"…","choices":[{"row":1,"action":"add"}]}` | Carry out the choices in one write. Pass the same `files` as in the preview. Returns the counts `added` and `updated`, and `keys`. |
+| `{"op":"import","revision":"…","choices":[{"row":1,"action":"add"}]}` | Carry out the choices in one write. Pass the same `files` as in the preview. Returns the counts `added` and `updated`, `keys`, and the optional `firstHost` ID to focus in the saved list. |
 | `{"op":"useKey","hosts":["…"],"keyId":"…"}` | Log in to these saved hosts with a stored key from now on. |
 
 The preview has `groups` of rows, each with a name or `system:true`. A row has an

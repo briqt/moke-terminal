@@ -292,6 +292,29 @@ internal static unsafe class Program
             saved.SameEndpoint(saved with { Id = "b" }) || saved.SameEndpoint(saved with { User = "v" }) ||
             saved.SameEndpoint(saved with { Address = "other.invalid" }) || saved.SameEndpoint(saved with { Port = 2222 }))
             throw new Exception("Connected host mismatch");
+        var changedPort = saved with { Revision = "r2", Port = 2222 };
+        var corrected = new Connection(saved);
+        corrected.Begin(10);
+        if (!corrected.Snapshot(Parse("""{"host":"a","source":"saved","attempt":1,"stage":"disconnected"}""")))
+            throw new Exception("Missing disconnected session");
+        corrected.Complete(Parse("""{"status":"error","code":"hostRefused"}"""));
+        corrected.Edited(changedPort with { Id = "other" });
+        if (corrected.EditedHost != null) throw new Exception("Changed the host of a disconnected session");
+        corrected.Edited(changedPort);
+        if (corrected.EditedHost != changedPort || corrected.Target != saved)
+            throw new Exception("Saving replaced a session before reconnecting");
+        corrected.Begin(11, corrected.EditedHost);
+        if (corrected.EditedHost != null ||
+            !corrected.Snapshot(Parse("""{"host":"a","source":"saved","attempt":2,"stage":"connecting"}""")) ||
+            corrected.Target != changedPort ||
+            corrected.Prompt(Parse("""{"attempt":2,"ask":1,"kind":"password","address":"example.invalid","user":"u","port":22}""")) ||
+            !corrected.Prompt(Parse("""{"attempt":2,"ask":2,"kind":"password","address":"example.invalid","user":"u","port":2222}""")))
+            throw new Exception("Reconnect accepted credentials for the wrong endpoint");
+        corrected.Cancel();
+        corrected.Complete(Parse("""{"status":"cancelled"}"""));
+        if (!corrected.Snapshot(Parse("""{"host":"a","source":"saved","attempt":1,"stage":"disconnected","rollbackFrom":2}""")) ||
+            corrected.Target != saved || corrected.EditedHost != null)
+            throw new Exception("A cancelled reconnect must restore the original host");
         var control = new Connection(saved with { Protocol = "mosh" });
         control.Begin(1);
         var ready = Parse("""{"host":"a","source":"saved","attempt":9,"stage":"ready"}""");

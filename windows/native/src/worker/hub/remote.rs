@@ -84,20 +84,32 @@ impl Hub {
                 } else {
                     let i = self.index(view).ok_or("missing")?;
                     let v = &mut self.views[i];
-                    if v.expires.is_some()
-                        || v.opening.is_some()
-                        || !matches!(v.phase, "ended" | "failed")
-                    {
-                        return Err("busy");
-                    }
-                    retry = Retry::requested(
-                        &job.args,
-                        v.login.as_deref(),
-                        v.link.as_deref(),
-                        v.reason,
-                    )?;
+                    let disconnected = v.expires.is_none()
+                        && v.opening.is_none()
+                        && matches!(v.phase, "ended" | "failed");
+                    let reference = if job.args.get("host").is_some() {
+                        let login = v.login.as_ref().ok_or("invalid")?;
+                        retry = Retry::edited(
+                            &job.args,
+                            &login.host.card,
+                            login.attempt,
+                            disconnected,
+                        )?;
+                        job.args["host"].take()
+                    } else {
+                        if !disconnected {
+                            return Err("busy");
+                        }
+                        retry = Retry::requested(
+                            &job.args,
+                            v.login.as_deref(),
+                            v.link.as_deref(),
+                            v.reason,
+                        )?;
+                        v.item.clone()
+                    };
                     v.save_previous();
-                    (i, v.item.clone())
+                    (i, reference)
                 };
                 let v = &mut self.views[i];
                 v.item = reference.clone();
@@ -112,8 +124,8 @@ impl Hub {
                     .map(|l| l.host.clone());
                 let networks = kernel.networks.clone();
                 tokio::spawn(async move {
-                    let result = if let Some(host) = previous {
-                        catalog.opening(&reference, Some(&host), retry).await
+                    let result = if previous.is_some() || retry == Retry::Edited {
+                        catalog.opening(&reference, previous.as_ref(), retry).await
                     } else if let Some(remote) = restored {
                         remote.resolve(&catalog).await
                     } else if let Some(target) = reference.get("default") {
@@ -182,13 +194,13 @@ impl Hub {
         let resolved = match result {
             Ok(host) => {
                 let old = v.previous.as_ref().and_then(|p| p.link.as_deref());
-                let link = if old.is_none()
+                let link = if start.retry != Retry::Edited
+                    && old.is_none()
                     && let Some(remote) = v.deferred_host()
                 {
                     kernel.sessions.restore(host.clone(), remote).await
                 } else {
-                    let reason = start.retry.plain_reason();
-                    kernel.sessions.open_link(host.clone(), old, reason).await
+                    kernel.sessions.open_retry(host.clone(), old, start.retry).await
                 };
                 link.map(|l| (host, l))
             }
