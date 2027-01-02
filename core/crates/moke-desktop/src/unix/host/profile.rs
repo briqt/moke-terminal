@@ -29,7 +29,7 @@ pub(super) struct Options {
 /// Used away from the window, for another process can hold their locks.
 #[derive(Clone)]
 pub(super) struct Files {
-    prefs: Option<Arc<Preferences>>,
+    pub(super) prefs: Option<Arc<Preferences>>,
     journal: Option<Arc<Journal>>,
 }
 

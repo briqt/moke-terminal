@@ -82,6 +82,20 @@ impl Blocks for Storage {
         }
     }
 
+    fn remove_sync(&self, name: &str, expected: u64) -> StoreReply {
+        use StoreReply::*;
+        let Ok(_lock) = self.lock() else { return Io };
+        match self.snapshot(name) {
+            Present { version, .. } if version == expected => match self.remove(name) {
+                Ok(()) => Durable { version: 0 },
+                Err(_) => Io,
+            },
+            Missing { version: 0 } if expected == 0 => Durable { version: 0 },
+            Present { .. } | Missing { .. } => Conflict,
+            error => error,
+        }
+    }
+
     fn own(&self) -> Result<Box<dyn Send>, StoreReply> {
         match self.try_lock("transfers.lock") {
             Ok(lock) => Ok(Box::new(lock)),

@@ -115,6 +115,23 @@ impl Storage {
         self.edit(|s, _| edit(s)).map(|(loaded, ())| loaded)
     }
 
+    pub(crate) fn backup(
+        &self,
+        change: crate::preferences::backup::Change,
+    ) -> crate::remote::Result<moke_kernel::store::SyncReply> {
+        let _lock = self.lock().map_err(|_| "write")?;
+        let mut latest = self.read_settings(true).map_err(|_| "read")?;
+        if latest.unsupported_root() || latest.recovered.is_some() {
+            return Err("read");
+        }
+        change.run(&mut latest.settings, &mut latest.opaque, |s, o| {
+            let bytes = o.encode(s).map_err(|_| "write")?;
+            self.write(SETTINGS, &bytes, || true)
+                .map(|_| ())
+                .map_err(|_| "write")
+        })
+    }
+
     pub fn apply_patch(&self, patch: crate::preferences::Patch<'_>) -> io::Result<Loaded> {
         self.edit(|s, opaque| patch.apply(s, opaque))
             .map(|(loaded, ())| loaded)

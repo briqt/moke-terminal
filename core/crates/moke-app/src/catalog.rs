@@ -250,6 +250,63 @@ impl Catalog {
         self.root
     }
 
+    pub async fn backup_settings(&self) -> Option<moke_kernel::store::BlockView> {
+        self.store
+            .view(self.root, vec![Block::Sync], true, true)
+            .await?
+            .blocks
+            .pop()
+    }
+
+    /// Allocate under the ordinary admission lock, but never keep a catalog
+    /// writer waiting behind the network or the password derivation.
+    pub async fn backup(
+        &self,
+        command: moke_kernel::store::BackupCommand,
+        cancel: &AtomicBool,
+    ) -> Result<StoreResult> {
+        use moke_kernel::store::BackupCommand::*;
+        let interruptible = matches!(
+            command,
+            Configure { .. }
+                | Upload
+                | Download { .. }
+                | List
+                | Open { .. }
+                | Export { .. }
+                | Preview { .. }
+        );
+        let id = {
+            let mut next = self.writes.lock().await;
+            if cancel.load(Ordering::Acquire) {
+                return Err("cancelled");
+            }
+            *next += 1;
+            let id = OperationId {
+                serial: *next,
+                ..self.root
+            };
+            if self.store.backup(self.root, id, command) != Admission::Accepted {
+                return Err("busy");
+            }
+            id
+        };
+        let result = self.store.result(self.root, id);
+        tokio::pin!(result);
+        let mut watching = interruptible;
+        loop {
+            tokio::select! {
+                r = &mut result => return r.ok_or("unconfirmed"),
+                _ = tokio::time::sleep(std::time::Duration::from_millis(40)), if watching => {
+                    if cancel.load(Ordering::Acquire) {
+                        self.store.cancel(self.root, id);
+                        watching = false;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn directory(&self) -> watch::Receiver<Directory> {
         self.directory.subscribe()
     }

@@ -1,0 +1,23 @@
+{
+  "theme_mode": {"t": "s", "v": "DARK"},
+  "color_scheme_id": {"t": "s", "v": "default"},
+  "color_scheme_id_light": {"t": "s", "v": "default_light"},
+  "high_contrast": {"t": "b", "v": true},
+  "confirm_close_session": {"t": "b", "v": false},
+  "tmux_scroll_setup": {"t": "b", "v": false},
+  "include_prerelease": {"t": "b", "v": false},
+  "desktop_copy_on_select": {"t": "b", "v": true},
+  "desktop_right_click_paste": {"t": "b", "v": true},
+  "desktop_new_tab_at_home": {"t": "b", "v": true},
+  "desktop_restore_window": {"t": "b", "v": false},
+  "desktop_transparent": {"t": "b", "v": false},
+  "windows_font": {"t": "i", "v": 31},
+  "windows_terminal_opacity": {"t": "i", "v": 75},
+  "windows_terminal_transparent": {"t": "b", "v": true},
+  "macos_font": {"t": "i", "v": 32},
+  "macos_terminal_opacity": {"t": "i", "v": 76},
+  "macos_terminal_transparent": {"t": "b", "v": true},
+  "linux_font": {"t": "i", "v": 33},
+  "linux_terminal_opacity": {"t": "i", "v": 77},
+  "linux_terminal_transparent": {"t": "b", "v": true}
+}

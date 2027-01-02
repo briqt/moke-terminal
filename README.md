@@ -41,7 +41,7 @@ Native interfaces developed separately for Android, Windows, macOS and Linux, on
 | tmux remote sessions | ✓ | — | — | ✓ | ✓ | ✓ |
 | Tailscale, proxies, port forwarding | ✓ | — | — | ✓ | ✓ | ✓ |
 | Remote file management | ✓ | — | — | In development | In development | In development |
-| Encrypted configuration backup | ✓ | — | — | Planned | Planned | Planned |
+| Encrypted configuration backup | ✓ | — | — | In development | In development | In development |
 
 ## Download
 

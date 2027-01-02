@@ -1243,3 +1243,74 @@ Open the network root before starting a routed connection, including a
 restored tab when first selected. An empty ID selects a direct first hop. With a jump host its network determines the first hop. An invalid
 or missing reference prevents the connection. A changed network revision
 or identity invalidates the previous connection and remote-session references.
+
+## Configuration backup
+
+Use `{"op":"backup","action":"status","zh":false}` without a view. Supply
+`zh` on every command. Submit one command at a time. On status ok, read
+`data` below or `{error,message}` with a stable upper-case error code and
+localized text. Use ordinary cancellation by command ID for reads, setup
+and upload. Wait for the actual result before releasing an open backup.
+Do not infer rollback on dismissal. Tokens and IDs are nonzero integers.
+
+| action | Additional fields | Result |
+| --- | --- | --- |
+| status | | connected, unreadable, damaged, hasPassword, hasPassphrase (flags), url, username, directory, lastBackupMillis (0 if unknown), message (empty if none) |
+| configure | url, username, directory, password (server), passphrase (backup, omit to reuse) | {} |
+| clear | confirmed true after confirmation | {} |
+| export | passphrase (omit to reuse) | token, name for the save dialog |
+| save | token, absolute path, replace (true only after system overwrite confirmation) | {}, retry another path on failure |
+| open | absolute path | Open result, trying the stored passphrase |
+| unlock | token, passphrase for this file | Open result |
+| preview | file, categories (array, initially hosts, keys, networks, fingerprints, settings), replace (initially false), auto (true only when selecting hosts) | preview, categories including automatic selections, lines (string array), canApply, dangerous, confirmTitle, confirmMessage |
+| apply | preview, confirmed true | outcome (full, partial or failed), title, lines, needsLogin (network names), retry (allow a fresh preview) |
+| close | token | {}, releases the export, opened file and preview for that token |
+| list | | items, newest first. Each item has name, size, modifiedMillis (0 if unknown), etag (string or null), title, subtitle |
+| upload | | name |
+| download | item (whole row) | Open result |
+| delete | latest item, confirmed true | {} or error. CHANGED may supply current (a replacement item). Require a new inspection and confirmation |
+
+An open result includes token, file, title, subtitle and counts keyed by
+category. On failure after reading, it has token, error and message instead.
+Retry PASSWORD_REQUIRED or WRONG_PASSWORD with unlock. Remote details
+also have item, deleteTitle and deleteMessage, even for a locked backup.
+A failed download has only error and message. Keep the name including
+any directory prefix intact. Never automatically retry a deletion.
+Close the token on dismissal, including after a save or a cancelled dialog.
+Invalidate an old preview on every selection or mode change. Confirm the
+latest applicable preview using its strings and dangerous flag, defaulting
+to cancel. Saving always stages the file privately in the same folder before renaming.
+On `{"event":"backupRefresh","view":0,"value":{"command":42,"phase":"before"}}`
+reload hosts, preferences, networks and keys across windows. Repeat for
+phase after, even on failure. Discard stale responses from the earlier phase.
+Command is the original apply ID. No acknowledgement is needed.
+Check status after configuration, removal or upload and refresh remote items.
+
+Confirm new passphrases twice, with at least eight Unicode scalar values.
+Keep secrets untrimmed in top-level password and passphrase fields only.
+Clear secret buffers after use. Never log them or keep them in page state.
+
+### One WebDAV exchange
+
+On `{"event":"backupHttp","view":0,"value":{"request":7}}` use
+`moke_backup_bytes` with this request ID and part 0 for UTF-8 JSON
+`{method,url,headers,limit,follow}` (headers is a string map), part 1 for
+raw body bytes. MORE gives the required size, OK the copied size, without
+a terminator. A zero-length buffer may be null. The headers contain secrets.
+Use HTTPS with the system proxy and certificate settings. Bypass in-app proxies and Tailscale. Disable system credentials, cookies, caches, automatic
+retry or redirect. Return redirects to the host even when follow is true.
+Cancel the transport on backupHttpCancel with the same request number.
+
+Call `moke_backup_reply` once with UTF-8 JSON `{status,etag,location}`
+(omit absent headers, preserve quotes) and the complete binary body for
+GET 200 or PROPFIND 207 only. Enforce limit and 32 MiB on both declared
+and received lengths. Send `{"error":"TooLarge"}` on excess, Certificate
+for certificate failures or Network for other failures including stalls,
+with no body. OK acknowledges delivery. INVALID includes expired requests.
+Clear buffers after use. Never log credentials, headers or response bodies.
+
+Status also returns lastBackup (local short date and time to minutes, empty
+if unknown) and labels with username, confirmPassphrase, backups, login,
+mergeHint and replaceHint. Use subtitle for the formatted time in each item
+and open result. Preview includes modeHint for the current mode. Apply
+includes loginTitle for the networks needing sign-in.

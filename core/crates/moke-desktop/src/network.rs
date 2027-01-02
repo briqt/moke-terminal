@@ -239,7 +239,7 @@ impl Networks {
 
     /// Bind before dispatching a new request. Polling, cancellation and
     /// replies to earlier requests never restart a failed helper.
-    async fn ensure(
+    pub(crate) async fn ensure(
         &self,
         setup: impl FnOnce() -> io::Result<Options> + Send + 'static,
     ) -> Result<()> {

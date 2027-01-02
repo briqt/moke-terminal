@@ -206,7 +206,7 @@ pub fn local_stamp(s: &str) -> Option<[i32; 6]> {
     }
     Some(stamp)
 }
-fn timestamp(s: &str) -> Option<i64> {
+pub fn timestamp(s: &str) -> Option<i64> {
     let [y, m, d, h, min, sec] = local_stamp(s)?;
     let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
     let months = [

@@ -84,6 +84,8 @@ Moke *moke_create(uint32_t abi, void (*wake)(uintptr_t), uintptr_t context, cons
                   const char *directory, int32_t (*unlock)(uint8_t create, uint8_t *key32), const uint8_t *test_key32,
                   MokeBuild build);
 int32_t moke_command(Moke *, uint64_t id, const uint8_t *, size_t);
+int32_t moke_backup_bytes(Moke *, uint64_t request, uint32_t part, uint8_t *out, size_t capacity, size_t *size);
+int32_t moke_backup_reply(Moke *, uint64_t request, const uint8_t *json, size_t len, const uint8_t *body, size_t bytes);
 int32_t moke_cancel(Moke *, uint64_t id);
 // MOKE_FILE_EVENT returns a complete file event for serial background decoding.
 int32_t moke_poll(Moke *, uint8_t *, size_t capacity, size_t *bytes);

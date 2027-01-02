@@ -52,6 +52,19 @@ impl Preferences {
         self.load().map(|(settings, _)| read(&settings))
     }
 
+    pub(crate) fn backup(
+        &self,
+        change: crate::preferences::backup::Change,
+    ) -> Result<moke_kernel::store::SyncReply> {
+        let _lock = change
+            .writing()
+            .then(|| self.0.lock())
+            .transpose()
+            .map_err(|_| "write")?;
+        let (mut latest, mut opaque) = self.load()?;
+        change.run(&mut latest, &mut opaque, |s, o| self.write(s, o))
+    }
+
     pub fn set(&self, patch: &Value, catalog: Option<&Catalog>) -> Result<Value> {
         let change = Patch::new(patch, |key| default_id(catalog, key))?;
         let _lock = self.0.lock().map_err(|_| "write")?;

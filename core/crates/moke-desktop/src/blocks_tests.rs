@@ -193,3 +193,66 @@ fn records_that_cannot_be_opened_are_left_alone_until_they_are_cleared() {
     assert!(matches!(store.send(TransferBlock::Clear), Durable { .. }));
     assert_eq!((home.records(), home.copy()), (None, None));
 }
+
+#[test]
+fn backup_settings_are_encrypted_and_cleared_only_at_the_seen_revision() {
+    let profile = Profile::new();
+    let first = profile.open();
+    let second = profile.open();
+    let read = |s: &Store| {
+        s.storage.dispatch(
+            StoreCall::Read {
+                name: Block::Sync,
+                round: 1,
+            },
+            |_| false,
+        )
+    };
+    let write = |s: &Store, commit, expected, bytes: Option<&[u8]>| {
+        s.storage.dispatch(
+            StoreCall::Write {
+                name: Block::Sync,
+                round: 1,
+                commit,
+                expected,
+                waiter: None,
+                bytes: bytes.map(|b| b.to_vec().into()),
+            },
+            |_| false,
+        )
+    };
+    let secret = b"private backup password";
+    assert!(matches!(read(&first), Missing { version: 0 }));
+    assert!(matches!(write(&first, 1, 0, Some(secret)), Durable { .. }));
+    let path = profile.file("sync.bin");
+    let cipher = fs::read(&path).unwrap();
+    assert!(!cipher.windows(secret.len()).any(|w| w == secret));
+    let Present { version, bytes } = read(&first) else {
+        panic!()
+    };
+    assert_eq!(bytes.as_ref(), secret);
+    assert!(matches!(read(&second), Present { .. }));
+    assert!(matches!(
+        write(&second, 1, version, Some(b"new")),
+        Durable { .. }
+    ));
+    assert!(matches!(write(&first, 2, version, None), Conflict));
+    let Present { version, bytes } = read(&first) else {
+        panic!()
+    };
+    assert_eq!(bytes.as_ref(), b"new");
+    assert!(matches!(
+        write(&first, 3, version, None),
+        Durable { version: 0 }
+    ));
+    assert!(!path.exists());
+    assert!(matches!(write(&first, 4, 0, Some(secret)), Durable { .. }));
+    fs::write(&path, b"broken").unwrap();
+    assert!(matches!(read(&first), Unreadable));
+    assert!(!matches!(write(&first, 5, 0, None), Durable { .. }));
+    assert!(!matches!(
+        write(&first, 6, 0, Some(b"next")),
+        Durable { .. }
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"broken");
+}

@@ -523,7 +523,7 @@ async fn only_an_explicit_collision_advances_the_suffix() {
             let cfg = config(entry.to_string().as_bytes()).unwrap();
             let (r, ()) = tokio::join!(
                 f.flow.create(
-                    Some(cfg),
+                    Some(Credentials(cfg)),
                     bytes(json!({})),
                     [2020, 1, 1, 1, 1, 1],
                     "d",
@@ -1154,7 +1154,7 @@ async fn a_lost_create_receipt_is_a_network_failure_without_a_second_request() {
         let cfg = config(br#"{"url":"https://example.invalid"}"#).unwrap();
         let (result, ()) = tokio::join!(
             f.flow.create(
-                Some(cfg),
+                Some(Credentials(cfg)),
                 bytes(json!({})),
                 [2020, 1, 1, 1, 1, 1],
                 "d",
@@ -2642,4 +2642,17 @@ async fn foreign_settings_keep_absent_keys_without_changing_the_preview_conditio
     })
     .await
     .unwrap()
+}
+
+#[test]
+fn a_desktop_has_no_language_even_when_the_phone_follows_the_system() {
+    for platform in ["windows", "macOS", "linux"] {
+        assert_eq!(exported_language(platform, String::new()), None);
+    }
+    for tag in ["", "fr"] {
+        assert_eq!(
+            exported_language("android", tag.into()).as_deref(),
+            Some(tag)
+        );
+    }
 }

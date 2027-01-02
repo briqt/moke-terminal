@@ -63,7 +63,7 @@ pub(crate) fn at(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-pub(super) fn check(file: &File, directory: bool) -> io::Result<()> {
+pub(crate) fn check(file: &File, directory: bool) -> io::Result<()> {
     let meta = file.metadata()?;
     // SAFETY: geteuid takes no arguments.
     if meta.uid() != unsafe { libc::geteuid() }
@@ -413,6 +413,16 @@ impl Blocks for Memory {
         StoreReply::Durable {
             version: expected + 1,
         }
+    }
+    fn remove_sync(&self, name: &str, expected: u64) -> StoreReply {
+        let Ok(mut blocks) = self.0.lock() else {
+            return StoreReply::Io;
+        };
+        if blocks.get(name).map_or(0, |b| b.0) != expected {
+            return StoreReply::Conflict;
+        }
+        blocks.remove(name);
+        StoreReply::Durable { version: 0 }
     }
     fn own(&self) -> Result<Box<dyn Send>, StoreReply> {
         Ok(Box::new(()))

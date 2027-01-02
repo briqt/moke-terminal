@@ -611,6 +611,21 @@ impl Hub {
                     }
                 }
             }
+            Message::Backup(cmd) => {
+                let shared = self.shared.clone();
+                let catalog = kernel.catalog.clone();
+                let networks = kernel.networks.clone();
+                tokio::spawn(async move {
+                    let id = cmd.id;
+                    let result = shared
+                        .backups
+                        .run(catalog, networks, *cmd, network::options, |data| {
+                            shared.events.notify(0, "backupRefresh", data)
+                        })
+                        .await;
+                    shared.events.complete(id, result);
+                });
+            }
             Message::NetworkSave(id, args, secret, cancel) => {
                 self.network(
                     kernel,
