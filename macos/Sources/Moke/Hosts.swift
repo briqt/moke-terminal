@@ -383,7 +383,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private(set) var cards: [Payload]?
     private(set) var configured = [Payload]()
     private(set) var configError = ""
-    private var localEnd: Int?
+    private var savedStart: Int?
+    private let savedTitle = NSTextField(labelWithString: label("myHosts"))
+    private let returnButton = HostButton("")
     private var configStart: Int?
     private let configTitle = NSTextField(labelWithString: label("configuration"))
     private let configHelp = NSTextField(wrappingLabelWithString: "")
@@ -415,6 +417,14 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         search.delegate = self
         heading.font = .systemFont(ofSize: 21, weight: .semibold)
         configTitle.font = .systemFont(ofSize: 16, weight: .semibold)
+        savedTitle.font = configTitle.font
+        returnButton.image = NSImage(systemSymbolName:"chevron.backward",accessibilityDescription:label("back"))
+        returnButton.imagePosition = .imageOnly
+        returnButton.isBordered = false
+        returnButton.toolTip = label("back")
+        returnButton.setAccessibilityLabel(label("back"))
+        returnButton.keyEquivalent = "\u{1b}"
+        returnButton.invoke = { [weak self] in self?.back?() }
         configHelp.textColor = .secondaryLabelColor
         configHelp.font = .systemFont(ofSize: 12)
         status.textColor = .secondaryLabelColor
@@ -529,7 +539,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         routeCheck = nil
         edited = nil
         readingDetails = false
-        localEnd = nil
+        savedStart = nil
         configStart = nil
         formWidth = nil
         groups.removeAll()
@@ -562,8 +572,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         configError = ""
         shellsLoaded = false
         document.addSubview(search)
-        let back = HostButton(label("back")) { [weak self] in self?.back?() }
-        back.keyEquivalent = "\u{1b}"
+        document.addSubview(returnButton)
         let add = HostButton(label("addHost")) { [weak self] in self?.edit(nil) }
         add.bezelColor = .controlAccentColor
         add.isEnabled = false
@@ -582,7 +591,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             menu.addItem(withTitle: label("importFile"), action: #selector(self.importFile), keyEquivalent: "").target = self
             menu.popUp(positioning: nil, at: .zero, in: files)
         }
-        tools = [back,networks,add,files]
+        tools = [networks,add,files]
         tools.forEach { document.addSubview($0) }
         needsLayout = true
         window?.makeFirstResponder(search)
@@ -611,7 +620,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 if returning { clearList() }
                 status.stringValue = hostError(reply.string("code"), defaultKey: "read")
                 let retry = HostButton(label("retry")) { [weak self] in self?.reload() }
-                tools = [back,networks,retry,files]
+                tools = [networks,retry,files]
                 add.removeFromSuperview()
                 document.addSubview(retry)
                 needsLayout = true
@@ -637,9 +646,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
     }
     private func clearList() {
-        localEnd = nil
+        savedStart = nil
         configStart = nil
-        [configTitle, configHelp, configAction, importButton].forEach { $0.removeFromSuperview() }
+        [savedTitle, configTitle, configHelp, configAction, importButton].forEach { $0.removeFromSuperview() }
         groups.forEach { group in
             group.heading.removeFromSuperview()
             group.items.forEach { $0.removeFromSuperview() }
@@ -650,10 +659,11 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         guard let cards else { return }
         clearList()
         let needle = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        func append(_ name: String, _ entries: [CardTarget]) {
+        func append(_ name: String, _ entries: [CardTarget], section:Bool = false) {
             let title = NSTextField(labelWithString: name)
-            title.font = .systemFont(ofSize: 13, weight: .semibold)
-            title.textColor = .secondaryLabelColor
+            title.font = section ? configTitle.font : .systemFont(ofSize:13,weight:.medium)
+            title.textColor = section ? .labelColor : .secondaryLabelColor
+            title.isHidden = name.isEmpty
             title.lineBreakMode = .byTruncatingTail
             document.addSubview(title)
             let items = entries.map { HostCard($0, page: self) }
@@ -667,20 +677,24 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 $0.command.localizedCaseInsensitiveContains(needle)
         }
         if !matchedShells.isEmpty {
-            append(label("local"), matchedShells.map { .shell($0) })
-            localEnd = groups.count
+            append(label("local"), matchedShells.map { .shell($0) },section:true)
         }
         func matches(_ card: Payload) -> Bool {
             let fields = [card.hostName, card.endpoint, card.string("group"), card.string("file")] + card.aliases
             return needle.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(needle) }
         }
         let saved = cards.filter { matches($0) }
+        if !saved.isEmpty {
+            savedStart = groups.count
+            document.addSubview(savedTitle)
+        }
         let grouped = Dictionary(grouping: saved) { $0.string("group") }
         var seen = Set<String>()
         for card in saved {
             let group = card.string("group")
             if seen.insert(group).inserted {
-                append(group.isEmpty ? label("myHosts") : group, (grouped[group] ?? []).map { .host($0) })
+                let title = group.isEmpty && grouped.count > 1 ? label("ungrouped") : group
+                append(title, (grouped[group] ?? []).map { .host($0) })
             }
         }
         let hidden = configured.filter { $0["hidden"] as? Bool == true }.count
@@ -1378,9 +1392,11 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 item.frame.origin = NSPoint(x: right, y: y+2)
                 right -= 8
             }
-            let inline = right - inset >= 160
+            returnButton.frame = NSRect(x:inset-4,y:y+1,width:28,height:28)
+            let start = returnButton.frame.maxX + 8
+            let inline = right - start >= 160
             if !inline { y += 40 }
-            search.frame = NSRect(x: inset, y: y + 2, width: inline ? right - inset : available, height: 26)
+            search.frame = NSRect(x:inline ? start : inset, y:y+2, width:inline ? right-start : available, height:26)
             y += 44
         }
         if !status.stringValue.isEmpty {
@@ -1394,7 +1410,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         var col = 0
         var bottom = y
         for index in 0...groups.count {
-            if index == localEnd {
+            if index == savedStart {
+                savedTitle.frame = NSRect(x:inset,y:bottom,width:available,height:22)
+                bottom += 28
                 y = bottom
                 col = 0
             }
@@ -1413,16 +1431,19 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             guard index < groups.count else { break }
             let group = groups[index]
             let span = min(columns, group.items.count)
-            if col + span > columns { y = bottom; col = 0 }
+            let ungrouped = group.heading.isHidden
+            if ungrouped || col + span > columns { y = bottom; col = 0 }
             group.heading.frame = NSRect(x: inset + CGFloat(col) * (cardWidth + 8), y: y,
                                          width: CGFloat(span) * (cardWidth + 8) - 8, height: 20)
+            let firstRow = y + (ungrouped ? 0 : 26)
             for (offset, card) in group.items.enumerated() {
                 card.fit(width: cardWidth)
                 card.frame = NSRect(x: inset + CGFloat(col + offset % span) * (cardWidth + 8),
-                                    y: y + 26 + CGFloat(offset / span) * 72, width: cardWidth, height: 64)
+                                    y: firstRow + CGFloat(offset / span) * 72, width: cardWidth, height: 64)
                 bottom = max(bottom, card.frame.maxY + 22)
             }
             col += span
+            if ungrouped { col = 0; y = bottom }
         }
         document.frame = NSRect(x: 0, y: 0, width: width, height: max(bottom,scroll.contentSize.height))
     }

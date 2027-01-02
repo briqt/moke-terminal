@@ -59,6 +59,7 @@
 "deleteHost" = "Delete Host";
 "deleteNote" = "Delete this host? Open sessions will stay connected. This can't be undone.";
 "delete" = "Delete";
+"ungrouped" = "Ungrouped";
 "myHosts" = "Saved Hosts";
 "hostSection" = "Host";
 "hostRoute" = "Jump Host and Network";

@@ -558,7 +558,7 @@ import Network
         // Another process that holds the store, or a keychain that waits for its password, holds up
         // the hosts and nothing else.
         var stored = false
-        let first: Payload = ["op":"saveHost", "address":"127.0.0.1", "port":22, "user":"check", "tmux":false]
+        let first: Payload = ["op":"saveHost", "group":"Lab", "address":"127.0.0.1", "port":22, "user":"check", "tmux":false]
         host.send(first) { stored = $0.ok }
         try wait("first host") { stored }
         let lock = Darwin.open(home.appendingPathComponent("profile/store.lock").path, O_RDWR)
@@ -838,6 +838,10 @@ import Network
         let firstAttempt = duplicate?.attempt
         workspace.closeCurrent()
         try wait("closed duplicate") { workspace.current !== duplicate && !workspace.closed.button.isHidden && workspace.pane.terminal.image != nil }
+        workspace.window.contentView?.superview?.layoutSubtreeIfNeeded()
+        let undo = workspace.closed.button
+        let visible = undo.superview?.convert(undo.alignmentRect(forFrame:undo.frame),to:nil)
+        try require(undo.convert(undo.bounds,to:nil).minY >= 0 && (visible?.minY ?? 0) >= 9,"undo stays inside the sidebar")
         try capture(workspace, directory.appendingPathComponent("undo.png"))
         workspace.closed.button.performClick(nil)
         try wait("undo restores session") { workspace.current === duplicate && workspace.current?.attempt == firstAttempt }
@@ -1617,11 +1621,23 @@ import Network
         workspace.pane.terminal.sendKey?(36, 13, 0)
         try wait("reads lines") { text().contains("reads lines") }
         func key(_ code: UInt16, _ character: String) throws {
+            let target = workspace.card?.window ?? workspace.window
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                               windowNumber: workspace.window.windowNumber, context: nil,
+                                               windowNumber: target.windowNumber, context: nil,
                                                characters: character, charactersIgnoringModifiers: character,
                                                isARepeat: false, keyCode: code) else { throw Failure.failed("key") }
-            _ = workspace.window.performKeyEquivalent(with: event)
+            if target !== workspace.window && code == 36 {
+                // An offscreen window never becomes key. Exercise AppKit's
+                // actual default cell rather than dispatch to the key window.
+                guard let cell = target.defaultButtonCell else { throw Failure.failed("default close button") }
+                try require(cell.title == label("cancel"),"Return cancels")
+                cell.performClick(nil)
+            } else {
+                try require(target.performKeyEquivalent(with:event),"key equivalent")
+            }
+            if target !== workspace.window {
+                try wait("dismiss close sheet") { !workspace.awaitingConfirmation && workspace.window.attachedSheet == nil }
+            }
         }
         func paste() { workspace.pane.terminal.sendText?("pasted one\npasted two\n", true) }
         func types(_ word: String) throws {
@@ -1639,8 +1655,8 @@ import Network
         try capture(workspace, directory.appendingPathComponent("paste.png"))
         workspace.requestClose()
         try wait("close asks instead") { workspace.awaitingConfirmation }
-        try require(workspace.card?.superview === workspace.content.view && workspace.pane.card == nil,
-                    "the close question belongs to the window")
+        try require(workspace.card?.window?.sheetParent === workspace.window &&
+                    workspace.pane.card == nil, "the close question belongs to the window")
         try capture(workspace, directory.appendingPathComponent("close.png"))
         // Return stays with Cancel where something would be lost.
         try key(36, "\r")
@@ -1992,13 +2008,35 @@ import Network
         workspace.window.setContentSize(NSSize(width: 1233, height: 680))
         workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
         workspace.connect()
-        try wait("hosts page shells and cards") {
-            guard let page = workspace.hostsPage else { return false }
-            return !page.shells.isEmpty && (page.cards?.count ?? 0) >= 3
+        func hosts() throws -> HostsView {
+            try wait("hosts page shells and cards") {
+                guard let page = workspace.hostsPage else { return false }
+                return !page.shells.isEmpty && (page.cards?.count ?? 0) >= 3
+            }
+            guard let page = workspace.hostsPage else { throw Failure.failed("hosts page") }
+            return page
         }
-        guard let page = workspace.hostsPage else { throw Failure.failed("hosts page") }
+        let firstPage = try hosts()
+        guard let back = find(NSButton.self,in:firstPage,{ $0.toolTip == label("back") }),
+              let search = find(NSSearchField.self,in:firstPage),
+              let escape = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],timestamp:0,
+                  windowNumber:workspace.window.windowNumber,context:nil,characters:"\u{1b}",
+                  charactersIgnoringModifiers:"\u{1b}",isARepeat:false,keyCode:53) else {
+            throw Failure.failed("hosts navigation")
+        }
+        firstPage.layoutSubtreeIfNeeded()
+        try require(back.image != nil && back.title.isEmpty && back.frame.maxX <= search.frame.minX,
+                    "back arrow precedes search")
+        try require(back.performKeyEquivalent(with:escape) && workspace.hostsPage == nil,"Escape returns from hosts")
+        workspace.connect()
+        let page = try hosts()
         try require(page.shells.first?.isDefault == true && !(page.shells.first?.command.isEmpty ?? true),
                     "discovered local shell card")
+        let lists = page.cards ?? []
+        try require(lists.first?.string("group") == "Lab" && lists.contains { $0.string("group").isEmpty },
+                    "a named group comes before the ungrouped hosts")
+        try require(find(NSTextField.self,in:page,{ !$0.isHidden && $0.stringValue == label("ungrouped") }) != nil,
+                    "ungrouped hosts have their own visible heading")
         try captureWindow(workspace, directory.appendingPathComponent("hosts-wide.png"))
 
         workspace.window.setContentSize(NSSize(width: 480, height: 680))
@@ -2365,6 +2403,30 @@ import Network
             NSBezierPath(roundedRect: place, xRadius: round, yRadius: round).addClip()
             layer.draw(in: place)
             NSGraphicsContext.restoreGraphicsState()
+        }
+        if let sheet = workspace.card?.window, sheet.sheetParent === workspace.window,
+           let root = sheet.contentView {
+            root.layoutSubtreeIfNeeded()
+            if let image = root.bitmapImageRepForCachingDisplay(in:root.bounds) {
+                if let background = NSGraphicsContext(bitmapImageRep:image) {
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = background
+                    root.effectiveAppearance.performAsCurrentDrawingAppearance {
+                        NSColor.windowBackgroundColor.setFill()
+                        root.bounds.fill()
+                        root.displayIgnoringOpacity(root.bounds,in:background)
+                    }
+                    NSGraphicsContext.restoreGraphicsState()
+                }
+                var box = workspace.window.convertFromScreen(sheet.convertToScreen(root.convert(root.bounds,to:nil)))
+                if !workspace.window.isVisible {
+                    box.origin = NSPoint(x:view.bounds.midX-box.width/2,y:view.bounds.midY-box.height/2)
+                }
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(roundedRect:box,xRadius:16,yRadius:16).addClip()
+                image.draw(in:box)
+                NSGraphicsContext.restoreGraphicsState()
+            }
         }
         if let (area,image) = viewerImage {
             let box = area.convert(area.bounds,to:view)

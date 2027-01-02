@@ -59,6 +59,7 @@
 "deleteHost" = "删除主机";
 "deleteNote" = "删除此主机？现有连接将保留。此操作无法撤销。";
 "delete" = "删除";
+"ungrouped" = "未分组";
 "myHosts" = "已保存的主机";
 "hostSection" = "主机";
 "hostRoute" = "跳板机与网络";

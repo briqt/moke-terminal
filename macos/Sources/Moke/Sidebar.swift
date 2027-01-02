@@ -445,7 +445,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         hosts.alignment = .left
         hosts.bezelStyle = .inline
         hosts.font = .systemFont(ofSize: 13, weight: .medium)
-        hosts.setButtonType(.toggle)
+        hosts.isBordered = false
+        hosts.setButtonType(.momentaryChange)
         hosts.target = self
         hosts.action = #selector(openHosts)
         let columnView = NSStackView(views: [hosts, scroll])
@@ -463,7 +464,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         if let moveRevision, tabs.revision != moveRevision { hideMove() }
         updating = true
         defer { updating = false }
-        hosts.state = showingHosts ? .on : .off
+        hosts.isBordered = showingHosts
+        hosts.setAccessibilitySelected(showingHosts)
         let previous = groups, before = shape
         groups = []
         func group(_ id: String?) -> Group {

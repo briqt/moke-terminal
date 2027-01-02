@@ -98,8 +98,8 @@ import CMoke
         host.sessionEnding(false)
     }
 
-    private var confirmation: QuestionPanel?
-    var card: NSView? { confirmation ?? (hostsPage == nil ? pane.card : nil) }
+    private var confirmation: NSAlert?
+    var card: NSView? { confirmation?.window.contentView ?? (hostsPage == nil ? pane.card : nil) }
 
     func owner(of view: UInt64) -> PaneView? {
         panes.first { $0.session?.id == view && !$0.paused }
@@ -114,9 +114,15 @@ import CMoke
     }
     private var stopped: () -> Void
     #if DEBUG
-    var awaitingConfirmation: Bool { checking && confirmation != nil && inspection == nil }
+    var awaitingConfirmation: Bool {
+        guard let confirmation else { return false }
+        return checking && inspection == nil && confirmation.window.sheetParent === window
+    }
     var asking: Bool { card != nil }
-    func respond(_ yes: Bool) { (card as? QuestionPanel)?.respond(yes) }
+    func respond(_ yes: Bool) {
+        guard let confirmation else { (card as? QuestionPanel)?.respond(yes); return }
+        window.endSheet(confirmation.window,returnCode:yes ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+    }
     var inspect: ((Payload) -> Void)?
     #endif
 
@@ -451,8 +457,7 @@ import CMoke
         remotePopup = nil
         hostsPage?.retire()
         hostsPage = nil
-        confirmation?.dismiss()
-        confirmation = nil
+        withdrawConfirmation()
         feedback.dismiss()
         if Self.splits && visible != row.id {
             // Do not deliver a key to the old pane while zoom is moving.
@@ -924,22 +929,48 @@ import CMoke
     // Closing a tab or the entire window is a window decision.
     func confirm(_ title: String, detail: String, confirm: String,
                          accept: @escaping () -> Void, reject: @escaping () -> Void) {
-        confirmation?.dismiss()
+        guard window.attachedSheet == nil else { reject(); return }
         if !pane.paused {
             pane.dismiss()
             pane.refusePaste()
             pane.feedback.connection(nil)
         }
-        let question = QuestionPanel(title, detail: detail, confirm: confirm,
-                                     destructive: true, accept: accept, reject: reject)
-        confirmation = question
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        let close = alert.addButton(withTitle:confirm)
+        let cancel = alert.addButton(withTitle:label("cancel"))
+        close.hasDestructiveAction = true
+        close.keyEquivalent = ""
+        cancel.keyEquivalent = "\r"
+        alert.window.initialFirstResponder = cancel
+        #if DEBUG
+        if !window.isVisible { alert.window.animationBehavior = .none }
+        #endif
+        confirmation = alert
         updateNotices()
-        question.show(in: content.view)
+        alert.beginSheetModal(for:window) { [weak self,weak alert] result in
+            guard let self, let alert, confirmation === alert else { return }
+            confirmation = nil
+            updateNotices()
+            if result == .alertFirstButtonReturn { accept() }
+            else { reject() }
+        }
+        // AppKit has now installed the default button for Return.
+        cancel.keyEquivalent = "\u{1b}"
+    }
+
+    // Retiring the window or losing the session invalidates the reply
+    // before AppKit can deliver it to a later close request.
+    private func withdrawConfirmation() {
+        guard let alert = confirmation else { return }
+        confirmation = nil
+        if alert.window.sheetParent === window { window.endSheet(alert.window,returnCode:.cancel) }
+        updateNotices()
     }
 
     private func dismiss() {
-        confirmation?.dismiss()
-        confirmation = nil
+        withdrawConfirmation()
         updateNotices()
         if !pane.paused { pane.dismiss() }
     }
@@ -1029,8 +1060,7 @@ import CMoke
         remotePopup = nil
         inspection = nil
         checking = false
-        confirmation?.dismiss()
-        confirmation = nil
+        withdrawConfirmation()
         hostsPage?.retire(finishing: true)
         hostsPage = nil
         feedback.leave()

@@ -42,6 +42,9 @@ import CMoke
             }
         }
         button.isHidden = saved.isEmpty
+        if let column = side?.viewController.view as? NSStackView {
+            column.edgeInsets.bottom = saved.isEmpty ? 0 : 10
+        }
         compact.isHidden = saved.isEmpty || side?.isCollapsed != true
     }
 
@@ -49,7 +52,7 @@ import CMoke
         side = workspace.side
         (workspace.sidebar.view as? NSStackView)?.addArrangedSubview(button)
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        button.widthAnchor.constraint(lessThanOrEqualTo: workspace.sidebar.view.widthAnchor, constant: -12).isActive = true
+        button.widthAnchor.constraint(lessThanOrEqualTo: workspace.sidebar.view.widthAnchor, constant: -20).isActive = true
         compact.translatesAutoresizingMaskIntoConstraints = false
         let view = workspace.content.view
         view.addSubview(compact)
