@@ -208,6 +208,15 @@ impl Run<'_> {
 }
 fn read_file(path: &Path, stop: &AtomicBool) -> Result<StoreBytes> {
     use std::io::Read;
+    // A picker may return the link itself. Resolve only for reading, then
+    // use the same regular-file checks on the target, including at open.
+    let target;
+    let path = if path.is_symlink() {
+        target = path.canonicalize().map_err(|_| "READ")?;
+        target.as_path()
+    } else {
+        path
+    };
     let mut file = crate::disk::grant::open_backup(path).map_err(|_| "READ")?;
     let size = file.metadata().map_err(|_| "READ")?.len();
     if size > LIMIT as u64 {
