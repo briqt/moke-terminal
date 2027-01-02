@@ -895,7 +895,9 @@ impl Painter<'_> {
         let w = f.size.cell_width as f32;
         let h = f.size.cell_height as f32;
         let left = s.size.padding() as f32;
-        let cursor = f.visible && line == s.cursor_line() && s.preedit.is_empty();
+        let shape = moke_desktop::session::cursor_shape(f.visible, f.shape, s.focus);
+        let cursor = shape.is_some() && line == s.cursor_line() && s.preedit.is_empty();
+        let shape = shape.unwrap_or_default();
         // Fill the whole row before drawing ink, so overhangs survive.
         for background in [true, false] {
             let mut run: Option<(f32, f32, Rgb)> = None;
@@ -942,7 +944,6 @@ impl Painter<'_> {
                 let here = cursor
                     && (c.col == f.cursor.col
                         || (c.width == Width::Double && c.col + 1 == f.cursor.col));
-                let shape = if s.focus { f.shape } else { 3 };
                 let caret = if here && !s.contrast() {
                     s.caret(bg)
                 } else {
