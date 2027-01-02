@@ -28,6 +28,7 @@ public sealed partial class SessionRow : UserControl
     internal bool Editing => Editor.Visibility == Visibility.Visible;
     internal bool MenuOpen => actions.IsOpen;
     internal event Action? Selected, Duplicate, CloseRequested, EditCancelled, EditRequested;
+    internal event Action<MenuFlyout>? FillActions;
     internal event Action? BrowseRemote;
     internal event Action<RemoteItem>? RenameRemote;
     private MenuFlyoutItem? renameRemote;
@@ -131,6 +132,12 @@ public sealed partial class SessionRow : UserControl
             actions.Items.Add(renameRemote);
         }
         Item(Strings.CloseSession, () => CloseRequested?.Invoke());
+        int fixedItems = actions.Items.Count;
+        actions.Opening += (_, _) =>
+        {
+            while (actions.Items.Count > fixedItems) actions.Items.RemoveAt(actions.Items.Count - 1);
+            FillActions?.Invoke(actions);
+        };
         ActivateRow.ContextFlyout = actions;
         Dismiss.Click += (_, _) => CloseRequested?.Invoke();
         Row.PointerEntered += (_, _) => { hovering = true; ShowClose(); };
@@ -149,6 +156,7 @@ public sealed partial class SessionRow : UserControl
             if (e.Key == VirtualKey.Escape) EditCancelled?.Invoke();
             else Selected?.Invoke();
         };
+        FoldButton.Click += (_, _) => FoldRequested?.Invoke();
         DetailArea.SizeChanged += (_, _) => FitPath();
         Update(default);
     }
@@ -193,19 +201,45 @@ public sealed partial class SessionRow : UserControl
         RefreshState();
     }
 
+    internal event Action? FoldRequested;
+    private string? tabCaption, tabMark;
+    internal string Mark => Remote?.Deferred == true ? "none" : Remote?.Stage switch
+    {
+        "disconnected" => "disconnected",
+        "connecting" => "none",
+        _ => State.Str("mark")
+    };
+
+    internal void TabPosition(bool first, bool last, bool folded, JsonElement display)
+    {
+        bool grouped = display.ValueKind == JsonValueKind.Object;
+        TabEdge.BorderThickness = grouped ? new Thickness(1, first ? 1 : 0, 1, last ? 1 : 0) : default;
+        Row.CornerRadius = TabEdge.CornerRadius = grouped
+            ? new CornerRadius(first ? 4 : 0, first ? 4 : 0, last ? 4 : 0, last ? 4 : 0)
+            : new CornerRadius(4);
+        Margin = new Thickness(4, 0, 4, grouped && !last ? 0 : 2);
+        FoldButton.Visibility = first ? Visibility.Visible : Visibility.Collapsed;
+        if (first)
+        {
+            FoldGlyph.Glyph = folded ? "\uE76C" : "\uE70D";
+            MainWindow.Describe(FoldButton, Strings.FoldTab(folded));
+        }
+        string? caption = grouped && (folded || display.Flag("crossHost")) ? display.Field("captions")[0].GetString() : null;
+        string? mark = folded ? display.Str("mark") : null;
+        if (tabCaption == caption && tabMark == mark) return;
+        tabCaption = caption;
+        tabMark = mark;
+        RefreshState();
+    }
+
     internal void RefreshState()
     {
         var endpoint = State.Str("endpoint");
-        Label.Text = endpoint.Length == 0 ? Caption : $"{endpoint} · {Caption}";
-        ToolTipService.SetToolTip(ActivateRow, endpoint.Length == 0 ? null : Label.Text);
+        Label.Text = tabCaption ?? (endpoint.Length == 0 ? Caption : $"{endpoint} · {Caption}");
+        ToolTipService.SetToolTip(ActivateRow, endpoint.Length == 0 && tabCaption == null ? null : Label.Text);
         Label.TextWrapping = Remote?.Pending == true && endpoint.Length == 0 ? TextWrapping.Wrap : TextWrapping.NoWrap;
         Label.FontWeight = State.Flag("bold") ? FontWeights.SemiBold : FontWeights.Normal;
-        var mark = Remote?.Deferred == true ? "none" : Remote?.Stage switch
-        {
-            "disconnected" => "disconnected",
-            "connecting" => "none",
-            _ => State.Str("mark")
-        };
+        var mark = tabMark ?? Mark;
         Attention.Visibility = mark == "attention" ? Visibility.Visible : Visibility.Collapsed;
         Failed.Visibility = mark == "failed" ? Visibility.Visible : Visibility.Collapsed;
         Unread.Visibility = mark == "unread" ? Visibility.Visible : Visibility.Collapsed;

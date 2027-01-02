@@ -113,7 +113,8 @@ public sealed partial class MainWindow
     {
         if (ShowsBackups && DeferBackupLeave(ShowHosts)) return;
         bool entering = !browsing;
-        if (!remoteEnabled || host.Closing || modal || !Bind(null)) return;
+        if (!remoteEnabled || host.Closing || modal) return;
+        if (!Bind(null)) { RetryBinding(ShowHosts); return; }
         if (narrow && expandOnce)
         {
             expandOnce = false;

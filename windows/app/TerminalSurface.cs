@@ -23,6 +23,16 @@ internal sealed class TerminalSurface(MainWindow window, Host host, nint hwnd,
     private CompositionGraphicsDevice? paperDevice;
     private PaperSurface? paperSurface;
 
+    internal bool BindingStatus(int status)
+    {
+        if (status == Native.Busy && MainWindow.Splits)
+        {
+            window.BindingBusy = true;
+            return false;
+        }
+        return host.Check(status);
+    }
+
     internal bool Bind(ulong id)
     {
         if (host.Closing) return false;
@@ -30,7 +40,11 @@ internal sealed class TerminalSurface(MainWindow window, Host host, nint hwnd,
         int status = Native.moke_surface(host.Handle, id, hwnd, ((IWinRTObject)panel).NativeObject.ThisPtr);
         GC.KeepAlive(panel);
         // Never route input to the previous view after a failed replacement.
-        if (!host.Check(status)) { Bound = 0; return false; }
+        if (!BindingStatus(status))
+        {
+            if (status != Native.Busy) Bound = 0;
+            return false;
+        }
         Bound = id;
         Last = default;
         Resize();
@@ -40,7 +54,7 @@ internal sealed class TerminalSurface(MainWindow window, Host host, nint hwnd,
     internal bool Detach()
     {
         if (Bound == 0) return true;
-        if (host.Closing || !host.Check(Native.moke_surface(host.Handle, Bound, 0, 0))) return false;
+        if (host.Closing || !BindingStatus(Native.moke_surface(host.Handle, Bound, 0, 0))) return false;
         Stop();
         return true;
     }

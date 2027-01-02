@@ -32,6 +32,7 @@ public sealed partial class PaneView
     {
         LoginPane.KeyDown += (_, e) =>
         {
+            if (!window.OwnsKeyboard(this)) return;
             if (!e.Handled && e.Key == VirtualKey.Escape && closeComparison != null)
             {
                 e.Handled = true;
@@ -47,6 +48,7 @@ public sealed partial class PaneView
         {
             bool narrowPane = e.NewSize.Width < 520 || e.NewSize.Height < 340;
             ChoosePane.Padding = narrowPane ? new Thickness(12) : new Thickness(28, 32, 28, 16);
+            ChooseBody.MaxHeight = Math.Max(260, e.NewSize.Height - (narrowPane ? 26 : 50));
             ChooseBody.Width = Math.Min(480, Math.Max(1, e.NewSize.Width - (narrowPane ? 26 : 58)));
         };
     }
@@ -225,6 +227,7 @@ public sealed partial class PaneView
             double available = Math.Min(LoginFields.MaxWidth, LoginPane.ActualWidth)
                 - LoginFields.Padding.Left - LoginFields.Padding.Right;
             lines.Orientation = width > available ? Orientation.Vertical : Orientation.Horizontal;
+            if (Splits) lines.Visibility = available < 198 ? Visibility.Collapsed : Visibility.Visible;
         }
         first.SizeChanged += Fit;
         last.SizeChanged += Fit;
@@ -274,7 +277,7 @@ public sealed partial class PaneView
                 LoginFields.Children.Add(refused);
             }
             string label = question.Passphrase ? Strings.Passphrase : Strings.Password;
-            password = new PasswordBox { Header = label, PasswordRevealMode = PasswordRevealMode.Hidden };
+            password = new PasswordBox { MinWidth = 0, Header = label, PasswordRevealMode = PasswordRevealMode.Hidden };
             AutomationProperties.SetName(password, label);
             password.KeyDown += (_, e) =>
             {
@@ -286,7 +289,7 @@ public sealed partial class PaneView
             if (!question.Passphrase)
                 LoginFields.Children.Add(savePassword = new CheckBox
                 {
-                    Content = Strings.RememberPassword, IsChecked = row.Remote?.SavesAgain(question) == true
+                    MinWidth = 0, Content = new TextBlock { Text = Strings.RememberPassword, TextWrapping = TextWrapping.Wrap }, IsChecked = row.Remote?.SavesAgain(question) == true
                 });
         }
         var accept = new Button { Content = question.Trust ? Strings.Trust : Strings.SignIn };
@@ -296,6 +299,17 @@ public sealed partial class PaneView
         cancel.Click += (_, _) => Reply(false);
         actions.Children.Add(accept);
         actions.Children.Add(cancel);
+        if (Splits)
+        {
+            void FitActions(object sender, SizeChangedEventArgs args) =>
+                actions.Orientation = LoginPane.ActualWidth < 246 ? Orientation.Vertical : Orientation.Horizontal;
+            actions.Loaded += (_, _) =>
+            {
+                actions.Orientation = LoginPane.ActualWidth < 246 ? Orientation.Vertical : Orientation.Horizontal;
+                LoginPane.SizeChanged += FitActions;
+            };
+            actions.Unloaded += (_, _) => LoginPane.SizeChanged -= FitActions;
+        }
         LoginFields.Children.Add(actions);
         // An Enter left over from the previous control must not approve a new host key.
         paneFocus = question.Trust ? cancel : password;
@@ -304,7 +318,7 @@ public sealed partial class PaneView
     private void Answer(SessionRow row, LoginQuestion question, bool accept)
     {
         var login = row.Remote!;
-        if (host.Closing || modal || offTerminal || current != row || bound != row.Id ||
+        if (!window.OwnsKeyboard(this) || host.Closing || modal || offTerminal || current != row || bound != row.Id ||
             !ReferenceEquals(question, login.ActiveQuestion) || login.Cancelling || login.Command == 0) return;
         var management = login.Management;
         ulong command = login.Command;

@@ -100,6 +100,7 @@ public sealed partial class PaneView
         if (!question)
         {
             TelnetMenu();
+            if (current != null) window.PaneActions(menu, current, action => sessionAction = action);
             current?.AddTerminalActions(menu, action => sessionAction = action);
         }
         menu.ShowAt(Panel, point);

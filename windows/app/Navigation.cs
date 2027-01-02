@@ -225,7 +225,7 @@ public sealed partial class MainWindow
         measuringTools = false;
         if (host.Closing) return;
         double scale = Root.XamlRoot.RasterizationScale;
-        RectInt32 Hit(Button button)
+        RectInt32 Hit(FrameworkElement button)
         {
             var origin = button.TransformToVisual(null).TransformPoint(new Point(0, 0));
             var r = WindowLayout.Hit(origin.X, origin.Y, button.ActualWidth, button.ActualHeight, scale);
@@ -234,6 +234,8 @@ public sealed partial class MainWindow
         RectInt32[] hits = settings ? [Hit(SettingsBack)] : [Hit(Toggle), Hit(Add), Hit(Drop)];
         if (!settings && FindButton.Visibility == Visibility.Visible && FindButton.ActualWidth > 0)
             hits = [.. hits, Hit(FindButton)];
+        if (Splits && !offTerminal)
+            hits = [.. hits, .. titles.Values.Where(t => t.Top).SelectMany(t => t.Hits()).Select(Hit)];
         InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(NonClientRegionKind.Passthrough, hits);
     }
 
@@ -330,13 +332,16 @@ public sealed partial class MainWindow
         menuIssue = issue;
         choices.Children.Clear();
         foreach (var (id, name) in shells)
-            AddChoice(name, () => Open(id), OpenChoice.Shell(id), choices.Children.Count + 1);
+            AddChoice(name, () => Open(id), OpenChoice.Shell(id), choices.Children.Count + 1,
+                split: row => Open(id, splitAt: row));
         // The last known list stays usable.
         if (issue.Length != 0) choices.Children.Add(Announced(new TextBlock
         {
             Text = issue, Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap, MaxWidth = 260, Margin = new Thickness(11, 4, 11, 4)
         }, AutomationLiveSetting.Polite));
         AddHostChoices();
+        if (CanArrange && current != null)
+            choices.Children.Add(new TextBlock { Style = StyleFor("Subtle"), Text = Strings.SplitHint, Margin = new Thickness(11, 6, 11, 4) });
     }
 
     private readonly WindowShortcuts shortcuts = new();
@@ -373,7 +378,7 @@ public sealed partial class MainWindow
             if (host.Check(allowed))
             {
                 shortcuts.Claim(key.Vk);
-                if (!repeat || WindowShortcuts.CanRepeat(key.Vk)) action();
+                if (!repeat || (mods != 20 && WindowShortcuts.CanRepeat(key.Vk))) action();
             }
             return true;
         }
@@ -384,6 +389,7 @@ public sealed partial class MainWindow
     {
         if (settings && (WindowShortcuts.SettingsBack(vk, mods) ||
             ((mods, vk) == (0, 13) && SettingsBack.FocusState != FocusState.Unfocused))) return BackFromSettings;
+        if (PaneShortcut(vk, mods) is { } paneAction) return paneAction;
         int digit = (int)vk - '1';
         return WindowShortcuts.For(vk, mods, view.HasFocus, view.Finding) switch
         {

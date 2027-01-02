@@ -52,6 +52,12 @@
                     <SolidColorBrush x:Key="StripInk" Color="#F2F2F2"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <Style TargetType="Border" x:Key="PaneSeam">
+                <Setter Property="Background" Value="{ThemeResource Edge}"/>
+            </Style>
+            <Style TargetType="Border" x:Key="PaneGuide">
+                <Setter Property="Background" Value="{ThemeResource Seal}"/>
+            </Style>
             <Style TargetType="Grid" x:Key="NoticeStyle">
                 <Setter Property="MaxWidth" Value="760"/>
                 <Setter Property="MinHeight" Value="34"/>
@@ -118,6 +124,9 @@
                 <Setter Property="FontSize" Value="12"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
                 <Setter Property="Foreground" Value="{ThemeResource Muted}"/>
+            </Style>
+            <Style TargetType="TextBlock" x:Key="ActivePaneTitle" BasedOn="{StaticResource Subtle}">
+                <Setter Property="Foreground" Value="{ThemeResource Ink}"/>
             </Style>
             <Style TargetType="Border" x:Key="GroupStyle">
                 <Setter Property="CornerRadius" Value="6"/>

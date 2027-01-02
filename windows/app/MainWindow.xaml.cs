@@ -63,7 +63,7 @@ public sealed partial class MainWindow : Window
         view = new(this, host, hwnd);
         panes.Add(view);
         PageContent.Children.Add(view);
-        if (Splits) PageContent.SizeChanged += (_, _) => ResizePanes();
+        if (Splits) SetupPaneTitles();
         previewSurface = new(this, host, hwnd, preview, previewPlane);
         SessionsLabel.Text = Strings.Sessions;
         SettingsLabel.Text = Strings.Settings;
@@ -106,6 +106,13 @@ public sealed partial class MainWindow : Window
                 if (browsing) ConfigurationChanged();
             }
             else view.SetFocus(false);
+            if (Splits)
+            {
+                if (!active) CancelSeparator();
+                holdingPointer = false;
+                pointerPane = PointerOwner();
+                UpdatePaneTitles();
+            }
             foreach (var pane in panes) pane.ActivationChanged(active);
             previewSurface.ActivationChanged(active);
         };
@@ -166,7 +173,8 @@ public sealed partial class MainWindow : Window
             keys = new TerminalKeys(Root, RouteKey);
             Root.XamlRoot.Changed += (_, _) => Layout(Root.ActualWidth);
             Layout(Root.ActualWidth);
-            if (restoredSelection is { } selected)
+            if (initialPanes != null && restoredSelection != null) StartRestoredPanes();
+            else if (restoredSelection is { } selected)
             {
                 restoredSelection = null;
                 Switch(selected);
@@ -342,7 +350,7 @@ public sealed partial class MainWindow : Window
         string? directory = null, SessionRow? splitAt = null, string side = "right")
     {
         if (host.Phase != ClosePhase.Ready || keys == null || target?.CanConnect == false) return;
-        if (DeferHostLeave(() => Open(shell, duplicate, target, defaultGone, directory))) return;
+        if (DeferHostLeave(() => Open(shell, duplicate, target, defaultGone, directory, splitAt, side))) return;
         if (directory == null && shell == null && duplicate == null && target == null && !(defaultGone |= DefaultGone)) target = DefaultHost();
         if (duplicate != null && (duplicate.Remote != null || duplicate.Hidden || !sessions.Contains(duplicate) ||
             duplicate.State.Str("shell").Length == 0)) return;
@@ -371,13 +379,17 @@ public sealed partial class MainWindow : Window
         if (splitAt != null)
         {
             var placement = SplitPlacement(splitAt, side);
-            if (placement == null) return;
+            if (placement == null) { LayoutIssue("noSpace"); return; }
             args["split"] = placement;
         }
         var row = InsertRow(target);
         if (splitAt != null) waitingForPane = (row, navigationEpoch);
         if ((splitAt == null && !Switch(row, true)) || !(target == null
-            ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null, () => Open(shell, directory: directory)))
+            ? host.Send("open", row.Id, args, result =>
+            {
+                if (splitAt != null && RejectedSplit(row, result)) return;
+                LaunchResult(row, result, duplicate != null, () => Open(shell, directory: directory));
+            })
             : StartConnection(row, args)))
         {
             Remove(row, false);
@@ -394,11 +406,21 @@ public sealed partial class MainWindow : Window
         sessions.Insert(index, row);
 
         row.Selected += () => Switch(row);
+        if (Splits)
+        {
+            row.FillActions += menu => PaneActions(menu, row, run => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!Alive(row)) return;
+                FocusTerminal();
+                run();
+            }));
+            row.FoldRequested += () => ToggleTab(tabs.First(row.Id));
+        }
         row.EditCancelled += RestorePageFocus;
         row.Duplicate += () => Open(duplicate: row);
         row.CloseRequested += () => RequestClose(row);
         row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
-        FrameworkElement Anchor() => compact || folded.Contains(SectionOf(row)) || !row.IsLoaded ? Toggle : row;
+        FrameworkElement Anchor() => compact || folded.Contains(SectionOf(row)) || row.Visibility != Visibility.Visible || !row.IsLoaded ? Toggle : row;
         row.BrowseRemote += () => BrowseRemotes(row.GroupId, Anchor());
         row.RenameRemote += item => BrowseRemotes(row.GroupId, Anchor(), row, item);
         row.EditRequested += () => EditSessionTitle(row);
@@ -407,10 +429,10 @@ public sealed partial class MainWindow : Window
 
     private async void EditSessionTitle(SessionRow row)
     {
-        if (row != current || !Alive(row) || modal || host.Phase != ClosePhase.Ready) return;
-        if (!compact && !folded.Contains(SectionOf(row)) && row.IsLoaded)
+        if ((!Splits && row != current) || !Alive(row) || modal || host.Phase != ClosePhase.Ready) return;
+        if (!compact && !folded.Contains(SectionOf(row)) && row.IsLoaded && row.Visibility == Visibility.Visible)
         {
-            RevealCurrent();
+            row.StartBringIntoView();
             row.Edit();
             return;
         }
@@ -426,7 +448,7 @@ public sealed partial class MainWindow : Window
         dialog.Opened += (_, _) => { field.Focus(FocusState.Programmatic); field.SelectAll(); };
         try
         {
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary && row == current && Alive(row) &&
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary && (Splits || row == current) && Alive(row) &&
                 host.Phase == ClosePhase.Ready && row.State.Number("attempt") == attempt &&
                 edit.Save(field.Text) is { } title)
                 host.Send("rename", row.Id, new() { ["title"] = title });
@@ -434,11 +456,12 @@ public sealed partial class MainWindow : Window
         catch (Exception e) { Native.OutputDebugString($"Edit title {e.HResult}\\n"); }
     }
 
-    private bool Switch(SessionRow row, bool opening = false)
+    private bool Switch(SessionRow row, bool opening = false, bool focus = true)
     {
         if (row.Hidden || host.Closing || modal || !sessions.Contains(row)) return false;
+        if (Splits && host.Phase != ClosePhase.Ready) return false;
         if (!Splits && FindSession(tabs.Visible(row.Id)) is { Hidden: false } visible) row = visible;
-        if (DeferHostLeave(() => Switch(row, opening))) return false;
+        if (DeferHostLeave(() => Switch(row, opening, focus))) return false;
         DismissSidebar();
         if (offTerminal)
         {
@@ -452,20 +475,26 @@ public sealed partial class MainWindow : Window
         {
             ++navigationEpoch;
             revealing = null;
+            if (waitingForPane is { } waiting && tabs.Get(waiting.Row.Id) != null) waitingForPane = null;
             if (tabs.Visible(row.Id) != row.Id && FindSession(tabs.Visible(row.Id)) is { Hidden: false })
                 return Reveal(row);
-            if (!previewSurface.Detach() || !ShowPanes(row)) return false;
+            if (!previewSurface.Detach() || !ShowPanes(row))
+            {
+                bool queued = RetryBinding(() => Switch(row));
+                return queued && opening;
+            }
         }
         else
         {
             if (!Bind(row)) return false;
             current = row;
         }
-        if (!opening && row.Remote is { Deferred: true }) StartConnection(row);
+        if (!opening && initialPanes == null && row.Remote is { Deferred: true }) StartConnection(row);
+        if (initialPanes != null && !opening) StartRestoredPanes();
         folded.Remove(SectionOf(row));
         UpdateHeader();
         RevealCurrent();
-        if (!opening) FocusTerminal();
+        if (!opening && focus) FocusTerminal();
         return true;
     }
 
@@ -498,6 +527,10 @@ public sealed partial class MainWindow : Window
             if (row != null) return previewSurface.Detach() && ShowPanes(row);
             ++navigationEpoch;
             revealing = null;
+            if (waitingForPane is { } waiting && tabs.Get(waiting.Row.Id) != null) waitingForPane = null;
+            CancelSeparator();
+            layout = null;
+            ShowDividers();
             foreach (var pane in panes)
             {
                 if (!(pause ? pane.Pause() : pane.Detach())) return false;
@@ -538,6 +571,7 @@ public sealed partial class MainWindow : Window
         UpdateBadge();
         foreach (var pane in panes.ToArray()) pane.Refresh();
         UpdateFind();
+        UpdatePaneTitles();
         UpdateStrip();
     }
 
@@ -577,6 +611,7 @@ public sealed partial class MainWindow : Window
 
     private void PrepareShutdown(bool flush, Queue<ulong> detach)
     {
+        CancelSeparator();
         foreach (var pane in panes)
         {
             ulong terminal = pane.Stop();

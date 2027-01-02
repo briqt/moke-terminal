@@ -1,6 +1,7 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#nullable enable
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -20,19 +21,21 @@ internal sealed class PaneLayout
     internal readonly double Scale;
     internal readonly int Strip, CellWidth, CellHeight, PadWidth, PadHeight;
     internal readonly Dictionary<ulong, PaneRect> Slots = [];
-    internal readonly List<PaneRect> Lines = [];
-    internal readonly bool Separate;
-    private readonly JsonObject input;
+    internal readonly List<(PaneRect Rect, bool Vertical)> Lines = [];
+    internal readonly bool Separate, Busy;
+    private readonly JsonObject input = new();
     private readonly JsonElement bounds;
 
     internal PaneLayout(TabList.Tab tab, int width, int height, double scale, uint font, bool covered = false)
     {
         Scale = scale;
-        Strip = (int)Math.Round(26 * scale);
+        Strip = (int)Math.Round(26 * scale, MidpointRounding.AwayFromZero);
         uint dpi = (uint)Math.Round(96 * scale);
         // Ask the native renderer for its rounded cell advances and padding.
-        Native.moke_measure(dpi, 1, 1, font, out var one);
-        Native.moke_measure(dpi, 2, 2, font, out var two);
+        int first = Native.moke_measure(dpi, 1, 1, font, out var one);
+        int second = Native.moke_measure(dpi, 2, 2, font, out var two);
+        Busy = first == Native.Busy || second == Native.Busy;
+        if (first != 0 || second != 0) return;
         CellWidth = (int)(two.Width - one.Width);
         CellHeight = (int)(two.Height - one.Height);
         PadWidth = (int)one.Width - CellWidth;
@@ -52,8 +55,12 @@ internal sealed class PaneLayout
         foreach (var pane in answer.Field("panes").EnumerateArray())
             Slots.Add(pane.Number("view"), PaneRect.Read(pane.Field("rect")));
         foreach (var line in answer.Field("dividers").EnumerateArray())
-            Lines.Add(PaneRect.Read(line.Field("rect")));
+            Lines.Add((PaneRect.Read(line.Field("rect")), line.Str("axis") == "row"));
     }
+
+    internal (int Columns, int Rows) GridSize(PaneRect rect) => (
+        Math.Clamp((rect.Width - PadWidth) / CellWidth, 2, 1024),
+        Math.Clamp((rect.Height - Strip - PadHeight) / CellHeight, 2, 512));
 
     internal JsonElement Ask(JsonObject question)
     {

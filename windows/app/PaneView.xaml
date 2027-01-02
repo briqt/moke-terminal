@@ -43,8 +43,9 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <FontIcon Glyph="&#xE721;" FontSize="15" Foreground="{ThemeResource Muted}"/>
+            <FontIcon x:Name="FindIcon" Glyph="&#xE721;" FontSize="15" Foreground="{ThemeResource Muted}"/>
             <TextBox x:Name="FindBox" Grid.Column="1" MinWidth="0" Padding="6,4" MaxLength="32768"
                      IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
             <TextBlock x:Name="FindCount" Grid.Column="2" Style="{StaticResource Subtle}" Margin="4,0"/>
@@ -91,7 +92,9 @@
         <Border x:Name="ChoosePane" Background="{ThemeResource Paper}"
                 BorderBrush="{ThemeResource Edge}" Visibility="Collapsed"
                 Padding="24,28,24,16">
-            <Grid x:Name="ChooseBody" MaxWidth="480" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <ScrollViewer IsTabStop="False" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <Grid x:Name="ChooseBody" MaxWidth="480" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            </ScrollViewer>
         </Border>
     </Grid>
 </UserControl>

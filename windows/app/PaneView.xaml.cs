@@ -44,7 +44,14 @@ public sealed partial class PaneView : UserControl
         Panel.SizeChanged += (_, _) => { Resize(); PositionPaste(); };
         edge.Tick += (_, _) => { if (attached && !host.Closing) Native.moke_pointer(host.Handle, bound, drag); };
         if (MainWindow.Splits)
+        {
             AddHandler(PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => ActivatePane()), true);
+            GettingFocus += (_, e) =>
+            {
+                if (e.FocusState == FocusState.Keyboard && !window.OwnsKeyboard(this) && current is { } row)
+                    window.ActivatePane(this, row, focus: false);
+            };
+        }
         SetupMenu();
         SetupLogin();
         strip = new(window, PlaceStrip);
@@ -62,7 +69,7 @@ public sealed partial class PaneView : UserControl
     internal bool Bind(SessionRow row)
     {
         if (host.Closing) return false;
-        if (bound == row.Id) return true;
+        if (bound == row.Id) { current = row; return true; }
         if (current != null && current != row) Unbind();
         if (!surface.Bind(row.Id)) return false;
         current = row;
@@ -71,7 +78,7 @@ public sealed partial class PaneView : UserControl
 
     // Even a null input handle selects the view. Attaching a sibling
     // must never take ownership of the keyboard or clipboard.
-    internal bool SelectInput() => focus || (attached && host.Check(Native.moke_focus(host.Handle, bound, 0)));
+    internal bool SelectInput() => focus || (attached && surface.BindingStatus(Native.moke_focus(host.Handle, bound, 0)));
 
     internal bool Pause()
     {
@@ -156,7 +163,7 @@ public sealed partial class PaneView : UserControl
 
     internal void Refresh()
     {
-        if (current?.Hidden == true || window.Browsing) current = null;
+        if (current?.Hidden == true || window.Browsing) Unbind();
         UpdateNotice();
         UpdateConnection();
     }

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#nullable enable
 using System.Text.Json;
 using System.Text.Json.Nodes;
 

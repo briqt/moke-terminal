@@ -138,10 +138,24 @@ public sealed partial class MainWindow
             submit.Click += (_, _) => SaveName();
             cancel.Click += (_, _) => CancelName();
             nameEditor.Children.Add(nameField);
-            nameEditor.Children.Add(new StackPanel
+            var edits = new StackPanel
             {
                 Orientation = Orientation.Horizontal, Spacing = 8, Children = { submit, cancel }
-            });
+            };
+            if (InPane && Splits)
+            {
+                nameField.MinWidth = 0;
+                list.MinHeight = 52;
+                Body.SizeChanged += (_, e) =>
+                {
+                    bool narrow = e.NewSize.Width < 210;
+                    edits.Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal;
+                    if (narrow) submit.MinWidth = cancel.MinWidth = 0;
+                };
+                create.Content = new TextBlock { Text = Strings.NewRemote, TextWrapping = TextWrapping.Wrap };
+                shell.Content = new TextBlock { Text = Strings.PlainShell, TextWrapping = TextWrapping.Wrap };
+            }
+            nameEditor.Children.Add(edits);
             footer.Children.Add(nameEditor);
             footer.Children.Add(actions);
             Cell(Body, footer, 0, 2);

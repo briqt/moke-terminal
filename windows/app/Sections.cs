@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -45,8 +46,58 @@ public sealed partial class MainWindow
         for (int i = 0; i < positions.Length; ++i) sessions[positions[i].index] = ordered[i];
         ArrangeRows();
         // A rename can arrive without a new remote catalog. Leave the focused row in place.
-        view.Chooser?.RefreshHeading();
+        foreach (var pane in panes) pane.Chooser?.RefreshHeading();
         browser?.RefreshHeading();
+    }
+
+    private readonly HashSet<ulong> foldedTabs = [];
+
+    private void ToggleTab(ulong first)
+    {
+        if (!foldedTabs.Remove(first)) foldedTabs.Add(first);
+        ArrangeRows();
+        FocusTerminal();
+    }
+
+    internal static JsonObject PaneLabel(SessionRow row) => new()
+    {
+        ["view"] = row.Id, ["title"] = row.Caption, ["hostId"] = row.GroupId,
+        ["host"] = row.Remote?.Target.Label, ["user"] = row.Remote?.Target.User, ["mark"] = row.Mark
+    };
+
+    private HashSet<ulong> TabRows()
+    {
+        var hidden = new HashSet<ulong>();
+        var seen = new HashSet<ulong>();
+        foreach (var item in sessions)
+        {
+            if (item.Hidden) continue;
+            if (tabs.Get(item.Id) is not { Views.Length: > 1 } tab)
+            {
+                item.TabPosition(false, false, false, default);
+                continue;
+            }
+            if (!seen.Add(tab.First)) continue;
+            var members = tab.Views.Select(FindSession).OfType<SessionRow>().Where(Alive).ToArray();
+            bool fold = foldedTabs.Contains(tab.First) && members.Length > 1;
+            var result = Native.Layout(new()
+            {
+                ["ask"] = "tabRows", ["rows"] = new JsonArray([.. members.Select(PaneLabel)]),
+                ["folded"] = fold, ["current"] = current?.Id, ["zoom"] = tab.Zoom
+            }).Field("rows");
+            if (result.ValueKind != JsonValueKind.Array) continue;
+            hidden.UnionWith(members.Select(r => r.Id));
+            int i = 0;
+            foreach (var entry in result.EnumerateArray())
+            {
+                ulong id = entry.Number("view");
+                hidden.Remove(id);
+                FindSession(id)?.TabPosition(i == 0, i == result.GetArrayLength() - 1, fold, entry);
+                ++i;
+            }
+        }
+        foldedTabs.IntersectWith(seen);
+        return hidden;
     }
 
     private void ArrangeRows()
@@ -61,6 +112,7 @@ public sealed partial class MainWindow
             }
             ++index;
         }
+        var hidden = Splits ? TabRows() : null;
         var groups = sessions.Where(r => !r.Hidden).ToLookup(SectionOf);
         foreach (string id in groups.Select(g => g.Key).Concat(remoteOnly.Where(id => !groups.Contains(id))))
         {
@@ -98,7 +150,7 @@ public sealed partial class MainWindow
             var footer = RemoteFooter(id, sessions.Where(r => !r.Hidden && r.GroupId == id));
             foreach (var row in group)
             {
-                row.Visibility = fold ? Visibility.Collapsed : Visibility.Visible;
+                row.Visibility = fold || hidden?.Contains(row.Id) == true ? Visibility.Collapsed : Visibility.Visible;
                 row.EnableRemoteList(GroupSource(row.GroupId) != null);
                 var login = row.Remote;
                 row.SetManagedSession(allowRename && login is { Command: 0, Stage: "ready", Target.Tmux: true } &&

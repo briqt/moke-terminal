@@ -19,6 +19,8 @@ internal sealed class NoticeStrip
     private Notice? shown;
     private TextBlock? shownText;
     private bool pointerHeld;
+    private readonly List<Button> buttons = [];
+    private ScrollViewer? compactStrip;
 
     internal Notice? Shown => shown;
 
@@ -44,6 +46,8 @@ internal sealed class NoticeStrip
         if (Element.Parent is not FrameworkElement layer || layer.XamlRoot == null ||
             page.XamlRoot != layer.XamlRoot || page.ActualWidth <= 0) return;
         var origin = page.TransformToVisual(layer).TransformPoint(new Point(0, 0));
+        if (MainWindow.Splits && page is PaneView)
+            Fit(page.ActualWidth, Math.Max(34, page.ActualHeight - top - 12));
         double right = Math.Max(0, layer.ActualWidth - origin.X - page.ActualWidth);
         double below = Math.Max(0, layer.ActualHeight - origin.Y - page.ActualHeight);
         var margin = new Thickness(origin.X + 12, origin.Y + (low ? 0 : top), right + 12, below + (low ? 12 : 0));
@@ -72,8 +76,8 @@ internal sealed class NoticeStrip
         shown = next;
         passing.Stop();
         shownText = null;
-        Element.Children.Clear();
-        Element.ColumnDefinitions.Clear();
+        ClearLayout();
+        buttons.Clear();
         Element.Visibility = next == null ? Visibility.Collapsed : Visibility.Visible;
         // It can go from under a resting pointer without any further event.
         pointerHeld = false;
@@ -85,15 +89,63 @@ internal sealed class NoticeStrip
             Expire();
         }
         if (focused == null) return;
-        var button = Element.Children.OfType<Button>().FirstOrDefault(b => pressed != null && b.Tag as string == pressed) ?? FirstButton;
+        var button = buttons.FirstOrDefault(b => pressed != null && b.Tag as string == pressed) ?? FirstButton;
         if (button == null) window.RestorePageFocus();
         else button.Focus(state);
     }
 
     private Button? StripFocus => Element.XamlRoot != null && FocusManager.GetFocusedElement(Element.XamlRoot) is Button at &&
-        Element.Children.Contains(at) ? at : null;
+        buttons.Contains(at) ? at : null;
 
-    internal Button? FirstButton => Element.Children.OfType<Button>().FirstOrDefault();
+    internal Button? FirstButton => buttons.FirstOrDefault();
+
+    private void ClearLayout()
+    {
+        if (compactStrip?.Content is StackPanel stack) stack.Children.Clear();
+        compactStrip = null;
+        Element.Children.Clear();
+        Element.ColumnDefinitions.Clear();
+    }
+
+    // Keep long connection errors and both recovery actions reachable
+    // even in a five-line terminal. Reuse the original buttons and focus.
+    private void Fit(double width, double height)
+    {
+        if (shownText == null || shown == null) return;
+        bool stack = width < 340 || height < 120;
+        if (stack != (compactStrip != null))
+        {
+            var focused = StripFocus;
+            ClearLayout();
+            if (stack)
+            {
+                var lines = new StackPanel { Spacing = 2, Padding = new Thickness(0, 0, 6, 4) };
+                lines.Children.Add(shownText);
+                foreach (var button in buttons) lines.Children.Add(button);
+                compactStrip = new ScrollViewer
+                {
+                    Content = lines, IsTabStop = false, HorizontalScrollMode = ScrollMode.Disabled,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                };
+                Element.Children.Add(compactStrip);
+            }
+            else Horizontal();
+            focused?.Focus(FocusState.Keyboard);
+        }
+        if (compactStrip != null) compactStrip.MaxHeight = height;
+    }
+
+    private void Horizontal()
+    {
+        Element.ColumnDefinitions.Add(new ColumnDefinition());
+        Element.Children.Add(shownText!);
+        foreach (var button in buttons)
+        {
+            Grid.SetColumn(button, Element.ColumnDefinitions.Count);
+            Element.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Element.Children.Add(button);
+        }
+    }
 
     internal void HoldPointer(bool on)
     {
@@ -111,17 +163,10 @@ internal sealed class NoticeStrip
     // the terminal under it.
     private void FillStrip(Notice notice)
     {
-        void Cell(FrameworkElement element, GridLength width)
-        {
-            Grid.SetColumn(element, Element.ColumnDefinitions.Count);
-            Element.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
-            Element.Children.Add(element);
-        }
         shownText = Announced(new TextBlock
         {
             Text = notice.Text, Style = StyleFor("StripText")
         }, notice.Kind == NoticeKind.Status ? AutomationLiveSetting.Polite : AutomationLiveSetting.Assertive);
-        Cell(shownText, new GridLength(1, GridUnitType.Star));
         // A later state of the same thing can take over the buttons.
         for (int i = 0; i < notice.Actions.Length; ++i)
         {
@@ -129,7 +174,7 @@ internal sealed class NoticeStrip
             string label = notice.Actions[i].Label;
             var action = new Button { Content = label, Tag = label, Style = StyleFor("StripButton"), AllowFocusOnInteraction = false };
             action.Click += (_, _) => shown?.Actions.ElementAtOrDefault(at).Run?.Invoke();
-            Cell(action, GridLength.Auto);
+            buttons.Add(action);
         }
         if (notice.Close != null)
         {
@@ -140,8 +185,9 @@ internal sealed class NoticeStrip
             };
             Describe(dismiss, Strings.Close);
             dismiss.Click += (_, _) => shown?.Close?.Invoke();
-            Cell(dismiss, GridLength.Auto);
+            buttons.Add(dismiss);
         }
+        Horizontal();
         Element.Padding = new Thickness(14, 0, notice.Actions.Length > 0 || notice.Close != null ? 6 : 14, 0);
         Element.IsHitTestVisible = notice.Passing || notice.Actions.Length > 0 || notice.Close != null;
     }

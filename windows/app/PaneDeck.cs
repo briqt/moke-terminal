@@ -19,6 +19,22 @@ public sealed partial class MainWindow
     private (SessionRow Row, long Epoch)? waitingForPane;
     private (SessionRow Row, long Epoch)? revealing;
     private bool arrangingPanes, resizeQueued;
+    internal bool BindingBusy;
+
+    // A nested callback can find the native UI host borrowed by COM.
+    // Retry the whole selection after the callback returns, never a single
+    // stale surface operation against a panel that might have been reused.
+    private bool RetryBinding(Action retry)
+    {
+        if (!BindingBusy) return false;
+        BindingBusy = false;
+        long epoch = navigationEpoch;
+        return DispatcherQueue.TryEnqueue(() =>
+        {
+            if (epoch == navigationEpoch && !host.Closing) retry();
+        });
+    }
+
     private bool CanArrange => Splits && !offTerminal && !modal && host.Phase == ClosePhase.Ready;
 
     private PaneLayout? MeasurePanes(TabList.Tab tab, bool covered = false)
@@ -29,13 +45,19 @@ public sealed partial class MainWindow
         int height = (int)Math.Round(PageContent.ActualHeight * scale);
         if (width < 1 || height < 1) return null;
         var result = new PaneLayout(tab, width, height, scale, TerminalFont, covered);
+        if (result.Busy) BindingBusy = true;
         return result.Slots.Count == 0 ? null : result;
     }
 
     private void ReceiveTabs(JsonElement data)
     {
         bool changed = tabs.Receive(data);
-        if (changed && Splits) ReconcilePanes();
+        if (!changed || !Splits) return;
+        CancelSeparator();
+        if (initialPanes != null) { StartRestoredPanes(); return; }
+        if (waitingForPane is { } pending && pending.Epoch != navigationEpoch && tabs.Get(pending.Row.Id) != null)
+            waitingForPane = null;
+        ReconcilePanes();
     }
 
     private void ReconcilePanes()
@@ -57,7 +79,7 @@ public sealed partial class MainWindow
             return;
         }
         bool rebind = view.Session != row || view.Bound != row.Id;
-        if (!ShowPanes(row)) return;
+        if (!ShowPanes(row)) { RetryBinding(ReconcilePanes); return; }
         UpdateHeader();
         if (rebind) FocusTerminal();
     }
@@ -71,13 +93,14 @@ public sealed partial class MainWindow
         return pane;
     }
 
-    private void DropPane(PaneView pane)
+    private bool DropPane(PaneView pane)
     {
-        if (!pane.Detach()) return;
+        if (!pane.Detach()) return false;
         pane.Stop();
         NoticeLayer.Children.Remove(pane.Strip);
         PageContent.Children.Remove(pane);
         panes.Remove(pane);
+        return true;
     }
 
     private void ResizePanes()
@@ -96,8 +119,20 @@ public sealed partial class MainWindow
     private void ArrangePanes(SessionRow row)
     {
         var tab = tabs.Get(row.Id);
-        layout = tab is { Views.Length: > 1 } ? MeasurePanes(tab) : null;
+        var nextLayout = tab is { Views.Length: > 1 } ? MeasurePanes(tab) : null;
+        if (tab is { Views.Length: > 1 } && nextLayout == null)
+        {
+            RetryBinding(ResizePanes);
+            return;
+        }
+        if (separatorDrag != null && (nextLayout == null || nextLayout.Scale != layout?.Scale ||
+            nextLayout.CellWidth != layout.CellWidth || nextLayout.CellHeight != layout.CellHeight ||
+            !layout.Slots.SequenceEqual(nextLayout.Slots))) CancelSeparator();
+        layout = nextLayout;
         foreach (var pane in panes) PlacePane(pane, pane.Session?.Id ?? 0);
+        ShowDividers();
+        if (!holdingPointer) pointerPane = PointerOwner();
+        UpdatePaneTitles();
     }
 
     private void PlacePane(PaneView pane, ulong id)
@@ -138,6 +173,7 @@ public sealed partial class MainWindow
         arrangingPanes = true;
         try
         {
+            CancelSeparator();
             layout = nextLayout;
             if (view.Session != row) view.YieldInput();
             var free = new Queue<PaneView>(panes.Where(p => p.Session == null || !visible.Contains(p.Session)));
@@ -150,7 +186,8 @@ public sealed partial class MainWindow
                 pane.Visibility = Visibility.Visible;
                 PlacePane(pane, item.Id);
             }
-            while (free.TryDequeue(out var unusedPane)) DropPane(unusedPane);
+            while (free.TryDequeue(out var unusedPane))
+                if (!DropPane(unusedPane)) return false;
             PageContent.UpdateLayout();
             foreach (var (item, pane) in targets)
             {
@@ -161,9 +198,11 @@ public sealed partial class MainWindow
             }
             if (!view.SelectInput()) return false;
             current = row;
+            ShowDividers();
+            if (!holdingPointer) pointerPane = PointerOwner();
             ShowPaper();
             foreach (var item in visible)
-                if (item != row && item.Remote is { Deferred: true }) StartConnection(item);
+                if (initialPanes == null && item != row && item.Remote is { Deferred: true }) StartConnection(item);
             return true;
         }
         finally { arrangingPanes = false; }
@@ -171,7 +210,7 @@ public sealed partial class MainWindow
 
     private JsonObject? SplitPlacement(SessionRow row, string side)
     {
-        if (!CanArrange || waitingForPane != null || tabs.Revision is not { } revision ||
+        if (!CanArrange || !Alive(row) || waitingForPane != null || tabs.Revision is not { } revision ||
             tabs.Get(row.Id) is not { } tab || MeasurePanes(tab) is not { } frame) return null;
         var args = frame.Place(new()
         {
@@ -188,14 +227,15 @@ public sealed partial class MainWindow
 
     private void SplitPane(SessionRow row, string side)
     {
+        if (!Alive(row)) return;
         if (row.Remote is { } login) Open(target: login.Target, splitAt: row, side: side);
         else Open(duplicate: row, splitAt: row, side: side);
     }
 
-    internal void ActivatePane(PaneView pane, SessionRow row)
+    internal void ActivatePane(PaneView pane, SessionRow row, bool focus = true)
     {
         if (!CanArrange || arrangingPanes || pane == view || pane.Bound != row.Id || !Alive(row)) return;
-        Switch(row);
+        Switch(row, focus: focus);
     }
 
     private bool Reveal(SessionRow row, ulong? retry = null)
@@ -204,14 +244,22 @@ public sealed partial class MainWindow
         var request = (row, navigationEpoch);
         revealing = request;
         if (retry == null)
-            foreach (var pane in panes) pane.Pause();
+        {
+            CancelSeparator();
+            foreach (var pane in panes)
+                if (!pane.Pause())
+                {
+                    revealing = null;
+                    return RetryBinding(() => Switch(row));
+                }
+        }
         if (host.Send("layout", row.Id, new()
         {
             ["kind"] = "zoom", ["enabled"] = true, ["revision"] = Math.Max(revision, retry ?? 0)
         }, reply =>
         {
             if (reply.Ok()) tabs.Receive(reply.Field("data"));
-            if (revealing != request) return;
+            if (revealing != request) { ReconcilePanes(); return; }
             revealing = null;
             if (!CanArrange || !Alive(row)) return;
             if (tabs.Visible(row.Id) == row.Id) Switch(row);

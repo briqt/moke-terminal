@@ -1,0 +1,38 @@
+<UserControl x:Class="MokeTerminal.PaneTitle"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False">
+    <Grid Background="Transparent">
+        <Border x:Name="Paper"/>
+        <Border x:Name="Wash" Visibility="Collapsed" Background="{ThemeResource Selected}"/>
+        <Button x:Name="Caption" Style="{StaticResource Quiet}" HorizontalAlignment="Left"
+                AllowFocusOnInteraction="False">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <ContentControl x:Name="Icon" Width="16" Height="16"/>
+                <TextBlock x:Name="Label" Style="{StaticResource Subtle}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="Directory" Style="{StaticResource Subtle}" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+        </Button>
+        <StackPanel x:Name="Actions" Spacing="1" Orientation="Horizontal"
+                    HorizontalAlignment="Right" Margin="0,0,4,0">
+            <Button x:Name="Split" Style="{StaticResource Tool}" Width="26" Height="24" AllowFocusOnInteraction="False">
+                <Grid Width="16" Height="16">
+                    <Rectangle Width="14" Height="11" RadiusX="1.5" RadiusY="1.5"
+                               Stroke="{ThemeResource Ink}" StrokeThickness="1.1"/>
+                    <Rectangle Width="1" Height="10" Fill="{ThemeResource Ink}"/>
+                </Grid>
+            </Button>
+            <Button x:Name="Zoom" Style="{StaticResource Tool}" Width="26" Height="24" AllowFocusOnInteraction="False">
+                <FontIcon x:Name="ZoomGlyph" FontSize="13"/>
+            </Button>
+            <Button x:Name="More" Style="{StaticResource Tool}" Width="26" Height="24" AllowFocusOnInteraction="False">
+                <FontIcon Glyph="&#xE712;" FontSize="14"/>
+            </Button>
+            <Button x:Name="ClosePane" Style="{StaticResource Tool}" Width="26" Height="24" AllowFocusOnInteraction="False">
+                <FontIcon Glyph="&#xE711;" FontSize="12"/>
+            </Button>
+        </StackPanel>
+        <Border x:Name="Indicator" IsHitTestVisible="False" BorderBrush="{ThemeResource Seal}"/>
+        <Border x:Name="Boundary" IsHitTestVisible="False" BorderBrush="{ThemeResource Edge}"/>
+    </Grid>
+</UserControl>

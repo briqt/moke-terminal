@@ -50,6 +50,7 @@ public sealed partial class MainWindow
         if (row == null && DeferHostLeave(() => RequestClose(null, forceCheck))) return;
         if (current == null) { if (restartRequested) PrepareUpdate(); else host.Shutdown(); return; }
         // The question is in the window itself, below any dialog.
+        CancelSeparator();
         updatePanel?.Hide();
         if (row?.Remote is { Command: not 0 } connection)
         {
@@ -190,7 +191,12 @@ public sealed partial class MainWindow
             if (host.Phase != ClosePhase.Removing || closeTarget != row) return;
             host.Phase = ClosePhase.Ready;
             closeTarget = null;
-            if (result.Ok()) Remove(row, result.Field("data").Flag("undo"), result.Field("data"));
+            if (result.Ok())
+            {
+                bool other = current != row;
+                Remove(row, result.Field("data").Flag("undo"), result.Field("data"));
+                if (Splits && other && CanArrange) { ReconcilePanes(); FocusTerminal(); }
+            }
             else if (requireUndo && result.Str("code") == "last") RequestClose(row, true);
             else
             {
@@ -226,7 +232,7 @@ public sealed partial class MainWindow
             undo.RemoveAll(x => x.Row == row);
             Forget(row);
         }
-        if (!activeRow && (canUndo || cancelled)) RestorePageFocus();
+        if (!activeRow && (canUndo && !Splits || cancelled)) RestorePageFocus();
         if (activeRow || current == null)
         {
             current = sessions.Find(r => r.Id == next && !r.Hidden) ?? sessions.Find(r => !r.Hidden);
@@ -283,13 +289,14 @@ public sealed partial class MainWindow
     private void Undo(SessionRow row)
     {
         if (restoring != null || host.Phase != ClosePhase.Ready) return;
+        long origin = navigationEpoch;
         restoring = row;
         if (!host.Send("undo", row.Id, complete: result =>
         {
             restoring = null;
             if (result.Ok() && sessions.Contains(row))
             {
-                if (!settings && !browsing)
+                if (!settings && !browsing && origin == navigationEpoch)
                 {
                     if (Splits && tabs.Get(row.Id) == null) waitingForPane = (row, navigationEpoch);
                     else Switch(row);

@@ -375,7 +375,8 @@ public sealed partial class MainWindow
         if (page == about) ShowAbout(reportId);
         UpdateHeader();
         Root.UpdateLayout();
-        Bind(null, sample: page == appearance, pause: true);
+        if (!Bind(null, sample: page == appearance, pause: true))
+            RetryBinding(() => { if (settings && ReferenceEquals(options.Content, page)) Bind(null, sample: page == appearance, pause: true); });
         if (entering) EnterPage(navigation);
         (entering ? SettingsBack : CurrentSettingsButton).Focus(FocusState.Programmatic);
     }
@@ -405,8 +406,16 @@ public sealed partial class MainWindow
         }
         var previous = pageFocus;
         var row = browsing ? null : current;
-        if (!Bind(row)) return;
-        SetSettingsVisible(false);
+        if (Splits && row != null)
+        {
+            SetSettingsVisible(false);
+            if (!Switch(row)) return;
+        }
+        else
+        {
+            if (!Bind(row)) { RetryBinding(BackFromSettings); return; }
+            SetSettingsVisible(false);
+        }
         UpdateHeader();
         Root.UpdateLayout();
         if (row == null && !browsing) Add.Focus(FocusState.Programmatic);

@@ -86,6 +86,7 @@ public sealed partial class PaneView
     private void PositionPaste()
     {
         if (pendingPaste is not { } prompt) return;
+        PasteButtons.Orientation = Panel.ActualWidth < 220 ? Orientation.Vertical : Orientation.Horizontal;
         PasteCard.Width = Math.Clamp(Panel.ActualWidth - 28, 1, 560);
         double top = Math.Clamp(prompt.Top, 10, Math.Max(10, Panel.ActualHeight - (prompt.Upload ? 241 : 224)));
         PasteCard.Margin = new Thickness(14, top, 14, 10);

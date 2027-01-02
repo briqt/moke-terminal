@@ -86,9 +86,14 @@ public sealed partial class PaneView
 
     private void GotTerminal(object sender, RoutedEventArgs args)
     {
-        if (active) { ActivatePane(); SetFocus(true); }
+        // Pointer presses and keyboard traversal select the pane synchronously.
+        // A queued GotFocus for an earlier control must never select it again.
+        if (active && Terminal.FocusState != FocusState.Unfocused) SetFocus(true);
     }
-    private void LostTerminal(object sender, RoutedEventArgs args) => SetFocus(false);
+    private void LostTerminal(object sender, RoutedEventArgs args)
+    {
+        if (Terminal.FocusState == FocusState.Unfocused) SetFocus(false);
+    }
 
     private void Character(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {

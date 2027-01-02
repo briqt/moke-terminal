@@ -156,11 +156,14 @@ public sealed partial class MainWindow
         255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     // Seen until the terminal draws, and along its edge while the window grows.
-    private void ShowPaper()
-    {
-        var brush = accessibility.HighContrast
+    private SolidColorBrush PaperBrush() => accessibility.HighContrast
             ? new SolidColorBrush(system.UIElementColor(UIElementType.Window))
             : Brush(SchemeColors(Root.ActualTheme == ElementTheme.Light ? schemeLight : schemeDark)[17]);
+
+    private void ShowPaper()
+    {
+        var brush = PaperBrush();
         foreach (var pane in panes) pane.SetPaper(brush);
+        UpdatePaneTitles();
     }
 }

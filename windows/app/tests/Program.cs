@@ -1026,6 +1026,46 @@ internal static unsafe class Program
         }
     }
 
+    private static void CheckPaneLayout()
+    {
+        var map = new TabList();
+        map.Receive(Parse("""
+            {"revision":6,"tabs":[{"root":{"split":{"axis":"row","parts":[
+                {"weight":2251799813685248,"node":{"pane":1}},
+                {"weight":2251799813685248,"node":{"pane":2}}]}},"zoom":1}]}
+            """));
+        var tab = map.Get(1)!;
+        foreach (double scale in new[] { 1.0, 1.25, 1.5, 1.75 })
+        {
+            // The preview and the native terminal must agree about both
+            // cell rounding and the amount of space left by the caption.
+            int width = (int)(725 * scale), height = (int)(533 * scale);
+            var zoom = new PaneLayout(tab, width, height, scale, 21);
+            Expect(zoom.Slots.Count, 1);
+            var layout = new PaneLayout(tab, width, height, scale, 21, covered: true);
+            var left = layout.Slots[1];
+            var right = layout.Slots[2];
+            var line = layout.Lines.Single();
+            if (!line.Vertical || layout.Separate || left.Right != line.Rect.Left ||
+                right.Left != line.Rect.Right || right.Right != width || left.Top + layout.Strip != 0)
+                throw new Exception("The divider must share both physical edges");
+            var (columns, rows) = layout.GridSize(left);
+            Expect(Native.moke_measure((uint)(96 * scale), (uint)columns, (uint)rows, 21, out var size));
+            if (left.Width - size.Width < 0 || left.Width - size.Width >= layout.CellWidth ||
+                height - size.Height < 0 || height - size.Height >= layout.CellHeight)
+                throw new Exception("Resize preview differs from the terminal grid");
+            var narrow = new PaneLayout(tab, (int)(490 * scale), height, scale, 21, covered: true);
+            if (!narrow.Separate || narrow.Slots[1].Top != 0 ||
+                narrow.Place(new() { ["ask"] = "place", ["view"] = 3, ["drag"] = "tab",
+                    ["source"] = new JsonObject { ["root"] = new JsonObject { ["pane"] = 3 } },
+                    ["target"] = 1, ["zone"] = "right" }) != null)
+                throw new Exception("Insufficient space for a third pane");
+        }
+        map.Receive(Parse("""{"revision":6,"undo":{"kind":"resize"},"tabs":[]}"""));
+        map.Receive(Parse("""{"revision":5,"undo":null,"tabs":[]}"""));
+        if (!map.CanUndo || map.Get(1) != tab) throw new Exception("A late snapshot changed the tab");
+    }
+
     public static void Main(string[] args)
     {
         CheckBackups();
@@ -1053,6 +1093,7 @@ internal static unsafe class Program
         CheckImportKeys();
         CheckTerminalKeys();
         CheckPaneKeyboard();
+        CheckPaneLayout();
         CheckConfiguredJump();
         CheckCloseNote();
         // The last session of this computer gives way to the one above it, and a folded host to one in sight.

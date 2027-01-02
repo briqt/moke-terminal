@@ -35,6 +35,8 @@
                 </Grid>
             </Grid>
 
+            <Canvas x:Name="CaptionLines" IsHitTestVisible="False"/>
+            <Canvas x:Name="CaptionLayer"/>
             <Button x:Name="FindButton" HorizontalAlignment="Right" Style="{StaticResource Tool}" Visibility="Collapsed">
                 <FontIcon Glyph="&#xE721;" FontSize="15"/>
             </Button>
@@ -119,6 +121,9 @@
                     </Grid>
                 </SplitView.Pane>
                 <Grid x:Name="PageContent">
+                    <Canvas x:Name="PaneLayer" Canvas.ZIndex="2"/>
+                    <Canvas x:Name="DividerLayer" Canvas.ZIndex="3"/>
+                    <Canvas x:Name="SizeLayer" Canvas.ZIndex="4" IsHitTestVisible="False"/>
                     <Grid x:Name="HostPage" Visibility="Collapsed">
                         <ScrollViewer x:Name="HostList" HorizontalScrollMode="Disabled" IsTabStop="False">
                             <StackPanel x:Name="HostBody" Padding="28,16,28,24">

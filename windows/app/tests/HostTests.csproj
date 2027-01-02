@@ -10,6 +10,7 @@
   <ItemGroup>
     <Compile Include="../PaneKeyboard.cs" Link="PaneKeyboard.cs" />
     <Compile Include="../WindowMessages.cs" Link="WindowMessages.cs" />
+    <Compile Include="../PaneLayout.cs" Link="PaneLayout.cs" />
     <Compile Include="../WindowLayout.cs" Link="WindowLayout.cs" />
     <Compile Include="../WindowShortcuts.cs" Link="WindowShortcuts.cs" />
     <Compile Include="../RemoteProtocol.cs" Link="RemoteProtocol.cs" />

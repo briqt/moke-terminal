@@ -37,8 +37,26 @@ public sealed partial class PaneView
     internal bool CanFind => window.FindSupported && !offTerminal && CanType && current?.State.Str("phase") == "ready" &&
         current.Remote is null or { Stage: "ready", Management: null };
 
+    private void FitFind(double width)
+    {
+        bool stack = width < 320;
+        FindBar.Margin = stack ? new Thickness(4, 4, 4, 0) : new Thickness(0, 10, 16, 0);
+        FindBar.Padding = stack ? new Thickness(4, 3, 4, 3) : new Thickness(11, 3, 5, 3);
+        FindBar.ColumnSpacing = stack ? 1 : 4;
+        FindIcon.Visibility = stack ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetColumnSpan(FindBox, stack ? 4 : 1);
+        Grid.SetColumn(FindCount, stack ? 1 : 2);
+        Grid.SetRow(FindCount, stack ? 1 : 0);
+        Grid.SetRow(FindPrevious, stack ? 1 : 0);
+        Grid.SetRow(FindNext, stack ? 1 : 0);
+        Grid.SetRow(FindScope, stack ? 2 : 1);
+        FindScope.TextWrapping = stack ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        FindCount.TextTrimming = TextTrimming.CharacterEllipsis;
+    }
+
     private void SetupFind()
     {
+        if (Splits) SizeChanged += (_, args) => FitFind(args.NewSize.Width);
         Describe(FindPrevious, Strings.FindEarlier);
         Describe(FindNext, Strings.FindLater);
         Describe(FindDismiss, Strings.CloseFind);

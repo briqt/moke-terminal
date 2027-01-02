@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System.Text.Json;
+using Microsoft.UI.Input;
+using Windows.System;
+using Windows.UI.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Shapes;
@@ -23,7 +26,8 @@ public sealed partial class MainWindow
         FillMenu(menuIssue); // the hosts say nothing about the shells
     }
 
-    private void AddChoice(string name, Action launch, OpenChoice? choice = null, int index = 0, bool isDefault = false)
+    private void AddChoice(string name, Action launch, OpenChoice? choice = null, int index = 0, bool isDefault = false,
+        Action<SessionRow>? split = null)
     {
         bool selected = index > 0 ? choice?.Key == catalog.Str("default") : isDefault;
         var content = new Grid { Padding = new Thickness(11, 4, 11, 4), ColumnSpacing = 10 };
@@ -43,7 +47,13 @@ public sealed partial class MainWindow
             Cell(content, new TextBlock { Text = shortcut, Style = StyleFor("Subtle") }, 1);
             AutomationProperties.SetAcceleratorKey(entry, shortcut);
         }
-        entry.Click += (_, _) => { launchChoice = launch; shellMenu.Hide(); };
+        entry.Click += (_, _) =>
+        {
+            launchChoice = CanArrange && split != null && current is { } row &&
+                (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & CoreVirtualKeyStates.Down) != 0
+                ? () => split(row) : launch;
+            shellMenu.Hide();
+        };
         if (choice != null && choice != defaultId && !isDefault)
         {
             var menu = new MenuFlyout();
@@ -64,9 +74,11 @@ public sealed partial class MainWindow
         {
             var target = (choice.Source == "config" ? configuration : savedHosts)?.Find(h => OpenChoice.For(h) == choice);
             if (target is { CanConnect: true })
-                AddChoice(target.Label, () => Open(target: target), choice, isDefault: defaultId.Names(target));
+                AddChoice(target.Label, () => Open(target: target), choice, isDefault: defaultId.Names(target),
+                    split: row => Open(target: target, splitAt: row));
             else if (choice == defaultId && !DefaultGone && DefaultHost() is { } missing)
-                AddChoice(missing.Label, () => Open(target: missing), choice, isDefault: true);
+                AddChoice(missing.Label, () => Open(target: missing), choice, isDefault: true,
+                    split: row => Open(target: missing, splitAt: row));
         }
         AddChoice(Strings.Hosts, ShowHosts);
     }

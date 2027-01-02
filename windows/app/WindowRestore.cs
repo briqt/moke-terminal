@@ -10,6 +10,26 @@ public sealed partial class MainWindow
     private bool endingSession;
     private SessionRow? restoredSelection;
     private readonly List<SessionRow> restoredSiblings = [];
+    private List<SessionRow>? initialPanes;
+
+    // Launch only the rows requested by the restore plan. In a split
+    // window bind all visible panels before the first restart so a shell
+    // can read its own grid immediately.
+    private void StartRestoredPanes()
+    {
+        if (!themed || !CanArrange || initialPanes is not { } pending ||
+            restoredSelection is not { } selected || tabs.Get(selected.Id) == null) return;
+        if (current == null && !Switch(selected, opening: true)) return;
+        restoredSelection = null;
+        initialPanes = null;
+        foreach (var row in pending)
+        {
+            if (!Alive(row)) continue;
+            if (row.Remote is { Deferred: true }) StartConnection(row);
+            else if (row.Remote == null) host.Send("restart", row.Id, complete: result => LaunchResult(row, result));
+        }
+        FocusTerminal();
+    }
 
     private void EndingSession(bool ending)
     {
@@ -26,6 +46,7 @@ public sealed partial class MainWindow
             if (result.Ok() && data.Field("tabs") is { ValueKind: JsonValueKind.Array } tabs)
             {
                 int activeIndex = data.Int("active");
+                if (Splits && activeIndex >= 0 && activeIndex < tabs.GetArrayLength()) initialPanes = [];
                 var launches = new List<SessionRow>();
                 foreach (var entry in tabs.EnumerateArray()) Attempt(() =>
                 {
@@ -39,6 +60,12 @@ public sealed partial class MainWindow
                     var row = InsertRow(remote, entry.Number("view"));
                     if (sessions.Count - 1 == activeIndex) restoredSelection = row;
                     if (entry.Flag("manual")) return;
+                    if (initialPanes != null)
+                    {
+                        row.Remote?.Defer();
+                        if (entry.Flag("start")) initialPanes.Add(row);
+                        return;
+                    }
                     if (row.Remote != null)
                     {
                         row.Remote.Defer();

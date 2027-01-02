@@ -60,11 +60,12 @@ public sealed partial class MainWindow
                 return;
             }
             login.Complete(result);
+            if (open?["split"] != null && RejectedSplit(row, result)) return;
             if (open != null && login.Target.Tmux && result.Ok() &&
                 result.Field("data").Number("view") is var actual && actual != 0 && actual != row.Id)
             {
                 var prior = sessions.Find(s => s.Id == actual);
-                if (origin == navigationEpoch && !offTerminal && current == row &&
+                if (origin == navigationEpoch && !offTerminal && (current == row || open["split"] != null) &&
                     prior?.Remote?.Reopens(login.Target, confirmed: true) == true)
                 {
                     if (Switch(prior) && prior.Remote is { Stage: "disconnected", Command: 0 })
@@ -126,7 +127,7 @@ public sealed partial class MainWindow
     internal bool CancelConnection(SessionRow row)
     {
         if (row.Remote is not { Command: not 0, Cancelling: false } login) return false;
-        view.ClearPassword(row);
+        Owner(row.Id)?.ClearPassword(row);
         if (!host.Cancel(login.Command)) return false;
         login.Cancel();
         row.RefreshState();
