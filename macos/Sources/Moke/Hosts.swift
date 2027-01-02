@@ -137,6 +137,11 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         case .host(let card): return card.string("source") + "/" + card.string("id")
         }
     }
+    fileprivate func reveal() {
+        window?.makeFirstResponder(open)
+        scrollToVisible(bounds.insetBy(dx: 0, dy: -6))
+    }
+
     fileprivate func correspondingButton(_ button:NSButton) -> NSButton? {
         if button is HostButton { return open }
         return contentView?.subviews.compactMap { $0 as? NSButton }.first { $0 !== open }
@@ -390,6 +395,13 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     var readingList: Bool { ticket != nil || shellsPending != nil }
     #endif
     private var formWidth: NSLayoutConstraint?
+    private var footer: NSStackView?
+    private let footerLine = NSBox()
+    enum Destination {
+        case edit(String)
+        case reveal(String)
+    }
+    private var destination: Destination?
     private var formActions = [AnyObject]()
     private var routeCheck: (() -> Void)?
     private var edited: (() -> Void)?
@@ -431,6 +443,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     init(host: Host) {
         self.host = host
         super.init(frame: .zero)
+        footerLine.boxType = .separator
         material = .contentBackground
         blendingMode = .withinWindow
         wantsLayer = true
@@ -474,9 +487,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let panel = ConfigImport(host: host, only: only, paths: paths)
         importPanel = panel
         window.beginSheet(panel)
-        panel.start { [weak self] in
+        panel.start { [weak self] id in
             self?.importPanel = nil
-            self?.reload()
+            self?.reload(id.map(Destination.reveal))
         }
     }
 
@@ -576,6 +589,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         abandonRequest()
         abandonShells()
         form = nil
+        footer?.removeFromSuperview()
+        footer = nil
+        footerLine.removeFromSuperview()
+        destination = nil
         formActions.removeAll()
         routeCheck = nil
         edited = nil
@@ -610,6 +627,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 search.currentEditor()?.string = ""
                 populate(preview:showingPrevious)
             }
+            destination = nil
             savedOrigin = .zero
             restoreOrigin(.zero)
         }
@@ -654,8 +672,11 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         scroll.reflectScrolledClipView(clip)
     }
 
-    func reload(editing id: String? = nil) {
+    func reload(_ target: Destination? = nil) {
         if search.superview !== document { installList() }
+        // A source change can supersede a pending read. Keep the destination
+        // until a fresh list arrives or the user navigates elsewhere.
+        if let target { destination = target }
         abandonShells()
         if cards == nil && initialLoad == nil {
             let token = UUID()
@@ -720,11 +741,21 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                     configured = list
                 } else { configError = "read" }
             }
-            // The failed session may carry an old revision or just the host ID.
-            if let id, let entry = saved.first(where: { $0.string("id") == id }) { edit(entry); return }
+            let target = destination
+            destination = nil
+            if case .edit(let id) = target, let card = saved.first(where: { $0.string("id") == id }) {
+                edit(card)
+                return
+            }
             returnToSession = nil
-            populate()
-            if id != nil { status.stringValue = label("deletedHost"); needsLayout = true }
+            switch target {
+            case .edit:
+                populate()
+                status.stringValue = label("deletedHost")
+                needsLayout = true
+            case .reveal(let id): populate(revealing: id)
+            case nil: populate()
+            }
         }
     }
     func controlTextDidChange(_ obj: Notification) {
@@ -745,7 +776,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
         groups.removeAll()
     }
-    private func populate(preview: Bool = false) {
+    private func populate(preview: Bool = false, revealing id: String? = nil) {
         guard let cards else { return }
         let origin = scroll.contentView.bounds.origin
         let button = window?.firstResponder as? NSButton
@@ -753,15 +784,29 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             groups.lazy.flatMap(\.items).first { button.isDescendant(of:$0) }?.focusID
         }
         defer {
-            if let button, let focused, !preview,
-               let card = groups.lazy.flatMap(\.items).first(where:{ $0.focusID == focused }),
-               let replacement = card.correspondingButton(button) {
-                window?.makeFirstResponder(replacement)
+            if let id, let card = groups.lazy.flatMap(\.items).first(where: { $0.focusID == "saved/" + id }) {
+                layoutSubtreeIfNeeded()
+                card.reveal()
+            } else {
+                if let button, let focused, !preview,
+                   let card = groups.lazy.flatMap(\.items).first(where:{ $0.focusID == focused }),
+                   let replacement = card.correspondingButton(button) {
+                    window?.makeFirstResponder(replacement)
+                }
+                restoreOrigin(origin)
             }
-            restoreOrigin(origin)
         }
         clearList()
-        let needle = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var needle = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        func matches(_ card: Payload) -> Bool {
+            let fields = [card.hostName, card.endpoint, card.string("group"), card.string("file")] + card.aliases
+            return needle.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(needle) }
+        }
+        if let id, let card = cards.first(where: { $0.string("id") == id }), !matches(card) {
+            needle = ""
+            search.stringValue = ""
+            search.currentEditor()?.string = ""
+        }
         func append(_ name: String, _ entries: [CardTarget], section:Bool = false) {
             let title = NSTextField(labelWithString: name)
             title.font = section ? configTitle.font : .systemFont(ofSize:13,weight:.medium)
@@ -781,10 +826,6 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
         if !matchedShells.isEmpty {
             append(label("local"), matchedShells.map { .shell($0) },section:true)
-        }
-        func matches(_ card: Payload) -> Bool {
-            let fields = [card.hostName, card.endpoint, card.string("group"), card.string("file")] + card.aliases
-            return needle.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(needle) }
         }
         let saved = cards.filter { matches($0) }
         if !saved.isEmpty {
@@ -1082,7 +1123,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         dial.keyEquivalent = "\r"
         let cancel = HostButton(label("cancel")) { [weak self] in self?.cancelHost() }
         cancel.keyEquivalent = "\u{1b}"
-        let buttons = NSStackView(views: [NSView(), cancel, save, dial])
+        let actions = NSStackView(views: [cancel, save, dial])
         let note = NSTextField(wrappingLabelWithString: label("storage"))
         note.textColor = .secondaryLabelColor
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -1110,8 +1151,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let session = HostFormLayout.section("hostSession", [sshOptionsGrid, telnetOptionsGrid, loginGrid])
         note.font = .systemFont(ofSize: 12)
         let storage = HostFormLayout.accessory(note)
-        let actions = HostFormLayout.accessory(buttons, actions: true)
-        let stack = NSStackView(views: [warning, basic, access, session, storage, actions])
+        footer = actions
+        addSubview(footerLine)
+        addSubview(actions)
+        let stack = NSStackView(views: [warning, basic, access, session, storage])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -1409,7 +1452,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 if reply.ok && reply.data.isSavedHost {
                     if connect { self.launcher?.refresh(); self.review = nil; self.open?(reply.data) }
                     else if let finish = self.returnToSession { self.review = nil; finish(reply.data) }
-                    else { self.reload() }
+                    else { self.reload(draft.base == nil ? .reveal(reply.data.string("id")) : nil) }
                 } else {
                     setFormEnabled(true)
                     let code = reply.string("code")
@@ -1497,7 +1540,18 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
     override func layout() {
         super.layout()
-        scroll.frame = bounds
+        if let footer, !footer.isHidden {
+            let size = footer.fittingSize
+            let right = min(bounds.width - 16, floor((bounds.width + formLimit) / 2))
+            footer.frame = NSRect(x: max(0, right - size.width), y: 12, width: size.width, height: size.height)
+            let top = size.height + 24
+            footerLine.frame = NSRect(x: 0, y: top - 2, width: bounds.width, height: 5)
+            footerLine.isHidden = false
+            scroll.frame = NSRect(x: 0, y: top + 1, width: bounds.width, height: max(0, bounds.height - top - 1))
+        } else {
+            footerLine.isHidden = true
+            scroll.frame = bounds
+        }
         let width = scroll.contentSize.width
         let inset: CGFloat = width < 632 ? 16 : 32
         let available = max(0, width - 2 * inset)

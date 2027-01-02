@@ -157,7 +157,7 @@ import Network
         let panel = ConfigImport(host: host, only: nil, paths: [])
         parent.beginSheet(panel)
         var left = false
-        panel.start { left = true; page.reload() }
+        panel.start { id in left = true; page.reload(id.map(HostsView.Destination.reveal)) }
         guard let view = panel.contentView else { throw Failure.failed("import view") }
         try wait("import choice") { panel.defaultButtonCell?.isEnabled == true }
         (panel.defaultButtonCell?.controlView as? HostButton)?.invoke()
@@ -180,6 +180,8 @@ import Network
         guard let matches = find(HostButton.self, in: page, { $0.title == label("configMatch") }) else {
             throw Failure.failed("all SSH entries represented")
         }
+        try require((parent.firstResponder as? HostButton)?.accessibilityLabel()?.contains("web") == true,
+                    "the imported host has keyboard focus")
         matches.invoke()
         page.layoutSubtreeIfNeeded()
         try require(page.configured.isEmpty && find(NSTextField.self, in: page, {
@@ -270,10 +272,10 @@ import Network
                 window.connect()
                 try wait("host list for logout") { window.hostsPage?.cards != nil }
                 window.hostsPage?.edit(nil)
-                guard let form = window.hostsPage?.editorView,
+                guard let page = window.hostsPage, let form = page.editorView,
                       let address = find(NSTextField.self, in:form, { $0.accessibilityLabel() == label("address") }),
                       let user = find(NSTextField.self, in:form, { $0.accessibilityLabel() == label("user") }),
-                      let save = find(HostButton.self, in:form, { $0.title == label("save") })
+                      let save = find(HostButton.self, in:page, { $0.title == label("save") })
                 else { throw Failure.failed("logout form") }
                 address.stringValue = "logout.invalid"
                 user.stringValue = "tester"
@@ -2198,6 +2200,16 @@ import Network
             let b = auth.convert(auth.bounds, to: editor)
             return a.width > 0 && a.minX == b.minX && a.maxX == b.maxX
         }
+        guard let connect = find(HostButton.self, in: page, { $0.title == label("saveConnect") }),
+              let list = editor.enclosingScrollView else { throw Failure.failed("host editor footer") }
+        let fixed = connect.convert(connect.bounds, to: page)
+        try require(fixed.height > 0 && page.bounds.contains(fixed) && !fixed.intersects(list.frame),
+                    "save and connect is visible before scrolling")
+        let clipView = list.contentView
+        clipView.scroll(to: NSPoint(x: 0, y: 120))
+        try require(clipView.bounds.minY > 0 && connect.convert(connect.bounds, to: page) == fixed,
+                    "the host actions stay put when fields scroll")
+        clipView.scroll(to: .zero)
         let fields = all(editor, as: NSTextField.self)
         func field(_ key: String) throws -> NSTextField {
             guard let match = fields.first(where: { $0.accessibilityLabel() == label(key) }) else {
@@ -2241,7 +2253,7 @@ import Network
         func told(_ code: String) -> Bool {
             all(editor, as: NSTextField.self).contains { $0.stringValue == hostError(code) && !$0.isHiddenOrHasHiddenAncestor }
         }
-        guard let submit = all(editor, as: HostButton.self).first(where: { $0.title == label("save") }) else {
+        guard let submit = all(page, as: HostButton.self).first(where: { $0.title == label("save") }) else {
             throw Failure.failed("save button")
         }
         proto.selectedSegment = 0
@@ -2318,7 +2330,7 @@ import Network
         let telnetText = all(telnetEditor, as: NSTextView.self).first(where: { $0.accessibilityLabel() == label("loginCommand") })
         try require(telnetText?.string == "show version", "telnet loginCommand loaded")
         telnetText?.string = "show version\nshow interfaces"
-        guard let saveBtn = all(telnetEditor, as: HostButton.self).first(where: { $0.title == label("save") }) else {
+        guard let saveBtn = all(page, as: HostButton.self).first(where: { $0.title == label("save") }) else {
             throw Failure.failed("save button")
         }
         saveBtn.performClick(nil)
@@ -2337,7 +2349,7 @@ import Network
         guard let nameField = conflictFields.first(where: { $0.accessibilityLabel() == label("hostName") }),
               let forwards = conflictFields.first(where: { $0.accessibilityLabel() == label("forwardPorts") }),
               let password = conflictFields.first(where: { $0 is NSSecureTextField }),
-              let conflictSave = all(conflictEditor, as: HostButton.self).first(where: { $0.title == label("save") }) else {
+              let conflictSave = all(page, as: HostButton.self).first(where: { $0.title == label("save") }) else {
             throw Failure.failed("conflict controls")
         }
         // What was typed stays for the next attempt when a host is not saved.

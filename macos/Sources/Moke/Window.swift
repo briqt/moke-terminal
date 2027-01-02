@@ -939,7 +939,7 @@ import CMoke
                 self.select(source)
             }
         }
-        page.reload(editing: source?.hostID)
+        page.reload(source?.hostID.map(HostsView.Destination.edit))
     }
 
     @objc func showFind() { pane.openFind() }
