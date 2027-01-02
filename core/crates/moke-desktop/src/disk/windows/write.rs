@@ -602,23 +602,11 @@ pub(super) fn copy(
         }
     }
     work.check()?;
+    let in_place = original.is_some() && metadata::shared(&root, &dir.path);
+    #[cfg(test)]
+    let in_place = in_place || (original.is_some() && tests::at("in_place").is_err());
+    let fat = original.is_some() && !in_place && metadata::plain_fat(&root);
     let wsl = metadata::wsl(&root, &dir.path);
-    let fat = original.is_some() && metadata::plain_fat(&root);
-    let mut in_place = false;
-    if let Some(old) = original
-        && !fat
-    {
-        in_place = wsl
-            || ((names::unc(&dir.path) || metadata::remote(&root))
-                && matches!(
-                    child(&root, &old.name, WRITE_DAC, SHARE),
-                    Err(Error::Denied)
-                ));
-        #[cfg(test)]
-        if tests::at("in_place").is_err() {
-            in_place = true;
-        }
-    }
     // A sibling could inherit broader permissions than the original.
     // Recovery must also remain accessible after a network disconnect.
     let carry_zone = !wsl && (!in_place || metadata::streams(&root)?);

@@ -270,7 +270,7 @@ impl Grant {
             }
         };
         let root = grant.directory()?;
-        let private = grant.staged() && metadata::wsl(&root, &grant.parent());
+        let private = grant.staged() && metadata::shared(&root, &grant.parent());
         #[cfg(test)]
         let private = private || (grant.staged() && tests::at("private_download").is_err());
         if private {

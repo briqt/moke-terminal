@@ -68,6 +68,12 @@ fn resolved(file: &File) -> Option<PathBuf> {
         .map(|s| PathBuf::from(OsString::from_wide(&s)))
 }
 
+// A server can allow access-control changes yet silently replace the
+// original permissions with those inherited by a new directory entry.
+pub(super) fn shared(file: &File, path: &Path) -> bool {
+    names::unc(path) || remote(file) || wsl(file, path)
+}
+
 pub(super) fn remote(file: &File) -> bool {
     if resolved(file).is_some_and(|p| names::unc(&p)) {
         return true;
