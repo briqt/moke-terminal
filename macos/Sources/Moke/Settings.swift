@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 @MainActor final class Settings: NSWindowController, NSToolbarDelegate {
     private enum Pane: String, CaseIterable {
-        case appearance, terminal, about
+        case appearance, terminal, backup, about
 
         var title: String { label("prefs." + rawValue) }
         var id: NSToolbarItem.Identifier { .init(rawValue) }
@@ -14,12 +14,16 @@ import UniformTypeIdentifiers
             switch self {
             case .appearance: "circle.lefthalf.filled"
             case .terminal: "terminal"
+            case .backup: "externaldrive"
             case .about: "info.circle"
             }
         }
     }
 
     private let updates = Updates()
+    private var refreshPending = false
+    private var readRevision = 0
+    lazy var backups = BackupPanel(host: host) { [weak self] in self?.fit() }
     private let host: Host
     private let apply: (Payload) -> Void
     private var pane = Pane.appearance
@@ -65,6 +69,10 @@ import UniformTypeIdentifiers
             self?.flush()
         }
         updates.resize = { [weak self] in self?.fit() }
+        NotificationCenter.default.addObserver(self, selector: #selector(willCloseSettings),
+            name: NSWindow.willCloseNotification, object: panel)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshAfterBackup),
+            name: Host.backupRefresh, object: host)
         panel.isReleasedWhenClosed = false
         panel.tabbingMode = .disallowed
         panel.toolbarStyle = .preference
@@ -173,7 +181,21 @@ import UniformTypeIdentifiers
         if host.send(["op": "crashNotice"], completion: done) == nil { done([:]) }
     }
 
+    @objc private func willCloseSettings() {
+        if pane == .backup { backups.leave() }
+    }
+
+    @objc private func refreshAfterBackup() {
+        readRevision += 1
+        refreshPending = true
+        load()
+        if pane == .terminal { refreshShells() }
+    }
+
+    func showBackups() { switchPane(.backup) }
+
     private func switchPane(_ page: Pane) {
+        if pane == .backup && page != .backup { backups.leave() }
         pane = page
         window?.toolbar?.selectedItemIdentifier = page.id
         switch page {
@@ -196,6 +218,10 @@ import UniformTypeIdentifiers
                 row("prefs.tmuxScroll", tmux), note
             ])
             refreshShells()
+        case .backup:
+            generation += 1
+            window?.title = page.title
+            if let window { backups.show(in: window) }
         case .about:
             about()
         }
@@ -259,19 +285,24 @@ import UniformTypeIdentifiers
     }
 
     private func showSettingsError() {
-        guard pane != .about else { return }
+        guard pane != .about, pane != .backup else { return }
         message(settingsError ?? ((menuError && pane == .terminal) ? "prefs.shellError" : nil))
     }
 
     func load() {
         guard !reading, inFlight.isEmpty, queued.isEmpty else { return }
+        let revision = readRevision
+        let restoring = refreshPending
+        refreshPending = false
         reading = true
         let done: (Payload) -> Void = { [weak self] reply in
             guard let self else { return }
             self.reading = false
+            guard self.readRevision == revision else { self.flush(); return }
             self.settingsError = reply.ok ? nil : "prefs.readError"
             if reply.ok {
                 self.stored = reply.data
+                if restoring && self.updates.loaded { self.updates.restore(reply.data) }
                 if !self.updates.loaded {
                     self.updates.load(reply.data, in: self.window)
                     if self.window?.title == Pane.about.title { self.about() }
@@ -319,6 +350,7 @@ import UniformTypeIdentifiers
     }
 
     private func flush() {
+        if refreshPending && queued.isEmpty { load(); return }
         guard !reading, inFlight.isEmpty, !queued.isEmpty else { return }
         inFlight = queued
         queued.removeAll()

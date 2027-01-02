@@ -56,6 +56,8 @@ extension NSSecureTextField {
         authGrid = authRow
         jumpGrid = jumpRow
         super.init(frame: .zero)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshAfterBackup),
+            name: Host.backupRefresh, object: host)
         orientation = .vertical
         alignment = .trailing
         spacing = 8
@@ -309,6 +311,7 @@ extension NSSecureTextField {
             self.token = nil
             self.operation = nil
             completion(reply)
+            if self.keyRefreshPending { self.refreshAfterBackup() }
         }
         if operation == nil {
             token = nil
@@ -345,7 +348,15 @@ extension NSSecureTextField {
         reload()
     }
 
+    private var keyRefreshPending = false
+
+    @objc private func refreshAfterBackup() {
+        guard method == "key", activeEditor == nil, !telnetMode else { return }
+        if operation != nil { keyRefreshPending = true } else { reload() }
+    }
+
     private func reload() {
+        keyRefreshPending = false
         ready = false
         picker.isEnabled = false
         picker.removeAllItems()

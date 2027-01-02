@@ -68,6 +68,8 @@ private final class Endpoint {
 @MainActor final class Host {
     private let endpoint = Endpoint()
     private var handle: OpaquePointer? { endpoint.handle }
+    private var exchanges = [UInt64: URLSession]()
+    static let backupRefresh = Notification.Name("BackupRefresh")
     private var nextID: UInt64 = 0
     // Bindings are monotonic across the entire host, including restored tabs.
     private var lastBinding: UInt64 = 0
@@ -212,9 +214,18 @@ private final class Endpoint {
         if let handle { _ = moke_cancel(handle, id) }
     }
     func sessionEnding(_ ending: Bool) { if let handle { moke_session_ending(handle,ending ? 1 : 0) } }
-    func shutdown() { if let handle { moke_shutdown(handle) } }
+    func shutdown() {
+        stopExchanges()
+        if let handle { moke_shutdown(handle) }
+    }
+
+    private func stopExchanges() {
+        exchanges.values.forEach { $0.invalidateAndCancel() }
+        exchanges.removeAll()
+    }
 
     private func failClosed() {
+        stopExchanges()
         completions.removeAll()
         endpoint.abandon { [weak self] in self?.stopped?() }
         failed?()
@@ -239,6 +250,7 @@ private final class Endpoint {
                 with: Data(buffer.prefix(length))) as? Payload else { failClosed(); return }
             if value.string("event") == "stopped" {
                 guard moke_destroy(handle) == MOKE_OK else { failClosed(); return }
+                stopExchanges()
                 endpoint.handle = nil
                 endpoint.bell.source.cancel()
                 completions.removeAll()
@@ -251,6 +263,19 @@ private final class Endpoint {
     }
 
     func deliver(_ value: Payload) {
+        switch value.string("event") {
+        case "backupHttp":
+            if let info = value["value"] as? Payload { exchange(info.number("request")) }
+            return
+        case "backupHttpCancel":
+            if let info = value["value"] as? Payload {
+                exchanges.removeValue(forKey: info.number("request"))?.invalidateAndCancel()
+            }
+            return
+        case "backupRefresh":
+            NotificationCenter.default.post(name: Self.backupRefresh, object: self)
+        default: break
+        }
         if let complete = completions.removeValue(forKey: value.number("id")) { complete(value) }
         else if value["event"] != nil { event?(value) }
     }
@@ -297,5 +322,42 @@ extension Host {
         }
         guard code == MOKE_OK && data.count == length else { return nil }
         return (data,path != 0)
+    }
+}
+
+extension Host {
+    private func exchange(_ id: UInt64) {
+        guard let handle else { return }
+        func bytes(_ part: UInt32) -> Data? {
+            var count = 0
+            let first = moke_backup_bytes(handle, id, part, nil, 0, &count)
+            guard first == MOKE_MORE || first == MOKE_OK else { return nil }
+            var data = Data(count: count)
+            let result = data.withUnsafeMutableBytes {
+                moke_backup_bytes(handle, id, part, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, &count)
+            }
+            return result == MOKE_OK && data.count == count ? data : nil
+        }
+        guard var spec = bytes(0) else { return }
+        defer { spec.resetBytes(in: spec.indices) }
+        guard let body = bytes(1) else { return }
+        exchanges[id] = BackupHTTP.start(spec, body: body) { [weak self] metadata, result in
+            guard let self, exchanges.removeValue(forKey: id) != nil else { return }
+            reply(id, metadata, result)
+        }
+        if exchanges[id] == nil { reply(id, BackupHTTP.failure(), Data()) }
+    }
+
+    private func reply(_ id: UInt64, _ metadata: Data, _ body: Data) {
+        guard let handle else { return }
+        let result = metadata.withUnsafeBytes { info in
+            body.withUnsafeBytes { bytes in
+                moke_backup_reply(handle, id, info.bindMemory(to: UInt8.self).baseAddress, info.count,
+                                  bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            }
+        }
+        if result != MOKE_OK && metadata.count > 65536 {
+            reply(id, BackupHTTP.failure(), Data())
+        }
     }
 }

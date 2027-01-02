@@ -24,6 +24,8 @@ import AppKit
         id = draft?.string("networkId") ?? ""
         self.address = address
         super.init(frame: .zero)
+        NotificationCenter.default.addObserver(self, selector: #selector(reload),
+            name: Host.backupRefresh, object: host)
         via.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         via.textColor = .secondaryLabelColor
         select.setAccessibilityLabel(label("networks"))
@@ -73,7 +75,7 @@ import AppKit
         changed?()
     }
 
-    private func reload() {
+    @objc private func reload() {
         read = UUID()
         let ticket = read
         loaded = false

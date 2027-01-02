@@ -277,6 +277,10 @@ import Network
 
     private static func exercise() throws {
         let args = CommandLine.arguments
+        if args.count >= 4, args[3] == "backup" {
+            try checkBackup(URL(fileURLWithPath:args[2],isDirectory:true))
+            return
+        }
         if args.count >= 4, args[3] == "files" {
             try checkFiles(URL(fileURLWithPath:args[2],isDirectory:true))
             return

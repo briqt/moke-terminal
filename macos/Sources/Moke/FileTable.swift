@@ -69,7 +69,7 @@ import AppKit
         let name = row?.name ?? ".."
         symbol = row.map { $0.folder ? "folder.fill" : $0.image ? "photo" : "doc" } ?? "arrow.up"
         badge = row?.link == true ? ("arrow.up.right.circle.fill",12) :
-                row?.offline == true ? ("icloud",10) : nil
+                row?.offline == true ? ("cloud",10) : nil
         title.stringValue = name
         size = row?.folder == false ? row?.size ?? "" : ""
         date = row?.modified.map { Self.timestamp.string(from:$0) } ?? ""
