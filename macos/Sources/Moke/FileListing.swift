@@ -122,7 +122,8 @@ struct FileListing: Sendable {
     var error: FileStatus?
     var anchor: (FileKey, Int)?
     var disconnected: Bool { status?.code == "files.disconnected" }
-    var offset: Int { !disconnected && location?.hasParent == true ? 1 : 0 }
+    var unavailable: Bool { disconnected || location?.source == "localSsh" || location?.source == "telnet" }
+    var offset: Int { !unavailable && location?.hasParent == true ? 1 : 0 }
     func entry(_ index: Int) -> FileEntry? {
         let i = index - offset
         return rows.indices.contains(i) ? rows[i] : nil

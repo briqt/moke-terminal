@@ -106,6 +106,7 @@ pub(super) async fn connect(
                     assert!(ids[0].ends_with(KEYS[i]));
                     (settings.report)(LocalEvent::Host(Lookup {
                         status: status[i],
+                        conflict: None,
                         unsupported_ca: false,
                     }));
                     match platform.verify_host_key(hop, shown(keys[i])).await? {
@@ -462,5 +463,66 @@ fn a_jump_host_that_changed_its_place_is_another_way() {
         assert!(d.catalog.directory().borrow().changed(&old));
         assert!(!d.catalog.directory().borrow().changed(&new));
         assert_ne!(old.card["route"], new.card["route"]);
+    });
+}
+
+#[test]
+fn the_mismatching_hop_keeps_its_user_file_location_without_an_editable_pin() {
+    let profile = profile();
+    run(profile.writable(), async |desktop| {
+        let host = resolve(desktop, "app").await;
+        for (i, hop) in HOPS.into_iter().enumerate() {
+            let serial = 1 + i as u64;
+            let login = Login::new(
+                desktop.port.clone(),
+                host.clone(),
+                serial,
+                desktop.catalog.clone(),
+                Default::default(),
+                |_, _| {},
+            );
+            let port = login.port().unwrap();
+            let op = OperationId {
+                instance: desktop.port.instance(),
+                serial,
+            };
+            let link = Box::new(move |opening: moke_kernel::session::Opening| {
+                let work = async move {
+                    opening.platform.before_dial(hop).await?;
+                    let settings = opening.platform.local_ssh(hop)?.unwrap();
+                    (settings.report)(LocalEvent::Host(Lookup {
+                        status: HostStatus::Changed,
+                        unsupported_ca: false,
+                        conflict: Some(moke_ssh::known_hosts::RecordLocation { file: 0, line: 4 }),
+                    }));
+                    Err(SshError::HostKeyChanged.into())
+                };
+                Box::pin(work) as _
+            });
+            desktop.register(login.clone());
+            let result = port
+                .open_session(op, seed(&login), Membership::Absent, link)
+                .await
+                .unwrap();
+            assert_eq!(result, moke_kernel::control::Admission::Accepted);
+            let session = port.session(op).await.unwrap().unwrap();
+            let mut after = 0;
+            loop {
+                let snapshot = session.next(after).await.unwrap();
+                if snapshot.stage.terminal() {
+                    login.closed(snapshot.failure.as_ref());
+                    break;
+                }
+                after = snapshot.through;
+            }
+            assert_eq!(login.change(), None);
+            let detail = login.detail().unwrap();
+            assert!(
+                detail.contains(&format!("line 4 of ~/.ssh/{}-known", KEYS[i])),
+                "{detail}"
+            );
+            desktop.unregister(serial);
+            port.dispose(op).await.unwrap();
+        }
     });
 }

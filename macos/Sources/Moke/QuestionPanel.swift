@@ -10,7 +10,7 @@ import AppKit
     private weak var passwordField: NSSecureTextField?
     private weak var initial: NSView?
 
-    init(_ title: String, detail: String, fields: [NSTextField] = [], accessory: NSView? = nil, confirm: String,
+    init(_ title: String, detail: String, keepTogether: [String] = [], fields: [NSTextField] = [], accessory: NSView? = nil, confirm: String,
          destructive: Bool = false, cancelByDefault: Bool = false, accept: @escaping () -> Void, reject: (() -> Void)? = nil) {
         super.init(frame: .zero)
         material = .contentBackground
@@ -49,7 +49,9 @@ import AppKit
         stack.addArrangedSubview(actions)
         addSubview(stack)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let width = stack.widthAnchor.constraint(equalToConstant: 372)
+        // Measure with the same AppKit font and text insets. Narrow panes still wrap.
+        let lineWidth = keepTogether.map { NSTextField(labelWithString: $0).fittingSize.width }.max() ?? 0
+        let width = stack.widthAnchor.constraint(equalToConstant: max(372, ceil(lineWidth)))
         width.priority = .defaultHigh
         NSLayoutConstraint.activate([width, stack.centerXAnchor.constraint(equalTo: centerXAnchor),
                                      stack.centerYAnchor.constraint(equalTo: centerYAnchor),

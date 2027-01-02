@@ -11,7 +11,7 @@ extension Dictionary where Key == String, Value == Any {
     var launchable: [Payload] {
         let saved = self["hosts"] as? [Payload] ?? []
         let aliases = self["config"] as? [Payload] ?? []
-        return saved.filter(\.isSavedHost) + aliases.filter { $0.isConfigHost && $0.string("mode") == "native" }
+        return saved.filter(\.isSavedHost) + aliases.filter(\.canOpenConfig)
     }
 
     var launchTitle: String {

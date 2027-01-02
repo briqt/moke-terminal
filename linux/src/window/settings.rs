@@ -215,7 +215,10 @@ impl Settings {
             .iter()
             .flat_map(|k| list[*k].as_array().into_iter().flatten())
         {
-            if host["source"] == "config" && host["mode"] != "native" {
+            if !defaults::connectable(host)
+                || host["hidden"] == true
+                || host["auth"] == "unsupported"
+            {
                 continue;
             }
             names.append(&defaults::label(host));

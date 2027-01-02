@@ -18,6 +18,11 @@ enum Step {
     Assign,
 }
 
+struct Reading {
+    total: usize,
+    pending: VecDeque<(Value, Option<String>)>,
+}
+
 struct Line {
     check: gtk::CheckButton,
     text: adw::ActionRow,
@@ -30,6 +35,7 @@ pub(super) struct Panel {
     content: gtk::Box,
     list: gtk::Box,
     message: gtk::Label,
+    pass_error: gtk::Label,
     include: gtk::CheckButton,
     paths: gtk::Label,
     submit: gtk::Button,
@@ -44,7 +50,12 @@ pub(super) struct Panel {
     lines: RefCell<HashMap<u64, Line>>,
     waiting: Cell<Option<(u64, Step)>>,
     imported: Cell<u64>,
+    first_host: RefCell<Option<String>>,
     needed: RefCell<VecDeque<Value>>,
+    reading: RefCell<Option<Reading>>,
+    issues: RefCell<VecDeque<Option<String>>>,
+    selected: RefCell<Option<Value>>,
+    progress: gtk::Label,
     saved: RefCell<Vec<Value>>,
     key_name: gtk::Entry,
     pass: gtk::PasswordEntry,
@@ -149,8 +160,16 @@ impl Window {
             return false;
         };
         panel.waiting.take();
-        panel.busy(false);
+        if panel.reading.borrow().is_none() && !matches!(step, Step::Import) {
+            panel.busy(false);
+        }
         panel.reply(step, event);
+        if panel.waiting.get().is_none()
+            && panel.reading.borrow().is_none()
+            && !panel.content.is_sensitive()
+        {
+            panel.busy(false);
+        }
         true
     }
 }
@@ -177,6 +196,9 @@ impl Panel {
         let message = note("");
         message.add_css_class("error");
         message.set_visible(false);
+        let pass_error = note("");
+        pass_error.add_css_class("error");
+        pass_error.set_visible(false);
         let include = gtk::CheckButton::builder()
             .label(tr("Also import private keys", "同时导入私钥"))
             .visible(false)
@@ -191,6 +213,9 @@ impl Panel {
         let cancel = gtk::Button::with_label(tr("Cancel", "取消"));
         let buttons = gtk::Box::new(Horizontal, 8);
         buttons.set_halign(gtk::Align::End);
+        let progress = note("");
+        progress.set_visible(false);
+        buttons.append(&progress);
         buttons.append(&cancel);
         buttons.append(&submit);
         content.append(&scroll);
@@ -209,6 +234,12 @@ impl Panel {
             .sync_create()
             .build();
         keys.append(&key_scroll);
+        let encrypted = note(tr(
+            "Private keys are stored encrypted on this device.",
+            "私钥将加密保存在本机。",
+        ));
+        encrypted.set_margin_start(28);
+        keys.append(&encrypted);
         content.append(&keys);
         content.append(&message);
         content.append(&buttons);
@@ -220,6 +251,7 @@ impl Panel {
             content,
             list,
             message,
+            pass_error,
             include,
             paths,
             submit,
@@ -233,7 +265,12 @@ impl Panel {
             groups: RefCell::default(),
             lines: RefCell::default(),
             waiting: Cell::default(),
+            progress,
+            reading: RefCell::default(),
+            issues: RefCell::default(),
+            selected: RefCell::default(),
             imported: Cell::default(),
+            first_host: RefCell::default(),
             needed: RefCell::default(),
             saved: RefCell::default(),
             key_name: gtk::Entry::builder()
@@ -243,6 +280,11 @@ impl Panel {
                 .placeholder_text(tr("Key passphrase", "私钥口令"))
                 .build(),
         });
+        panel.pass.connect_changed(glib::clone!(
+            #[weak]
+            panel,
+            move |_| panel.pass_error.set_visible(false)
+        ));
         panel.pass.connect_activate(glib::clone!(
             #[weak]
             panel,
@@ -252,7 +294,13 @@ impl Panel {
             #[weak]
             panel,
             move |_| {
-                panel.dialog.close();
+                if !panel.pass.text().is_empty() {
+                    panel.read_key();
+                } else if let Some(id) = panel.selected.borrow().as_ref() {
+                    panel.assign(id);
+                } else {
+                    panel.dialog.close();
+                }
             }
         ));
         panel.dialog.connect_closed(glib::clone!(
@@ -280,6 +328,10 @@ impl Panel {
                 ui.retire(id);
             }
             ui.import.take();
+            ui.controls
+                .hosts
+                .reveal_host
+                .replace(self.first_host.take());
             ui.reload_sources();
         }
     }
@@ -315,6 +367,7 @@ impl Panel {
             self.waiting.set(Some((id, step)));
             self.busy(true);
         } else {
+            self.busy(false);
             self.warn(message("busy"))
         }
     }
@@ -328,11 +381,22 @@ impl Panel {
         let data = &event["data"];
         if event["status"] != "ok" {
             let code = error_code(event);
-            if matches!(step, Step::Import) && code == "conflict" {
+            if matches!(step, Step::Read | Step::Assign) && self.reading.borrow().is_some() {
+                self.defer_key(Some(code.to_owned()));
+                self.advance();
+            } else if matches!(step, Step::Import) && code == "conflict" {
                 self.load(true);
             } else {
                 if matches!(step, Step::Keys) {
                     self.key_list_failed(code);
+                    return;
+                }
+                if matches!(step, Step::Read)
+                    && matches!(code, "wrongPassphrase" | "passphraseRequired")
+                {
+                    self.pass_error.set_text(message(code));
+                    self.pass_error.set_visible(true);
+                    self.pass.grab_focus();
                     return;
                 }
                 self.warn(if matches!(step, Step::Import | Step::Preview { .. }) {
@@ -361,8 +425,11 @@ impl Panel {
                 }
             }
             Step::Import => {
+                self.first_host
+                    .replace(data["firstHost"].as_str().map(str::to_owned));
                 self.needed.replace(items(&data["keys"]).cloned().collect());
                 if self.needed.borrow().is_empty() {
+                    self.dialog.set_can_close(true);
                     self.dialog.close();
                     return;
                 }
@@ -370,11 +437,20 @@ impl Panel {
                     data["added"].as_u64().unwrap_or_default()
                         + data["updated"].as_u64().unwrap_or_default(),
                 );
-                self.dialog.set_title(tr("Select private keys", "选择私钥"));
-                self.cancel.set_label(tr("Done", "完成"));
-                self.submit.set_visible(false);
-                self.paths.set_visible(false);
-                self.include.set_visible(false);
+                let total = self.needed.borrow().len();
+                self.reading.replace(Some(Reading {
+                    total,
+                    pending: VecDeque::new(),
+                }));
+                let weak = Rc::downgrade(self);
+                glib::timeout_add_local_once(std::time::Duration::from_secs(1), move || {
+                    if let Some(panel) = weak.upgrade()
+                        && panel.reading.borrow().is_some()
+                    {
+                        panel.progress.set_visible(true);
+                        panel.show_progress();
+                    }
+                });
                 self.send(Step::Keys, json!({"op":"keys"}));
                 if self.waiting.get().is_none() {
                     self.key_list_failed("busy");
@@ -386,17 +462,25 @@ impl Panel {
                     return;
                 };
                 self.saved.replace(keys.clone());
-                self.next_key();
+                self.advance();
             }
             Step::Read => {
                 if !self.saved.borrow().iter().any(|s| s["id"] == data["id"]) {
                     self.saved.borrow_mut().push(data.clone());
                 }
                 self.assign(&data["id"]);
+                if self.waiting.get().is_none() && self.reading.borrow().is_some() {
+                    self.defer_key(Some("busy".to_owned()));
+                    self.advance();
+                }
             }
             Step::Assign => {
                 self.needed.borrow_mut().pop_front();
-                self.next_key();
+                if self.reading.borrow().is_some() {
+                    self.advance();
+                } else {
+                    self.next_key();
+                }
             }
         }
     }
@@ -598,14 +682,7 @@ impl Panel {
         self.paths.set_visible(!files.is_empty());
         self.include
             .set_active(items(&state["agreed"]).next().is_some());
-        self.paths.set_text(&format!(
-            "{}\n{}",
-            files.join("\n"),
-            tr(
-                "Private keys are stored encrypted on this device.",
-                "私钥将加密保存在本机。"
-            )
-        ));
+        self.paths.set_text(&files.join("\n"));
         self.snapshot.replace(state);
         self.updating.set(false);
     }
@@ -629,13 +706,75 @@ impl Panel {
         }
     }
 
+    fn show_progress(&self) {
+        if let Some(batch) = self.reading.borrow().as_ref() {
+            let total = batch.total;
+            let current = (total + 1 - self.needed.borrow().len()).min(total);
+            self.progress.set_text(&if chinese() {
+                format!("正在读取私钥 {current}/{total}…")
+            } else {
+                format!("Reading private keys {current}/{total}…")
+            });
+        }
+    }
+
+    fn defer_key(&self, issue: Option<String>) {
+        if let Some(file) = self.needed.borrow_mut().pop_front()
+            && let Some(batch) = self.reading.borrow_mut().as_mut()
+        {
+            batch.pending.push_back((file, issue));
+        }
+    }
+
+    // Keep the preview in place until all automatic reads and assignments
+    // finish. Only files that still need input reach the next page.
+    fn advance(self: &Rc<Self>) {
+        loop {
+            let Some(file) = self.needed.borrow().front().cloned() else {
+                break;
+            };
+            let path = word(&file, "path");
+            if !path.is_empty() && items(&self.snapshot.borrow()["agreed"]).any(|v| v == path) {
+                self.key_name.set_text(word(&file, "name"));
+                self.show_progress();
+                self.read_key();
+                if self.waiting.get().is_some() {
+                    return;
+                }
+                self.defer_key(Some("busy".into()));
+            } else {
+                self.defer_key(None);
+            }
+        }
+        let Some(batch) = self.reading.take() else {
+            return;
+        };
+        self.progress.set_visible(false);
+        let (files, issues) = batch.pending.into_iter().unzip();
+        self.needed.replace(files);
+        self.issues.replace(issues);
+        self.next_key();
+    }
+
     fn key_list_failed(self: &Rc<Self>, code: &str) {
-        self.snapshot.borrow_mut()["agreed"] = Value::Null;
+        self.reading.take();
+        self.progress.set_visible(false);
         self.next_key();
         self.warn(message(code));
     }
 
     fn next_key(self: &Rc<Self>) {
+        self.selected.take();
+        if self.needed.borrow().is_empty() {
+            self.dialog.set_can_close(true);
+            self.dialog.close();
+            return;
+        }
+        self.dialog.set_title(tr("Select private keys", "选择私钥"));
+        self.cancel.set_label(tr("Done", "完成"));
+        self.submit.set_visible(false);
+        self.paths.set_visible(false);
+        self.include.set_visible(false);
         self.clear();
         self.pass.set_text("");
         self.warn("");
@@ -676,7 +815,24 @@ impl Panel {
                 &keys.iter().map(|k| word(k, "name")).collect::<Vec<_>>(),
             );
             saved.set_hexpand(true);
+            saved.set_selected(gtk::INVALID_LIST_POSITION);
             let pick = gtk::Button::with_label(tr("Use key", "使用密钥"));
+            pick.set_sensitive(false);
+            saved.connect_selected_notify(glib::clone!(
+                #[weak(rename_to=p)]
+                self,
+                #[weak]
+                pick,
+                move |s| {
+                    let key = p
+                        .saved
+                        .borrow()
+                        .get(s.selected() as usize)
+                        .map(|v| v["id"].clone());
+                    pick.set_sensitive(key.is_some());
+                    p.selected.replace(key);
+                }
+            ));
             pick.connect_clicked(glib::clone!(
                 #[weak(rename_to=p)]
                 self,
@@ -697,6 +853,8 @@ impl Panel {
             self.key_name.set_text(word(&file, "name"));
             self.list.append(&self.key_name);
             self.list.append(&self.pass);
+            self.pass_error.set_visible(false);
+            self.list.append(&self.pass_error);
             let read = gtk::Button::with_label(tr("Import", "导入"));
             read.connect_clicked(glib::clone!(
                 #[weak(rename_to=p)]
@@ -717,8 +875,21 @@ impl Panel {
             ));
             self.list.append(&next);
         }
-        if !path.is_empty() && items(&self.snapshot.borrow()["agreed"]).any(|v| v == path) {
-            self.read_key();
+        self.busy(false);
+        if let Some(code) = self.issues.borrow_mut().pop_front().flatten() {
+            if code != "passphraseRequired" {
+                self.warn(message(&code));
+            }
+            match code.as_str() {
+                "passphraseRequired" | "wrongPassphrase" => {
+                    self.pass.grab_focus();
+                }
+                "keyExists" | "keyName" => {
+                    self.key_name.grab_focus();
+                    self.key_name.select_region(0, -1);
+                }
+                _ => {}
+            }
         }
     }
 }

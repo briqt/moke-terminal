@@ -437,7 +437,25 @@ impl Window {
         c.buttons.append(&cancel);
         c.buttons.append(&c.save);
         c.buttons.append(&c.connect);
-        c.hosts.editor_body.append(&c.buttons);
+        let footer = adw::Clamp::builder()
+            .maximum_size(520)
+            .tightening_threshold(440)
+            .margin_start(20)
+            .margin_end(20)
+            .margin_top(8)
+            .margin_bottom(12)
+            .child(&c.buttons)
+            .build();
+        footer.set_visible(false);
+        c.hosts
+            .pages
+            .connect_visible_child_name_notify(glib::clone!(
+                #[weak]
+                footer,
+                move |pages| footer
+                    .set_visible(pages.visible_child_name().as_deref() == Some("editor"))
+            ));
+        c.form.append(&footer);
         c.save.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -679,6 +697,7 @@ impl Window {
         self.select_current();
         if self.listing.get().is_none() && self.saving.get().is_none() {
             c.notice.set_visible(false);
+            c.hosts.add.set_sensitive(false);
             c.connect.set_sensitive(false);
             c.save.set_sensitive(false);
             self.request_hosts_data();
@@ -740,7 +759,7 @@ impl Window {
             c.reveal(&field, &c.invalid);
         } else {
             (if connect { &c.connect } else { &c.save }).grab_focus();
-            c.reveal(&c.invalid, &c.buttons);
+            c.reveal(&c.invalid, &c.invalid);
         }
     }
     fn value_of(&self, field: &gtk::Widget) -> String {
@@ -851,6 +870,7 @@ impl Window {
     }
     pub(super) fn hosts(self: &Rc<Self>, event: &Value) {
         let c = &self.controls;
+        c.hosts.stop_loading();
         let data = &event["data"];
         let Some(cards) = data["hosts"].as_array().filter(|_| event["status"] == "ok") else {
             let code = event["code"].as_str().unwrap_or("read");
@@ -921,7 +941,37 @@ impl Window {
             c.connect.set_sensitive(true);
             c.save.set_sensitive(true);
         }
-        let waits = !c.hosts.catalog_drawn.get() || c.hosts.pending_draw.get();
+        if !c.hosts.editing_page()
+            && let Some((view, attempt)) = c.hosts.from_pane.get()
+        {
+            // Resolve the saved record and the list of jump hosts together.
+            let host = self
+                .panes
+                .borrow()
+                .iter()
+                .find(|p| {
+                    p.view == view
+                        && p.session["attempt"] == attempt
+                        && !p.config
+                        && p.session["stage"] == "disconnected"
+                        && self.pane().focus.get().view == view
+                })
+                .and_then(|p| p.group.clone())
+                .and_then(|id| {
+                    cards
+                        .iter()
+                        .find(|card| card["id"] == id && card["auth"] != "unsupported")
+                        .cloned()
+                });
+            if let Some(card) = host {
+                self.open_editor(Some(card));
+                return;
+            }
+            c.hosts.from_pane.take();
+        }
+        let waits = !c.hosts.catalog_drawn.get()
+            || c.hosts.pending_draw.get()
+            || c.hosts.reveal_host.borrow().is_some();
         if !c.hosts.editing_page() && (changed || waits) {
             self.draw_host_cards();
         }
@@ -1105,6 +1155,9 @@ impl Window {
         }
         self.clear_conflict();
         self.controls.login_command.buffer().set_text("");
+        self.controls.hosts.stop_loading();
+        self.controls.hosts.reveal_host.take();
+        self.controls.hosts.from_pane.take();
         self.controls.form.set_visible(false);
         if let Some(d) = &self.deck {
             d.area.set_visible(true);

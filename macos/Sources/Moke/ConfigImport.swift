@@ -31,7 +31,8 @@ private final class ImportDocument: NSStackView {
     private var revision = ""
     private var snapshot = Payload()
     private var pending: UInt64?
-    private var finished: (() -> Void)?
+    private var finished: ((String?) -> Void)?
+    private var firstHost: String?
     private let rows = ImportDocument()
     private let scroll = NSScrollView()
     private let errorNote = NSTextField(wrappingLabelWithString: "")
@@ -134,7 +135,7 @@ private final class ImportDocument: NSStackView {
         submit.isEnabled = false
     }
 
-    func start(finished: @escaping () -> Void) {
+    func start(finished: @escaping (String?) -> Void) {
         self.finished = finished
         load()
     }
@@ -151,7 +152,7 @@ private final class ImportDocument: NSStackView {
         guard pending == nil else { return }
         let done = finished
         retire()
-        done?()
+        done?(firstHost)
     }
 
     override func cancelOperation(_ sender: Any?) { leave() }
@@ -389,6 +390,7 @@ private final class ImportDocument: NSStackView {
                 else { panel.warn(hostError("import." + result.string("code"))) }
                 return
             }
+            panel.firstHost = result.data["firstHost"] as? String
             panel.choosing = true
             panel.imported = Int(result.data.number("added") + result.data.number("updated"))
             panel.remaining = (result.data["keys"] as? [Payload] ?? [])[...]

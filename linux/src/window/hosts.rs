@@ -33,6 +33,10 @@ pub(super) struct Hosts {
     pub default_host: RefCell<Value>,
     pub shells_loaded: Cell<bool>,
     pub catalog_drawn: Cell<bool>,
+    pub reveal_host: RefCell<Option<String>>,
+    pub from_pane: Cell<Option<(u64, u64)>>,
+    loading: gtk::Label,
+    loading_timer: RefCell<Option<glib::SourceId>>,
     pub shells_listing: Cell<Option<u64>>,
     pub columns: Cell<i32>,
     pub show_hidden: Cell<bool>,
@@ -51,6 +55,27 @@ pub(super) fn host_name(card: &Value) -> &str {
         .filter(|s| !s.is_empty())
         .or_else(|| card["address"].as_str())
         .unwrap_or_default()
+}
+
+fn matches_host(card: &Value, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let ep = endpoint_text(card, true);
+    [
+        host_name(card),
+        &ep,
+        card["group"].as_str().unwrap_or_default(),
+        card["file"].as_str().unwrap_or_default(),
+    ]
+    .into_iter()
+    .any(|s| s.to_lowercase().contains(needle))
+        || card["aliases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|s| s.to_lowercase().contains(needle))
 }
 
 pub(super) fn endpoint_text(card: &Value, always_port: bool) -> String {
@@ -231,12 +256,19 @@ impl Hosts {
         browse.append(&toolbar);
         browse.append(&status_box);
         browse.append(&sections);
+        let loading = gtk::Label::builder()
+            .label(tr("Loading…", "正在读取…"))
+            .xalign(0.)
+            .visible(false)
+            .css_classes(["dim-label"])
+            .build();
+        browse.append(&loading);
 
         let editor = gtk::Box::builder()
             .orientation(Vertical)
             .spacing(16)
             .margin_top(20)
-            .margin_bottom(24)
+            .margin_bottom(8)
             .margin_start(20)
             .margin_end(20)
             .hexpand(true)
@@ -291,6 +323,10 @@ impl Hosts {
             default_host: RefCell::default(),
             shells_loaded: Cell::default(),
             catalog_drawn: Cell::default(),
+            loading,
+            loading_timer: RefCell::default(),
+            reveal_host: RefCell::default(),
+            from_pane: Cell::default(),
             shells_listing: Cell::default(),
             columns: Cell::new(3),
             show_hidden: Cell::default(),
@@ -302,6 +338,13 @@ impl Hosts {
             pending_draw: Cell::default(),
             dragging_scrollbar: Cell::default(),
         }
+    }
+
+    pub fn stop_loading(&self) {
+        if let Some(timer) = self.loading_timer.take() {
+            timer.remove();
+        }
+        self.loading.set_visible(false);
     }
 
     pub fn editing_page(&self) -> bool {
@@ -435,12 +478,26 @@ impl Window {
         if let Some(id) = h.shells_listing.take() {
             self.retire(id);
         }
-        h.add.set_sensitive(false);
         h.list_error.replace(None);
         if !h.catalog_drawn.get() {
             h.shells_loaded.set(false);
         }
         self.listing.set(self.request(json!({"op":"hosts"})));
+        if !h.catalog_drawn.get()
+            && self.listing.get().is_some()
+            && h.loading_timer.borrow().is_none()
+        {
+            let loading = h.loading.downgrade();
+            let list = h.sections.downgrade();
+            let timer = glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+                let Some(label) = loading.upgrade() else {
+                    return ControlFlow::Break;
+                };
+                label.set_visible(list.upgrade().is_some_and(|l| l.first_child().is_none()));
+                ControlFlow::Continue
+            });
+            h.loading_timer.replace(Some(timer));
+        }
         h.shells_listing
             .set(self.request(json!({"op":"shells","refresh":true})));
     }
@@ -480,6 +537,10 @@ impl Window {
 
     pub(super) fn show_browse_page(self: &Rc<Self>) {
         let h = &self.controls.hosts;
+        if h.from_pane.take().is_some() {
+            self.back_to_terminal();
+            return;
+        }
         h.pages.set_visible_child_name("list");
         self.clear_conflict();
         self.controls.invalid.set_visible(false);
@@ -556,7 +617,7 @@ impl Window {
         let c = &self.controls;
         c.conflict_box.set_visible(true);
         next.grab_focus();
-        c.reveal(&c.conflict_box, &c.save);
+        c.reveal(&c.conflict_box, &c.conflict_box);
     }
 
     pub(super) fn finish_conflict_refresh(self: &Rc<Self>) {
@@ -730,7 +791,16 @@ impl Window {
             w.is_ancestor(&h.browse)
                 && (w.is::<gtk::Popover>() || w.ancestor(gtk::Popover::static_type()).is_some())
         });
+        // A popover may still own the pointer while focus is moving.
+        let open_menu = h.rendered.borrow().iter().any(|c| {
+            c.row
+                .last_child()
+                .and_downcast::<gtk::MenuButton>()
+                .and_then(|b| b.popover())
+                .is_some_and(|p| p.is_mapped())
+        });
         if menu
+            || open_menu
             || h.dragging_scrollbar.get()
             || (h.catalog_drawn.get() && self.listing.get().is_some())
         {
@@ -744,8 +814,56 @@ impl Window {
             let first = card.row.first_child()?;
             Some((card.target.clone(), w != first && !w.is_ancestor(&first)))
         });
+        let reveal = if self.listing.get().is_none() {
+            h.reveal_host.take()
+        } else {
+            None
+        };
+        if let Some(id) = reveal.as_deref()
+            && self.controls.cards.borrow().iter().any(|card| {
+                card["id"] == id && !matches_host(card, &h.filter.text().trim().to_lowercase())
+            })
+        {
+            h.filter.set_text("");
+        }
         self.rebuild_host_cards();
-        if let Some((target, secondary)) = restore {
+        if let Some(id) = reveal {
+            let button = h
+                .rendered
+                .borrow()
+                .iter()
+                .find(|card| card.target["host"] == id)
+                .and_then(|card| card.row.first_child());
+            if let Some(button) = button {
+                // Wait for layout before asking the viewport to reveal the row.
+                // A newly inserted button initially has the bounds of an empty cell.
+                button.grab_focus();
+                self.window.set_focus_visible(true);
+                let laid_out = Cell::new(false);
+                button.add_tick_callback(move |button, _| {
+                    if !laid_out.replace(true) || button.height() < 1 {
+                        return ControlFlow::Continue;
+                    }
+                    if button.has_focus()
+                        && let Some(page) = button
+                            .ancestor(gtk::ScrolledWindow::static_type())
+                            .and_downcast::<gtk::ScrolledWindow>()
+                        && let Some(rect) = button.compute_bounds(&page)
+                    {
+                        let scroll = page.vadjustment();
+                        let start = scroll.value() + f64::from(rect.y());
+                        let bottom = start + f64::from(rect.height()) + 12.;
+                        scroll.set_value(
+                            scroll
+                                .value()
+                                .max(bottom - scroll.page_size())
+                                .min(start - 12.),
+                        );
+                    }
+                    ControlFlow::Break
+                });
+            }
+        } else if let Some((target, secondary)) = restore {
             let primary = h
                 .rendered
                 .borrow()
@@ -768,6 +886,7 @@ impl Window {
         let c = &self.controls;
         let h = &c.hosts;
         h.catalog_drawn.set(false);
+        h.loading.set_visible(false);
         clear_box(&h.status_box);
         clear_box(&h.sections);
         h.rendered.borrow_mut().clear();
@@ -866,38 +985,11 @@ impl Window {
         }
 
         if list_error.is_some() || self.listing.get().is_some() {
-            if self.listing.get().is_some() {
-                let loading = gtk::Label::builder()
-                    .label(tr("Loading…", "正在读取…"))
-                    .xalign(0.)
-                    .css_classes(["dim-label"])
-                    .build();
-                h.sections.append(&loading);
-            }
             self.update_host_cards();
             return;
         }
 
-        let match_host = |card: &Value| {
-            if needle.is_empty() {
-                return true;
-            }
-            let ep = endpoint_text(card, true);
-            [
-                host_name(card),
-                &ep,
-                card["group"].as_str().unwrap_or_default(),
-                card["file"].as_str().unwrap_or_default(),
-            ]
-            .into_iter()
-            .any(|s| s.to_lowercase().contains(&needle))
-                || card["aliases"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .any(|s| s.to_lowercase().contains(&needle))
-        };
+        let match_host = |card: &Value| matches_host(card, &needle);
 
         // 2. Saved hosts section (grouped)
         let saved_all = c.cards.borrow().clone();
@@ -929,7 +1021,21 @@ impl Window {
             })
             .cloned()
             .collect();
+        let represented: Vec<_> = saved_all
+            .iter()
+            .filter(|_| needle.is_empty())
+            .filter_map(|host| {
+                let names = host["aliases"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                (!names.is_empty()).then(|| format!("{names} → {}", host_name(host)))
+            })
+            .collect();
         if config_error.is_some()
+            || !represented.is_empty()
             || !visible_config.is_empty()
             || (hidden_count > 0 && needle.is_empty())
         {
@@ -965,6 +1071,40 @@ impl Window {
                     .build();
                 sec.append(&err);
             } else {
+                if !represented.is_empty() {
+                    let label = if chinese() {
+                        format!("{} 台与已保存的主机相同", represented.len())
+                    } else if represented.len() == 1 {
+                        "1 host matches a saved host".into()
+                    } else {
+                        format!("{} hosts match saved hosts", represented.len())
+                    };
+                    let details = gtk::Label::builder()
+                        .label(represented.join("\n"))
+                        .wrap(true)
+                        .wrap_mode(gtk::pango::WrapMode::WordChar)
+                        .width_chars(28)
+                        .margin_start(12)
+                        .margin_end(12)
+                        .margin_top(12)
+                        .margin_bottom(12)
+                        .xalign(0.)
+                        .build();
+                    let scroll = gtk::ScrolledWindow::builder()
+                        .max_content_height(300)
+                        .width_request(300)
+                        .hscrollbar_policy(gtk::PolicyType::Never)
+                        .propagate_natural_height(true)
+                        .child(&details)
+                        .build();
+                    let popup = gtk::Popover::builder().child(&scroll).build();
+                    let matches = gtk::MenuButton::builder()
+                        .label(label)
+                        .popover(&popup)
+                        .css_classes(["flat"])
+                        .build();
+                    head.append(&matches);
+                }
                 if hidden_count > 0 && needle.is_empty() {
                     let toggle_label = if show_hidden {
                         tr("Hide again ({})", "隐藏主机（{}）")
@@ -1282,7 +1422,7 @@ impl Window {
             #[weak(rename_to=ui)]
             self,
             move |_| {
-                if target["source"] == "config" && target["mode"] != "native" {
+                if !defaults::connectable(&target) {
                     ui.show_config_details(&target);
                 } else {
                     ui.open_pane(Some(target.clone()));
@@ -1378,7 +1518,7 @@ impl Window {
         let menu = context::Menu::new();
         let section = menu.section();
         let config = item["source"] == "config";
-        if !config || item["mode"] == "native" {
+        if defaults::connectable(item) {
             let target = defaults::target(item);
             let name = host_name(item).to_owned();
             menu.item(
@@ -1512,7 +1652,9 @@ impl Window {
             }
         }
         let mode = card["mode"].as_str().unwrap_or_default();
-        if mode != "native" {
+        if let Some(notice) = card["localSshNotice"].as_str() {
+            lines.push(notice.to_owned());
+        } else if mode != "native" {
             lines.push(
                 if mode == "local" {
                     tr(
@@ -1547,7 +1689,7 @@ impl Window {
         dialog.set_extra_child(Some(&unhyphenated(body)));
         dialog.add_response("close", tr("Close", "关闭"));
         dialog.set_close_response("close");
-        if mode == "native" {
+        if defaults::connectable(card) {
             dialog.add_response("connect", tr("Connect", "连接"));
             dialog.set_default_response(Some("connect"));
             dialog.set_response_appearance("connect", adw::ResponseAppearance::Suggested);

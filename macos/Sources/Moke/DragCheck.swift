@@ -96,9 +96,13 @@ extension Check {
         func name(_ title:String,_ line:String) throws -> SessionRow {
             guard let row = w.current else { throw Failure.failed("row") }
             w.rename(row,title:title)
-            w.pane.terminal.sendText?("clear; printf '\\033[36m%s\\033[0m\\n\\n%s\\n' '\(title)' '\(line)'; exec cat",false)
+            let cat = try catCommand("\u{1b}[2J\u{1b}[H\u{1b}[36m\(title)\u{1b}[0m\n\n\(line)\n", in: home)
+            w.pane.terminal.sendText?("exec " + cat,false)
             w.pane.terminal.sendKey?(36,13,0)
-            try wait("title") { row.userTitle == title }
+            try wait("title and program output") {
+                guard row.userTitle == title, let frame = w.pane.terminal.shown?.frame, let raw = frame.text else { return false }
+                return String(decoding: UnsafeBufferPointer(start: raw, count: frame.bytes), as: UTF8.self).contains(line)
+            }
             return row
         }
         try ready(1)

@@ -649,6 +649,7 @@ fn config_hop(roots: &Roots, peer: &SshConfigPeer) -> Result<ConfigHop> {
         files: vec![],
     };
     let mut remember = true;
+    let mut user_host_files = Vec::new();
     for (key, system, dir, base) in [
         (
             "UserKnownHostsFile",
@@ -679,10 +680,18 @@ fn config_hop(roots: &Roots, peer: &SshConfigPeer) -> Result<ConfigHop> {
             hosts.files.push(dir.join(base));
             hosts.files.push(dir.join(format!("{base}2")));
         }
+        if !system {
+            user_host_files = hosts
+                .files
+                .iter()
+                .map(|p| roots.display(&p.to_string_lossy()))
+                .collect();
+        }
     }
     Ok(ConfigHop {
         identities,
         known_hosts: hosts,
+        user_host_files,
         strict,
         remember,
     })

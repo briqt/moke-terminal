@@ -552,6 +552,25 @@ impl Login {
         if state.authenticated {
             return;
         }
+        if matches!(error, Some(SshError::HostKeyChanged))
+            && let Some(at) = state.system.and_then(|lookup| lookup.conflict)
+            && let Some(config) = self.host.config.as_ref().filter(|config| config.valid())
+            && let Some(hop) = config.hop(state.jump)
+            && let Some(path) = hop.user_host_files.get(at.file)
+        {
+            let line = at.line;
+            let path = config::display_path(path);
+            state.detail = Some(if self.catalog.chinese.load(Ordering::Relaxed) {
+                format!(
+                    "与 {path} 第 {line} 行的记录不符。确认服务器更换过密钥后，删除该行再重新连接。"
+                )
+            } else {
+                format!(
+                    "The host key differs from the record on line {line} of {path}. Confirm that the server changed its key before removing that line and reconnecting."
+                )
+            });
+            return;
+        }
         let Some(said) = &state.said else {
             return;
         };
@@ -1561,6 +1580,7 @@ fn configured_trust_never_overrides_a_conflict() {
     let system = |status| {
         Some(Lookup {
             status,
+            conflict: None,
             unsupported_ca: false,
         })
     };

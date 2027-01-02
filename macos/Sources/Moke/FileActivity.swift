@@ -122,8 +122,7 @@ private struct TransferLine {
 @MainActor private final class TransferCell: NSTableCellView {
     private let name = NSTextField(labelWithString:"")
     private let detail = NSTextField(labelWithString:"")
-    private var first = HostButton("")
-    private var second = HostButton("")
+    private var controls = [HostButton]()
     private var task: String?
     private var previousActions = [String]()
     override init(frame:NSRect) {
@@ -138,7 +137,8 @@ private struct TransferLine {
         installButtons()
     }
     private func installButtons() {
-        for button in [first,second] {
+        controls = (0..<3).map { _ in HostButton("") }
+        for button in controls {
             button.isBordered = false
             button.imagePosition = .imageOnly
             addSubview(button)
@@ -155,17 +155,14 @@ private struct TransferLine {
         // Keep a tracking button alive across progress updates. A release
         // over an old Stop must never turn into a Remove.
         if task != nil && (task != row.task || actions != previousActions) {
-            for item in [first,second] {
+            for item in controls {
                 item.invoke = {}
                 item.removeFromSuperview()
             }
-            first = HostButton("")
-            second = HostButton("")
             installButtons()
         }
         task = row.task
         previousActions = actions
-        let controls = [first,second]
         for (index,item) in controls.reversed().enumerated() {
             if index >= row.buttons.count { item.isHidden = true; continue }
             let button = row.buttons[row.buttons.count-index-1]
@@ -177,7 +174,7 @@ private struct TransferLine {
             item.identifier = identifier
             let label = button.string("title")
             let icons = ["cancel":"stop.circle","reveal":"magnifyingglass","resume":"play.circle",
-                         "retry":"arrow.clockwise","remove":"xmark"]
+                         "retry":"arrow.clockwise","remove":"xmark","issues":"list.bullet"]
             item.image = NSImage(systemSymbolName:icons[operation] ?? "ellipsis",accessibilityDescription:label)
             item.toolTip = label
             item.setAccessibilityLabel(label)
@@ -201,10 +198,12 @@ private struct TransferLine {
 
     override func layout() {
         super.layout()
-        let right = bounds.width-28
-        second.frame = NSRect(x:right,y:bounds.midY-13,width:26,height:26)
-        first.frame = second.frame.offsetBy(dx:-28,dy:0)
-        let width = max(0,right - (first.isHidden ? 10 : 38))
+        var right = bounds.width
+        for button in controls.reversed() where !button.isHidden {
+            right -= 28
+            button.frame = NSRect(x:right,y:bounds.midY-13,width:26,height:26)
+        }
+        let width = max(0,right-10)
         name.frame = NSRect(x:4,y:bounds.midY+(isFlipped ? -17 : 0),width:width,height:17)
         detail.frame = NSRect(x:4,y:bounds.midY+(isFlipped ? 0 : -17),width:width,height:17)
     }
@@ -220,6 +219,12 @@ private struct TransferLine {
     private var order = [String]()
     private var displayed = [String]()
     private var rows = [String:TransferLine]()
+    private var reports = [String:Report]()
+    private(set) var details: NSAlert?
+    private struct Report {
+        var text = ""
+        var next:UInt64 = 0
+    }
     #if DEBUG
     var sidebarVisible: Bool { !sidebar.isHidden }
     func expand() { header.invoke() }
@@ -271,14 +276,64 @@ private struct TransferLine {
         }
     }
 
+    func leave() {
+        reports.removeAll()
+        if let sheet = details?.window, let parent = sheet.sheetParent { parent.endSheet(sheet,returnCode:.cancel) }
+        details = nil
+    }
+
+    func issues(_ value:Payload,in panel:FileInspector) {
+        let task = value.string("task")
+        guard rows[task] != nil, let start = value["start"] as? NSNumber else { return }
+        var report = reports.removeValue(forKey:task) ?? Report()
+        if start.uint64Value == 0 { report = Report() }
+        guard report.next == start.uint64Value else { return }
+        // Each entry ends in one newline. The offset counts entries, not bytes.
+        let chunk = value.string("text")
+        guard chunk.utf8.last == 10 else { return }
+        report.text.append(chunk)
+        report.next += UInt64(chunk.utf8.count(where:{ $0 == 10 }))
+        guard value["end"] as? Bool == true else { reports[task] = report; return }
+        guard let owner = panel.owner, owner.canOperate, owner.window.attachedSheet == nil, details == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = value.string("title")
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame = NSRect(x:0,y:0,width:min(480,max(240,owner.window.frame.width-96)),
+                              height:min(300,max(120,owner.window.frame.height-240)))
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        guard let text = scroll.documentView as? NSTextView else { return }
+        text.isRichText = false
+        text.isEditable = false
+        text.isSelectable = true
+        text.font = .systemFont(ofSize:13)
+        text.textContainerInset = NSSize(width:8,height:6)
+        text.layoutManager?.allowsNonContiguousLayout = true
+        text.string = report.text
+        text.setSelectedRange(NSRange(location:0,length:0))
+        alert.accessoryView = scroll
+        alert.addButton(withTitle:value.string("close"))
+        alert.addButton(withTitle:value.string("copy"))
+        details = alert
+        #if DEBUG
+        if !owner.window.isVisible { alert.window.animationBehavior = .none }
+        #endif
+        alert.beginSheetModal(for:owner.window) { [weak self,weak alert,weak panel] response in
+            guard let self, let alert, details === alert else { return }
+            details = nil
+            if response == .alertSecondButtonReturn { panel?.copy(text.string) }
+            panel?.sheets.next()
+        }
+    }
+
     func receive(_ value:Payload,in panel:FileInspector) {
         let task = value.string("task")
         switch value.string("kind") {
-        case "resetTransfers": rows.removeAll(); order.removeAll()
+        case "resetTransfers": rows.removeAll(); order.removeAll(); reports.removeAll()
         case "transfer":
             if rows[task] == nil { order.append(task) }
             rows[task] = TransferLine(value)
-        case "removeTransfer": rows.removeValue(forKey:task); order.removeAll { $0 == task }
+        case "removeTransfer": reports.removeValue(forKey:task); rows.removeValue(forKey:task); order.removeAll { $0 == task }
         case "transfers":
             count = order.count
             showSidebar = value["showSidebar"] as? Bool == true

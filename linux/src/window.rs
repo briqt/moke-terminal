@@ -104,6 +104,8 @@ struct Pane {
     prompt: Option<Value>,
     trust: Option<Trust>,
     opening: u64,
+    /// A successful edit from this pane may authorize one explicit restart.
+    edited: Option<Value>,
     deferred: bool,
     failure: Option<&'static str>,
 }
@@ -735,6 +737,7 @@ impl Window {
                 trust: None,
                 control: None,
                 opening: 0,
+                edited: None,
                 deferred: false,
                 failure: None,
             },
@@ -1036,6 +1039,7 @@ impl Window {
                     target.session_changed(view, &p.session, data);
                 }
                 if p.session["attempt"] != data["attempt"] {
+                    p.edited = None;
                     p.control = None;
                     p.failure = None;
                     p.trust = None;
@@ -1195,11 +1199,37 @@ impl Window {
             self.saving.set(None);
             self.controls.form.set_sensitive(true);
             if ok && connect {
+                self.controls.hosts.from_pane.take();
                 self.show_browse_page();
                 self.open_pane(Some(event["data"].clone()));
             } else if ok {
-                self.show_browse_page();
-                self.request_hosts_data();
+                let card = &event["data"];
+                if let Some((view, attempt)) = self.controls.hosts.from_pane.get() {
+                    if let Some(pane) = self.panes.borrow_mut().iter_mut().find(|p| {
+                        p.view == view
+                            && p.session["attempt"] == attempt
+                            && p.session["stage"] == "disconnected"
+                            && !p.config
+                            && p.group.as_deref() == card["id"].as_str()
+                            && card["source"] == "saved"
+                    }) {
+                        pane.edited = Some(
+                            json!({"source":"saved","id":card["id"],"revision":card["revision"]}),
+                        );
+                    }
+                    self.show_browse_page();
+                } else {
+                    if self.controls.hosts.editing_page()
+                        && self.controls.editing.borrow().is_none()
+                    {
+                        self.controls
+                            .hosts
+                            .reveal_host
+                            .replace(card["id"].as_str().map(str::to_owned));
+                    }
+                    self.request_hosts_data();
+                    self.show_browse_page();
+                }
             } else {
                 let code = error_code(&event);
                 if self.controls.hosts.editing_page()
@@ -1262,6 +1292,17 @@ impl Window {
             command[field] = true.into();
             command["attempt"] = focus.attempt.into();
         }
+        if !alternative
+            && let Some(host) = self
+                .panes
+                .borrow()
+                .iter()
+                .find(|p| p.view == focus.view && p.session["attempt"] == focus.attempt)
+                .and_then(|p| p.edited.clone())
+        {
+            command["host"] = host;
+            command["attempt"] = focus.attempt.into();
+        }
         if let Some(id) = self.request(command) {
             if let Some(p) = self
                 .panes
@@ -1270,6 +1311,7 @@ impl Window {
                 .find(|p| p.view == focus.view)
             {
                 p.opening = id;
+                p.edited = None;
                 p.failure = None;
                 // Looking up the host can take as long as the keyring does.
                 p.session["phase"] = "starting".into();

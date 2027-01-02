@@ -3,6 +3,7 @@
 
 import AppKit
 import CMoke
+import UniformTypeIdentifiers
 
 extension FileKey {
     init?(url:URL) {
@@ -21,6 +22,51 @@ extension FileKey {
 }
 
 extension FileInspector {
+    func applications(for key:FileKey, view:UInt64, revision:UInt64) -> NSMenu {
+        let menu = NSMenu()
+        let workspace = NSWorkspace.shared
+        let preferred:URL?
+        let options:[URL]
+        if let location = list.location, location.source == "local", var bytes = location.path?.bytes {
+            if bytes.last != 47 { bytes.append(47) }
+            bytes.append(key.bytes)
+            guard let url = FileKey(raw:Array(bytes))?.url else { return menu }
+            preferred = workspace.urlForApplication(toOpen:url)
+            options = workspace.urlsForApplications(toOpen:url)
+        } else {
+            let ext = (key.display as NSString).pathExtension
+            let type = UTType(filenameExtension:ext) ?? .data
+            preferred = workspace.urlForApplication(toOpen:type)
+            options = workspace.urlsForApplications(toOpen:type)
+        }
+        func add(_ url:URL?, _ title:String) {
+            let item = SessionAction(title) { [weak self] in
+                guard let self else { return }
+                native.select(url,key:key,view:view,revision:revision,in:self)
+            }
+            if let url {
+                let icon = workspace.icon(forFile:url.path)
+                icon.size = NSSize(width:16,height:16)
+                item.image = icon
+                item.toolTip = url.path
+            }
+            menu.addItem(item)
+        }
+        func title(_ url:URL) -> String {
+            FileManager.default.displayName(atPath:url.path)
+        }
+        if let preferred {
+            add(preferred,String(format:label("file.defaultApplication"),title(preferred)))
+            menu.addItem(.separator())
+        }
+        for url in options.filter({ $0 != preferred }).sorted(by:{ title($0).localizedStandardCompare(title($1)) == .orderedAscending }) {
+            add(url,title(url))
+        }
+        if !menu.items.isEmpty && menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
+        add(nil,label("file.otherApplication"))
+        return menu
+    }
+
     // Native completions cannot be dropped when the command queue fills.
     // Only retry a message the host did not accept.
     func reply(_ fields:Payload, view:UInt64) {
@@ -95,6 +141,9 @@ private enum TrashResult: Sendable {
     private weak var panel: FileInspector?
     private var chooser: (id:UInt64,view:UInt64,panel:NSSavePanel)?
     private var opening = Set<UInt64>()
+    private var applicationPicker: NSOpenPanel?
+    private var applications = [UInt64:URL]()
+    private var serial: UInt64 = 0
     #if DEBUG
     var isolated: ((UInt64, Payload)->Payload)?
     #endif
@@ -111,6 +160,8 @@ private enum TrashResult: Sendable {
     }
     func leave() {
         chooser?.panel.cancel(nil)
+        applicationPicker?.cancel(nil)
+        applications.removeAll()
         opening.removeAll()
     }
 
@@ -131,8 +182,8 @@ private enum TrashResult: Sendable {
         }
         #endif
         switch operation {
-        case "chooseSources","saveAs":
-            choose(id,view:view,save:operation == "saveAs",name:value.string("name"),owner:owner)
+        case "chooseSources","chooseFolders","chooseDirectory","saveAs":
+            choose(id,view:view,operation:operation,name:value.string("name"),owner:owner)
         case "insert":
             let p = owner.pane
             let text = value.string("text")
@@ -165,8 +216,12 @@ private enum TrashResult: Sendable {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
                 complete(id,view:view,["status":"ok"])
             } else {
+                guard let application = applications[value.number("handler")] else {
+                    complete(id,view:view,["status":"cancelled"])
+                    return
+                }
                 opening.insert(id)
-                NSWorkspace.shared.open(url,configuration:.init()) { [weak self] _,error in
+                NSWorkspace.shared.open([url],withApplicationAt:application,configuration:.init()) { [weak self] _,error in
                     let ok = error == nil
                     Task { @MainActor [weak self] in
                         guard let self, self.opening.remove(id) != nil else { return }
@@ -177,22 +232,59 @@ private enum TrashResult: Sendable {
         default: complete(id,view:view,["status":"cancelled"])
         }
     }
-    private func choose(_ id:UInt64,view:UInt64,save:Bool,name:String,owner:Workspace) {
+    func select(_ application:URL?, key:FileKey, view:UInt64, revision:UInt64, in panel:FileInspector) {
+        guard let owner = panel.owner, owner.canOperate, panel.visible, panel.current == view else { return }
+        if let application {
+            // The request may finish after another selection or a remote
+            // read-only copy. Only an explicit choice can launch a file.
+            let id:UInt64
+            if let previous = applications.first(where:{ $0.value == application }) {
+                id = previous.key
+            } else {
+                serial += 1
+                applications[serial] = application
+                id = serial
+            }
+            panel.send("open",["key":key.value,"handler":id],pane:view,revision:revision)
+            return
+        }
+        guard applicationPicker == nil, owner.window.attachedSheet == nil else { return }
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.applicationBundle]
+        picker.canChooseDirectories = false
+        picker.allowsMultipleSelection = false
+        picker.directoryURL = FileManager.default.urls(for:.applicationDirectory,in:.localDomainMask).first
+        applicationPicker = picker
+        picker.beginSheetModal(for:owner.window) { [weak self,weak picker,weak panel] response in
+            guard let self, let picker, applicationPicker === picker else { return }
+            applicationPicker = nil
+            defer { panel?.sheets.next() }
+            guard response == .OK, let url = picker.url, let panel else { return }
+            select(url,key:key,view:view,revision:revision,in:panel)
+        }
+    }
+
+    static func dialog(for operation: String, name: String) -> NSSavePanel {
+        if operation == "saveAs" {
+            let save = NSSavePanel()
+            save.nameFieldStringValue = name
+            return save
+        }
+        let open = NSOpenPanel()
+        open.canChooseDirectories = operation != "chooseSources"
+        open.canChooseFiles = operation == "chooseSources"
+        open.allowsMultipleSelection = operation != "chooseDirectory"
+        open.canCreateDirectories = operation == "chooseDirectory"
+        open.resolvesAliases = false
+        return open
+    }
+
+    private func choose(_ id:UInt64,view:UInt64,operation:String,name:String,owner:Workspace) {
         guard chooser == nil, owner.window.attachedSheet == nil else {
             complete(id,view:view,["status":"cancelled"])
             return
         }
-        let dialog: NSSavePanel
-        if save {
-            dialog = NSSavePanel()
-            dialog.nameFieldStringValue = name
-        } else {
-            let open = NSOpenPanel()
-            open.canChooseDirectories = false
-            open.allowsMultipleSelection = true
-            open.resolvesAliases = false
-            dialog = open
-        }
+        let dialog = Self.dialog(for: operation, name: name)
         chooser = (id,view,dialog)
         dialog.beginSheetModal(for:owner.window) { [weak self,weak dialog] response in
             guard let self, chooser?.id == id else { return }
@@ -202,7 +294,7 @@ private enum TrashResult: Sendable {
                 complete(id,view:view,["status":"cancelled"])
                 return
             }
-            if let open = dialog as? NSOpenPanel {
+            if operation != "chooseDirectory", let open = dialog as? NSOpenPanel {
                 let paths = open.urls.compactMap { FileKey(url:$0)?.value }
                 if !paths.isEmpty && paths.count == open.urls.count {
                     complete(id,view:view,["status":"sources","paths":paths])

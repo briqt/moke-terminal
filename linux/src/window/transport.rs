@@ -92,6 +92,8 @@ impl PaneView {
         let hint = &self.hint;
         hint.prefer_bottom.set(false);
         hint.alternative.set_visible(false);
+        hint.edit.set_visible(false);
+        hint.cancel.set_visible(false);
         hint.action.set_visible(false);
         let text = if offer.command.is_some() {
             tr("Connecting…", "连接中…")

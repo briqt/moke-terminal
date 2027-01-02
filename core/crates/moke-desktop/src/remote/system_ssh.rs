@@ -53,9 +53,11 @@ pub(super) fn explain(card: &Value, zh: bool, found: bool) -> String {
         (false, true) => {
             format!("{subject} uses {setting}. Connecting with local ssh. Files are unavailable.")
         }
-        (true, false) => format!("{subject}使用{separator}{setting}，Moke Terminal 暂不支持。"),
+        (true, false) => {
+            format!("{subject}使用{separator}{setting}，需要本机 ssh，但未找到 ssh 程序。")
+        }
         (false, false) => {
-            format!("{subject} uses {setting}, which Moke Terminal doesn't support yet.")
+            format!("{subject} uses {setting} and needs the local ssh client, which wasn't found.")
         }
     }
 }

@@ -99,6 +99,49 @@ impl PaneView {
             self,
             move |_| ui.show_detail()
         ));
+        self.hint.cancel.connect_clicked(glib::clone!(
+            #[weak(rename_to=pane)]
+            self,
+            move |_| {
+                if let Some(ui) = pane.owner.upgrade() {
+                    let view = pane.focus.get().view;
+                    if let Some(id) = ui
+                        .panes
+                        .borrow()
+                        .iter()
+                        .find(|p| {
+                            p.view == view
+                                && p.opening != 0
+                                && (p.session.is_null()
+                                    || matches!(
+                                        p.session["stage"].as_str(),
+                                        Some("connecting" | "opening")
+                                    ))
+                        })
+                        .map(|p| p.opening)
+                    {
+                        ui.host.cancel(id);
+                    }
+                }
+            }
+        ));
+        self.hint.edit.connect_clicked(glib::clone!(
+            #[weak(rename_to=pane)]
+            self,
+            move |_| {
+                if let Some(ui) = pane.owner.upgrade() {
+                    let focus = pane.focus.get();
+                    if !ui.select(focus.view) {
+                        return;
+                    }
+                    ui.controls
+                        .hosts
+                        .from_pane
+                        .set(Some((focus.view, focus.attempt)));
+                    ui.show_hosts();
+                }
+            }
+        ));
         self.hint.action.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -305,7 +348,7 @@ impl PaneView {
             .borrow()
             .iter()
             .find(|p| p.view == focus.view)
-            .map(|p| (p.session.clone(), p.group.is_some()))
+            .map(|p| (p.session.clone(), p.group.is_some() && p.edited.is_none()))
         else {
             return;
         };

@@ -28,8 +28,17 @@ pub enum HostStatus {
     Revoked,
 }
 
+/// Position in the ordered list of files that was checked, never a path supplied by a peer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RecordLocation {
+    pub file: usize,
+    /// Physical line number, starting at one.
+    pub line: usize,
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lookup {
+    pub conflict: Option<RecordLocation>,
     pub status: HostStatus,
     /// A matching CA directive cannot establish trust here.
     pub unsupported_ca: bool,
@@ -80,7 +89,7 @@ impl KnownHosts {
     ) -> Result<Records, SshError> {
         let name = self.name(target);
         let mut result = Records::default();
-        for path in &self.files {
+        for (file_index, path) in self.files.iter().enumerate() {
             if cancelled() {
                 return Err(SshError::Cancelled);
             }
@@ -109,6 +118,7 @@ impl KnownHosts {
             let mut remaining = MAX_FILE;
             let mut reader = BufReader::new(file);
             let mut line = Vec::new();
+            let mut number = 0;
             loop {
                 if cancelled() {
                     return Err(SshError::Cancelled);
@@ -128,7 +138,15 @@ impl KnownHosts {
                 if n as u64 > MAX_LINE {
                     return Err(SshError::protocol("known_hosts line too long"));
                 }
-                result.record(&name, &String::from_utf8_lossy(&line));
+                number += 1;
+                result.record_at(
+                    &name,
+                    &String::from_utf8_lossy(&line),
+                    RecordLocation {
+                        file: file_index,
+                        line: number,
+                    },
+                );
             }
         }
         Ok(result)
@@ -138,7 +156,7 @@ impl KnownHosts {
 /// Only entries for the selected name survive the file scan.
 #[derive(Default)]
 pub struct Records {
-    ordinary: std::collections::HashMap<[u8; 32], String>,
+    ordinary: std::collections::HashMap<[u8; 32], (String, RecordLocation)>,
     revoked: std::collections::HashSet<[u8; 32]>,
     unsupported_ca: bool,
 }
@@ -156,8 +174,19 @@ impl Records {
         } else {
             HostStatus::Changed
         };
+        // Only after checking all files: a later match or revocation wins.
+        // Prefer the earliest key of the presented type over other algorithms.
+        let conflict = if status == HostStatus::Changed && !self.unsupported_ca {
+            self.ordinary
+                .values()
+                .min_by_key(|(kind, at)| (kind != &key.key_type, *at))
+                .map(|(_, at)| *at)
+        } else {
+            None
+        };
         Lookup {
             status,
+            conflict,
             unsupported_ca: self.unsupported_ca,
         }
     }
@@ -167,7 +196,7 @@ impl Records {
             return;
         }
         let known = |alg: &ssh_key::Algorithm| {
-            self.ordinary.values().any(|kind| {
+            self.ordinary.values().any(|(kind, _)| {
                 kind == alg.as_str()
                     || kind == "ssh-rsa" && matches!(alg, ssh_key::Algorithm::Rsa { .. })
             })
@@ -184,7 +213,12 @@ impl Records {
             .into();
     }
 
+    #[cfg(test)]
     fn record(&mut self, name: &str, line: &str) {
+        self.record_at(name, line, RecordLocation { file: 0, line: 1 });
+    }
+
+    fn record_at(&mut self, name: &str, line: &str, at: RecordLocation) {
         let mut fields = line.split_ascii_whitespace();
         let Some(first) = fields.next() else { return };
         let (marker, hosts) = match first {
@@ -208,7 +242,9 @@ impl Records {
         if marker == "@revoked" {
             self.revoked.insert(found.sha256);
         } else {
-            self.ordinary.insert(found.sha256, found.key_type);
+            self.ordinary
+                .entry(found.sha256)
+                .or_insert((found.key_type, at));
         }
     }
 }
@@ -316,7 +352,8 @@ mod tests {
             records.lookup(&key, None),
             Lookup {
                 status: HostStatus::Unknown,
-                unsupported_ca: true
+                unsupported_ca: true,
+                conflict: None,
             }
         );
         records.record("a", &format!("a\t{EC}"));
@@ -376,15 +413,67 @@ mod tests {
         };
         let status = |f: &KnownHosts, t: &Target| f.read(t).unwrap().lookup(&key, None).status;
         assert_eq!(status(&files, &target), HostStatus::Changed);
+        assert_eq!(
+            files.read(&target).unwrap().lookup(&key, None).conflict,
+            Some(RecordLocation { file: 0, line: 3 })
+        );
         files.files.push(dir.write(
             "revoked",
             format!("@revoked {hash} {ED}\n@revoked [::1]:2222 {ED}"),
         ));
         assert_eq!(status(&files, &target), HostStatus::Revoked);
+        assert_eq!(
+            files.read(&target).unwrap().lookup(&key, None).conflict,
+            None
+        );
         files.alias = Some(String::new());
         assert_eq!(status(&files, &target), HostStatus::Revoked);
         target.port = 22;
         assert_eq!(status(&files, &target), HostStatus::Matches);
+    }
+
+    #[test]
+    fn a_conflict_identifies_the_first_relevant_record_and_a_later_match_clears_it() {
+        let dir = crate::test_dir::TestDir::new();
+        let mut files = KnownHosts {
+            files: vec![
+                dir.0.join("absent"),
+                dir.write("one", format!("alias {EC}\n")),
+                dir.write(
+                    "two",
+                    format!("# header\n\nelse {ED}\nalias {ED}\nalias {ED}\n"),
+                ),
+            ],
+            alias: Some("alias".into()),
+        };
+        let target = Target {
+            host: "host".into(),
+            port: 22,
+            user: "user".into(),
+        };
+        let mut key = HostKeyInfo::from_openssh(ED).unwrap();
+        key.sha256 = [0; 32];
+        let records = files.read(&target).unwrap();
+        assert_eq!(
+            records.lookup(&key, None).conflict,
+            Some(RecordLocation { file: 2, line: 4 })
+        );
+        files.files.remove(1);
+        let key = HostKeyInfo::from_openssh(EC).unwrap();
+        assert!(
+            files
+                .read(&target)
+                .unwrap()
+                .lookup(&key, None)
+                .conflict
+                .is_some()
+        );
+        files
+            .files
+            .push(dir.write("three", format!("alias {EC}\n")));
+        let accepted = files.read(&target).unwrap().lookup(&key, None);
+        assert_eq!(accepted.status, HostStatus::Matches);
+        assert_eq!(accepted.conflict, None);
     }
 
     #[test]

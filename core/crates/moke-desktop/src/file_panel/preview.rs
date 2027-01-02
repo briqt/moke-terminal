@@ -132,7 +132,7 @@ impl Window {
         self.emit(pane, value);
     }
 
-    pub(super) fn open_file(&mut self, scope: Scope, key: Key) -> Result<()> {
+    pub(super) fn open_file(&mut self, scope: Scope, key: Key, handler: Option<u64>) -> Result<()> {
         let file = if let Some(viewer) = self.viewers.get(&scope.pane) {
             if viewer.file.item.name != key || !viewer.file.current(&self.browser) {
                 return Err(STALE);
@@ -142,14 +142,15 @@ impl Window {
             File::capture(&self.browser, scope, &key)?
         };
         if let Identity::Local(item) = file.item.identity {
-            return self.native(scope.pane, Native::Open(item), Pending::Native);
+            return self.native(scope.pane, Native::Open(item, handler), Pending::Native);
         }
         let CopyAction::ExportReadOnly { id, name } =
             self.copies.export(&mut self.browser, &file)?
         else {
             unreachable!()
         };
-        self.pending.insert(id, (scope.pane, Pending::Export));
+        self.pending
+            .insert(id, (scope.pane, Pending::Export(handler)));
         self.work(Work::Export {
             id,
             file: Box::new(file),
@@ -157,12 +158,12 @@ impl Window {
         });
         Ok(())
     }
-    pub(super) fn copy_effect(&mut self, pane: PaneId, effect: CopyAction) {
+    pub(super) fn copy_effect(&mut self, pane: PaneId, effect: CopyAction, handler: Option<u64>) {
         match effect {
             CopyAction::Launch { request, token } => {
                 let Some(binding) = self.browser.binding(pane).cloned() else {
                     for action in self.copies.launched(request, false) {
-                        self.copy_effect(pane, action);
+                        self.copy_effect(pane, action, None);
                     }
                     return;
                 };
@@ -171,7 +172,7 @@ impl Window {
                     id,
                     pane,
                     binding,
-                    action: Native::Launch(token),
+                    action: Native::Launch(token, handler),
                 });
             }
             CopyAction::Release(token) => self.work(Work::Release(token)),

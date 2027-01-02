@@ -55,16 +55,17 @@ extension Check {
         w.startWindow(directories:[project.path])
         try wait("initial terminal") { w.current?.stage == "ready" && w.pane.terminal.shown != nil }
         func outputText(_ pane:PaneView,_ text:String) throws {
-            pane.terminal.sendText?("cd '\(project.path)' && printf '\\033[2J\\033[H\(text)'; exec cat",false)
+            let cat = try catCommand("\u{1b}[2J\u{1b}[H" + text, in: root)
+            pane.terminal.sendText?("cd '\(project.path)' && exec " + cat,false)
             pane.terminal.sendKey?(36,13,0)
             try wait("terminal example") {
                 guard let f = pane.terminal.shown?.frame, let raw = f.text else { return false }
                 let source = String(decoding:UnsafeBufferPointer(start:raw,count:f.bytes),as:UTF8.self)
-                return source.contains("Atlas") && !source.contains("printf")
+                return source.contains("Atlas") && !source.contains("/bin/cat") && source.contains("❯")
             }
         }
-        let prompt = "\\033[1;34mAtlas\\033[0m \\033[32m❯\\033[0m "
-        try outputText(w.pane,prompt+"git status --short\\n \\033[31mM\\033[0m README.md\\n \\033[31mM\\033[0m Sources/Layout.swift\\n\\033[31m??\\033[0m notes.txt\\n\\n"+prompt+"ls Docs\\nGettingStarted.md    StyleGuide.md\\n\\n"+prompt)
+        let prompt = "\u{1b}[1;34mAtlas\u{1b}[0m \u{1b}[32m❯\u{1b}[0m "
+        try outputText(w.pane,prompt+"git status --short\n \u{1b}[31mM\u{1b}[0m README.md\n \u{1b}[31mM\u{1b}[0m Sources/Layout.swift\n\u{1b}[31m??\u{1b}[0m notes.txt\n\n"+prompt+"ls Docs\nGettingStarted.md    StyleGuide.md\n\n"+prompt)
         let win = w.window
         func frame(_ width:CGFloat,_ height:CGFloat = 646) {
             win.setFrame(NSRect(x:42,y:56,width:width,height:height),display:false)
@@ -259,7 +260,7 @@ extension Check {
             w.pane.focusTerminal()
             try require(try shortcutForSplit(w),"split command")
             try wait("two panes") { w.panes.count == 2 && w.panes.allSatisfy { $0.session?.stage == "ready" && $0.terminal.shown != nil } }
-            try outputText(w.pane,prompt+"git branch --show-current\\nmain\\n\\n"+prompt)
+            try outputText(w.pane,prompt+"git branch --show-current\nmain\n\n"+prompt)
             try wait("selected split") { files.current == w.current?.id && files.list.location != nil }
             files.send("navigate",["path":"~/Studio/Atlas"])
             try wait("file list of the selected pane") { files.list.location?.path?.display.hasSuffix("/Atlas") == true && files.list.rows.count == 15 }

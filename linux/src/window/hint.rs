@@ -12,6 +12,8 @@ pub(super) struct Hint {
     pub dismiss: gtk::Button,
     pub action: gtk::Button,
     pub alternative: gtk::Button,
+    pub edit: gtk::Button,
+    pub cancel: gtk::Button,
     /// Of which session it was at the bottom or not.
     below: Cell<Option<(u64, bool)>>,
     pub(super) prefer_bottom: Cell<bool>,
@@ -64,7 +66,18 @@ impl Hint {
             .css_classes(["flat"])
             .visible(false)
             .build();
+        let button = |label| {
+            gtk::Button::builder()
+                .label(label)
+                .visible(false)
+                .css_classes(["flat"])
+                .build()
+        };
+        let edit = button(tr("Edit host", "编辑主机"));
+        let cancel = button(tr("Cancel", "取消"));
         bar.append(&text);
+        bar.append(&edit);
+        bar.append(&cancel);
         bar.append(&alternative);
         bar.append(&login);
         bar.append(&dismiss);
@@ -76,6 +89,8 @@ impl Hint {
             dismiss,
             action,
             alternative,
+            edit,
+            cancel,
             below: Cell::default(),
             prefer_bottom: Cell::default(),
         }
@@ -125,6 +140,8 @@ impl Window {
 
 impl Hint {
     pub fn update(&self, session: &Value, failure: Option<&str>, remote: bool) {
+        self.edit.set_visible(false);
+        self.cancel.set_visible(false);
         self.text.set_single_line_mode(!self.text.wraps());
         self.login.set_visible(false);
         self.dismiss.set_visible(false);
@@ -189,6 +206,14 @@ impl Hint {
             self.hide();
             return;
         };
+        self.cancel.set_visible(!ended && waiting.is_none());
+        self.edit.set_visible(
+            ended
+                && !changed
+                && session["host"]["source"] == "saved"
+                && session["reason"] != "missing"
+                && session["phase"] == "failed",
+        );
         self.action.set_visible(ended);
         let alternative = match session["alternative"].as_str() {
             Some("shell") => Some(tr("Use a plain shell", "使用普通 Shell")),
@@ -217,6 +242,8 @@ impl Hint {
 
     pub fn hide(&self) {
         self.bar.set_visible(false);
+        self.edit.set_visible(false);
+        self.cancel.set_visible(false);
         self.login.set_visible(false);
         self.dismiss.set_visible(false);
         self.action.set_visible(false);
