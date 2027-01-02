@@ -19,6 +19,7 @@ extension SessionRow {
         let changed = self.attempt != attempt
         let wasSelecting = selecting
         if changed {
+            editedHost = nil
             if rollback { retiredAttempt = self.attempt }
             resetControl()
             previousAttempt = self.attempt
@@ -56,6 +57,7 @@ extension SessionRow {
             reason = value.string("reason")
             if ["missing","conflict","clearedPin"].contains(reason) { remoteError = "" }
         }
+        if stage == "disconnected" || phase == "ready" { finishRetarget(rollback: rollback) }
         if stage == "disconnected" {
             resetControl()
             prompt = nil

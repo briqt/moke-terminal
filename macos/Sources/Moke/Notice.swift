@@ -42,13 +42,13 @@ import CMoke
     private var hovering = false
     private var brief: String?
     private var briefAction: StripButton?
-    private var status: String?
+    private var status: (text: String, command: UInt64?, cancel: StripButton?)?
     private var report: (() -> Void)?
     private var end: (text: String, actions: [StripButton], preferBottom: Bool)?
     private weak var area: NSView?
     private var anchor: (() -> TerminalView?)?
     var changed: (() -> Void)?
-    var hasAction: Bool { end != nil || briefAction != nil }
+    var hasAction: Bool { end != nil || !actions.isEmpty }
     /// Whether it is at the bottom, once that is known.
     private var side: Bool?
     var text: String { message.stringValue }
@@ -86,9 +86,9 @@ import CMoke
         render()
     }
 
-    func connection(_ text: String?) {
-        if status == text && end == nil { return }
-        status = text
+    func connection(_ text: String?, cancel: (command: UInt64, perform: () -> Void)? = nil) {
+        if status?.text == text && status?.command == cancel?.command && end == nil { return }
+        status = text.map { ($0, cancel?.command, cancel.map { StripButton(label("cancel"), action: $0.perform) }) }
         end = nil
         render()
     }
@@ -141,9 +141,12 @@ import CMoke
             let clear = { [weak self] in self?.report = nil; self?.render() }
             buttons = [StripButton(label("prefs.viewReport")) { clear(); report() },
                        StripButton(label("close")) { clear() }]
-        } else if let text = brief ?? status {
-            value = text
+        } else if let brief {
+            value = brief
             if let briefAction { buttons = [briefAction] }
+        } else if let status {
+            value = status.text
+            if let cancel = status.cancel { buttons = [cancel] }
         } else {
             hovering = false
             side = nil

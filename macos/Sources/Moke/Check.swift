@@ -133,11 +133,60 @@ import Network
                 delete["revision"] = changed.data.string("revision")
                 try require(try call(delete).ok, "delete")
                 try require((try call(["op":"hosts"]).data["hosts"] as? [Payload])?.isEmpty == true, "empty after delete")
+                let key = try call(["op":"saveKey", "method":"ed25519", "name":"Backup"])
+                try require(key.ok, "saved key for import")
+                try checkConfigImport(host, profile, key.data.string("id"))
             }
             host.shutdown()
             try wait("profile closed") { stopped }
         }
         log("Save, unavailable key, reopen, edit and delete passed")
+    }
+
+    private static func checkConfigImport(_ host: Host, _ home: URL, _ keyID: String) throws {
+        let ssh = home.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let config = "Host web\n  HostName web.invalid\n  User dev\n  IdentityFile ~/.ssh/missing\n"
+        try config.write(to: ssh.appendingPathComponent("config"), atomically: true, encoding: .utf8)
+        let page = HostsView(host: host)
+        let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 580),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        parent.contentView?.addSubview(page)
+        page.frame = parent.contentView!.bounds
+        defer { page.retire() }
+        let panel = ConfigImport(host: host, only: nil, paths: [])
+        parent.beginSheet(panel)
+        var left = false
+        panel.start { id in left = true; page.reload(id.map(HostsView.Destination.reveal)) }
+        guard let view = panel.contentView else { throw Failure.failed("import view") }
+        try wait("import choice") { panel.defaultButtonCell?.isEnabled == true }
+        (panel.defaultButtonCell?.controlView as? HostButton)?.invoke()
+        try wait("manual key choice") { find(NSSecureTextField.self, in: view) != nil }
+        guard let pass = find(NSSecureTextField.self, in: view),
+              let picker = find(NSPopUpButton.self, in: view),
+              let done = find(HostButton.self, in: view, { $0.title == label("importFinish") }) else {
+            throw Failure.failed("key controls")
+        }
+        try require(picker.selectedItem?.representedObject == nil, "no automatic key choice")
+        pass.stringValue = "entered"
+        done.invoke()
+        try wait("file error") { left || done.isEnabled }
+        try require(!left && find(NSTextField.self, in: view, { $0.stringValue == hostError("keyFile") }) != nil,
+                    "Done tried the file and kept the sheet open")
+        picker.selectItem(at: picker.indexOfItem(withRepresentedObject: keyID))
+        _ = picker.sendAction(picker.action, to: picker.target)
+        done.invoke()
+        try wait("key attached") { left && page.cards?.first?.string("keyId") == keyID }
+        guard let matches = find(HostButton.self, in: page, { $0.title == label("configMatch") }) else {
+            throw Failure.failed("all SSH entries represented")
+        }
+        try require((parent.firstResponder as? HostButton)?.accessibilityLabel()?.contains("web") == true,
+                    "the imported host has keyboard focus")
+        matches.invoke()
+        page.layoutSubtreeIfNeeded()
+        try require(page.configured.isEmpty && find(NSTextField.self, in: page, {
+            !$0.isHidden && $0.stringValue.contains("web  →  web")
+        }) != nil, "expand the saved host mapping")
     }
 
     @MainActor private final class WindowCheck {
@@ -223,10 +272,10 @@ import Network
                 window.connect()
                 try wait("host list for logout") { window.hostsPage?.cards != nil }
                 window.hostsPage?.edit(nil)
-                guard let form = window.hostsPage?.editorView,
+                guard let page = window.hostsPage, let form = page.editorView,
                       let address = find(NSTextField.self, in:form, { $0.accessibilityLabel() == label("address") }),
                       let user = find(NSTextField.self, in:form, { $0.accessibilityLabel() == label("user") }),
-                      let save = find(HostButton.self, in:form, { $0.title == label("save") })
+                      let save = find(HostButton.self, in:page, { $0.title == label("save") })
                 else { throw Failure.failed("logout form") }
                 address.stringValue = "logout.invalid"
                 user.stringValue = "tester"
@@ -267,7 +316,9 @@ import Network
         }
         restored.installTabs([["view":1, "host":remote, "start":true]], active:0)
         try require(restored.current?.openID != nil && restored.pane.feedback.superview != nil &&
-                    restored.pane.feedback.text == label("connecting"), "restored tab shows connection progress immediately")
+                    restored.pane.feedback.text == label("connecting") &&
+                    find(StripButton.self, in: restored.pane.feedback, { $0.title == label("cancel") }) != nil,
+                    "restored tab shows cancellable connection progress immediately")
         host.shutdown()
         try withExtendedLifetime(restored) {
             try wait("reopened host stopped") { check.stopped }
@@ -986,6 +1037,20 @@ import Network
     private static func checkChangedKey(_ workspace: Workspace, _ port: UInt16, _ user: String, _ password: String,
                                         _ keys: [String], _ directory: URL) throws {
         guard let before = workspace.current else { throw Failure.failed("session before") }
+        let fingerprint = "SHA256:" + String(repeating: "W", count: 43)
+        let question = QuestionPanel(label("verify"), detail: fingerprint, keepTogether: [fingerprint],
+                                     confirm: label("trust"), accept: {})
+        let area = NSView(frame: NSRect(x: 0, y: 0, width: 920, height: 400))
+        question.show(in: area, focusInitially: false)
+        area.layoutSubtreeIfNeeded()
+        guard let text = find(NSTextField.self, in: question, { $0.stringValue == fingerprint }) else {
+            throw Failure.failed("fingerprint")
+        }
+        let line = NSTextField(labelWithString: fingerprint).fittingSize
+        try require(text.frame.width >= line.width && text.frame.height <= line.height + 1, "one-line fingerprint")
+        area.frame.size.width = 350
+        area.layoutSubtreeIfNeeded()
+        try require(text.frame.width <= 302 && text.frame.height > line.height, "wrap without truncating")
         let host = workspace.host
         func saved(_ body: Payload) throws -> Payload {
             var reply: Payload?
@@ -1285,11 +1350,42 @@ import Network
         func told(_ reason: String) -> Bool {
             workspace.pane.feedback.text == row.hopName + " · " + hostError("session." + reason) && row.hopName.contains("u@127.0.0.1")
         }
-        try require(told("jumpRefused") && !row.failureDetail.isEmpty && ways() == [label("failureDetails"), label("reconnect")],
+        try require(told("jumpRefused") && !row.failureDetail.isEmpty && ways() == [label("failureDetails"), label("editHost"), label("reconnect")],
                     "refused by the jump host: \(workspace.pane.feedback.text) \(ways())")
         try capture(workspace, directory.appendingPathComponent("failed-jump.png"))
         let state = row.state
-        for var gone in [card, hop] {
+        var updated = address("new name").merging(card.reference) { $1 }
+        updated["jumpHostId"] = hop.string("id")
+        _ = try saved(updated)
+        find(StripButton.self, in: workspace.pane.feedback, { $0.title == label("editHost") })?.invoke()
+        try wait("edit the latest saved host") {
+            guard let editor = workspace.hostsPage?.editorView else { return false }
+            return find(NSTextField.self, in: editor, { $0.accessibilityLabel() == label("hostName") })?.stringValue == "new name"
+        }
+        workspace.hostsPage?.cancelOperation(nil)
+        try require(workspace.hostsPage == nil && workspace.current === row && row.editedHost == nil,
+                    "cancel returns to the failed session")
+        find(StripButton.self, in: workspace.pane.feedback, { $0.title == label("editHost") })?.invoke()
+        try wait("edit again") { workspace.hostsPage?.editorView != nil }
+        guard let editor = workspace.hostsPage,
+              let name = find(NSTextField.self, in: editor, { $0.accessibilityLabel() == label("hostName") }),
+              let save = find(HostButton.self, in: editor, { $0.title == label("save") }) else {
+            throw Failure.failed("edited host")
+        }
+        name.stringValue = "corrected"
+        name.currentEditor()?.string = "corrected"
+        try wait("save available") { save.isEnabled }
+        save.invoke()
+        try wait("save returns to the failed session") {
+            workspace.hostsPage == nil && workspace.current === row && row.editedHost != nil
+        }
+        try require(workspace.pane.feedback.text == label("hostUpdated") &&
+                    row.sessionTitle == row.title && ways().last == label("reconnect"),
+                    "the edited tab keeps its title and offers the saved settings")
+        guard let latest = row.editedHost, latest["id"] as? String == row.hostID else {
+            throw Failure.failed("saved reference")
+        }
+        for var gone in [latest, hop] {
             gone["op"] = "deleteHost"
             _ = try saved(gone)
         }
@@ -1299,7 +1395,8 @@ import Network
         try wait("only why") {
             workspace.pane.feedback.text == sharedText("session.missing") && ways() == [label("close"), label("hosts")]
         }
-        try require(row.failureDetail.isEmpty && !row.jump && row.oldFingerprint.isEmpty, "nothing of the attempt before")
+        try require(row.editedHost == nil && row.failureDetail.isEmpty && !row.jump && row.oldFingerprint.isEmpty,
+                    "nothing of the attempt before")
         // No server changes its key here, so what is told of that is made up, in the order it comes in.
         workspace.reconnect()
         guard let id = row.openID else { throw Failure.failed("another attempt") }
@@ -2103,6 +2200,16 @@ import Network
             let b = auth.convert(auth.bounds, to: editor)
             return a.width > 0 && a.minX == b.minX && a.maxX == b.maxX
         }
+        guard let connect = find(HostButton.self, in: page, { $0.title == label("saveConnect") }),
+              let list = editor.enclosingScrollView else { throw Failure.failed("host editor footer") }
+        let fixed = connect.convert(connect.bounds, to: page)
+        try require(fixed.height > 0 && page.bounds.contains(fixed) && !fixed.intersects(list.frame),
+                    "save and connect is visible before scrolling")
+        let clipView = list.contentView
+        clipView.scroll(to: NSPoint(x: 0, y: 120))
+        try require(clipView.bounds.minY > 0 && connect.convert(connect.bounds, to: page) == fixed,
+                    "the host actions stay put when fields scroll")
+        clipView.scroll(to: .zero)
         let fields = all(editor, as: NSTextField.self)
         func field(_ key: String) throws -> NSTextField {
             guard let match = fields.first(where: { $0.accessibilityLabel() == label(key) }) else {
@@ -2146,7 +2253,7 @@ import Network
         func told(_ code: String) -> Bool {
             all(editor, as: NSTextField.self).contains { $0.stringValue == hostError(code) && !$0.isHiddenOrHasHiddenAncestor }
         }
-        guard let submit = all(editor, as: HostButton.self).first(where: { $0.title == label("save") }) else {
+        guard let submit = all(page, as: HostButton.self).first(where: { $0.title == label("save") }) else {
             throw Failure.failed("save button")
         }
         proto.selectedSegment = 0
@@ -2223,7 +2330,7 @@ import Network
         let telnetText = all(telnetEditor, as: NSTextView.self).first(where: { $0.accessibilityLabel() == label("loginCommand") })
         try require(telnetText?.string == "show version", "telnet loginCommand loaded")
         telnetText?.string = "show version\nshow interfaces"
-        guard let saveBtn = all(telnetEditor, as: HostButton.self).first(where: { $0.title == label("save") }) else {
+        guard let saveBtn = all(page, as: HostButton.self).first(where: { $0.title == label("save") }) else {
             throw Failure.failed("save button")
         }
         saveBtn.performClick(nil)
@@ -2242,7 +2349,7 @@ import Network
         guard let nameField = conflictFields.first(where: { $0.accessibilityLabel() == label("hostName") }),
               let forwards = conflictFields.first(where: { $0.accessibilityLabel() == label("forwardPorts") }),
               let password = conflictFields.first(where: { $0 is NSSecureTextField }),
-              let conflictSave = all(conflictEditor, as: HostButton.self).first(where: { $0.title == label("save") }) else {
+              let conflictSave = all(page, as: HostButton.self).first(where: { $0.title == label("save") }) else {
             throw Failure.failed("conflict controls")
         }
         // What was typed stays for the next attempt when a host is not saved.

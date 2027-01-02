@@ -242,7 +242,7 @@ import CMoke
     private func configure(_ pane: PaneView) {
         pane.feedback.changed = { [weak self] in self?.updateNotices() }
         pane.requestClose = { [weak self] row in self?.closeSession(row) }
-        pane.showHosts = { [weak self] in self?.connect() }
+        pane.showHosts = { [weak self] row in self?.presentHosts(editing: row) }
         pane.updateHeader = { [weak self] in self?.updateSidebar() }
         pane.restorePageFocus = { [weak self] in self?.restorePageFocus() }
         pane.retry = { [weak self] row, alternative in
@@ -388,7 +388,11 @@ import CMoke
         dismiss()
         updateSidebar()
         var command: Payload = ["op":"restart", "view":row.id]
-        if let alternative {
+        if let edited = row.editedHost {
+            command["host"] = edited
+            command["attempt"] = row.attempt
+            row.editedHost = nil
+        } else if let alternative {
             command[alternative == "shell" ? "useShell" : "useSsh"] = true
             command["attempt"] = row.attempt
         }
@@ -413,7 +417,10 @@ import CMoke
                 self.select(actual)
             } else if row.selecting && self.current === row { self.pane.showState(row) }
         }
-        if row.openID == nil {
+        if row.openID != nil {
+            // A newly selected pane can show its progress before it has a command to cancel.
+            owner(of: row.id)?.showStatus()
+        } else {
             if pendingSplit?.view == row.id { pendingSplit = nil }
             if row.restarting {
                 connectionFailed(row, "busy")
@@ -888,7 +895,9 @@ import CMoke
         showNews()
     }
 
-    @objc func connect() {
+    @objc func connect() { presentHosts(editing: nil) }
+
+    private func presentHosts(editing source: SessionRow?) {
         guard !checking && !closing else { return }
         if hostsPage != nil { updateSidebar(); return }
         navigation &+= 1
@@ -917,7 +926,20 @@ import CMoke
         hostsPage = page
         content.view.addSubview(page)
         updateSidebar()
-        page.reload()
+        if let source {
+            let attempt = source.attempt
+            page.returnToSession = { [weak self, weak page, weak source] saved in
+                guard let self, let page, self.hostsPage === page else { return }
+                guard let source, self.rows.contains(source) else { page.back?(); return }
+                if let saved, source.attempt == attempt, source.stage == "disconnected",
+                   saved.isSavedHost, source.represents(saved) {
+                    source.editedHost = saved.reference
+                    self.launcher.refresh()
+                }
+                self.select(source)
+            }
+        }
+        page.reload(source?.hostID.map(HostsView.Destination.edit))
     }
 
     @objc func showFind() { pane.openFind() }

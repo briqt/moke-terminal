@@ -122,7 +122,7 @@ func backupLabel(_ key: String) -> String { label("backup." + key) }
         card.cornerRadius = 10
         card.borderWidth = 1
         card.borderColor = .separatorColor
-        card.fillColor = .controlBackgroundColor.withAlphaComponent(0.55)
+        card.fillColor = .controlBackgroundColor
         card.contentViewMargins = .zero
         let rows = NSStackView()
         rows.orientation = .vertical

@@ -1551,3 +1551,84 @@ fn a_full_volume_stops_the_directory_after_the_first_failure() {
     fs::remove_dir(target.join("full")).unwrap();
     fs::remove_dir(target).unwrap();
 }
+
+#[test]
+fn local_ssh_stays_in_the_host_row_and_never_reads_a_local_folder() {
+    let home = Home::new();
+    fs::create_dir_all(home.0.join(".ssh")).unwrap();
+    let config = home.0.join(".ssh/config");
+    // A symlink to the user's main file must not become a -F override.
+    fs::write(home.0.join("shared-config"), "Include hosts\n").unwrap();
+    symlink("../shared-config", &config).unwrap();
+    fs::write(
+        home.0.join(".ssh/hosts"),
+        "Host fixture\n  ProxyCommand unused\n",
+    )
+    .unwrap();
+    let mut shell = Shell::start(&home);
+    let missing = shell.call(json!({"op":"hosts"}));
+    assert!(
+        missing["config"][0]["localSshNotice"]
+            .as_str()
+            .unwrap()
+            .contains("ProxyCommand")
+    );
+    assert!(missing["config"][0]["localSsh"].is_null());
+
+    fs::create_dir(home.0.join("bin")).unwrap();
+    let ssh = home.0.join("bin/ssh");
+    fs::write(
+        &ssh,
+        r#"#!/bin/sh
+test "$SHELL" = /bin/sh || exit 1
+printf 'client-args %s <%s> <%s>\n' "$#" "$1" "$2"
+read -r line
+printf 'client-exit %s\n' "$line"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    let list = shell.call(json!({"op":"hosts"}));
+    let host = &list["config"][0];
+    assert_eq!(host["localSsh"], true, "{list}");
+    assert_eq!(list["menu"][0]["sshConfig"], "fixture");
+    let reference = json!({"source":"config","id":host["id"],"revision":host["revision"],
+        "name":"wrong","file":"wrong","reason":"wrong"});
+    shell.call(json!({"op":"open","view":1,"host":reference}));
+    let ready = shell.wait(|v| v["event"] == "session" && v["value"]["stage"] == "ready");
+    let row = &ready["value"];
+    assert_eq!(row["source"], "config");
+    assert_eq!(row["localSsh"], true);
+    assert_eq!(row["name"], "fixture");
+    assert_eq!(row["title"], "fixture");
+    shell.show(1, row["attempt"].as_u64().unwrap());
+    let end = Instant::now() + WAIT;
+    while !shell.screen.contains("client-args") {
+        shell.read(end);
+    }
+    assert!(
+        shell.screen.contains("client-args 2 <--> <fixture>"),
+        "{}",
+        shell.screen
+    );
+    assert!(shell.screen.contains("ProxyCommand"), "{}", shell.screen);
+    if panel::enabled() {
+        shell.panel(json!({"action":"visible","visible":true}));
+        let location = shell.event("location");
+        assert_eq!(location["source"], "localSsh");
+        assert!(!location["writable"].as_bool().unwrap());
+        assert_eq!(shell.event("status")["reason"]["code"], "files.localSsh");
+        assert_eq!(shell.disk().reads.load(Ordering::SeqCst), 0);
+    }
+    shell.enter("done");
+    let ended = shell.wait(|v| v["event"] == "session" && v["value"]["stage"] == "disconnected");
+    assert_eq!(ended["value"]["phase"], "ended");
+    shell.call(json!({"op":"restart","view":1}));
+    let again = shell.wait(|v| {
+        v["event"] == "session"
+            && v["value"]["stage"] == "ready"
+            && v["value"]["attempt"] != row["attempt"]
+    });
+    assert_eq!(again["value"]["host"]["id"], host["id"]);
+    shell.finish();
+}

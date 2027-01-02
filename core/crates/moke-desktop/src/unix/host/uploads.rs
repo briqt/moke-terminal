@@ -19,6 +19,9 @@ pub(super) struct Slot {
 impl Pane {
     async fn goal(&self) -> Result<Goal> {
         let (login, _) = self.remote.as_ref().ok_or("stale")?;
+        if login.host.local_ssh() {
+            return Err("paste.localSsh");
+        }
         if login.host.target.host.telnet {
             return Err("paste.telnet");
         }
