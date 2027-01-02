@@ -104,6 +104,14 @@ internal static class WindowLayout
     internal static int SidebarLimit(double width, double scale, uint gridPixels) =>
         (int)Math.Floor(width - 1 - gridPixels / scale);
 
+    // The right pane receives the space left by the inline sidebar.
+    // Shrinking a window must not change the user's preferred width.
+    internal static (double Width, bool Overlay) FilePane(double room, int preferred, double scale, uint gridPixels)
+    {
+        double width = Math.Min(preferred, Math.Max(0, room - 32));
+        return (width, room - width < gridPixels / scale);
+    }
+
     // Round the edges, not the width. Adjacent buttons must share one physical boundary.
     internal static (int X, int Y, int Width, int Height) Hit(
         double x, double y, double width, double height, double scale)

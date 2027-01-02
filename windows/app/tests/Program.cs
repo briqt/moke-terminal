@@ -1026,6 +1026,43 @@ internal static unsafe class Program
         }
     }
 
+    private static void CheckFileListing()
+    {
+        using var source = typeof(Program).Assembly.GetManifestResourceStream("listing.json")!;
+        using var fixture = JsonDocument.Parse(source);
+        var expected = fixture.RootElement.Field("expected");
+        var list = new FileListing();
+        foreach (var item in fixture.RootElement.Field("events").EnumerateArray())
+        {
+            list.Apply(item);
+            if (item.Number("revision") == 11 && item.Str("kind") != "end" && list.Revision != 10)
+                throw new Exception("A refreshing list accepted a future revision");
+        }
+        if (list.Revision != expected.Number("revision") ||
+            !list.Rows.Select(r => r.Key).SequenceEqual(expected.Field("keys").EnumerateArray().Select(Native.FileName)) ||
+            !list.Selection.Select(r => r.Key).SequenceEqual(expected.Field("selected").EnumerateArray().Select(Native.FileName)) ||
+            !list.Items[expected.Str("folder")].Data.Directory ||
+            list.Items[expected.Str("sizeKey")].Data.Size != expected.Str("sizeLabel"))
+            throw new Exception("File listing differs from the shared event stream");
+        list.SelectAll(true);
+        list.Select(expected.Str("folder"), false);
+        Expect(list.SelectedCount, list.Rows.Count - 1);
+
+        // Insert ahead of a selected key before its command finishes. The
+        // control gets a fresh source, then the echo arrives before the reply.
+        var loading = new FileListing();
+        loading.Apply(Parse("""{"kind":"rows","revision":1,"block":{"insert":[[0,{"name":"log","key":"log"}]]}}"""));
+        loading.Select("log", true);
+        long request = loading.BeginSelection();
+        var insert = loading.Apply(Parse("""{"kind":"rows","revision":1,"block":{"insert":[[0,{"name":"bin","key":"bin"}]]}}"""));
+        int highlighted = loading.ReplaySelection(insert) ? loading.Selection.Single().Position : -1;
+        Expect(highlighted, 1);
+        var echo = loading.Apply(Parse("""{"kind":"rows","revision":1,"block":{"keys":["log"],"selected":true}}"""));
+        if (loading.ReplaySelection(echo) || !loading.FinishSelection(request, out var replay) || !replay ||
+            !loading.Selected(loading.Rows[highlighted].Key))
+            throw new Exception("A listing update dropped the pending selection");
+    }
+
     private static void CheckPaneLayout()
     {
         var map = new TabList();
@@ -1039,6 +1076,15 @@ internal static unsafe class Program
         {
             // The preview and the native terminal must agree about both
             // cell rounding and the amount of space left by the caption.
+            uint dpi = (uint)(96 * scale);
+            Expect(Native.moke_measure(dpi, 40, 1, 21, out var compact));
+            Expect(Native.moke_measure(dpi, 80, 1, 21, out var full));
+            double room = 340 + compact.Width / scale;
+            if (WindowLayout.FilePane(room + 0.01, 340, scale, compact.Width) != (340.0, false) ||
+                WindowLayout.FilePane(room - 1 / scale, 340, scale, compact.Width) != (340.0, true) ||
+                WindowLayout.FilePane(440, 560, scale, compact.Width) != (408.0, true) ||
+                WindowLayout.SidebarLimit(room, scale, full.Width) >= 200)
+                throw new Exception("File pane width or overlay threshold changed");
             int width = (int)(725 * scale), height = (int)(533 * scale);
             var zoom = new PaneLayout(tab, width, height, scale, 21);
             Expect(zoom.Slots.Count, 1);
@@ -1094,6 +1140,7 @@ internal static unsafe class Program
         CheckTerminalKeys();
         CheckPaneKeyboard();
         CheckPaneLayout();
+        CheckFileListing();
         CheckConfiguredJump();
         CheckCloseNote();
         // The last session of this computer gives way to the one above it, and a folded host to one in sight.

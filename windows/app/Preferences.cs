@@ -491,6 +491,7 @@ public sealed partial class MainWindow
     private void RestoreAppearance(JsonElement data)
     {
         sidebarWidth = Math.Clamp(data.Int("sidebarWidth", 248), 200, 360);
+        RestoreFiles(data);
         collapsed = data.Flag("collapsed");
         RestoreTheme(data);
         SetUpMaterial(data);

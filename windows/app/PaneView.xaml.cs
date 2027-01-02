@@ -48,8 +48,21 @@ public sealed partial class PaneView : UserControl
             AddHandler(PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => ActivatePane()), true);
             GettingFocus += (_, e) =>
             {
-                if (e.FocusState == FocusState.Keyboard && !window.OwnsKeyboard(this) && current is { } row)
+                if (e.FocusState != FocusState.Keyboard || window.OwnsKeyboard(this) || current is not { } row) return;
+                // WinUI can move focus while it recycles a list item. Asking
+                // for UpdateLayout inside GettingFocus then fails. Honor only
+                // keyboard traversal that actually landed on this pane.
+                if (e.Direction is not (Microsoft.UI.Xaml.Input.FocusNavigationDirection.Next or
+                    Microsoft.UI.Xaml.Input.FocusNavigationDirection.Previous)) return;
+                var target = e.NewFocusedElement;
+                long epoch = window.NavigationEpoch;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded || epoch != window.NavigationEpoch || current != row ||
+                        !ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(XamlRoot), target)) return;
                     window.ActivatePane(this, row, focus: false);
+                    RestoreFocus();
+                });
             };
         }
         SetupMenu();

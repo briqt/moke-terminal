@@ -85,6 +85,7 @@ public sealed partial class MainWindow
                 return;
             }
             FindSupported = info.Int("find") == 1;
+            if (info.Flag("files")) EnableFiles();
             UpdateFind();
             configEnabled = info.Int("config") == 1;
             tmuxEnabled = info.Int("tmux") == 1;

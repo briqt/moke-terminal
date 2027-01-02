@@ -39,6 +39,10 @@
             <Canvas x:Name="CaptionLayer"/>
             <Border x:Name="ActiveCaption" Background="{ThemeResource Seal}" Height="2"
                     VerticalAlignment="Top" HorizontalAlignment="Left" IsHitTestVisible="False" Visibility="Collapsed"/>
+            <Button x:Name="FileButton" HorizontalAlignment="Right" Style="{StaticResource Tool}"
+                    AllowFocusOnInteraction="False" Visibility="Collapsed">
+                <FontIcon Glyph="&#xE8B7;" FontSize="15"/>
+            </Button>
             <Button x:Name="FindButton" HorizontalAlignment="Right" Style="{StaticResource Tool}" Visibility="Collapsed">
                 <FontIcon Glyph="&#xE721;" FontSize="15"/>
             </Button>
@@ -122,6 +126,11 @@
                         </Grid>
                     </Grid>
                 </SplitView.Pane>
+                <SplitView x:Name="FileSplit" PanePlacement="Right" DisplayMode="Inline" IsPaneOpen="False"
+                           PaneBackground="Transparent" OpenPaneLength="340" LightDismissOverlayMode="Off">
+                    <SplitView.Pane>
+                        <Grid x:Name="FileSlot"/>
+                    </SplitView.Pane>
                 <Grid x:Name="PageContent">
                     <Canvas x:Name="PaneLayer" Canvas.ZIndex="2"/>
                     <Canvas x:Name="DividerLayer" Canvas.ZIndex="3"/>
@@ -219,6 +228,7 @@
                         <ScrollViewer x:Name="HostEditor" Background="Transparent" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
                     </Grid>
                 </Grid>
+                </SplitView>
             </SplitView>
             <Grid x:Name="Splitter" Grid.Row="1" HorizontalAlignment="Left" Width="8" Background="Transparent"/>
             <Grid x:Name="Preferences" Grid.Row="1" Visibility="Collapsed">

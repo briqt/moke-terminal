@@ -1,0 +1,85 @@
+<UserControl x:Class="MokeTerminal.FileInspector"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MokeTerminal" IsTabStop="False"
+    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+    <Grid BorderThickness="1,0,0,0" BorderBrush="{ThemeResource Edge}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Border x:Name="Cover" Grid.RowSpan="5" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                Visibility="Collapsed"/>
+        <Grid x:Name="Bar" Margin="8,4,6,3" MinHeight="32">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="Trail" Background="Transparent">
+                <StackPanel x:Name="Crumbs" Orientation="Horizontal" VerticalAlignment="Center"/>
+            </Grid>
+            <StackPanel x:Name="Tools" Grid.Column="1" Orientation="Horizontal" Spacing="1">
+                <Button x:Name="Follow" Style="{StaticResource Tool}" Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE8AA;" FontSize="14"/>
+                </Button>
+                <Button x:Name="FilterButton" Style="{StaticResource Tool}">
+                    <FontIcon Glyph="&#xE71C;" FontSize="14"/>
+                </Button>
+                <Button x:Name="Refresh" Style="{StaticResource Tool}">
+                    <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                </Button>
+                <Button x:Name="More" Style="{StaticResource Tool}">
+                    <FontIcon Glyph="&#xE712;" FontSize="14"/>
+                </Button>
+            </StackPanel>
+            <TextBox x:Name="PathBox" Grid.ColumnSpan="2" Visibility="Collapsed" IsTextPredictionEnabled="False"
+                     IsSpellCheckEnabled="False" Padding="6,3"/>
+        </Grid>
+        <TextBox x:Name="Filter" Grid.Row="1" Margin="10,0,10,5" Padding="6,3"
+                 Visibility="Collapsed" IsTextPredictionEnabled="False" IsSpellCheckEnabled="False"/>
+        <StackPanel Grid.Row="2" Canvas.ZIndex="1" x:Name="MessageArea" Spacing="5" Margin="14,6,12,8" Visibility="Collapsed">
+            <TextBlock x:Name="MessageText" TextWrapping="Wrap" Style="{StaticResource Subtle}"
+                       AutomationProperties.LiveSetting="Polite"/>
+            <Button x:Name="Retry" HorizontalAlignment="Left" Visibility="Collapsed"/>
+        </StackPanel>
+        <ListView x:Name="Files" IsTabStop="True" Grid.Row="3" Margin="5,0,2,0" Background="Transparent"
+                  SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" IsItemClickEnabled="False"
+                  ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                  ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.IsHorizontalRailEnabled="False">
+            <ListView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsStackPanel CacheLength="1"/>
+                </ItemsPanelTemplate>
+            </ListView.ItemsPanel>
+            <ListView.Header>
+                <Button x:Name="Up" Style="{StaticResource Quiet}" Height="32" IsTabStop="False" Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" Spacing="9" Margin="9,0">
+                        <FontIcon Glyph="&#xE74A;" FontSize="14"/>
+                        <TextBlock Text=".." VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </ListView.Header>
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                    <Setter Property="Padding" Value="0"/>
+                    <Setter Property="Margin" Value="0"/>
+                    <Setter Property="Height" Value="32"/>
+                    <Setter Property="MinHeight" Value="32"/>
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <local:FileCell/>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        <Canvas x:Name="RubberBand" Grid.Row="3" Margin="5,0,2,0" IsHitTestVisible="False">
+            <Border x:Name="SelectionArea" BorderThickness="1" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                    Background="{ThemeResource Selected}" Visibility="Collapsed"/>
+        </Canvas>
+    </Grid>
+</UserControl>

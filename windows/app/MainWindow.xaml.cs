@@ -122,6 +122,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Changed += (_, e) =>
         {
             if (e.DidPresenterChange) Layout(Root.ActualWidth);
+            SyncFiles();
             Resize(e.DidPositionChange);
             if (e.DidSizeChange || e.DidPositionChange || e.DidPresenterChange) RememberBounds();
         };
@@ -203,6 +204,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         var value = msg.Field("value");
+        if (kind == "files") { inspector?.Receive(msg.Number("view"), value); return; }
         if (kind == "backupRefresh") { RefreshBackupData(value); return; }
         if (kind == "configChanged") { ConfigurationChanged(); return; }
         if (kind is "surfaceReady" or "surfaceReleased" or "surfaceFallback")
@@ -559,6 +561,7 @@ public sealed partial class MainWindow : Window
 
     internal void UpdateHeader()
     {
+        SyncFiles();
         ArrangeRows();
         foreach (var row in sessions) row.HighlightRow(!offTerminal && current == row);
         HostsSelected.Visibility = browsing ? Visibility.Visible : Visibility.Collapsed;
@@ -619,6 +622,7 @@ public sealed partial class MainWindow : Window
         }
         ulong sample = previewSurface.Stop();
         if (sample != 0) detach.Enqueue(sample);
+        inspector?.Leave();
         pageStrip.Stop();
         elapsed.Stop();
         placement.Stop();

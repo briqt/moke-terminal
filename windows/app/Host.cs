@@ -239,6 +239,7 @@ internal sealed class Host
     {
         if (polling || handle == 0) return;
         polling = true;
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             for (int i = 0; i < 128 && handle != 0; ++i)
@@ -293,6 +294,10 @@ internal sealed class Host
                     if (Phase == ClosePhase.Saving && writes == 0) AdvanceShutdown();
                 }
                 else if (!Closing) Received?.Invoke(message);
+                // Leave time for layout and keyboard input between batches
+                // of directory rows, even when the native queue stays full.
+                if (message.Str("event") == "files" &&
+                    System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 4) break;
             }
             if (handle != 0) Schedule();
         }

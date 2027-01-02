@@ -120,6 +120,9 @@
                 <Setter Property="Height" Value="28"/>
                 <Setter Property="Width" Value="28"/>
             </Style>
+            <Style TargetType="Button" x:Key="SelectedFileTool" BasedOn="{StaticResource Tool}">
+                <Setter Property="Background" Value="{ThemeResource Selected}"/>
+            </Style>
             <Style TargetType="TextBlock" x:Key="Subtle">
                 <Setter Property="FontSize" Value="12"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>

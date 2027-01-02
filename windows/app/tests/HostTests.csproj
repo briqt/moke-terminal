@@ -8,6 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../FileListing.cs" Link="FileListing.cs" />
+    <EmbeddedResource Include="../../../core/crates/moke-desktop/src/file_panel/presentation/listing.json" LogicalName="listing.json" />
     <Compile Include="../PaneKeyboard.cs" Link="PaneKeyboard.cs" />
     <Compile Include="../WindowMessages.cs" Link="WindowMessages.cs" />
     <Compile Include="../PaneLayout.cs" Link="PaneLayout.cs" />

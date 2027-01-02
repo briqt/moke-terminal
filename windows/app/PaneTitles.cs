@@ -188,7 +188,7 @@ public sealed partial class MainWindow
             ? shown.EnumerateArray().Select(id => id.GetUInt64()).ToHashSet() : [];
         double scale = Root.XamlRoot.RasterizationScale;
         double start = PageContent.TransformToVisual(Root).TransformPoint(default).X;
-        double end = Root.ActualWidth - AppWindow.TitleBar.RightInset / scale -
+        double end = Root.ActualWidth - AppWindow.TitleBar.RightInset / scale - FileToolWidth -
             (FindButton.Visibility == Visibility.Visible ? FindButton.Width + 8 : 0);
         var paper = PaperBrush();
         foreach (var pane in visible)

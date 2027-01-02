@@ -162,7 +162,7 @@ public sealed partial class MainWindow
         TitleHeight.Height = new GridLength(WindowLayout.CaptionPixels(title.Height, scale) / scale);
         double left = title.LeftInset / scale, right = title.RightInset / scale;
         host.Check(Native.moke_measure((uint)Math.Round(96 * scale), 80, 1, (uint)font, out var grid));
-        sidebarLimit = WindowLayout.SidebarLimit(width, scale, grid.Width);
+        sidebarLimit = WindowLayout.SidebarLimit(width - FileSpace, scale, grid.Width);
         bool wasNarrow = narrow;
         narrow = sidebarLimit < sidebarWidth;
         if (narrow != wasNarrow) UpdateHeading();
@@ -191,6 +191,9 @@ public sealed partial class MainWindow
         Tools.Margin = new Thickness(left, 0, 0, captionGap);
         Tools.Width = docked ? sidebarWidth : 116;
         SettingsBack.Margin = new Thickness(left + 8, 0, right + 8, captionGap);
+        LayoutFiles(width - (docked ? sidebarWidth : 0), scale);
+        FileButton.Margin = new Thickness(0, 0, right + 8, captionGap);
+        right += FileToolWidth;
         FindButton.Margin = new Thickness(0, 0, right + 8, captionGap);
         Heading.Margin = new Thickness(left + Tools.Width + 14, 0, right + 44, captionGap);
         SessionTitle.MaxWidth = Math.Max(32, (width - left - Tools.Width - right - 46) * 0.65);
@@ -232,6 +235,8 @@ public sealed partial class MainWindow
             return new RectInt32(r.X, r.Y, r.Width, r.Height);
         }
         RectInt32[] hits = settings ? [Hit(SettingsBack)] : [Hit(Toggle), Hit(Add), Hit(Drop)];
+        if (!settings && FileButton.Visibility == Visibility.Visible && FileButton.ActualWidth > 0)
+            hits = [.. hits, Hit(FileButton)];
         if (!settings && FindButton.Visibility == Visibility.Visible && FindButton.ActualWidth > 0)
             hits = [.. hits, Hit(FindButton)];
         if (Splits && !offTerminal)
@@ -389,6 +394,7 @@ public sealed partial class MainWindow
     {
         if (settings && (WindowShortcuts.SettingsBack(vk, mods) ||
             ((mods, vk) == (0, 13) && SettingsBack.FocusState != FocusState.Unfocused))) return BackFromSettings;
+        if (FileShortcut(vk, mods) is { } fileAction) return fileAction;
         if (PaneShortcut(vk, mods) is { } paneAction) return paneAction;
         int digit = (int)vk - '1';
         return WindowShortcuts.For(vk, mods, view.HasFocus, view.Finding) switch
