@@ -369,7 +369,7 @@ impl Window {
             self.copies.disconnect(pane)
         };
         for effect in copies {
-            self.copy_effect(pane, effect);
+            self.copy_effect(pane, effect, None);
         }
         if let Some(active) = self.batches.get_mut(&pane) {
             let steps = active.batch.stop(&mut self.browser, self.now);
@@ -623,7 +623,7 @@ impl Window {
                 return self.change(scope, Change::Delete(keys(names, true)?));
             }
             Preview { key } => return self.preview(scope, checked(key, false)?),
-            Open { key } => return self.open_file(scope, checked(key, false)?),
+            Open { key, handler } => return self.open_file(scope, checked(key, false)?, handler),
             Reveal { key } => {
                 let names = key
                     .map(|name| checked(name, false))

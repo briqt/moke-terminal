@@ -1475,6 +1475,59 @@ impl Full {
 }
 
 #[test]
+fn an_edited_retry_checks_the_view_host_and_revision_before_changing_ports() {
+    let mut p = Probe::new("edited-retry");
+    let next = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let saved = p.call(telnet(port))["data"].take();
+    let (hang_up, end) = channel::channel();
+    let greeted = std::thread::spawn(move || greet(&server, &end));
+    assert_eq!(
+        p.call(json!({"op":"open","view":1,"host":saved}))["status"],
+        "ok"
+    );
+    p.show(1);
+    p.until("original screen", |p| p.shown.1.contains("said before"));
+    let attempt = p.rows[&1]["attempt"].clone();
+    let mut retry = json!({"op":"restart","view":1,"attempt":attempt,"host":saved});
+    assert_eq!(p.call(retry.clone())["code"], "stale");
+    hang_up.send(()).unwrap();
+    p.until("offline", |p| p.rows[&1]["stage"] == "disconnected");
+    greeted.join().unwrap();
+    retry["attempt"] = json!(9999);
+    assert_eq!(p.call(retry.clone())["code"], "stale");
+    retry["attempt"] = attempt;
+    retry["host"]["id"] = "another".into();
+    assert_eq!(p.call(retry.clone())["code"], "invalid");
+    retry["host"] = saved.clone();
+    retry["host"]["source"] = "config".into();
+    assert_eq!(p.call(retry.clone())["code"], "invalid");
+
+    let mut change = telnet(next.local_addr().unwrap().port());
+    for key in ["source", "id", "revision"] {
+        change[key] = saved[key].clone();
+    }
+    let edited = p.call(change)["data"].take();
+    retry["host"] = saved;
+    p.shown = Default::default();
+    assert_eq!(p.call(retry.clone())["code"], "conflict");
+    p.show(1);
+    p.until("old screen after stale edit", |p| {
+        p.shown.1.contains("said before")
+    });
+
+    retry["host"] = edited;
+    let reply = p.call(retry);
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let (mut stream, _) = next.accept().unwrap();
+    std::io::Write::write_all(&mut stream, b"new port\r\n").unwrap();
+    p.show(1);
+    p.until("new port", |p| p.shown.1.starts_with("new port"));
+    assert!(!p.shown.1.contains("said before"));
+}
+
+#[test]
 fn a_session_that_ended_stays_until_the_next_one_can_be_used() {
     let gate = Gate::default();
     let mut p = gate.probe("again");

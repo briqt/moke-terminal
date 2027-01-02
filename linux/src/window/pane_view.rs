@@ -358,14 +358,22 @@ impl PaneView {
             });
         let remote = pane.group.is_some();
         self.details.set_visible(
-            pane.session["stage"] == "disconnected"
+            pane.edited.is_none()
+                && pane.session["stage"] == "disconnected"
                 && pane.session["failureDetail"]
                     .as_str()
                     .is_some_and(|s| !s.is_empty()),
         );
         let prompt = pane.prompt.clone();
         let control = pane.control.clone();
-        let state = pane.session.clone();
+        let mut state = pane.session.clone();
+        let failure = if pane.edited.is_some() {
+            state["reason"] = Value::Null;
+            state["alternative"] = Value::Null;
+            Some(tr("Host settings updated.", "主机设置已更新。").to_owned())
+        } else {
+            failure
+        };
         drop(panes);
         if self.current() {
             ui.select_current();

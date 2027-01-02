@@ -205,9 +205,9 @@ pub enum Work {
 pub enum Native {
     Copy(String),
     Insert(String),
-    Open(Item),
+    Open(Item, Option<u64>),
     Reveal(PathBuf),
-    Launch(u64),
+    Launch(u64, Option<u64>),
     ChooseSources,
     ChooseFolders,
     ChooseDirectory,

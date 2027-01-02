@@ -232,6 +232,8 @@ extension FileInspector {
             else if let text = value["moved"] as? String { owner?.feedback.show(text) }
         case "preview":
             if current == view && visible { preview.update(value,in:self,view:view) }
+        case "transferIssues":
+            if view == current && visible { transfers.issues(value,in:self) }
         case "resetTransfers", "transfer", "removeTransfer", "transfers", "drained":
             transfers.receive(value,in:self)
         default: break

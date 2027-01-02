@@ -49,12 +49,20 @@ impl Catalog {
         previous: Option<&Host>,
         retry: Retry,
     ) -> Result<Host> {
+        if retry == Retry::Edited
+            && (reference["source"] != "saved"
+                || previous.is_some_and(|old| {
+                    old.card["source"] != "saved" || old.card["id"] != reference["id"]
+                }))
+        {
+            return Err("invalid");
+        }
         let mut host = match previous {
-            Some(host) => self.reconnect(host).await?,
-            None => self.resolve(reference).await?,
+            Some(host) if retry != Retry::Edited => self.reconnect(host).await?,
+            _ => self.resolve(reference).await?,
         };
         let ssh = match retry {
-            Retry::Usual => false,
+            Retry::Usual | Retry::Edited => false,
             Retry::Ssh => true,
             Retry::Shell => previous.ok_or("stale")?.card["sshFallback"] == true,
         };
@@ -77,6 +85,21 @@ impl sessions::Sessions {
             return Ok(None);
         }
         self.first(host.clone()).await.map(Some)
+    }
+
+    /// An edit can authorize a new route, but it cannot carry a prior
+    /// server, attachment or fallback over to that route.
+    pub async fn open_retry(
+        &self,
+        host: Host,
+        previous: Option<&sessions::Link>,
+        retry: Retry,
+    ) -> Result<Arc<sessions::Link>> {
+        let previous = previous.filter(|old| {
+            retry != Retry::Edited
+                || old.host.same_route(&host) && old.host.check_launch(&host.card).is_ok()
+        });
+        self.open_link(host, previous, retry.plain_reason()).await
     }
 
     pub async fn open_link(

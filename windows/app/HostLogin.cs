@@ -196,7 +196,7 @@ public sealed partial class MainWindow
             }
             if (!host.Send("keys", complete: Complete)) Complete(default);
         }
-        add.Click += (_, _) => AddKey(page, add, saved =>
+        add.Click += (_, _) => AddKey(page, add, list, saved =>
         {
             ++version;
             errors.Children.Clear();
@@ -339,7 +339,7 @@ public sealed partial class MainWindow
         return new Border { Style = StyleFor("GroupStyle"), Padding = new Thickness(12), Child = body };
     }
 
-    private void AddKey(StackPanel page, Button add, Action<KeyChoice> saved)
+    private void AddKey(StackPanel page, Button add, ComboBox list, Action<KeyChoice> saved)
     {
         if (page != editPage || hostWrite || cancelKey != null || host.Closing) return;
         var draft = HostEditor.Content;
@@ -382,21 +382,26 @@ public sealed partial class MainWindow
         actions.Children.Add(cancel);
         form.Children.Add(actions);
 
-        bool Active() => page == editPage && ReferenceEquals(HostEditor.Content, form);
+        // As in FormPage, stretch the scroll content first. Only the
+        // inner form is width-limited and centered within the viewport.
+        var surface = new Grid { Children = { form } };
+        bool Active() => page == editPage && ReferenceEquals(HostEditor.Content, surface);
         void Error(string code)
         {
             errors.Children.Clear();
             errors.Children.Add(Bar(Strings.HostError(code), false));
             errors.StartBringIntoView();
         }
-        void Back()
+        void Back(KeyChoice? key = null)
         {
             if (!Active() || hostWrite) return;
             pass.Password = pem.Text = "";
             cancelKey = null;
+            if (key != null) saved(key);
             HostEditor.Content = draft;
+            editorFocus = key == null ? add : list;
+            HostEditor.UpdateLayout();
             HostEditor.ChangeView(null, offset, null, true);
-            editorFocus = add;
             FocusHosts();
         }
         file.Click += async (_, _) =>
@@ -429,9 +434,7 @@ public sealed partial class MainWindow
                 HostEditor.IsEnabled = true;
                 if (!Active()) return;
                 if (!result.Ok()) { Error(result.Str("code")); return; }
-                var key = KeyChoice.Read(result.Field("data"));
-                Back();
-                saved(key);
+                Back(KeyChoice.Read(result.Field("data")));
             }
             hostWrite = true;
             HostEditor.IsEnabled = false;
@@ -443,8 +446,9 @@ public sealed partial class MainWindow
                 Error("busy");
             }
         }
-        cancelKey = Back;
-        HostEditor.Content = form;
+        cancelKey = () => Back();
+        HostEditor.Content = surface;
+        HostEditor.UpdateLayout();
         HostEditor.ChangeView(null, 0, null, true);
         editorFocus = name;
         FocusHosts();

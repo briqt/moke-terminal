@@ -59,6 +59,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     pub(super) async fn begin(&mut self, mut c: Command) -> Result<()> {
         let view = c.view;
         let mut old = None;
+        let edited = c.op == Op::Restart && c.args.get("host").is_some();
+        let busy = if edited { "stale" } else { "busy" };
         if c.op == Op::Open {
             if view <= self.high || view >= 1 << 62 {
                 return Err("already_open");
@@ -68,35 +70,47 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 self.copy_shell(&mut c.args)?;
             }
         } else if self.starting.contains_key(&view) || self.chosen_for(view) {
-            return Err("busy");
+            return Err(busy);
         } else if let Some(p) = self.panes.get(&view) {
             if !p.stage.terminal() || p.opening.is_some() {
-                return Err("busy");
+                return Err(busy);
             }
             old = p.remote.as_ref().map(|(login, _)| &login.host);
         } else if !self.failed.contains_key(&view) {
             return Err("missing");
         }
         if c.op == Op::Restart
+            && !edited
             && !self.panes.contains_key(&view)
             && let Some(shell) = self.deferred_shell(view)
         {
             c.args["shell"] = shell.into();
         }
         let pane = self.panes.get(&view);
-        let retry = remote::Retry::requested(
-            &c.args,
-            pane.and_then(|p| p.remote.as_ref().map(|(login, _)| login.as_ref())),
-            pane.and_then(|p| p.link()).map(AsRef::as_ref),
-            pane.and_then(|p| p.reason).unwrap_or_default(),
-        )?;
-        let reference = match c.op {
-            Op::Open => c.args.get("host").cloned(),
-            _ => old
-                .map(|host| host.card.clone())
-                .or_else(|| self.failed.get(&view).filter(|v| v.is_object()).cloned()),
-        }
-        .unwrap_or_default();
+        let (retry, reference) = if edited {
+            let prior = old.map(|h| &h.card).or_else(|| self.failed.get(&view));
+            let retry = remote::Retry::edited(
+                &c.args,
+                prior.unwrap_or(&Value::Null),
+                pane.map_or(0, |p| p.attempt),
+                true,
+            )?;
+            (retry, c.args["host"].take())
+        } else {
+            let retry = remote::Retry::requested(
+                &c.args,
+                pane.and_then(|p| p.remote.as_ref().map(|(login, _)| login.as_ref())),
+                pane.and_then(|p| p.link()).map(AsRef::as_ref),
+                pane.and_then(|p| p.reason).unwrap_or_default(),
+            )?;
+            let reference = match c.op {
+                Op::Open => c.args.get("host").cloned(),
+                _ => old
+                    .map(|host| host.card.clone())
+                    .or_else(|| self.failed.get(&view).filter(|v| v.is_object()).cloned()),
+            };
+            (retry, reference.unwrap_or_default())
+        };
         let old = old.cloned();
         let mut size = self.initial_size(view);
         if c.op == Op::Open {
@@ -160,7 +174,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             let restored = self.restore_target(view).filter(|_| old.is_none()).cloned();
             tokio::spawn(async move {
                 let found = guarded(async move {
-                    let host = if let Some(remote) = restored {
+                    let host = if edited {
+                        catalog.opening(&reference, old.as_ref(), retry).await?
+                    } else if let Some(remote) = restored {
                         remote.resolve(&catalog).await?
                     } else if let Some(target) = reference.get("default") {
                         catalog.resolve_default(target).await?

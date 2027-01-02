@@ -50,7 +50,7 @@ import CMoke
     private(set) var paused = false
     private var pausedPrompt: Payload?
     var requestClose: ((SessionRow) -> Void)?
-    var showHosts: (() -> Void)?
+    var showHosts: ((SessionRow?) -> Void)?
     var updateHeader: (() -> Void)?
     var restorePageFocus: (() -> Void)?
     var changeDefault: (() -> Void)?

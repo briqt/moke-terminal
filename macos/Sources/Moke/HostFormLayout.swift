@@ -63,11 +63,10 @@ import AppKit
         return group
     }
 
-    // Accessory rows outside a box share the same right edge. Actions may
-    // use the label column as well when a narrow window needs the space.
-    static func accessory(_ view: NSView, actions: Bool = false) -> NSStackView {
+    // Accessory rows outside a box align with the input fields.
+    static func accessory(_ view: NSView) -> NSStackView {
         let row = NSStackView(views: [view])
-        let left = padding + (actions ? 0 : inputInset)
+        let left = padding + inputInset
         row.edgeInsets = NSEdgeInsets(top: 0, left: left, bottom: 0, right: padding)
         view.widthAnchor.constraint(equalTo: row.widthAnchor, constant: -left - padding).isActive = true
         return row

@@ -10,6 +10,7 @@ pub(super) struct Launcher {
     origin: Focus,
     actions: gio::SimpleActionGroup,
     sections: [gio::Menu; 2],
+    more: gtk::Button,
     requests: [Option<u64>; 2],
 }
 
@@ -21,7 +22,7 @@ fn selected_host(data: &Value, target: &Value) -> Option<Value> {
     };
     let mut matches = cards.as_array()?.iter().filter(|c| c[field] == id);
     let host = matches.next()?;
-    if matches.next().is_some() || (field == "name" && host["mode"] != "native") {
+    if matches.next().is_some() || (field == "name" && !defaults::configured(host)) {
         return None;
     }
     Some(host.clone())
@@ -76,7 +77,9 @@ impl Window {
         model.append_section(Some(tr("Local shells", "本机 Shell")), &shells);
         model.append_section(Some(tr("Hosts", "主机")), &hosts);
         let more = gio::Menu::new();
-        more.append(Some(tr("All hosts…", "全部主机…")), Some("launcher.hosts"));
+        let last = gio::MenuItem::new(None, None);
+        last.set_attribute_value("custom", Some(&"all-hosts".to_variant()));
+        more.append_item(&last);
         if self.deck.is_some() {
             more.append(
                 Some(tr(
@@ -88,6 +91,15 @@ impl Window {
         }
         model.append_section(None, &more);
         let popup = gtk::PopoverMenu::from_model(Some(&model));
+        let more = gtk::Button::builder()
+            .label(tr("All hosts…", "全部主机…"))
+            .action_name("launcher.hosts")
+            .css_classes(["flat"])
+            .build();
+        if let Some(label) = more.child().and_downcast::<gtk::Label>() {
+            label.set_xalign(0.);
+        }
+        popup.add_child(&more, "all-hosts");
         popup.connect_map(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -102,9 +114,21 @@ impl Window {
                     menu,
                     move |_, _| {
                         menu.popdown();
-                        ui.show_hosts();
+                        ui.launch_hosts(false);
                     }
                 ));
+                let create = gio::SimpleAction::new("add", None);
+                create.connect_activate(glib::clone!(
+                    #[weak]
+                    ui,
+                    #[weak]
+                    menu,
+                    move |_, _| {
+                        menu.popdown();
+                        ui.launch_hosts(true);
+                    }
+                ));
+                actions.add_action(&create);
                 actions.add_action(&show);
                 menu.insert_action_group("launcher", Some(&actions));
                 let requests = [
@@ -116,6 +140,7 @@ impl Window {
                     origin: ui.pane().focus.get(),
                     actions,
                     sections: [shells.clone(), hosts.clone()],
+                    more: more.clone(),
                     requests,
                 }));
             }
@@ -136,6 +161,32 @@ impl Window {
         ));
         button.set_popover(Some(&popup));
         button
+    }
+
+    pub(super) fn launch_hosts(self: &Rc<Self>, add: bool) {
+        if self.guard_editor(false, move |ui| ui.launch_hosts(add)) {
+            return;
+        }
+        self.show_hosts();
+        let h = &self.controls.hosts;
+        h.from_pane.take();
+        h.reveal_host.take();
+        if h.editing_page() {
+            self.show_browse_page();
+        }
+        if add {
+            self.open_editor(None);
+        } else {
+            h.filter.set_text("");
+            h.filter.grab_focus();
+            if let Some(list) = h
+                .pages
+                .child_by_name("list")
+                .and_downcast::<gtk::ScrolledWindow>()
+            {
+                list.vadjustment().set_value(0.);
+            }
+        }
     }
 
     fn dismiss_launcher(&self) {
@@ -166,6 +217,15 @@ impl Window {
         let data = &reply["data"];
         if group == 0 {
             self.settings.remember_shells(data);
+        }
+        if group == 1 {
+            let (label, action) = if data["menuAdd"] == true {
+                (tr("Add host…", "添加主机…"), "launcher.add")
+            } else {
+                (tr("All hosts…", "全部主机…"), "launcher.hosts")
+            };
+            p.more.set_label(label);
+            p.more.set_action_name(Some(action));
         }
         let section = p.sections[group].clone();
         let actions = p.actions.clone();
@@ -270,7 +330,7 @@ impl Window {
         } else {
             for target in data["menu"].as_array().into_iter().flatten() {
                 if let Some(card) = selected_host(data, target) {
-                    add(&defaults::label(&card), Target::Host(card), false);
+                    add(&defaults::menu_label(&card), Target::Host(card), false);
                 }
             }
         }
@@ -282,8 +342,8 @@ impl Window {
 #[test]
 fn menu_identity_never_falls_back_to_an_address_or_display_label() {
     let data = json!({"hosts":[{"id":"a","name":"lab","address":"example.invalid"}],
-        "config":[{"name":"lab","mode":"native","id":"b","address":"example.invalid"},
-        {"name":"unsupported","mode":"local","id":"c"}]});
+        "config":[{"name":"lab","source":"config","mode":"native","id":"b","address":"example.invalid"},
+        {"name":"unsupported","source":"config","mode":"local","id":"c"}]});
     assert_eq!(
         selected_host(&data, &json!({"host":"a"})).unwrap()["id"],
         "a"
@@ -294,6 +354,19 @@ fn menu_identity_never_falls_back_to_an_address_or_display_label() {
     );
     assert!(selected_host(&data, &json!({"host":"lab"})).is_none());
     assert!(selected_host(&data, &json!({"sshConfig":"unsupported"})).is_none());
+    let mut available = data.clone();
+    let local = &mut available["config"][1];
+    local["localSsh"] = true.into();
+    local["user"] = "dev".into();
+    local["address"] = "example.invalid".into();
+    local["port"] = 22.into();
+    assert_eq!(defaults::menu_label(local), "unsupported");
+    local["menuShowAddress"] = true.into();
+    assert!(defaults::menu_label(local).contains("example.invalid"));
+    assert_eq!(
+        selected_host(&available, &json!({"sshConfig":"unsupported"})).unwrap()["id"],
+        "c"
+    );
     let mut ambiguous = data.clone();
     ambiguous["config"][1] = data["config"][0].clone();
     assert!(selected_host(&ambiguous, &json!({"sshConfig":"lab"})).is_none());

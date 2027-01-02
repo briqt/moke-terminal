@@ -144,12 +144,15 @@ impl Pane {
                 Found::Staged(link) => link,
                 Found::Host(host) => {
                     let previous = w.panes.get(&view).filter(|_| again);
-                    let reason = retry.and_then(crate::remote::Retry::plain_reason);
+                    let retry = retry.unwrap_or_default();
                     let previous = previous.and_then(|p| p.link()).map(|link| &**link);
-                    if let Some(saved) = w.restore_target(view).filter(|_| previous.is_none()) {
+                    if retry != crate::remote::Retry::Edited
+                        && previous.is_none()
+                        && let Some(saved) = w.restore_target(view)
+                    {
                         d.sessions.restore(*host, saved).await?
                     } else {
-                        d.sessions.open_link(*host, previous, reason).await?
+                        d.sessions.open_retry(*host, previous, retry).await?
                     }
                 }
                 Found::Shell(_) => unreachable!(),
