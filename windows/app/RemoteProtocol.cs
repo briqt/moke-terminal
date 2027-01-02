@@ -50,6 +50,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal int Line { get; init; }
     internal bool SystemGroup { get; init; }
     internal bool Hidden { get; init; }
+    internal bool MenuShowAddress { get; init; }
     internal bool Tmux { get; init; }
     internal string Auth { get; init; } = "password";
     internal bool PasswordSaved { get; init; }
@@ -109,7 +110,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
         return new(item.Str("id"), item.Str("revision"), item.Str("name"), item.Str("group"),
             item.Str("address"), item.Int("port"), item.Str("user"), last)
         {
-            Source = source, Mode = mode, Reason = item.Str("reason"), ReasonFile = item.Str("reasonFile"),
+            Source = source, Mode = mode, MenuShowAddress = item.Flag("menuShowAddress"), Reason = item.Str("reason"), ReasonFile = item.Str("reasonFile"),
             ReasonJump = item.Str("reasonJump"), Route = item.Str("route"),
             Protocol = protocol, Charset = item.Str("telnetCharset"), Backspace = item.Str("telnetBackspace"),
             Login = item.Str("loginCommand"), Forwards = item.Str("forwardPorts"),

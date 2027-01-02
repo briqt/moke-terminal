@@ -23,6 +23,8 @@ internal static partial class Strings
         string all = string.Join(Separator, names);
         return Zh ? $"同时导入私钥（{all}）" : $"Also import the private {(names.Length == 1 ? "key" : "keys")} ({all})";
     }
+    internal static string ReadingKeys(int current, int count) => Zh ? $"正在读取私钥 {current}/{count}…" :
+        $"Reading private keys {current}/{count}…";
     internal static string ImportKeysNote => Zh ? "私钥将加密保存在本机。" : "Private keys are stored encrypted on this device.";
     internal static string KeysTitle => Zh ? "选择私钥" : "Select private keys";
     internal static string KeysHint(int hosts, int keys) => Zh ? $"已导入 {hosts} 台主机。以下私钥需要导入，或选择已保存的密钥。" :

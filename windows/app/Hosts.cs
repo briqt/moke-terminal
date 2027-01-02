@@ -6,6 +6,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Windows.System;
 
 namespace MokeTerminal;
@@ -23,7 +24,8 @@ public sealed partial class MainWindow
     private string listError = "", configError = "";
     private int represented;
     private bool? expandedConfiguration;
-    private readonly List<Action> cardUpdates = [];
+    private sealed record CardControls(string Source, string Id, Button Open, Button? More, Action Update);
+    private readonly List<CardControls> hostCards = [];
 
     private void SetupHostPage()
     {
@@ -110,12 +112,17 @@ public sealed partial class MainWindow
 
     internal bool FindSupported { get; private set; }
 
-    internal void ShowHosts()
+    private enum HostPageAction { Resume, Search, Add }
+
+    internal void ShowHosts() => OpenHostList(HostPageAction.Resume);
+
+    private void OpenHostList(HostPageAction action)
     {
-        if (ShowsBackups && DeferBackupLeave(ShowHosts)) return;
+        if (ShowsBackups && DeferBackupLeave(() => OpenHostList(action))) return;
+        if (action != HostPageAction.Resume && hostForm && DeferHostLeave(() => OpenHostList(action))) return;
         bool entering = !browsing;
         if (!remoteEnabled || host.Closing || modal) return;
-        if (!Bind(null)) { RetryBinding(ShowHosts); return; }
+        if (!Bind(null)) { RetryBinding(() => OpenHostList(action)); return; }
         if (narrow && expandOnce)
         {
             expandOnce = false;
@@ -135,6 +142,12 @@ public sealed partial class MainWindow
         }
         if (entering) EnterPage(networksVisible ? NetworkPanel : editingHost ? HostEditor : HostList);
         WatchNetworks();
+        if (action == HostPageAction.Add && !editingHost) { EditHost(null); return; }
+        if (action == HostPageAction.Search && !editingHost)
+        {
+            HostSearch.Text = "";
+            HostList.ChangeView(null, 0, null, true);
+        }
         FocusHosts();
     }
 
@@ -242,8 +255,38 @@ public sealed partial class MainWindow
     private void DrawCards()
     {
         if (!browsing || cardColumns == 0) return;
+        var focused = FocusManager.GetFocusedElement(Root.XamlRoot) as Button;
+        int index = focused == null ? -1 : hostCards.FindIndex(c => c.Open == focused || c.More == focused);
+        var previous = index < 0 ? null : hostCards[index];
+        var state = focused?.FocusState ?? FocusState.Unfocused;
+        double offset = HostList.VerticalOffset;
+        RenderCards();
+        if (previous == null) return;
+
+        // Replacing the cards moves WinUI focus to the first toolbar button.
+        // Restore the same action by source and ID, unless the user moved on.
+        var fallback = FocusManager.GetFocusedElement(Root.XamlRoot);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () =>
+        {
+            if (!browsing || editingHost || modal || host.Closing ||
+                FocusManager.GetFocusedElement(Root.XamlRoot) != fallback) return;
+            var card = hostCards.Find(c => c.Source == previous.Source && c.Id == previous.Id);
+            if (card == null)
+            {
+                if (index < hostCards.Count) hostCards[index].Open.Focus(state);
+                else HostSearch.Focus(state);
+                return;
+            }
+            var target = previous.More == focused && card.More != null ? card.More : card.Open;
+            target.Visibility = Visibility.Visible;
+            if (target.Focus(state)) HostList.ChangeView(null, offset, null, true);
+        });
+    }
+
+    private void RenderCards()
+    {
         Cards.Children.Clear();
-        cardUpdates.Clear();
+        hostCards.Clear();
         string search = HostSearch.Text.Trim();
         bool Matches(string text) => text.Contains(search, StringComparison.CurrentCultureIgnoreCase);
         void HeadingFor(string title) => Cards.Children.Add(new TextBlock
@@ -276,7 +319,11 @@ public sealed partial class MainWindow
             HeadingFor(Strings.Local);
             Cards.Children.Add(local);
         }
-        if (savedHosts == null) return;
+        if (savedHosts == null)
+        {
+            if (listError.Length == 0) ShowInitialLoading();
+            return;
+        }
         bool MatchHost(RemoteHost h) => Matches(h.Label) || Matches(h.Target) || Matches(h.Group) || Matches(h.Aliases);
         var saved = savedHosts.Where(MatchHost).ToList();
         if (saved.Count > 0)
@@ -335,6 +382,15 @@ public sealed partial class MainWindow
         }
     }
 
+    private async void ShowInitialLoading()
+    {
+        var loading = new TextBlock { Text = Strings.LoadingHosts, Style = StyleFor("Subtle"), Visibility = Visibility.Collapsed };
+        Cards.Children.Add(loading);
+        await Task.Delay(1000);
+        if (!host.Closing && browsing && savedHosts == null && loading.Parent == Cards)
+            loading.Visibility = Visibility.Visible;
+    }
+
     private void DrawGroups(List<RemoteHost> entries)
     {
         var groups = entries.GroupBy(h => h.SystemGroup ? Strings.SystemConfiguration : h.Group).ToList();
@@ -384,7 +440,7 @@ public sealed partial class MainWindow
 
     private void UpdateCardStatus()
     {
-        foreach (var update in cardUpdates) update();
+        foreach (var card in hostCards) card.Update();
     }
 
     private static void ShowDetails(RemoteHost target, Button sender)
@@ -457,7 +513,6 @@ public sealed partial class MainWindow
                 : Strings.LastConnection(target?.Last ?? 0);
             AutomationProperties.SetName(open, $"{title} {count.Text} {detail}".TrimEnd());
         }
-        cardUpdates.Add(Update);
         Update();
 
         var actions = new MenuFlyout();
@@ -487,12 +542,17 @@ public sealed partial class MainWindow
             ActionItem(Strings.Delete, () => EditHost(target, true));
         }
         else if (id != catalog.Str("default")) ActionItem(Strings.SetDefault, () => SetDefault(id));
-        if (actions.Items.Count == 0) return frame;
+        if (actions.Items.Count == 0)
+        {
+            hostCards.Add(new(target?.Source ?? "shell", id, open, null, Update));
+            return frame;
+        }
         open.ContextFlyout = actions;
         var more = new Button { Style = StyleFor("Tool"), Content = new FontIcon { Glyph = "\uE712", FontSize = 14 },
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 9, 6, 0), Flyout = actions, Visibility = Visibility.Collapsed };
         Describe(more, Strings.More);
+        hostCards.Add(new(target?.Source ?? "shell", id, open, more, Update));
         layer.Children.Add(more);
         bool hover = false;
         void ShowMore()
