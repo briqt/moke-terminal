@@ -78,6 +78,7 @@ extension NSTextField {
     private weak var keyboard: PaneTitle?
     private weak var menuTitle: PaneTitle?
     private weak var pointed: PaneTitle?
+    private var voiceOver: NSKeyValueObservation?
     var fullScreen = false {
         didSet {
             if fullScreen == oldValue { return }
@@ -105,28 +106,23 @@ extension NSTextField {
     func setActive(_ value: Bool) {
         active = value
         pointer = value ? workspace?.window.mouseLocationOutsideOfEventStream : nil
-        refreshPointer()
-        for title in titles.values { updateActions(title) }
+        refreshPointer(force:true)
     }
 
     func keyboardChanged(_ view: NSView?) {
         let target = view.flatMap { view in titles.values.first { view === $0 || view.isDescendant(of:$0) } }
         if target === keyboard { return }
-        let old = keyboard
         keyboard = target
-        if let old { updateActions(old) }
-        if let target { updateActions(target) }
+        updateActions()
     }
 
     func trackingMenu(_ target: PaneTitle?) {
-        let old = menuTitle
         menuTitle = target
-        if let old { updateActions(old) }
-        if let target { updateActions(target) }
-        if target == nil { point(workspace?.window.mouseLocationOutsideOfEventStream) }
+        if target == nil { pointer = workspace?.window.mouseLocationOutsideOfEventStream }
+        refreshPointer(force:true)
     }
 
-    private func refreshPointer() {
+    private func refreshPointer(force: Bool = false) {
         let target = pointer.flatMap { p -> PaneTitle? in
             if let panel = workspace?.files, panel.overlaid, panel.visible,
                panel.body.bounds.contains(panel.body.convert(p,from:nil)) { return nil }
@@ -136,16 +132,22 @@ extension NSTextField {
                 return pane.bounds.contains(pane.convert(p, from:nil))
             }?.value
         }
-        if target === pointed { return }
-        let old = pointed
+        if !force && target === pointed { return }
         pointed = target
-        if let old { updateActions(old) }
-        if let target { updateActions(target) }
+        updateActions()
     }
 
-    private func updateActions(_ title: PaneTitle) {
-        let over = menuTitle.map { $0 === title } ?? (pointed === title)
-        title.showActions(active && (over || keyboard === title || NSWorkspace.shared.isVoiceOverEnabled))
+    private func updateActions() {
+        guard !titles.isEmpty, let current = workspace?.current else { return }
+        var facts: Payload = ["ask":"paneButtons", "views":Array(titles.keys),
+                              "foreground":active, "current":current.id,
+                              "reader":NSWorkspace.shared.isVoiceOverEnabled]
+        facts["menu"] = menuTitle?.row?.id
+        facts["pointer"] = pointed?.row?.id
+        facts["keyboard"] = keyboard?.row?.id
+        let answer = nativeAnswer(facts, moke_layout)
+        let shown = Set((answer["views"] as? [NSNumber] ?? []).map(\.uint64Value))
+        for (id, title) in titles { title.showActions(shown.contains(id)) }
     }
 
     func install(in window: NSWindow, above split: NSSplitViewController) {
@@ -154,6 +156,9 @@ extension NSTextField {
         let body = NSViewController()
         let root = NSView()
         body.view = root
+        voiceOver = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self] _, _ in
+            DispatchQueue.main.async { [weak self] in self?.updateActions() }
+        }
         window.acceptsMouseMovedEvents = true
         root.addTrackingArea(NSTrackingArea(rect:.zero, options:[.activeInKeyWindow,.mouseEnteredAndExited,.inVisibleRect],
                                            owner:self, userInfo:nil))
@@ -247,12 +252,18 @@ extension NSTextField {
                                      width:slot.width, height:min(slot.height, PaneLayout.strip))
             }
             title.update(workspace, row, width:slot.width, top:top)
-            updateActions(title)
         }
-        refreshPointer()
+        refreshPointer(force:true)
         fallback.stringValue = workspace.window.title
         fallback.isHidden = !positions.isEmpty
         needsLayout = true
+    }
+}
+
+// A neighboring pane can expand under the pointer after the first click.
+@MainActor private final class ClosePaneButton: NSButton {
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 1 { super.mouseDown(with:event) }
     }
 }
 
@@ -283,11 +294,16 @@ extension NSTextField {
         path.font = .systemFont(ofSize: 11)
         path.textColor = .secondaryLabelColor
         path.lineBreakMode = .byTruncatingHead
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        focusRingType = .exterior
         addSubview(caption)
         caption.clipsToBounds = true
         for view in [icon,name,path] { caption.addSubview(view) }
         for i in 0..<4 {
-            let button = NSButton(title: "", target: self, action: #selector(invoke(_:)))
+            let button = i == 3 ? ClosePaneButton() : NSButton()
+            button.target = self
+            button.action = #selector(invoke(_:))
             button.tag = i
             button.isBordered = false
             button.imagePosition = .imageOnly
@@ -303,6 +319,7 @@ extension NSTextField {
         self.row = row
         self.top = top
         self.width = width
+        setAccessibilityLabel(workspace.paneName(row) ?? row.sessionTitle)
         active = row === workspace.current
         attention = row.wantsUser || row.prompt != nil
         multiple = (workspace.tabs.tab(row.id)?.views.count ?? 0) > 1
@@ -333,6 +350,9 @@ extension NSTextField {
     }
 
     override var acceptsFirstResponder: Bool { multiple }
+    override var canBecomeKeyView: Bool { multiple && NSApp.isFullKeyboardAccessEnabled && super.canBecomeKeyView }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { bounds.fill() }
 
     func showActions(_ value: Bool) {
         guard show != value else { return }
@@ -371,14 +391,18 @@ extension NSTextField {
             descriptionData = nativeAnswer(input, moke_layout)
         }
         let actions = descriptionData["buttons"] as? [String] ?? []
+        let pinned = descriptionData["pinned"] as? [String] ?? []
+        var reserved: CGFloat = 0
         let captions = descriptionData["captions"] as? [String] ?? []
         for button in buttons.reversed() {
             let i = button.tag
             let restore = zoomed && i == 1
-            button.isHidden = !actions.contains(["split","zoom","more","close"][i])
+            let action = ["split","zoom","more","close"][i]
+            button.isHidden = !actions.contains(action)
             guard !button.isHidden else { continue }
             if i == 0 { button.isEnabled = workspace?.splitRequest(row, side:"right") != nil }
             let length: CGFloat = restore ? ceil(button.intrinsicContentSize.width) + 8 : 26
+            if pinned.contains(action) { reserved += length }
             x -= length
             let h = min(24, bounds.height)
             button.frame = NSRect(x:x,y:bounds.midY-h/2,width:length,height:h)
@@ -386,7 +410,7 @@ extension NSTextField {
         // Clip the existing label under the controls without fitting it again.
         caption.frame = NSRect(x:0,y:0,width:max(0,x),height:bounds.height)
         icon.frame = NSRect(x:10,y:center-8,width:16,height:16)
-        let available = max(0,bounds.width-38)
+        let available = max(0, bounds.width - 38 - trailing - reserved)
         name.fitCaption(captions, width:available)
         path.stringValue = descriptionData.string("directory")
         toolTip = [captions.first ?? "", input.string("directory")].filter { !$0.isEmpty }.joined(separator:"  ")
@@ -455,7 +479,8 @@ extension NSTextField {
 
     override func mouseDown(with event: NSEvent) {
         guard let workspace, let row else { return }
-        if row !== workspace.current { workspace.select(row) }
+        if row === workspace.current { workspace.pane.focusTerminal() }
+        else { workspace.select(row) }
         if event.clickCount == 2 { workspace.zoom(row) }
     }
 

@@ -139,9 +139,19 @@ extension Check {
         try wait("back from inspecting sibling") { w.canOperate && right.terminal.keyboardFocus }
         try require(w.panes.count == 2 && w.current === second, "cancel keeps both panes")
         try movePointer(w, to:nil)
+        try require(title.isAccessibilityElement() && title.accessibilityLabel() == w.paneName(first) &&
+                    (NSApp.isFullKeyboardAccessEnabled || !title.canBecomeKeyView), "title accessibility")
         try require(win.makeFirstResponder(title), "keyboard enters pane title")
         try checkTitleButtons(w, width:320..<CGFloat.infinity, visible:[0,1,2,3], row:first)
-        right.focusTerminal()
+        // AppKit may have made the clicked title the first responder.
+        guard let currentTitle = find(PaneTitle.self,in:root,{ $0.row === second }),
+              let click = NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:[],timestamp:0,
+                  windowNumber:win.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1) else {
+            throw Failure.failed("current title")
+        }
+        try require(win.makeFirstResponder(currentTitle), "click focus")
+        currentTitle.mouseDown(with:click)
+        try require(right.terminal.keyboardFocus, "clicking the current title returns the keyboard")
         try movePointer(w, to:right)
         try checkTitleButtons(w, width:320..<CGFloat.infinity, visible:[0,1,2,3])
         let menu = w.paneMenu()

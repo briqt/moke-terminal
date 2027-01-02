@@ -580,7 +580,7 @@ import CMoke
         }
         rows = rest
     }
-    private func paneName(_ row: SessionRow) -> String? {
+    func paneName(_ row: SessionRow) -> String? {
         guard let tab = tabs.tab(row.id), tab.views.count > 1, let index = tab.views.firstIndex(of: row.id) else { return nil }
         return String(format: label("panePosition"), row.sessionTitle, row.group, index + 1, tab.views.count)
     }
