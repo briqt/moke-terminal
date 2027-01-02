@@ -502,6 +502,31 @@ fn a_place_is_the_same_only_by_the_same_way() {
 }
 
 #[test]
+fn the_first_host_of_an_import_is_a_destination() {
+    let text =
+        "Host gate\n  HostName gate.example\nHost app\n  HostName app.example\n  ProxyJump gate\n";
+    let mut device = Device::new(json!([]));
+    assert_eq!(device.choose(text, &[]).first_host, None);
+    let done = device.choose(text, &[("app", Action::Add)]);
+    assert_eq!(done.added.len(), 2);
+    assert_eq!(device.record("app")["jumpHostId"], done.added[0]);
+    assert_eq!(done.first_host.as_ref(), Some(&done.added[1]));
+
+    let mut device = Device::new(json!([]));
+    let gate = device.choose(text, &[("gate", Action::Add)]);
+    assert_eq!(gate.first_host.as_ref(), gate.added.first());
+    let moved = text.replace("gate.example", "moved.example");
+    let update = device.choose(&moved, &[("gate", Action::Update)]);
+    assert_eq!(update.first_host, gate.first_host);
+
+    let mut device = Device::new(json!([]));
+    let app = device.accept("Host app\n  HostName app.example\n");
+    let done = device.choose(text, &[("gate", Action::Add), ("app", Action::Update)]);
+    assert_eq!((done.added.len(), done.updated.len()), (1, 1));
+    assert_eq!(done.first_host, app.first_host);
+}
+
+#[test]
 fn a_jump_host_comes_along_once() {
     let text = "
 Host gw
@@ -673,6 +698,7 @@ Host in
     let done = device.choose(text, &[("in", Action::Add)]);
     assert_eq!(done.added.len(), 2);
     assert_eq!(device.record("in")["jumpHostId"], json!(done.added[0]));
+    assert_eq!(done.first_host.as_ref(), Some(&done.added[1]));
 }
 
 #[test]

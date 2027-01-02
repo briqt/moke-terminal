@@ -606,6 +606,7 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             assert_eq!(saved("web")["address"], place.address);
             assert_eq!(saved("hop")["jump"]["address"], place.address);
             assert_eq!(saved("hop")["port"], 2222);
+            assert_eq!(done["firstHost"], saved("hop")["id"]);
             // One entry for each host: the saved one, which also answers to the names in the file.
             assert_eq!(list["represented"], 2);
             assert_eq!(saved("web")["aliases"], json!(["web", "www"]));
