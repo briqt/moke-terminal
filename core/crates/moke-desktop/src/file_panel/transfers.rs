@@ -692,7 +692,8 @@ impl Window {
             error
         };
         let event = json!({"kind":"transfer","task":task.id,"name":name,"target":target,"upload":task.upload,
-            "done":task.done,"total":task.total,"state":state,"error":error,"draining":task.draining});
+            "done":task.done,"total":task.total,"state":state,"error":error,"draining":task.draining,
+            "resume":task.done > 0 && task.restart.is_none(),"current":current});
         let event = if let Some(path) = path
             && task.state == State::Done
         {

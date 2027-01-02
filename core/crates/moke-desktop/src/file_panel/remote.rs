@@ -36,9 +36,18 @@ pub async fn export(
     name: String,
 ) -> Result<u64> {
     let (path, server) = origin(file, session)?;
-    page.export(path, name, id, server)
-        .await
-        .map_err(|e| remote_error(Context::Read, &e))
+    page.export(path, name, id, server).await.map_err(|e| {
+        #[cfg(target_os = "macos")]
+        if matches!(
+            e,
+            moke_kernel::files::FileError::Local {
+                kind: moke_kernel::files::LocalRefusal::Other
+            }
+        ) {
+            return "files.protectedCopyFailed";
+        }
+        remote_error(Context::Read, &e)
+    })
 }
 
 fn changed(file: &Selected, snapshot: &page::Snapshot) -> bool {

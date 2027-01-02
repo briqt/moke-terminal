@@ -195,13 +195,15 @@ private final class Endpoint {
     func key(_ focus: MokeFocus, _ key: UInt16, _ scalar: UInt32, _ modifiers: UInt8) {
         if let handle { check(moke_key(handle, focus, key, scalar, modifiers)) }
     }
-    func text(_ focus: MokeFocus, _ value: String, paste: Bool) {
-        guard let handle, !value.isEmpty else { return }
+    @discardableResult
+    func text(_ focus: MokeFocus, _ value: String, paste: Bool) -> Bool {
+        guard let handle, !value.isEmpty else { return false }
         var copy = value
         let result = copy.withUTF8 {
             moke_text(handle, focus, $0.baseAddress, $0.count, paste ? 1 : 0)
         }
         check(result)
+        return result == MOKE_OK
     }
     func presented(_ binding: UInt64, _ serial: UInt64) {
         if let handle { moke_presented(handle, binding, serial) }
@@ -279,3 +281,21 @@ extension Host {
     }
 }
 #endif
+
+extension Host {
+    /// The host owns the content until the preview closes. Copy the bytes
+    /// before giving any work to a background decoder. No handle escapes.
+    func fileContent(_ id:UInt64, view:UInt64, copy:Bool = false)->(Data,Bool)? {
+        guard let handle, id != 0 else { return nil }
+        var length = 0, path:UInt8 = 0
+        let status = moke_file_bytes(handle,view,id,copy ? 1 : 0,nil,0,&length,&path)
+        guard status == MOKE_MORE || status == MOKE_OK else { return nil }
+        var data = Data(count:length)
+        let code = data.withUnsafeMutableBytes { bytes in
+            moke_file_bytes(handle,view,id,copy ? 1 : 0,bytes.bindMemory(to:UInt8.self).baseAddress,
+                            bytes.count,&length,&path)
+        }
+        guard code == MOKE_OK && data.count == length else { return nil }
+        return (data,path != 0)
+    }
+}

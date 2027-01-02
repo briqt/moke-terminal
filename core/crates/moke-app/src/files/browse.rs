@@ -331,13 +331,13 @@ impl<D, I> Default for Browser<D, I> {
 }
 
 impl<D: Clone + Eq, I: Clone + Eq> Browser<D, I> {
-    pub(super) fn uncertain(&mut self, scope: Scope) {
+    pub(super) fn invalidate(&mut self, scope: Scope, explain_reload: bool) {
         if let Some(p) = self.pages.get_mut(&scope.pane)
             && p.revision == scope.revision
         {
             p.dirty = true;
-            p.uncertain = true;
-            p.notice = Some("files.unknownPending");
+            p.uncertain = explain_reload;
+            p.notice = explain_reload.then_some("files.unknownPending");
         }
     }
     /// Native actions and panel operations share the same serial space.

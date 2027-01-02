@@ -63,6 +63,7 @@ impl Window {
         }
         let viewer = &self.viewers[&pane];
         let mut value = json!({"kind":"preview","name":events::label(&viewer.file.item.name),"size":viewer.size,
+            "key":events::key(&viewer.file.item.name),"sizeLabel":viewer.size.map(text::bytes),
             "modified":viewer.file.detail.modified,"mode":viewer.file.detail.mode,"changed":viewer.changed});
         match effect {
             PreviewAction::Read {

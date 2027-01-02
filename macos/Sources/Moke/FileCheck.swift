@@ -232,6 +232,11 @@ extension Check {
             files.send("follow")
             try wait("follow terminal") { files.list.location?.following == true && files.list.rows.count == 15 }
         } else { throw Failure.failed("folder") }
+        if CommandLine.arguments.dropFirst(4).first == "actions" {
+            try checkActions(w,files,root:root,project:project,picture:picture)
+            print("File action checks passed")
+            return
+        }
         if Workspace.splits {
             w.pane.focusTerminal()
             try require(try shortcutForSplit(w),"split command")
@@ -341,7 +346,7 @@ extension Check {
         w.arrangeFiles()
         var example = original
         let server = "Atlas"
-        let location:Payload = ["source":"remote","host":server,"home":"/home/demo","location":["path":"/srv/projects/preview/releases/atlas"],"following":false,"sort":"name"]
+        let location:Payload = ["source":"remote","host":server,"home":"/home/demo","location":["path":"/srv/projects/preview/releases/atlas"],"following":false,"sort":"name","writable":true]
         example.location = FileLocation(location)
         example.status = nil
         example.error = nil
@@ -361,7 +366,7 @@ extension Check {
         list(example)
         try picture("02-remote")
         let menu = files.rowMenu()
-        try require(menu.items.contains { $0.title == fileLabel("download") && !$0.isEnabled } &&
+        try require(menu.items.contains { $0.title == fileLabel("download") && $0.isEnabled } &&
                     menu.items.contains { $0.title == fileLabel("copy") && $0.isEnabled },"file commands")
         let overlay = menuExample(menu,in:files)
         try picture("07-menu")
@@ -428,9 +433,7 @@ extension Check {
             } else {
                 y -= 25
                 let field = NSTextField(labelWithString:item.title)
-                // The picture previews the finished menu. The live menu
-                // above still verifies which actions are currently enabled.
-                field.textColor = .labelColor
+                field.textColor = item.isEnabled ? .labelColor : .disabledControlTextColor
                 field.frame = NSRect(x:22,y:y+3,width:180,height:18)
                 box.addSubview(field)
                 if !item.keyEquivalent.isEmpty {

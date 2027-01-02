@@ -519,13 +519,13 @@ impl Provider {
         match request {
             Call::Transfer { call } => self.transfer(source, call),
             Call::FileCreate { kind, read } if !matches!(kind, CreateKind::Download { .. }) => {
-                let name = match &kind {
-                    CreateKind::Shared { name } => name.as_str(),
-                    CreateKind::Cache { .. } => "preview",
+                let external_name = match &kind {
+                    CreateKind::Shared { name } => Some(name.as_str()),
+                    CreateKind::Cache { .. } => None,
                     _ => unreachable!(),
                 };
                 let token = self.next();
-                match self.copies.create(read, token, name) {
+                match self.copies.create(read, token, external_name) {
                     Ok(file) => Answer::File {
                         resource: token,
                         fd: HostFd::from(OwnedFd::from(file)),

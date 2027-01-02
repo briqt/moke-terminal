@@ -219,11 +219,12 @@ extension FileInspector: NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func openFolder(_ index: Int) {
-        guard let item = list.entry(index), item.folder else { return }
+        guard let item = list.entry(index), !editor.active else { return }
         send("enter",["key":item.key.value])
     }
 
     @objc func rememberPosition() {
+        if editor.active { body.needsLayout = true }
         guard !applying, shown, list.revision > 0 else { return }
         let y = scroll.contentView.bounds.minY
         let row = max(list.offset, table.row(at:NSPoint(x:6,y:y)))

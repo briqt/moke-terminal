@@ -26,7 +26,7 @@ struct FileLocation: Sendable {
     let host: String
     var home: String
     let path: FileKey?
-    let following, atTerminal: Bool
+    let following, atTerminal, writable: Bool
     let hidden: Bool
     let sort: String
     let reverse: Bool
@@ -39,6 +39,7 @@ struct FileLocation: Sendable {
         path = FileKey(raw: (body["location"] as? Payload)?["path"])
         following = body["following"] as? Bool == true
         atTerminal = body["atTerminal"] as? Bool == true
+        writable = body["writable"] as? Bool == true
         hidden = body["hidden"] as? Bool == true
         sort = body.string("sort")
         reverse = body["reverse"] as? Bool == true
@@ -154,7 +155,15 @@ struct FileListing: Sendable {
     }
 }
 
+// JSONSerialization creates an immutable tree. Only small control
+// messages cross as dictionaries. Row batches stay on the file queue.
+struct FileMessage: @unchecked Sendable {
+    let value: Payload
+    fileprivate init(_ body:Payload) { value = body }
+}
+
 enum FileUpdate: Sendable {
+    case action(FileMessage)
     case listing(String,FileListing)
     case copy(UInt64,String)
     case notice(FileStatus)
@@ -205,6 +214,10 @@ final class FileFeed: @unchecked Sendable {
             return .copy(body.number("request"),body.string("text"))
         }
         if kind == "notice", let reason = FileStatus(body["reason"]) { return .notice(reason) }
+        switch kind {
+        case "location","reset","rows","end","status","home","navigationError": break
+        default: return .action(FileMessage(body))
+        }
         guard view != 0 else { return nil }
         if pane != view {
             guard kind == "location" || kind == "reset" else { return nil }

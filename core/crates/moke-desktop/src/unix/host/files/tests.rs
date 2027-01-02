@@ -716,10 +716,10 @@ async fn abandoned_copies_exclude_other_instances_and_late_creations() {
     let home = Home::new();
     let copies = copies::Copies::new(Some(home.0.clone()), tokio::runtime::Handle::current());
     let read = copies.begin(1, 3);
-    drop(copies.create(3, 4, "image").unwrap());
+    drop(copies.create(3, 4, None).unwrap());
     assert!(read.keep(4));
     drop(read);
-    assert!(copies.create(3, 5, "late").is_err());
+    assert!(copies.create(3, 5, Some("late")).is_err());
     let path = copies.path(1, 4).unwrap();
     assert!(copies.path(2, 4).is_none());
     let abandoned = path.with_file_name(format!("copy-{}-old", crate::new_id().unwrap()));

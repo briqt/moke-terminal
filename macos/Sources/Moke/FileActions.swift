@@ -180,17 +180,29 @@ extension FileInspector: NSMenuDelegate {
         if let (view,revision) = trackingMenu { send("interaction",["reason":"menu","active":false],pane:view,revision:revision) }
         trackingMenu = nil
     }
-    private func disabled(_ key:String) -> NSMenuItem {
-        let item = NSMenuItem(title:fileLabel(key),action:nil,keyEquivalent:"")
-        item.isEnabled = false
+    var canInsert: Bool {
+        guard let owner else { return false }
+        return visible && owner.canOperate && !owner.composing && owner.card == nil &&
+            owner.pane.terminal.acceptsInput && owner.current?.stage == "ready" &&
+            current == owner.pane.session?.id && owner.window.attachedSheet == nil
+    }
+
+    private func command(_ key:String,_ action:String,_ args:Payload = [:],enabled:Bool = true)->NSMenuItem {
+        let view = current, revision = list.revision
+        let item = SessionAction(fileLabel(key)) { [weak self] in
+            guard let self, let view, current == view else { return }
+            send(action,args,pane:view,revision:revision)
+        }
+        item.isEnabled = enabled && !editor.active && !list.disconnected
         return item
     }
 
     func moreMenu() -> NSMenu {
         let menu = menu()
-        menu.addItem(disabled("newFolder"))
-        menu.addItem(disabled("newFile"))
-        if list.location?.source == "remote" { menu.addItem(disabled("upload")) }
+        let writable = list.location?.writable == true
+        menu.addItem(command("newFolder","create",["folder":true],enabled:writable))
+        menu.addItem(command("newFile","create",["folder":false],enabled:writable))
+        if list.location?.source == "remote" { menu.addItem(command("upload","import",enabled:writable)) }
         menu.addItem(.separator())
         let sort = NSMenu()
         for key in ["name","time","size"] {
@@ -202,55 +214,60 @@ extension FileInspector: NSMenuDelegate {
             sort.addItem(item)
         }
         let sorts = NSMenuItem(title:fileLabel("sort"),action:nil,keyEquivalent:"")
-        sorts.isEnabled = !list.disconnected
+        sorts.isEnabled = !list.disconnected && !editor.active
         sorts.submenu = sort
         menu.addItem(sorts)
         let hidden = list.location?.hidden == true
         let reveal = SessionAction(fileLabel("hidden")) { [weak self] in self?.configureView(hidden:!hidden) }
         reveal.state = hidden ? .on : .off
-        reveal.isEnabled = !list.disconnected
+        reveal.isEnabled = !list.disconnected && !editor.active
         menu.addItem(reveal)
         menu.addItem(.separator())
-        let revision = list.revision
-        let copy = SessionAction(fileLabel("copyFolder")) { [weak self] in self?.send("copyPath",["keys":[]],revision:revision) }
-        copy.isEnabled = list.location?.path != nil
-        menu.addItem(copy)
-        if list.location?.source == "local" { menu.addItem(disabled("finder")) }
+        let known = list.location?.path != nil
+        menu.addItem(command("copyFolder","copyPath",["keys":[]],enabled:known))
+        if list.location?.source == "local" { menu.addItem(command("finder","reveal",enabled:known)) }
+        menu.addItem(.separator())
+        let jobs = NSMenuItem(title:fileLabel("transfers"),action:nil,keyEquivalent:"")
+        jobs.submenu = transfers.menu()
+        menu.addItem(jobs)
         return menu
     }
 
+    var selectedEntries:[FileEntry] { table.selectedRowIndexes.compactMap { list.entry($0) } }
+
     func rowMenu() -> NSMenu {
         let menu = menu()
-        let selected = table.selectedRowIndexes.compactMap { list.entry($0) }
+        let selected = selectedEntries
         let revision = list.revision, view = current
         let remote = list.location?.source == "remote"
+        let writable = list.location?.writable == true && !editor.active
+        let keys = selected.map(\.key.value)
         if selected.count == 1, let entry = selected.first {
-            if entry.folder {
-                menu.addItem(SessionAction(fileLabel("open")) { [weak self] in
-                    self?.send("enter",["key":entry.key.value],pane:view,revision:revision)
-                })
-            } else {
-                menu.addItem(disabled("preview"))
-                menu.addItem(disabled("external"))
-            }
-            if !remote { menu.addItem(disabled("finder")) }
+            let one = ["key":entry.key.value]
+            menu.addItem(command(entry.folder ? "open" : "preview","enter",one))
+            if !entry.folder { menu.addItem(command("external","open",one)) }
+            if !remote { menu.addItem(command("finder","reveal",one)) }
             menu.addItem(.separator())
         }
         if remote && !selected.contains(where:\.folder) {
-            menu.addItem(disabled("download"))
-            if selected.count == 1 { menu.addItem(disabled("save")) }
+            menu.addItem(command("download","download",["keys":keys,"choose":false]))
+            if selected.count == 1 { menu.addItem(command("save","download",["keys":keys,"choose":true])) }
             menu.addItem(.separator())
         }
         let copy = SessionAction(fileLabel("copy")) { [weak self] in
-            self?.copyPaths(selected.count,pane:view,revision:revision) { selected.map(\.key.value) }
+            guard let self, current == view else { return }
+            copyPaths(selected.count,pane:view,revision:revision) { keys }
         }
         copy.keyEquivalent = "c"
         copy.keyEquivalentModifierMask = [.command,.option]
         menu.addItem(copy)
-        menu.addItem(disabled("insert"))
+        let safe = ([list.location?.path].compactMap { $0 } + selected.map(\.key)).allSatisfy {
+            !$0.bytes.contains(10) && !$0.bytes.contains(13) && String(data:$0.bytes,encoding:.utf8) != nil
+        }
+        menu.addItem(command("insert","insertPath",["keys":keys],enabled:canInsert && safe))
         menu.addItem(.separator())
-        if selected.count == 1 { menu.addItem(disabled("rename")) }
-        menu.addItem(disabled(remote ? "deleteRemote" : "delete"))
+        if keys.count == 1 { menu.addItem(command("rename","rename",["key":keys[0]],enabled:writable)) }
+        menu.addItem(command(remote ? "deleteRemote" : "delete","delete",["keys":keys],enabled:writable))
         return menu
     }
 
@@ -272,6 +289,8 @@ extension FileInspector: NSMenuDelegate {
         let flags = event.modifierFlags.intersection([.control,.command,.option,.shift])
         let code = event.keyCode
         let letter = event.charactersIgnoringModifiers?.lowercased()
+        if editor.focused { return event.isARepeat && flags.isEmpty && (code == 36 || code == 76) }
+        if preview.isOpen { return preview.handle(event,focused:focused) }
         if focused && flags == [.command,.shift] && letter == "g" { editPath(); return true }
         if (focused || overlaid) && flags.isEmpty && code == 53 {
             if !path.isHidden { endPath() }
@@ -290,9 +309,12 @@ extension FileInspector: NSMenuDelegate {
             default: break
             }
             switch code {
-            case 125: openFolder(table.selectedRow)
-            case 126: send("parent")
-            case 51: return true
+            case 125: if !event.isARepeat { openFolder(table.selectedRow) }
+            case 126: if !event.isARepeat { send("parent") }
+            case 51:
+                if event.isARepeat { return true }
+                let keys = selectedEntries.map(\.key.value)
+                if !keys.isEmpty && list.location?.writable == true { send("delete",["keys":keys]) }
             default: return false
             }
             return true
@@ -303,6 +325,12 @@ extension FileInspector: NSMenuDelegate {
             }
             return true
         }
-        return flags.isEmpty && [36,49].contains(code)
+        guard flags.isEmpty, [36,49,76].contains(code) else { return false }
+        if event.isARepeat { return true }
+        if table.numberOfSelectedRows == 1, let entry = list.entry(table.selectedRow) {
+            if code == 49 { send("preview",["key":entry.key.value]) }
+            else if list.location?.writable == true { send("rename",["key":entry.key.value]) }
+        }
+        return true
     }
 }

@@ -19,7 +19,16 @@ import AppKit
 @MainActor final class FileInspector: NSViewController, NSTextFieldDelegate {
     weak var owner: Workspace?
     let body = FileBody()
-    let scroll = NSScrollView()
+    let scroll = FileDropArea()
+    var closeDecision:FileCloseDecision?
+    let editor = FileNameEditor()
+    let sheets = FileSheets()
+    let native = FileNative()
+    let activity = FileActivity()
+    let transfers = FileTransfers()
+    let preview = FilePreview()
+    var inputBinding: UInt64?
+    var inputAttempt: UInt64?
     let table = FileTable()
     let path = NSTextField()
     let filter = NSSearchField()
@@ -56,7 +65,9 @@ import AppKit
     lazy var feed = FileFeed { [weak self] view, update in self?.receive(view,update) }
     #if DEBUG
     var applied: ((String,Duration)->Void)?
+    var inspected: ((UInt64,Payload)->Void)?
     var isolatedCopy: ((String)->Void)?
+    var isolatedClose: ((Payload,@escaping (Payload)->Void)->Void)?
     var demonstration = false
     #endif
 
@@ -101,6 +112,8 @@ import AppKit
         table.target = self
         table.doubleAction = #selector(activateFile)
         table.setAccessibilityLabel(fileLabel("title"))
+        scroll.panel = self
+        scroll.registerForDraggedTypes([.fileURL])
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
         scroll.hasVerticalScroller = true
@@ -137,6 +150,10 @@ import AppKit
         edge.boxType = .separator
         edge.isHidden = true
         body.addSubview(edge)
+        transfers.install(in:self)
+        activity.install(in:self)
+        NotificationCenter.default.addObserver(self,selector:#selector(sheetEnded),
+            name:NSWindow.didEndSheetNotification,object:workspace.window)
         workspace.host.fileEvent = { [weak self] data in self?.feed.submit(data) }
         refreshStatus()
     }
@@ -173,11 +190,28 @@ import AppKit
         owner.placement.changed()
         sync()
     }
-    func focus() { owner?.window.makeFirstResponder(table) }
+    func focus() { owner?.window.makeFirstResponder(preview.isOpen ? preview.focusTarget : table) }
+    @objc private func sheetEnded() {
+        DispatchQueue.main.async { [weak self] in self?.sheets.next() }
+    }
+    func retire() {
+        closeDecision = nil
+        leavePanel()
+    }
+    private func leavePanel() {
+        scroll.leave()
+        sheets.dismiss()
+        native.leave()
+        inputBinding = nil
+        editor.reset()
+        activity.leave()
+        preview.leave()
+    }
 
     func select(_ row: SessionRow?) {
         let id = row?.id
         if current != id {
+            leavePanel()
             current = id
             if path.currentEditor() != nil || filter.currentEditor() != nil { focus() }
             path.isHidden = true
@@ -195,9 +229,11 @@ import AppKit
     }
     func sync() {
         guard let owner, !owner.closing else { return }
+        transfers.syncSidebar()
         let wanted = visible && !owner.window.isMiniaturized ? current : nil
         guard wanted != sent, let id = wanted ?? sent else { return }
         let previous = sent
+        if wanted == nil { leavePanel() }
         if previous == nil && wanted != nil && owner.hostsPage == nil {
             #if DEBUG
             if !demonstration && isolatedCopy == nil { crumbs.loadVolumes() }
@@ -206,6 +242,7 @@ import AppKit
             #endif
         }
         sent = wanted
+        if wanted != nil { activity.resume() }
         let message:Payload = ["op":"files","action":"visible","view":id,"visible":wanted != nil]
         #if DEBUG
         if demonstration { return }
@@ -222,6 +259,15 @@ import AppKit
     }
     func send(_ action: String,_ extras: Payload = [:], pane: UInt64? = nil, revision: UInt64? = nil) {
         guard let id = pane ?? current, let owner,owner.canOperate else { return }
+        // Move focus for the gesture, never for a later replay from the host.
+        if ["preview","enter","rename","create"].contains(action), id == current, visible, !focused {
+            focus()
+        }
+        if action == "insertPath" {
+            guard id == current, canInsert else { return }
+            inputBinding = owner.pane.binding
+            inputAttempt = owner.pane.focus.attempt
+        }
         let typed = action == "navigate" && extras["typed"] as? Bool == true
         if ["enter","navigate","parent","follow","home","refresh"].contains(action) {
             clearSubmission()
@@ -264,6 +310,11 @@ import AppKit
                 return
             }
             guard !reply.ok else { return }
+            if action == "drop" { scroll.endInteraction(view:id) }
+            if action == "submit" || action == "cancelEdit" {
+                editor.refused()
+                if ["files.invalidName","files.exists"].contains(code) { return }
+            }
             if code != "files.stale", code != "files.itemChanged", let text = sharedText(code) {
                 owner.feedback.show(text)
             }
@@ -271,14 +322,18 @@ import AppKit
         if let selectionID, accepted != nil { pendingSelection = selectionID }
         if accepted == nil {
             if ticket != nil { clearSubmission() }
-            owner.feedback.show(hostError("busy"))
+            if action == "drop" { scroll.endInteraction(view:id) }
+            if action == "submit" || action == "cancelEdit" { editor.refused() }
+            let tooLarge = ((try? JSONSerialization.data(withJSONObject:message))?.count ?? 0) > 1_048_576
+            owner.feedback.show(tooLarge ? fileLabel("tooMany") : hostError("busy"))
         }
     }
     func receive(_ view:UInt64,_ event: FileUpdate) {
         guard let owner, !owner.closing else { return }
         switch event {
+        case .action(let message): changed(message.value,view:view)
         case .notice(let note):
-            if view == 0 || view == current { owner.feedback.show(note.text) }
+            if view == 0 || view == current { showNotice(note) }
         case .copy(let request,let text):
             var ok = false
             if view == current && visible {
@@ -289,8 +344,7 @@ import AppKit
                 ok = copy(text)
                 #endif
             }
-            owner.host.send(["op":"files","action":"nativeReply","view":view,"request":request,
-                             "result":["status":ok ? "ok" : "cancelled"]])
+            reply(["action":"nativeReply","request":request,"result":["status":ok ? "ok" : "cancelled"]],view:view)
         case .listing(let kind,let next):
             guard current == view, visible else { return }
             #if DEBUG
@@ -474,7 +528,11 @@ import AppKit
                 y:empty ? info.frame.maxY+8 : top,width:buttonWidth,height:24)
             if !empty { top += max(height+10,32) }
         }
-        scroll.frame = NSRect(x:10,y:top,width:w-20,height:max(0,h-top))
+        let bottom = h - transfers.layout(width:w,height:h) - activity.layout(width:w,height:h-transfers.height)
+        editor.layout(top:top,bottom:bottom)
+        top += editor.height
+        scroll.frame = NSRect(x:10,y:top,width:w-20,height:max(0,bottom-top))
+        preview.frame = NSRect(x:0,y:0,width:w,height:max(0,bottom))
     }
 
     func layoutPanel(overlay:Bool) {

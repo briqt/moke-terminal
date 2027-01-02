@@ -1,1 +1,6 @@
 "NSLocalNetworkUsageDescription" = "Connect to the hosts and proxies you select on your local network.";
+"NSDesktopFolderUsageDescription" = "View and organize files on your desktop and transfer them to and from the hosts you select.";
+"NSDocumentsFolderUsageDescription" = "View and organize files in Documents and transfer them to and from the hosts you select.";
+"NSDownloadsFolderUsageDescription" = "Save files from the hosts you select and manage files in Downloads.";
+"NSNetworkVolumesUsageDescription" = "View and organize files on network volumes and transfer them to and from the hosts you select.";
+"NSRemovableVolumesUsageDescription" = "View and organize files on removable volumes and transfer them to and from the hosts you select.";

@@ -64,6 +64,40 @@ pub(super) const TEXTS: &[Entry] = &[
     Entry(&["files.ui.offline"], "未下载", "Not Downloaded"),
     Entry(&["files.ui.permissions"], "权限", "Permissions"),
     Entry(&["files.ui.path"], "路径", "Path"),
+    Entry(&["files.ui.stop"], "停止", "Stop"),
+    Entry(&["files.ui.quitAnyway"], "仍要退出", "Quit Anyway"),
+    Entry(
+        &["files.ui.quitUnverified"],
+        "无法确认传输是否已停止，退出后可能无法继续。",
+        "Couldn’t confirm that transfers have stopped. You may not be able to resume after quitting.",
+    ),
+    Entry(
+        &["files.ui.tooMany"],
+        "所选项目过多，请分批操作。",
+        "Too many items selected. Try a smaller group.",
+    ),
+    Entry(&["files.ui.retry"], "重试", "Retry"),
+    Entry(&["files.ui.resume"], "继续", "Resume"),
+    Entry(&["files.ui.remove"], "移除", "Remove"),
+    Entry(&["files.ui.queued"], "等待中", "Queued"),
+    Entry(&["files.ui.transfers"], "传输", "Transfers"),
+    Entry(
+        &["files.ui.clear"],
+        "清空传输记录",
+        "Clear Transfer History",
+    ),
+    Entry(&["files.ui.copyTo"], "复制到", "Copy to"),
+    Entry(&["files.ui.uploadTo"], "上传到", "Upload to"),
+    Entry(&["files.ui.reload"], "重新加载", "Reload"),
+    Entry(&["files.ui.wrap"], "自动换行", "Wrap Lines"),
+    Entry(&["files.ui.find"], "查找", "Find"),
+    Entry(&["files.ui.back"], "返回列表", "Back to List"),
+    Entry(&["files.ui.zoom"], "切换图片大小", "Toggle Image Size"),
+    Entry(
+        &["files.ui.imageError"],
+        "无法显示此图片。",
+        "Couldn’t display this image.",
+    ),
     Entry(
         &["files.skippedSources"],
         "已跳过链接和无法读取的文件。",
@@ -455,6 +489,11 @@ pub(super) const TEXTS: &[Entry] = &[
         "Couldn't delete the local file. The transfer record was kept.",
     ),
     Entry(
+        &["files.protectedCopyFailed"],
+        "无法创建带来源标记的只读副本，文件未打开。",
+        "Couldn’t create a quarantined read-only copy. The file wasn’t opened.",
+    ),
+    Entry(
         &["files.openFailed"],
         "无法用其他应用打开此文件。",
         "Couldn't open this file in another app.",
@@ -721,6 +760,14 @@ pub fn outcome(result: &Outcome, zh: bool) -> Option<String> {
         _ => return super::text(code, zh).map(str::to_owned),
     };
     let reason = super::text(result.reason()?, zh)?;
+    if deleted && result.recycled > 0 {
+        let moved = progress(n, result.recycled, None, zh);
+        return Some(if zh {
+            format!("{moved}，其余未删除：{reason}")
+        } else {
+            format!("{moved}. The rest weren't deleted: {reason}")
+        });
+    }
     let item = if n == 1 { "item" } else { "items" };
     Some(match (zh, deleted) {
         (true, true) => format!("已删除 {n} 项，其余未删除：{reason}"),
@@ -816,6 +863,33 @@ pub fn transfer(task: &Task, current: bool, zh: bool) -> (String, String) {
         progress += &format!(" / {}", bytes(total as u64));
     }
     (display_name(&task.name), format!("{target} · {progress}"))
+}
+
+pub fn progress(removed: u64, recycled: usize, copied: Option<u64>, zh: bool) -> String {
+    if let Some(n) = copied {
+        return bytes(n);
+    }
+    let deleted = removed.saturating_sub(recycled as u64);
+    let mut parts = Vec::new();
+    if recycled > 0 {
+        let bin = trash_name(zh);
+        parts.push(if zh {
+            format!("已将 {recycled} 项移到{bin}")
+        } else {
+            let noun = if recycled == 1 { "item" } else { "items" };
+            format!("Moved {recycled} {noun} to the {bin}")
+        });
+    }
+    if deleted > 0 || recycled == 0 {
+        parts.push(if zh {
+            format!("已删除 {deleted} 项")
+        } else if deleted == 1 {
+            "Deleted 1 item".into()
+        } else {
+            format!("Deleted {deleted} items")
+        });
+    }
+    parts.join(if zh { "，" } else { ". " })
 }
 
 pub fn summary(count: usize, active: bool, zh: bool) -> String {
@@ -986,6 +1060,25 @@ mod tests {
                 .starts_with("Deleted 1 item.")
         );
         assert!(!outcome(&partial, true).unwrap().contains("未做任何更改"));
+    }
+
+    #[test]
+    fn a_stopped_batch_distinguishes_trash_from_permanent_removals() {
+        let mut result = Outcome {
+            removed: 2,
+            recycled: 2,
+            error: Some("files.fileDenied"),
+            ..Outcome::default()
+        };
+        for zh in [true, false] {
+            let text = outcome(&result, zh).unwrap();
+            assert!(text.starts_with(&moved("", 2, zh)));
+            assert!(!text.contains(if zh { "已删除" } else { "Deleted" }));
+            assert!(text.ends_with(super::super::text("files.fileDenied", zh).unwrap()));
+        }
+        result.removed += 1;
+        assert!(outcome(&result, true).unwrap().contains("已删除 1 项"));
+        assert!(outcome(&result, false).unwrap().contains("Deleted 1 item."));
     }
 
     #[test]

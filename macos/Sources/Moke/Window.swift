@@ -74,7 +74,11 @@ import CMoke
         didSet {
             if checking { dividers.cancel() }
             for view in panes { view.checking = checking }
-            if oldValue && !checking { reconcilePanes() }
+            if oldValue && !checking {
+                files?.closeDecision?.abandon()
+                reconcilePanes()
+                files?.sheets.next()
+            }
         }
     }
     var canRequestQuit: Bool {
@@ -909,7 +913,7 @@ import CMoke
     }
 
     // Closing a tab or the entire window is a window decision.
-    private func confirm(_ title: String, detail: String, confirm: String,
+    func confirm(_ title: String, detail: String, confirm: String,
                          accept: @escaping () -> Void, reject: @escaping () -> Void) {
         confirmation?.dismiss()
         if !pane.paused {
@@ -977,24 +981,21 @@ import CMoke
             // A session on a host has no shell of this computer.
             let local: Payload = row?.target == nil ? ["local":reply.ok ? reply.data : NSNull()] : [:]
             let note = closeNote(row.map { [$0] } ?? self.rows, local)
-            let close: (Bool) -> Void = { [weak self] guarded in
+            let close: (Bool,UInt64?) -> Void = { [weak self] guarded,request in
                 guard let self else { return }
                 if let row {
                     self.checking = false
                     self.dismiss()
                     self.hostsPage?.resumeRequests()
                     guard self.rows.contains(row), row.attempt == attempt else { return }
-                    self.sendClose(row, requireUndo: guarded)
+                    self.sendClose(row, requireUndo: guarded, fileRequest:request)
                 } else { self.finish() }
             }
             let reversible = row != nil && self.rows.count > 1
-            if (!force && reversible && !self.confirmClose) || note.isEmpty {
-                close(reversible && !force)
-                return
-            }
-            self.confirm(label(row != nil ? "closeSession" : quitting ? "confirmQuit" : "closeWindow"),
-                       detail: note, confirm: label(quitting ? "quitNow" : "close"),
-                       accept: { close(false) }, reject: { [weak self] in
+            self.decideClose(row,title:label(row != nil ? "closeSession" : quitting ? "confirmQuit" : "closeWindow"),
+                       note: !force && reversible && !self.confirmClose ? "" : note,
+                       button:label(quitting ? "quitNow" : "close"),guarded:reversible && !force,
+                       commit:close,reject:{ [weak self] in
                 guard let self else { return }
                 self.checking = false
                 self.dismiss()
@@ -1011,6 +1012,7 @@ import CMoke
         transport.stop()
         closing = true
         pendingDirectories.removeAll()
+        files?.retire()
         host.fileEvent = nil
         sideWatch = nil
         sidebar.keepTime(false)
@@ -1099,7 +1101,7 @@ import CMoke
 }
 
 extension Workspace {
-    private func sendClose(_ row: SessionRow, requireUndo: Bool, token: String? = nil) {
+    private func sendClose(_ row: SessionRow, requireUndo: Bool, token: String? = nil, fileRequest:UInt64? = nil) {
         guard !row.disconnecting, rows.contains(row) else { return }
         let attempt = row.attempt
         row.disconnecting = true
@@ -1110,7 +1112,16 @@ extension Workspace {
         let done: (Payload) -> Void = { [weak self, weak row] result in
             guard let self, let row else { return }
             row.disconnecting = false
-            guard !result.ok, self.rows.contains(row), !self.closing else { return }
+            guard self.rows.contains(row), !self.closing else { return }
+            if result.ok {
+                if let q = result.data["files"] as? Payload {
+                    self.files?.reply(["action":"reopen","request":q.number("request")],view:row.id)
+                    self.pane.enableInput()
+                    if row.attempt == attempt { self.closeSession(row,force:true) }
+                }
+                return
+            }
+            if let fileRequest { self.files?.reply(["action":"reopen","request":fileRequest],view:row.id) }
             self.pane.enableInput()
             if requireUndo && result.string("code") == "last" && row.attempt == attempt {
                 self.closeSession(row, force: true)
@@ -1142,17 +1153,16 @@ extension Workspace {
                 self.remoteCloseError(row, reply.string("code"))
                 return
             }
-            let commit: (Bool) -> Void = { [weak self] needsUndo in
+            let commit: (Bool,UInt64?) -> Void = { [weak self] needsUndo,request in
                 guard let self else { return }
                 self.checking = false
                 self.dismiss()
                 guard row.attempt == attempt, self.rows.contains(row) else { self.remoteCloseError(row); return }
-                self.sendClose(row, requireUndo: needsUndo, token: token)
+                self.sendClose(row, requireUndo: needsUndo, token: token, fileRequest:request)
             }
             let note = closeNote([row], ["check":reply.data])
-            if action == "close" || note.isEmpty { commit(guarded); return }
-            self.confirm(label("askDisconnect"),detail:note,confirm:label("disconnect"),
-                       accept:{ commit(false) },reject:{ [weak self] in
+            self.decideClose(row,title:label("askDisconnect"),note:action == "close" ? "" : note,
+                       button:label("disconnect"),guarded:guarded,commit:commit,reject:{ [weak self] in
                 guard let self else { return }
                 self.checking = false
                 self.dismiss()

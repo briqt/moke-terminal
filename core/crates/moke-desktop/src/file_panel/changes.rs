@@ -268,6 +268,7 @@ impl Window {
                     completed,
                     skipped,
                     removed,
+                    recycled,
                     copied,
                     stopping,
                 } => {
@@ -278,7 +279,8 @@ impl Window {
                     active.next = self.now.saturating_add(Duration::from_millis(250));
                     let id = active.serial;
                     self.emit(pane,json!({"kind":"progress","request":id,"name":events::label(&name),
-                        "completed":completed,"skipped":skipped,"removed":removed,"copied":copied,"stopping":stopping}));
+                        "completed":completed,"skipped":skipped,"removed":removed,"copied":copied,"stopping":stopping,
+                        "progress":text::progress(removed, recycled, copied, self.zh)}));
                 }
                 Step::Item {
                     name,

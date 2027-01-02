@@ -26,5 +26,10 @@
   </dict></array>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSLocalNetworkUsageDescription</key><string>Connect to the hosts and proxies you select on your local network.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>View and organize files on your desktop and transfer them to and from the hosts you select.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>View and organize files in Documents and transfer them to and from the hosts you select.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Save files from the hosts you select and manage files in Downloads.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>View and organize files on network volumes and transfer them to and from the hosts you select.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>View and organize files on removable volumes and transfer them to and from the hosts you select.</string>
 </dict>
 </plist>

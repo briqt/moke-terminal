@@ -440,6 +440,48 @@ fn remote_name_collisions_keep_the_draft_and_tree_failures_are_uncertain() {
 }
 
 #[test]
+fn an_incomplete_remote_delete_has_one_warning_and_still_invalidates_the_listing() {
+    let (mut b, _) = remote();
+    b.refresh_now(1, NOW);
+    let scope = b.visible().unwrap();
+    let rows = || listing(&[("folder", true, false, 0), ("log", false, false, 1)]);
+    b.remote_listing(scope, rows(), NOW);
+    let (mut op, start) = Batch::begin(
+        &mut b,
+        scope,
+        Change::Delete(vec![key("folder"), key("log")]),
+        NOW,
+    )
+    .unwrap();
+    let Step::Ask { id, .. } = start[0] else {
+        panic!()
+    };
+    let steps = op.reply(&mut b, id, Answer::Decision(Decision::Delete), NOW);
+    let Step::Perform(request) = &steps[0] else {
+        panic!()
+    };
+    let done = op.reply(
+        &mut b,
+        request.id,
+        Answer::Uncertain {
+            removed: 0,
+            cause: "files.deleteIncomplete",
+        },
+        NOW,
+    );
+    assert!(done.iter().any(|step| matches!(step,Step::End(outcome) if outcome.notice() == Some("files.deleteIncomplete"))));
+    assert!(!b.can_change(scope));
+    assert_eq!(reads(&b.wake(LATER)), 1);
+    let new = b.visible().unwrap();
+    let events = b.remote_listing(new, rows(), LATER);
+    assert!(b.can_change(new));
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        Event::Status(_, Some("files.unknownReloaded" | "files.unknownPending"))
+    )));
+}
+
+#[test]
 fn a_preview_error_binary_and_changed_image_survive_redisplay() {
     for (read, expected) in [
         (

@@ -1,1 +1,6 @@
 "NSLocalNetworkUsageDescription" = "连接所选的局域网主机和代理。";
+"NSDesktopFolderUsageDescription" = "查看、整理桌面上的文件，并与所选主机传输文件。";
+"NSDocumentsFolderUsageDescription" = "查看、整理「文稿」中的文件，并与所选主机传输文件。";
+"NSDownloadsFolderUsageDescription" = "保存从所选主机下载的文件，并查看和整理「下载」中的文件。";
+"NSNetworkVolumesUsageDescription" = "查看、整理网络卷上的文件，并与所选主机传输文件。";
+"NSRemovableVolumesUsageDescription" = "查看、整理可移动卷上的文件，并与所选主机传输文件。";

@@ -202,6 +202,7 @@ pub enum Step<D, I> {
         completed: usize,
         skipped: usize,
         removed: u64,
+        recycled: usize,
         /// Bytes staged for this file. Publication is a separate result.
         copied: Option<u64>,
         stopping: bool,
@@ -509,6 +510,7 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Batch<D, I> {
             completed: self.result.completed,
             skipped: self.result.skipped,
             removed: self.result.removed + if copying { 0 } else { self.current_count },
+            recycled: self.result.recycled,
             copied: copying.then_some(self.current_count),
             stopping: self.result.stopped,
         })
@@ -563,7 +565,9 @@ impl<D: Clone + Eq, I: Clone + Eq + SameFile> Batch<D, I> {
             if let Some(scope) = current
                 && self.result.uncertain
             {
-                browser.uncertain(scope);
+                // A partially removed tree already has a specific warning.
+                // Still invalidate the rows and refresh before allowing writes.
+                browser.invalidate(scope, self.result.notice().is_none());
             }
             out.push(Step::End(std::mem::take(&mut self.result)));
             if !bound {

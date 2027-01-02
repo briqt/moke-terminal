@@ -1,0 +1,343 @@
+// Copyright (C) 2026 郑州墨客智能科技有限公司
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import AppKit
+import CMoke
+import ImageIO
+
+private enum PreviewBody: Sendable {
+    private static let fontData = Bundle.moke.url(forResource:"jetbrains_mono",withExtension:"ttf").flatMap { try? Data(contentsOf:$0) }
+    case text(String,Data?,CGFloat)
+    case image(CGImage)
+    case unreadable
+
+    static func decode(_ bytes:Data,path:Bool,image:Bool,encoding:String,size:CGFloat)->Self {
+        if !image {
+            guard !path else { return .unreadable }
+            let text: String
+            if encoding == "UTF-16LE" || encoding == "UTF-16BE" {
+                guard let decoded = String(data:bytes,encoding:.utf16) else { return .unreadable }
+                text = decoded
+            } else {
+                text = String(decoding:bytes.dropFirst(bytes.starts(with:[0xef,0xbb,0xbf]) ? 3 : 0),as:UTF8.self)
+            }
+            return .text(text,fontData,size)
+        }
+        let source: CGImageSource?
+        if path {
+            guard let url = FileKey(raw:Array(bytes))?.url else { return .unreadable }
+            source = CGImageSourceCreateWithURL(url as CFURL,nil)
+        } else { source = CGImageSourceCreateWithData(bytes as CFData,nil) }
+        guard let source, let info = CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
+              let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
+              h > 0, w > 0, w <= moke_image_pixels() / h else { return .unreadable }
+        let options: [CFString:Any] = [kCGImageSourceCreateThumbnailFromImageAlways:true,
+                                      kCGImageSourceCreateThumbnailWithTransform:true,
+                                      kCGImageSourceThumbnailMaxPixelSize:max(w,h),
+                                      kCGImageSourceShouldCacheImmediately:true]
+        guard let result = CGImageSourceCreateThumbnailAtIndex(source,0,options as CFDictionary) else { return .unreadable }
+        return .image(result)
+    }
+}
+
+@MainActor final class FilePreview: NSView {
+    private weak var panel:FileInspector?
+    private let title = NSTextField(labelWithString:"")
+    private let details = NSTextField(labelWithString:"")
+    private let back = HostButton("")
+    private let external = HostButton("")
+    private let more = HostButton("")
+    private let reload = HostButton(fileLabel("reload"))
+    private let scroller = NSScrollView()
+    private let message = NSTextField(wrappingLabelWithString:"")
+    private let file = NSImageView()
+    private let launch = HostButton(fileLabel("external"))
+    private let download = HostButton(fileLabel("download"))
+    private var photo: NSButton?
+    private(set) var text: NSTextView?
+    private var original = false
+    private var wrapped = false
+    private var ticket: UUID?
+    private var content: UInt64?
+    private var key:FileKey?
+    private var pane:UInt64?
+    private var revision:UInt64 = 0
+    private var confirm:UInt64?
+    private var kind = ""
+    #if DEBUG
+    var showingImage: Bool { photo != nil }
+    var showingInfo: Bool { !file.isHidden && !message.isHidden }
+    var canReload: Bool { !reload.isHidden && reload.isEnabled }
+    #endif
+    var isOpen:Bool { superview != nil }
+    var focusTarget:NSView { text ?? self }
+    override var isFlipped:Bool { true }
+    override var acceptsFirstResponder:Bool { true }
+
+    override init(frame:NSRect) {
+        super.init(frame:frame)
+        func icon(_ button:HostButton,_ name:String,_ key:String) {
+            let label = fileLabel(key)
+            button.image = NSImage(systemSymbolName:name,accessibilityDescription:label)
+            button.setAccessibilityLabel(label)
+            button.toolTip = label
+            button.imagePosition = .imageOnly
+            button.isBordered = false
+        }
+        icon(back,"chevron.left","back")
+        icon(external,"arrow.up.forward.square","external")
+        icon(more,"ellipsis","more")
+        back.invoke = { [weak self] in self?.backToList() }
+        external.invoke = { [weak self] in self?.open() }
+        launch.invoke = external.invoke
+        download.invoke = { [weak self] in self?.save(false) }
+        more.invoke = { [weak self] in self?.options() }
+        reload.invoke = { [weak self] in self?.panel?.send("reload") }
+        title.font = .systemFont(ofSize:13,weight:.medium)
+        title.lineBreakMode = .byTruncatingMiddle
+        details.font = .systemFont(ofSize:11)
+        details.textColor = .secondaryLabelColor
+        details.lineBreakMode = .byTruncatingMiddle
+        message.alignment = .center
+        message.font = .systemFont(ofSize:13)
+        file.image = NSImage(systemSymbolName:"doc",accessibilityDescription:fileLabel("file"))
+        file.imageScaling = .scaleProportionallyUpOrDown
+        scroller.hasVerticalScroller = true
+        scroller.hasHorizontalScroller = true
+        scroller.autohidesScrollers = true
+        scroller.drawsBackground = false
+        for item in [back,title,details,reload,external,more,file,message,launch,download,scroller] { addSubview(item) }
+    }
+    required init?(coder:NSCoder) { fatalError() }
+    override func draw(_ dirtyRect:NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        bounds.fill()
+    }
+
+    func leave() {
+        if let confirm { panel?.sheets.dismiss(confirm) }
+        confirm = nil
+        ticket = nil
+        content = nil
+        key = nil
+        pane = nil
+        text = nil
+        photo = nil
+        original = false
+        scroller.documentView = nil
+        removeFromSuperview()
+    }
+
+    func update(_ value:Payload,in panel:FileInspector,view:UInt64) {
+        guard let owner = panel.owner else { return }
+        if value["closed"] as? Bool == true {
+            let held = panel.focused
+            leave()
+            if held { panel.focus() }
+            return
+        }
+        let first = !isOpen
+        self.panel = panel
+        if first {
+            pane = view
+            revision = panel.list.revision
+            key = FileKey(raw:value["key"])
+            panel.body.addSubview(self)
+            panel.body.needsLayout = true
+            if panel.focused { owner.window.makeFirstResponder(self) }
+        }
+        let change = FileStatus(value["change"])
+        let failed = FileStatus(value["error"])
+        title.stringValue = value.string("name")
+        title.toolTip = title.stringValue
+        var parts = [change?.text ?? "",value.string("type") == "info" ? "" : value.string("note"),value.string("sizeLabel")]
+        if let raw = value["modified"] as? NSNumber {
+            let date = Date(timeIntervalSince1970:raw.doubleValue)
+            parts.append(DateFormatter.localizedString(from:date,dateStyle:.short,timeStyle:.short))
+        }
+        parts.append(value.string("encoding"))
+        if value.string("type") == "info", let mode = value["mode"] as? NSNumber {
+            parts.append(fileLabel("permissions") + " " + String(format:"%04o",mode.intValue & 0o7777))
+        }
+        details.stringValue = parts.filter { !$0.isEmpty }.joined(separator:" · ")
+        details.toolTip = details.stringValue
+        reload.isHidden = change == nil && failed == nil
+        reload.isEnabled = !panel.list.disconnected
+        external.isEnabled = change == nil && !panel.list.disconnected && key != nil
+        launch.isEnabled = external.isEnabled
+        download.isEnabled = external.isEnabled
+        needsLayout = true
+        if let question = value["confirm"] as? Payload {
+            confirm = question.number("request")
+            panel.sheets.ask(question,pane:view,in:panel)
+        }
+        guard let id = value["content"] as? NSNumber else {
+            if first || failed != nil { showMessage(failed?.text ?? change?.text ?? sharedText("files.loading") ?? "") }
+            return
+        }
+        confirm = nil
+        guard content != id.uint64Value else { return }
+        content = id.uint64Value
+        let type = value.string("type")
+        kind = type
+        let generation = UUID()
+        ticket = generation
+        guard type != "info" else { showMessage(value.string("note"),actions:true); return }
+        guard let (bytes,path) = owner.host.fileContent(id.uint64Value,view:view) else { return }
+        let size = owner.pane.terminal.grid.points
+        let encoding = value.string("encoding")
+        Task { [weak self] in
+            let decoded = await Task.detached(priority:.userInitiated) {
+                PreviewBody.decode(bytes,path:path,image:type == "image",encoding:encoding,size:size)
+            }.value
+            guard let self, ticket == generation, self.panel?.current == view,
+                  self.panel?.owner?.closing == false, isOpen else { return }
+            display(decoded)
+        }
+    }
+
+    private func showMessage(_ value:String,actions:Bool = false) {
+        message.stringValue = value
+        scroller.isHidden = true
+        file.isHidden = !actions
+        message.isHidden = false
+        launch.isHidden = !actions
+        download.isHidden = !actions || panel?.list.location?.source != "remote"
+        needsLayout = true
+    }
+
+    private func display(_ body:PreviewBody) {
+        let held = panel?.focused == true
+        for view in [message,file,launch,download] { view.isHidden = true }
+        scroller.isHidden = false
+        original = false
+        text = nil
+        photo = nil
+        switch body {
+        case .text(let source,let font,let size):
+            let view = NSTextView(frame:scroller.contentView.bounds)
+            view.isEditable = false
+            view.isRichText = false
+            view.isSelectable = true
+            view.drawsBackground = false
+            if let font, let provider = CGDataProvider(data:font as CFData), let face = CGFont(provider) {
+                view.font = CTFontCreateWithGraphicsFont(face,size,nil,nil) as NSFont
+            } else { view.font = .monospacedSystemFont(ofSize:size,weight:.regular) }
+            view.textColor = .labelColor
+            view.textContainerInset = NSSize(width:8,height:6)
+            view.usesFindBar = true
+            view.isIncrementalSearchingEnabled = true
+            view.isVerticallyResizable = true
+            view.maxSize = NSSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude)
+            view.layoutManager?.allowsNonContiguousLayout = true
+            text = view
+            scroller.documentView = view
+            applyWrap()
+            view.string = source
+            view.setSelectedRange(NSRange(location:0,length:0))
+        case .image(let image):
+            let size = NSSize(width:image.width,height:image.height)
+            let button = NSButton(image:NSImage(cgImage:image,size:size),target:self,action:#selector(zoom))
+            button.isBordered = false
+            button.imageScaling = .scaleProportionallyUpOrDown
+            button.setAccessibilityLabel(fileLabel("zoom"))
+            photo = button
+            scroller.documentView = button
+        case .unreadable:
+            showMessage(kind == "image" ? fileLabel("imageError") : (sharedText("files.localRead") ?? ""),actions:true)
+        }
+        scroller.contentView.scroll(to:.zero)
+        if held { window?.makeFirstResponder(focusTarget) }
+        needsLayout = true
+    }
+
+    @objc private func zoom() { original.toggle(); needsLayout = true }
+    private func applyWrap() {
+        guard let text else { return }
+        text.isHorizontallyResizable = !wrapped
+        text.autoresizingMask = wrapped ? [.width] : []
+        let width = max(1,scroller.contentSize.width)
+        text.textContainer?.containerSize = NSSize(width:wrapped ? width : CGFloat.greatestFiniteMagnitude,
+                                                   height:CGFloat.greatestFiniteMagnitude)
+        text.textContainer?.widthTracksTextView = wrapped
+        text.setFrameSize(NSSize(width:width,height:max(1,scroller.contentSize.height)))
+    }
+    private func open() {
+        if let key, external.isEnabled { panel?.send("open",["key":key.value],pane:pane,revision:revision) }
+    }
+    private func save(_ choose:Bool) {
+        if let key, download.isEnabled {
+            panel?.send("download",["keys":[key.value],"choose":choose],pane:pane,revision:revision)
+        }
+    }
+    private func find() {
+        guard let text else { return }
+        let command = NSMenuItem()
+        command.tag = NSTextFinder.Action.showFindInterface.rawValue
+        text.performFindPanelAction(command)
+    }
+    private func options() {
+        guard let panel else { return }
+        let menu = panel.menu()
+        if text != nil {
+            let wrap = SessionAction(fileLabel("wrap")) { [weak self] in
+                self?.wrapped.toggle()
+                self?.applyWrap()
+            }
+            wrap.state = wrapped ? .on : .off
+            menu.addItem(wrap)
+            menu.addItem(SessionAction(fileLabel("find")) { [weak self] in self?.find() })
+            menu.addItem(.separator())
+        }
+        let item = SessionAction(fileLabel("reload")) { [weak self] in self?.panel?.send("reload") }
+        item.isEnabled = !panel.list.disconnected
+        menu.addItem(item)
+        if panel.list.location?.source == "remote" {
+            for (key,choose) in [("download",false),("save",true)] {
+                let item = SessionAction(fileLabel(key)) { [weak self] in self?.save(choose) }
+                item.isEnabled = download.isEnabled
+                menu.addItem(item)
+            }
+        }
+        menu.popUp(positioning:nil,at:.zero,in:more)
+    }
+    func backToList() { panel?.send("back",pane:pane) }
+    func handle(_ event:NSEvent,focused:Bool)->Bool {
+        guard focused else { return false }
+        let flags = event.modifierFlags.intersection([.command,.option,.control,.shift])
+        if flags == .command && event.charactersIgnoringModifiers?.lowercased() == "f" && text != nil {
+            find()
+            return true
+        }
+        if let editor = window?.firstResponder as? NSTextView, editor !== text && editor.isFieldEditor { return false }
+        if flags.isEmpty && (event.keyCode == 53 || event.keyCode == 49) {
+            if !event.isARepeat { backToList() }
+            return true
+        }
+        return false
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width, h = bounds.height
+        back.frame = NSRect(x:6,y:6,width:28,height:28)
+        title.frame = NSRect(x:36,y:11,width:max(0,w-104),height:20)
+        external.frame = NSRect(x:w-64,y:6,width:28,height:28)
+        more.frame = external.frame.offsetBy(dx:28,dy:0)
+        let right = reload.isHidden ? 12 : min(w/2,reload.fittingSize.width+16)
+        reload.frame = NSRect(x:w-right,y:34,width:right-6,height:24)
+        details.frame = NSRect(x:12,y:38,width:max(0,w-14-right),height:18)
+        scroller.frame = NSRect(x:4,y:62,width:max(0,w-8),height:max(0,h-66))
+        if let photo, let size = photo.image?.size, size.width > 0 {
+            let width = original ? size.width : scroller.contentSize.width
+            photo.setFrameSize(NSSize(width:width,height:size.height*width/size.width))
+        }
+        let center = max(116,h*0.5)
+        file.frame = NSRect(x:w/2-20,y:center-56,width:40,height:40)
+        message.frame = NSRect(x:12,y:center-6,width:w-24,height:40)
+        let n = min(w-16,launch.fittingSize.width)
+        let m = download.isHidden ? 0 : min(max(0,w-n-24),download.fittingSize.width+6)
+        launch.frame = NSRect(x:(w-n-m)/2,y:center+36,width:n,height:26)
+        download.frame = NSRect(x:launch.frame.maxX+6,y:center+36,width:max(0,m-6),height:26)
+    }
+}
