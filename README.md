@@ -2,7 +2,7 @@
 
 # Moke Terminal
 
-**An open-source, cross-platform native terminal for local shells, SSH, mosh and Telnet, with built-in Tailscale.**
+**An open-source, cross-platform native terminal and SSH client, with local shells, mosh, Telnet and built-in Tailscale.**
 
 Native interfaces developed separately for Android, Windows, macOS and Linux, on a shared high-performance Rust core.
 

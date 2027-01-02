@@ -2,7 +2,7 @@
 
 # Moke Terminal
 
-**开源的跨平台原生终端，支持本机 Shell、SSH、mosh 与 Telnet，内置 Tailscale。**
+**开源的跨平台原生终端与 SSH 客户端，支持本机 Shell、mosh 与 Telnet，内置 Tailscale。**
 
 为 Android、Windows、macOS 与 Linux 分别开发原生界面，共用高性能 Rust 内核。
 
