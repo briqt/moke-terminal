@@ -85,8 +85,7 @@ fn backup_replacement_preserves_unconfirmed_targets_and_requires_a_current_previ
     );
     assert!(fs::read(&path).unwrap().starts_with(b"MOKESYNC"));
     p.backup("close", json!({"token":token}));
-    assert_eq!(p.backup("open", json!({"path":alias}))["error"], "READ");
-    let locked = p.backup("open", json!({"path":path}));
+    let locked = p.backup("open", json!({"path":alias}));
     assert_eq!(locked["error"], "PASSWORD_REQUIRED", "{locked}");
     let token = &locked["token"];
     let wrong = p.backup("unlock", json!({"token":token,"passphrase":"wrong"}));
@@ -122,7 +121,9 @@ fn backup_rejects_unknown_damaged_newer_and_oversize_inputs() {
     let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
     // SAFETY: this new leaf is in the isolated profile.
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-    for special in [fifo, PathBuf::from("/dev/null"), p.home.clone()] {
+    let link = p.home.join("indirect");
+    symlink("pipe", &link).unwrap();
+    for special in [link, fifo, PathBuf::from("/dev/null"), p.home.clone()] {
         assert_eq!(p.backup("open", json!({"path":special}))["error"], "READ");
     }
     for (content, code) in [
