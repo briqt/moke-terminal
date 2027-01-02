@@ -57,6 +57,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     var failureDetail = ""
     var retained: Screen?
     var restarting = false
+    var editedHost: Payload?
+    private var previousHost: Payload?
     var deferred = false
     private(set) var target: Payload?
     var tmux = false
@@ -90,10 +92,23 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     var sessionTitle: String {
         let name = selecting ? label("chooseRemote") : title
         let endpoint = state.string("endpoint")
-        return endpoint.isEmpty ? name : endpoint + " · " + name
+        return endpoint.isEmpty || editedHost != nil ? name : endpoint + " · " + name
     }
     func resolve(_ card: Payload) {
-        guard target == nil || (attempt == 0 && target?.string("address").isEmpty == true) else { return }
+        if restarting, card.isSavedHost, represents(card) {
+            previousHost = target
+        } else if target != nil && !(attempt == 0 && target?.string("address").isEmpty == true) {
+            return
+        }
+        setTarget(card)
+    }
+
+    func finishRetarget(rollback: Bool) {
+        if rollback, let previousHost { setTarget(previousHost) }
+        previousHost = nil
+    }
+
+    private func setTarget(_ card: Payload) {
         target = card
         hostID = card.string("id")
         group = card.hostName.isEmpty ? label("unavailableHost") : card.hostName

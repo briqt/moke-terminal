@@ -43,7 +43,12 @@ impl Roots {
         Ok(root)
     }
 
-    pub fn check_credentials(&self, _: &Identities, _: &KnownHosts) -> Result<Arc<Approved>> {
+    pub fn credentials(
+        &self,
+        _: &Identities,
+        _: &KnownHosts,
+        _: &mut Vec<String>,
+    ) -> Result<Arc<Approved>> {
         Err("unsupported")
     }
 }

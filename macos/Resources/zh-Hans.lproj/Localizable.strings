@@ -55,6 +55,7 @@
 "searchHosts" = "搜索主机";
 "back" = "返回";
 "addHost" = "添加主机";
+"hostUpdated" = "主机设置已更新。";
 "editHost" = "编辑主机";
 "deleteHost" = "删除主机";
 "deleteNote" = "删除此主机？现有连接将保留。此操作无法撤销。";
@@ -112,7 +113,7 @@
 "importReadingKeys" = "正在读取私钥 %d/%d…";
 "localOnly" = "需本机 ssh";
 "blocked" = "不可连接";
-"localExplanation" = "此配置需要在本机终端使用 ssh 连接。";
+"localExplanation" = "此主机由本机 ssh 连接。";
 "blockedExplanation" = "无法使用此配置连接。";
 "aliases" = "别名";
 "unusedOptions" = "未采用的设置";

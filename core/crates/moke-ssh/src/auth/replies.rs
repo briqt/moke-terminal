@@ -366,6 +366,7 @@ pub(super) struct User {
     answers: Option<&'static [&'static str]>,
     configured: Option<ConfiguredAuth>,
     files: Vec<std::path::PathBuf>,
+    notice: String,
     /// Signs in with a key, not with the password.
     key: bool,
     /// The connection has a terminal.
@@ -412,6 +413,7 @@ impl AsyncHooks for User {
             known_hosts: Default::default(),
             identities: Some(Identities {
                 files: Some(self.files.clone()),
+                login_notice: self.notice.clone(),
                 ..Default::default()
             }),
             report: Arc::new(|_| {}),
@@ -1124,6 +1126,34 @@ fn a_completed_factor_leaves_no_retry_for_the_next_question() {
         &["bad", "bad", "bad", "code", "password"],
         &[first, retry, retry, otp, password],
     );
+}
+
+#[test]
+fn a_key_notice_only_precedes_the_first_actual_login_question() {
+    for interactive in [false, true] {
+        let person = Arc::new(User {
+            configured: Some(ConfiguredAuth {
+                keyboard_interactive: interactive,
+                password: !interactive,
+                ..Default::default()
+            }),
+            notice: "missing key".into(),
+            terminal: true,
+            passwords: Some(&[]),
+            ..user(Some(&["typo", "right"]))
+        });
+        let server = Script {
+            password: REFUSED,
+            right: Some("right"),
+            ..script(vec![vec![hidden("Code: ", "right")]])
+        };
+        assert_eq!(block_on(play(server, Some(&person))).0, Ok(()));
+        let qs = asked(&person);
+        assert_eq!(qs.len(), 2);
+        assert!(qs[0].0.starts_with("missing key"));
+        assert!(!qs[1].0.contains("missing key"));
+        assert!(!qs[1].0.trim().is_empty());
+    }
 }
 
 #[test]

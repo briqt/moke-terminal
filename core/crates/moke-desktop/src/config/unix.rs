@@ -212,10 +212,10 @@ impl Scan {
         Ok(file)
     }
 
-    pub(crate) fn check_path(&mut self, path: &Path, root: &Path, role: Role) -> Result<()> {
+    pub(crate) fn check_path(&mut self, path: &Path, root: &Path, role: Role) -> Result<bool> {
         if let Some(old) = self.paths.get(path) {
             return if old.role == role {
-                Ok(())
+                Ok(old.stamp.is_some())
             } else {
                 Err("permission")
             };
@@ -240,7 +240,7 @@ impl Scan {
                 stamp,
             },
         );
-        Ok(())
+        Ok(stamp.is_some())
     }
 
     pub(crate) fn approve(self) -> Approved {

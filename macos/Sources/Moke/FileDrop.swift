@@ -11,6 +11,19 @@ import AppKit
     private var into: FileKey?
     private let outline = CAShapeLayer()
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if outline.superlayer != nil { updateColors() }
+    }
+
+    private func updateColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let accent = NSColor.controlAccentColor
+            outline.fillColor = accent.withAlphaComponent(into == nil ? 0.04 : 0.17).cgColor
+            outline.strokeColor = accent.cgColor
+        }
+    }
+
     override func draggingEntered(_ sender:NSDraggingInfo)->NSDragOperation {
         guard sender.draggingSourceOperationMask.contains(.copy),
               sender.draggingPasteboard.types?.contains(.fileURL) == true else { return [] }
@@ -45,8 +58,7 @@ import AppKit
         CATransaction.setDisableActions(true)
         outline.frame = bounds
         outline.path = CGPath(roundedRect:rect.insetBy(dx:1,dy:1),cornerWidth:6,cornerHeight:6,transform:nil)
-        outline.fillColor = NSColor.controlAccentColor.withAlphaComponent(folder == nil ? 0.04 : 0.17).cgColor
-        outline.strokeColor = NSColor.controlAccentColor.cgColor
+        updateColors()
         outline.lineWidth = 2
         CATransaction.commit()
 

@@ -757,3 +757,36 @@ fn local_ssh_defaults_and_restoration_are_bound_to_the_original_host() {
         .unwrap()
     })
 }
+
+#[test]
+fn missing_key_lines_only_name_explicit_private_files_of_the_requested_hop() {
+    let p = Profile::new();
+    let text = concat!(
+        "Host app\n ProxyJump gw\n IdentityFile ~/.ssh/absent\n IdentityFile ~/.ssh/absent\n",
+        " IdentityFile ~/.ssh/present\n IdentityFile ~/.ssh/public.pub\n",
+        "Host gw\n IdentityFile ~/.ssh/gateway\n",
+        "Host implicit\n User user\nHost disabled\n IdentityFile none\n",
+    );
+    fs::write(p.ssh.join("config"), text).unwrap();
+    let path = p.ssh.join("present");
+    fs::write(&path, "not a key").unwrap();
+    #[cfg(unix)]
+    unix::mode(&path, 0o600);
+    jump::run(p.desktop(), async |d| {
+        let host = jump::resolve(d, "app").await;
+        let config = host.config.unwrap();
+        assert_eq!(
+            config.missing_key_notice(true, true),
+            "未找到私钥 ~/.ssh/gateway"
+        );
+        assert_eq!(
+            config.missing_key_notice(false, false),
+            "Private key not found: ~/.ssh/absent"
+        );
+        assert!(!host.card.to_string().contains("absent"));
+        for name in ["implicit", "disabled"] {
+            let entry = jump::resolve(d, name).await;
+            assert_eq!(entry.config.unwrap().missing_key_notice(false, false), "");
+        }
+    });
+}
