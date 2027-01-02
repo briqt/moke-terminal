@@ -495,7 +495,7 @@ impl Scan {
         Ok(true)
     }
 
-    pub(crate) fn check_path(&mut self, path: &Path, root: &Path, role: Role) -> Result<()> {
+    pub(crate) fn check_path(&mut self, path: &Path, root: &Path, role: Role) -> Result<bool> {
         self.approved.insert(path.to_owned(), root.to_owned());
         let path = self.normalize(path, root)?;
         let name = text(&path)?.replace('\\', "/").to_uppercase();
@@ -504,7 +504,7 @@ impl Scan {
         }
         let parent = path.parent().ok_or("unsupported")?;
         if !self.folder(parent)? {
-            return Ok(());
+            return Ok(false);
         }
         self.changes.watch(parent)?;
         match OpenOptions::new()
@@ -518,9 +518,9 @@ impl Scan {
                 if self.ids.insert(id, role).is_some_and(|old| old != role) {
                     return Err("permission");
                 }
-                Ok(())
+                Ok(true)
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(io_error(e)),
         }
     }

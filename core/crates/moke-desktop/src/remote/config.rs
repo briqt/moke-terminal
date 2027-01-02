@@ -22,6 +22,7 @@ struct Permission {
     profile: Option<PathBuf>,
     revision: String,
     access: std::sync::Mutex<Option<Access>>,
+    missing: [Vec<String>; 2],
 }
 
 struct Access {
@@ -40,6 +41,10 @@ impl Access {
 }
 
 impl Authorization for Permission {
+    fn missing_keys(&self, jump: bool) -> &[String] {
+        &self.missing[usize::from(jump)]
+    }
+
     fn login_text(&self, chinese: bool) -> moke_ssh::local::LoginText {
         if chinese {
             moke_ssh::local::LoginText {
@@ -132,14 +137,18 @@ async fn verify_paths(
     roots: Roots,
     host: &ConfigHop,
     jump: Option<&ConfigHop>,
-) -> Result<(Arc<Approved>, Option<Arc<Approved>>)> {
+) -> Result<(Arc<Approved>, Option<Arc<Approved>>, [Vec<String>; 2])> {
     static SLOTS: Semaphore = Semaphore::const_new(READS);
     let files = |hop: &ConfigHop| (hop.identities.clone(), hop.known_hosts.clone());
     let (host, jump) = (files(host), jump.map(files));
     reading(&SLOTS, move || {
-        let check =
-            |(keys, known): (Identities, KnownHosts)| roots.check_credentials(&keys, &known);
-        Ok((check(host)?, jump.map(check).transpose()?))
+        let mut missing = [Vec::new(), Vec::new()];
+        let check = |(keys, known): (Identities, KnownHosts), absent: &mut Vec<String>| {
+            roots.credentials(&keys, &known, absent)
+        };
+        let host = check(host, &mut missing[0])?;
+        let jump = jump.map(|hop| check(hop, &mut missing[1])).transpose()?;
+        Ok((host, jump, missing))
     })
     .await
 }
@@ -391,7 +400,7 @@ impl source::Source for Source {
                 return Ok((card, target, client));
             }
             let (host, jump) = settings(&snapshot.roots, row).map_err(|_| "unsupported")?;
-            let (host_files, jump_files) =
+            let (host_files, jump_files, missing) =
                 verify_paths(snapshot.roots, &host, jump.as_ref()).await?;
             let access = Access {
                 changes: snapshot.changes,
@@ -411,6 +420,7 @@ impl source::Source for Source {
             let permission = Permission {
                 profile: self.profile.clone(),
                 revision: directory.revision,
+                missing,
                 access: std::sync::Mutex::new(Some(access)),
             };
             Ok((card, target, ConfigLogin::new(host, jump, permission)))

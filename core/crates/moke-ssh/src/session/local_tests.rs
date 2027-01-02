@@ -53,6 +53,7 @@ struct Hooks {
     records: KnownHosts,
     jump: KnownHosts,
     files: Vec<PathBuf>,
+    notice: String,
     defaults: bool,
     agent: Agent,
     answer: Option<&'static str>,
@@ -70,6 +71,7 @@ impl Hooks {
             records: KnownHosts::default(),
             jump: KnownHosts::default(),
             files: vec![],
+            notice: String::new(),
             defaults: false,
             agent: Agent::Disabled,
             answer: Some("pw-test"),
@@ -129,6 +131,7 @@ impl AsyncHooks for Hooks {
             identities: Some(Identities {
                 files: (!self.defaults).then(|| self.files.clone()),
                 defaults: self.files.clone(),
+                login_notice: self.notice.clone(),
                 agent: self.agent.clone(),
                 ..Default::default()
             }),
@@ -597,6 +600,34 @@ fn hops_have_separate_files_and_aliases() {
             ]
         );
         assert!(!events.steps.contains(&"verify"));
+    })
+}
+
+#[test]
+fn a_later_key_can_sign_in_without_a_missing_key_notice_even_when_it_needs_unlocking() {
+    run(async {
+        let dir = TestDir::new();
+        for (name, content, questions) in [
+            (
+                "plain",
+                include_str!("../../tests/fixtures/keys/corpus/ossh-ed25519-plain"),
+                0,
+            ),
+            ("encrypted", ENCRYPTED, 1),
+        ] {
+            let mut hooks = Hooks::new();
+            hooks.files = vec![dir.0.join("absent"), dir.write(name, content)];
+            hooks.notice = "missing key".into();
+            hooks.open_file = Some(Arc::new(|path| std::fs::File::open(path)));
+            let hooks = Arc::new(hooks);
+            login(&hooks.connect(), Hop::Target, Server::default(), None)
+                .await
+                .unwrap();
+            let events = hooks.events.lock().unwrap();
+            assert_eq!(events.problems, [FileProblem::Missing]);
+            assert_eq!(events.questions.len(), questions);
+            assert!(events.questions.iter().all(|(lead, _)| lead.is_empty()));
+        }
     })
 }
 

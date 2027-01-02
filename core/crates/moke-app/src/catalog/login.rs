@@ -346,12 +346,15 @@ impl Login {
                     return Err(SshError::Cancelled);
                 }
                 let jump = hop == Hop::Jump;
-                let config = login.host.config.as_ref();
-                let settings = config.and_then(|c| c.hop(jump)).ok_or(SshError::Callback)?;
+                let config = login.host.config.as_ref().ok_or(SshError::Callback)?;
+                let settings = config.hop(jump).ok_or(SshError::Callback)?;
+                let mut identities = settings.identities.clone();
+                identities.login_notice =
+                    config.missing_key_notice(jump, login.catalog.chinese.load(Ordering::Relaxed));
                 let waiter = owner.clone();
                 Ok(Some(LocalSsh {
                     known_hosts: settings.known_hosts.clone(),
-                    identities: Some(settings.identities.clone()),
+                    identities: Some(identities),
                     report: Arc::new(move |event| {
                         if let LocalEvent::Host(found) = event
                             && let Some(login) = waiter.upgrade()

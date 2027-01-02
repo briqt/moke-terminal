@@ -91,6 +91,8 @@ pub struct ConfigHop {
 }
 
 pub trait Authorization: Send + Sync {
+    /// Explicit identities absent at the same check that authorized the login.
+    fn missing_keys(&self, jump: bool) -> &[String];
     fn login_text(&self, chinese: bool) -> moke_ssh::local::LoginText;
     fn valid(&self) -> bool;
     fn finish(&self);
@@ -124,6 +126,33 @@ impl ConfigLogin {
             access: Box::new(access),
         }
     }
+    pub fn missing_key_notice(&self, jump: bool, chinese: bool) -> String {
+        let Self::Native { access, .. } = self else {
+            return String::new();
+        };
+        let label = if chinese {
+            "未找到私钥 "
+        } else {
+            "Private key not found: "
+        };
+        access
+            .missing_keys(jump)
+            .iter()
+            .map(|name| {
+                let mut line = label.to_owned();
+                for c in name.chars() {
+                    if moke_ssh::local::unsafe_for_prompt(c) {
+                        line.extend(c.escape_unicode());
+                    } else {
+                        line.push(c);
+                    }
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     pub fn hop(&self, jump: bool) -> Option<&ConfigHop> {
         match self {
             Self::Native { jump: hop, .. } if jump => hop.as_deref(),
