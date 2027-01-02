@@ -602,6 +602,7 @@ import Network
               (rows[1]["jump"] as? Payload)?.hostName == "sample" else { throw Failure.failed("configuration modes") }
         try require(rows[2].string("reason") == "JumpChain" && rows[2].configReason == sharedText("config.JumpChain"),
                     "reason in words")
+        try checkLocalClient(workspace, home, rows[2])
         let renamed = body.replacingOccurrences(of: "sample", with: "another")
         try renamed.write(to: source, atomically: true, encoding: .utf8)
         try wait("configuration notification") { workspace.hostsPage?.configured.first?.string("name") == "another" }
@@ -2060,6 +2061,57 @@ import Network
         try require(notice.superview == nil && workspace.window.firstResponder === workspace.pane.terminal,
                     "terminal after a button that is gone")
         row.resetControl()
+    }
+
+    private static func checkLocalClient(_ workspace: Workspace, _ home: URL, _ card: Payload) throws {
+        try require(card["localSsh"] == nil && !card.string("localSshNotice").isEmpty &&
+                    !workspace.launcher.hosts.launchable.contains(where: { $0.hostName == "far" }),
+                    "a missing local client leaves only the explanation")
+        let bin = home.appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let client = bin.appendingPathComponent("ssh")
+        let script = """
+        #!/bin/sh
+        printf 'client %s <%s> <%s>\\n' "$#" "$1" "$2"
+        read -r line
+        """
+        try script.write(to: client, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: client.path)
+        workspace.hostsPage?.reload()
+        try wait("client found") { workspace.hostsPage?.configured.last?["localSsh"] as? Bool == true }
+        let menu = workspace.launcher.menu()
+        guard let index = menu.items.firstIndex(where: { $0.title == "far" }) else {
+            throw Failure.failed("configured local ssh in the menu")
+        }
+        menu.performActionForItem(at: index)
+        try wait("client login") {
+            guard workspace.current?.state["localSsh"] as? Bool == true,
+                  let frame = workspace.pane.terminal.shown?.frame, let raw = frame.text else { return false }
+            return String(decoding: UnsafeBufferPointer(start: raw, count: frame.bytes), as: UTF8.self)
+                .contains("client 2 <--> <far>")
+        }
+        guard let clientRow = workspace.current else { throw Failure.failed("client row") }
+        try require(clientRow.fromConfig && clientRow.group == "far" && clientRow.title == "far",
+                    "the client belongs to its host")
+        if let files = workspace.files {
+            files.setShown(true)
+            try wait("local client file status") { files.list.status?.code == "files.localSsh" }
+            files.body.layoutSubtreeIfNeeded()
+            try require(files.list.location?.source == "localSsh" && files.list.rows.isEmpty &&
+                        files.list.location?.path == nil && !files.search.isEnabled && !files.reload.isEnabled &&
+                        find(HostButton.self, in: files.crumbs, { $0.title == "far" }) != nil,
+                        "the local client does not offer local files")
+            files.setShown(false)
+        }
+        workspace.pane.terminal.sendText?("exit", false)
+        workspace.pane.terminal.sendKey?(36, 13, 0)
+        try wait("client exits") { clientRow.stage == "disconnected" }
+        try require(find(StripButton.self, in: workspace.pane.feedback, { $0.title == label("reconnect") }) != nil,
+                    "offer to reconnect instead of launching a shell")
+        workspace.closeCurrent()
+        try wait("client tab closed") { !workspace.rows.contains(clientRow) }
+        workspace.connect()
+        try wait("configuration after local client") { workspace.hostsPage?.configured.count == 3 }
     }
 
     private static func checkHostsAndEditor(_ workspace: Workspace, _ directory: URL) throws {

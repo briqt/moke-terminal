@@ -235,7 +235,7 @@ import AppKit
         guard wanted != sent, let id = wanted ?? sent else { return }
         let previous = sent
         if wanted == nil { leavePanel() }
-        if previous == nil && wanted != nil && owner.hostsPage == nil {
+        if wanted != nil && owner.hostsPage == nil && owner.current?.hostID == nil {
             #if DEBUG
             if !demonstration && isolatedCopy == nil { crumbs.loadVolumes() }
             #else
@@ -398,7 +398,7 @@ import AppKit
         send("view",["sort":order,"reverse":reverse,"hidden":hidden ?? location.hidden,"filter":query ?? lastQuery])
     }
     func editPath() {
-        guard let owner else { return }
+        guard let owner, !list.unavailable else { return }
         path.isHidden = false
         path.stringValue = list.location?.path?.display ?? "~"
         body.needsLayout = true
@@ -500,10 +500,10 @@ import AppKit
         edge.frame = NSRect(x:0,y:0,width:1,height:h)
         follow.isHidden = list.location?.showFollow != true || !path.isHidden
         for button in [follow,search,reload] {
-            button.isEnabled = !list.disconnected
-            button.contentTintColor = list.disconnected ? .disabledControlTextColor : .secondaryLabelColor
+            button.isEnabled = !list.unavailable
+            button.contentTintColor = list.unavailable ? .disabledControlTextColor : .secondaryLabelColor
         }
-        filter.isEnabled = !list.disconnected
+        filter.isEnabled = !list.unavailable
         for button in [more,reload,search,follow] where !button.isHidden {
             right -= 28
             button.frame = NSRect(x:right,y:9,width:28,height:24)

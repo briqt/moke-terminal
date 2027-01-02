@@ -113,7 +113,7 @@
 "importReadingKeys" = "Reading key %d of %d…";
 "localOnly" = "Local ssh required";
 "blocked" = "Can't connect";
-"localExplanation" = "Use ssh in a local terminal for this configuration.";
+"localExplanation" = "This host uses the local ssh client.";
 "blockedExplanation" = "Can't connect using this configuration.";
 "aliases" = "Aliases";
 "unusedOptions" = "Unused settings";

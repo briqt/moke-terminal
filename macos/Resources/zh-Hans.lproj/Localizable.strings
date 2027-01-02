@@ -113,7 +113,7 @@
 "importReadingKeys" = "正在读取私钥 %d/%d…";
 "localOnly" = "需本机 ssh";
 "blocked" = "不可连接";
-"localExplanation" = "此配置需要在本机终端使用 ssh 连接。";
+"localExplanation" = "此主机由本机 ssh 连接。";
 "blockedExplanation" = "无法使用此配置连接。";
 "aliases" = "别名";
 "unusedOptions" = "未采用的设置";

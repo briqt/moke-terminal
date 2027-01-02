@@ -28,6 +28,9 @@ extension Dictionary where Key == String, Value == Any {
     var isConfigHost: Bool {
         fromConfig && !string("id").isEmpty && !string("revision").isEmpty && !string("route").isEmpty
     }
+    var canOpenConfig: Bool {
+        isConfigHost && (string("mode") == "native" || (string("mode") == "local" && self["localSsh"] as? Bool == true))
+    }
     var isSavedHost: Bool {
         string("source") == "saved" && !string("id").isEmpty && !string("revision").isEmpty
     }
@@ -262,7 +265,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         open.toolTip = descriptions.joined(separator: "\n")
         open.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(open)
-        if let entry, !entry.fromConfig || entry.string("mode") == "native" {
+        if let entry, !entry.fromConfig || entry.canOpenConfig {
             let choices = NSMenu()
             choices.addItem(SessionAction(label("makeDefault")) { [weak page] in
                 page?.launcher?.setDefault?(entry.defaultTarget,entry.hostName)
@@ -909,7 +912,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
     fileprivate func connect(_ entry: Payload?) {
         guard ticket == nil else { return }
-        if let entry, entry.fromConfig, entry.string("mode") != "native" {
+        if let entry, entry.fromConfig, !entry.canOpenConfig {
             describe(entry)
             return
         }
@@ -925,9 +928,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         if let unused = entry["unused"] as? [String], !unused.isEmpty {
             lines.append(label("unusedOptions") + " · " + unused.joined(separator:", "))
         }
-        let mode = entry.string("mode")
-        if mode != "native" {
-            lines.append(label(mode == "local" ? "localExplanation" : "blockedExplanation"))
+        let notice = entry.string("localSshNotice")
+        if !notice.isEmpty { lines.append(notice) }
+        else if entry.string("mode") != "native" {
+            lines.append(label(entry.canOpenConfig ? "localExplanation" : "blockedExplanation"))
             if !entry.configReason.isEmpty { lines.append(entry.configReason) }
         }
         let text = NSTextField(wrappingLabelWithString: lines.joined(separator:"\n"))
@@ -937,7 +941,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let back = HostButton(label("back")) { [weak self] in self?.reload() }
         back.keyEquivalent = "\u{1b}"
         let actions = NSStackView(views:[back])
-        if mode == "native" {
+        if entry.canOpenConfig {
             actions.addArrangedSubview(HostButton(label("connect")) { [weak self] in self?.connect(entry) })
         }
         let stack = NSStackView(views:[text,actions])

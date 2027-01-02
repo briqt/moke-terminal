@@ -350,7 +350,7 @@ import CMoke
         if hostsPage?.deferLeaving(then: { [weak self] in
             self?.open(target, duplicate: duplicate, shell: shell, clean: clean, local: local, directory: directory)
         }) == true { return }
-        if let target, target.fromConfig && (!target.isConfigHost || target.string("mode") != "native") { return }
+        if let target, target.fromConfig && !target.canOpenConfig { return }
         let previous = current
         if split != nil && pendingSplit != nil { return }
         let row = newRow(host: target, shell: shell ?? duplicate?.shellID)

@@ -49,10 +49,11 @@ import CMoke
     }
 
     func update(_ location: FileLocation?,fallback:String,remote:Bool = false) {
-        local = !remote && location?.source != "remote" && location?.source != "telnet"
+        let wasLocal = local
+        local = location.map { $0.source == "local" } ?? !remote
         let title = local ? fileLabel("local") : (location?.host ?? fallback)
         let home = location?.home ?? ""
-        if let last, last.0.utf8.elementsEqual(title.utf8),last.1 == location?.path,last.2.utf8.elementsEqual(home.utf8) { return }
+        if local == wasLocal, let last, last.0.utf8.elementsEqual(title.utf8),last.1 == location?.path,last.2.utf8.elementsEqual(home.utf8) { return }
         last = (title,location?.path,home)
         for item in segments { item.button.removeFromSuperview() }
         separators.forEach { $0.removeFromSuperview() }
@@ -133,7 +134,7 @@ import CMoke
     }
 
     private func go(_ index:Int) {
-        guard let panel,segments.indices.contains(index) else { return }
+        guard let panel, !panel.list.unavailable, segments.indices.contains(index) else { return }
         if let path = segments[index].path {
             panel.send("navigate",["path":path.value])
         } else if !local {
@@ -194,7 +195,7 @@ extension FileInspector: NSMenuDelegate {
         var args = state
         args["menu"] = kind
         args["source"] = location?.source
-        args["disconnected"] = list.disconnected
+        args["disconnected"] = list.unavailable
         args["writable"] = location?.writable == true
         args["editing"] = editor.active
         args["hasPath"] = location?.path != nil
@@ -301,7 +302,7 @@ extension FileInspector: NSMenuDelegate {
             else { return false }
             return true
         }
-        guard owner.window.firstResponder === table, !list.disconnected else { return false }
+        guard owner.window.firstResponder === table, !list.unavailable else { return false }
         if flags == .command {
             switch letter {
             case "a": table.selectRowIndexes(IndexSet(integersIn:list.offset..<table.numberOfRows),byExtendingSelection:false); return true
