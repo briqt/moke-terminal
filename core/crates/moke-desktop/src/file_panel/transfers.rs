@@ -689,7 +689,7 @@ impl Window {
                         let end = i + 1 == issues.len();
                         if end || body.len() > 32 * 1024 {
                             let (title, copy, close) = if self.zh {
-                                ("未传输的项目", "复制", "关闭")
+                                ("传输详情", "复制", "关闭")
                             } else {
                                 ("Transfer details", "Copy", "Close")
                             };
@@ -843,7 +843,7 @@ impl Window {
         let detail = status.map_or_else(|| target.clone(), |s| format!("{s} · {target}"));
         let event = json!({"kind":"transfer","task":task.id,"detail":detail,"buttons":buttons,"name":name,"target":target,"upload":task.upload,
             "done":task.done,"total":task.total,"state":state,"error":error,"draining":task.draining,
-            "resume":task.done > 0 && task.restart.is_none(),"current":current});
+            "resume":(task.done > 0 || task.folder.is_some()&&task.state==State::Failed) && task.restart.is_none(),"current":current});
         let event = if let Some(path) = path
             && task.state == State::Done
         {

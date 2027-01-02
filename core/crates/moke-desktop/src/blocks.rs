@@ -191,6 +191,21 @@ impl Storage {
         }
         Ok(())
     }
+    /// Preserve unreadable directory records before starting a new set.
+    /// Recheck under the writer lock so a concurrent repair wins.
+    pub(crate) fn recover_folders(&self) -> io::Result<()> {
+        let name = "folder-transfers.bin";
+        let _lock = self.lock()?;
+        if let Some(bytes) = self.read(name)? {
+            if self.transform(name, &bytes, false).is_ok() {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+            self.keep(name, &bytes)?;
+            self.remove(name)?;
+        }
+        Ok(())
+    }
+
     /// Under the store lock. The first copy is the most likely to be whole.
     fn keep(&self, name: &str, cipher: &[u8]) -> io::Result<()> {
         let copy = copy(name);

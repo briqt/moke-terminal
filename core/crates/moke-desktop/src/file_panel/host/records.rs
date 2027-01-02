@@ -18,7 +18,7 @@ use serde_json::json;
 
 const FILE: &str = "folder-transfers.bin";
 const READ: &str = "files.recordsUnreadable";
-const WRITE: &str = "files.recordsUnsaved";
+const WRITE: &str = "files.folderUnsaved";
 
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "RouteEndpoint")]
@@ -27,9 +27,9 @@ struct Address {
     port: i32,
     username: String,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Hop(#[serde(with = "Address")] RouteEndpoint);
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Record {
     host: String,
     label: String,
@@ -123,6 +123,7 @@ impl Record {
 pub(super) struct Records {
     open: Box<dyn Fn() -> Option<Arc<Storage>> + Send + Sync>,
     lock: Mutex<()>,
+    warned: AtomicBool,
 }
 impl Records {
     pub(super) fn new(
@@ -131,16 +132,62 @@ impl Records {
         Arc::new(Self {
             open: Box::new(open),
             lock: Mutex::new(()),
+            warned: AtomicBool::new(false),
         })
     }
-    fn read(storage: &Storage) -> Result<(u64, HashMap<String, Record>)> {
-        match storage.snapshot(FILE) {
-            StoreReply::Missing { .. } => Ok((0, HashMap::new())),
-            StoreReply::Present { version, bytes } => serde_json::from_slice(bytes.as_ref())
-                .map(|m| (version, m))
-                .map_err(|_| READ),
-            _ => Err(READ),
+    pub(super) fn warn(&self) -> bool {
+        !self.warned.swap(true, Ordering::AcqRel)
+    }
+
+    fn write(storage: &Storage, ver: u64, set: &HashMap<String, Record>) -> Result<u64> {
+        let response = if set.is_empty() {
+            storage.remove_sync(FILE, ver)
+        } else {
+            let bytes = serde_json::to_vec(set).map_err(|_| WRITE)?;
+            storage.commit(FILE, ver, &bytes, None, None::<fn() -> bool>)
+        };
+        match response {
+            StoreReply::Durable { version } => Ok(version),
+            StoreReply::Conflict => Err("files.recordsElsewhere"),
+            _ => Err(WRITE),
         }
+    }
+
+    fn read(storage: &Storage) -> Result<(u64, HashMap<String, Record>, bool)> {
+        let (version, bytes) = match storage.snapshot(FILE) {
+            StoreReply::Missing { .. } => return Ok((0, HashMap::new(), false)),
+            StoreReply::Present { version, bytes } => (version, bytes),
+            StoreReply::Unreadable => {
+                storage.recover_folders().map_err(|_| READ)?;
+                return Ok((0, HashMap::new(), true));
+            }
+            _ => return Err(READ),
+        };
+        // A bad item must not make its siblings disappear.
+        let mut roots = HashMap::new();
+        let mut lost = false;
+        if let Ok(serde_json::Value::Object(rows)) = serde_json::from_slice(bytes.as_ref()) {
+            for (key, value) in rows {
+                if let Ok(row) = serde_json::from_value::<Record>(value)
+                    && row.clone().restore(key.clone()).is_ok()
+                {
+                    roots.insert(key, row);
+                } else {
+                    lost = true;
+                }
+            }
+        } else {
+            lost = true;
+        }
+        if lost {
+            // If preservation fails we can still restore the usable roots.
+            if matches!(storage.set_aside(FILE, version), StoreReply::Durable { .. })
+                && let Ok(ver) = Self::write(storage, version, &roots)
+            {
+                return Ok((ver, roots, true));
+            }
+        }
+        Ok((version, roots, lost))
     }
     pub(super) fn restore(
         self: &Arc<Self>,
@@ -156,7 +203,7 @@ impl Records {
                 let Some(storage) = (store.open)() else {
                     return Ok(());
                 };
-                let (_, roots) = Self::read(&storage)?;
+                let (_, roots, lost) = Self::read(&storage)?;
                 for (id, row) in roots {
                     let (items, bytes) = (row.items, row.bytes);
                     let root = row.restore(id.clone())?;
@@ -175,9 +222,15 @@ impl Records {
                         i64::try_from(bytes).ok(),
                     );
                 }
-                Ok::<_, &'static str>(())
+                if lost {
+                    Err("files.recordsDiscarded")
+                } else {
+                    Ok::<_, &'static str>(())
+                }
             })();
-            if let Err(code) = result {
+            if let Err(code) = result
+                && store.warn()
+            {
                 sink(json!({"kind":"notice","reason":panel::events::message(code,zh)}));
             }
             app.registry.notify();
@@ -197,22 +250,17 @@ impl Records {
             let Some(storage) = (store.open)() else {
                 return Ok(());
             };
-            let (ver, mut set) = Self::read(&storage)?;
+            let (ver, mut set, lost) = Self::read(&storage)?;
             if let Some(row) = row {
                 set.insert(id, row);
             } else if set.remove(&id).is_none() {
                 return Ok(());
             }
-            let response = if set.is_empty() {
-                storage.remove_sync(FILE, ver)
+            Self::write(&storage, ver, &set)?;
+            if lost {
+                Err("files.recordsDiscarded")
             } else {
-                let bytes = serde_json::to_vec(&set).map_err(|_| WRITE)?;
-                storage.commit(FILE, ver, &bytes, None, None::<fn() -> bool>)
-            };
-            match response {
-                StoreReply::Durable { .. } => Ok(()),
-                StoreReply::Conflict => Err("files.recordsElsewhere"),
-                _ => Err(WRITE),
+                Ok(())
             }
         })
         .await

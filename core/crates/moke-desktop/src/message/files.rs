@@ -482,6 +482,11 @@ pub(super) const TEXTS: &[Entry] = &[
         "Couldn't read the transfer history.",
     ),
     Entry(
+        &["files.folderUnsaved"],
+        "目录传输记录未保存。退出后可能无法继续下载。",
+        "The folder transfer record was not saved. You may not be able to resume the download after quitting.",
+    ),
+    Entry(
         &["files.recordsUnsaved"],
         "传输进度未保存，正在重试。",
         "Transfer progress wasn't saved. Retrying.",

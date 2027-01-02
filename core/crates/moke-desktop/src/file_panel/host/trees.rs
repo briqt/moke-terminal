@@ -97,10 +97,11 @@ pub(super) async fn forget(
         .unwrap()
         .folder(&id)
         .is_some_and(|r| !r.upload && r.resume);
-    if registered && let Err(code) = store.change(id.clone(), None).await {
-        app.jobs.lock().unwrap().allow_folder_removal(&id);
+    if registered
+        && let Err(code) = store.change(id.clone(), None).await
+        && store.warn()
+    {
         provider.folder_error(code);
-        return;
     }
     let _ = app.jobs.lock().unwrap().remove_folder(&app.registry, &id);
 }
@@ -196,7 +197,7 @@ impl Worker {
             Err("files.stopping")
         };
         let state = *self.run.stop.borrow();
-        let mut failure = result.err();
+        let failure = result.err();
         if state != Stop::Running {
             self.interrupt().await;
             // The last file version is recorded as its writer drains.
@@ -219,9 +220,9 @@ impl Worker {
             && self.run.root.resume
             && (state == Stop::Cancel || (result.is_ok() && self.progress.failed == 0))
             && let Err(e) = self.store.change(self.run.root.id.clone(), None).await
+            && self.store.warn()
         {
             self.provider.folder_error(e);
-            failure = Some(e);
         }
         if let Some(panel) = self.panel.upgrade() {
             let _ = panel.submit(panel::Input::EndFolderQuestion(self.run.root.id.clone()));
@@ -305,13 +306,19 @@ impl Worker {
         drop(lease);
         // Wait for this write even if a stop arrives, so removing the
         // record cannot race a late first publication.
-        if !self.run.root.upload && self.run.root.resume && *stop.borrow() != Stop::Cancel {
-            self.store
+        if !self.run.root.upload
+            && self.run.root.resume
+            && *stop.borrow() != Stop::Cancel
+            && let Err(code) = self
+                .store
                 .change(
                     self.run.root.id.clone(),
                     Some((&self.run.root, self.progress.items, self.size as u64)),
                 )
-                .await?;
+                .await
+            && self.store.warn()
+        {
+            self.provider.folder_error(code);
         }
         let files = plan?;
         self.progress.scanning = false;
@@ -331,6 +338,7 @@ impl Worker {
                         self.issue(format!("{name} → {actual}"), "files.savedSeparately", true);
                     }
                 }
+                Err("files.full") => return Err("files.full"),
                 Err(code) if lost(code) => return Err(code),
                 Err(code) => self.issue(name, code, code == "files.skipped"),
             }
@@ -448,7 +456,19 @@ impl Worker {
                     }
                     continue;
                 }
-                return Err(member_error(row));
+                let code = member_error(row);
+                if !row.upload && !lost(code) {
+                    let left = row
+                        .total
+                        .or(row.size)
+                        .unwrap_or(0)
+                        .saturating_sub(row.done)
+                        .max(0) as u64;
+                    if disk::folders::full(&row.tree, left).await {
+                        return Err("files.full");
+                    }
+                }
+                return Err(code);
             }
             changes.changed().await.map_err(|_| OFFLINE)?;
         }

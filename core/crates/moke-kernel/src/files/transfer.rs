@@ -1480,7 +1480,8 @@ impl Attempt<'_> {
             })
             .await?;
         // New regular files from desktop disks retain the source's
-        // ordinary mode bits, subject to the server's creation mask.
+        // ordinary mode bits. Keep owner write access for a later resume.
+        // The server still applies its creation mask.
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         let (input, mode) = if expected.is_none() && !input.adapted && input.seekable {
             self.blocking(move || {
@@ -1492,7 +1493,8 @@ impl Attempt<'_> {
                     .map_err(|_| unreadable())?;
                 Ok((
                     input,
-                    info.is_file().then(|| info.permissions().mode() & 0o777),
+                    info.is_file()
+                        .then(|| (info.permissions().mode() & 0o777) | 0o200),
                 ))
             })
             .await?
@@ -2113,7 +2115,7 @@ impl Attempt<'_> {
             let request = HostRequest::FileCreate {
                 kind: CreateKind::Download {
                     name: row.name.clone(),
-                    mode: initial.mode.map(|m| m & 0o777),
+                    mode: initial.mode.map(|m| (m & 0o777) | 0o600),
                     tree: (!row.tree.is_empty()).then(|| row.tree.clone()),
                 },
                 read: self.ticket().attempt,

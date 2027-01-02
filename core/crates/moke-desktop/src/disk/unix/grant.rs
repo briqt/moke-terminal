@@ -73,6 +73,19 @@ pub(crate) struct Grant {
 }
 const PREFIX: &str = "unix-file:";
 impl Grant {
+    pub(in crate::disk) fn free_bytes(&self) -> Result<u64> {
+        let dir = self.checked()?;
+        let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+        // SAFETY: the verified parent and the result buffer span this call.
+        if unsafe { libc::fstatvfs(dir.as_raw_fd(), info.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        // SAFETY: fstatvfs succeeded.
+        let info = unsafe { info.assume_init() };
+        let bytes = u128::from(info.f_bavail) * u128::from(info.f_frsize);
+        Ok(bytes.try_into().unwrap_or(u64::MAX))
+    }
+
     fn parent(&self) -> &Path {
         Path::new(OsStr::from_bytes(&self.parent))
     }
@@ -506,12 +519,16 @@ impl Folder {
                     replace: None,
                 };
                 Ok(Entry::File {
+                    number: info.id.file,
                     grant: grant.encode()?,
                     size: info.size,
                 })
             }
             _ => Err(Error::Unsupported),
         }
+    }
+    pub(in crate::disk) fn number(&self) -> u128 {
+        u128::from(self.id.inode)
     }
     pub(in crate::disk) fn check_root(&self) -> Result<()> {
         self.checked().map(|_| ())

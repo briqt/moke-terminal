@@ -324,11 +324,6 @@ impl Jobs {
             })
             .collect()
     }
-    pub fn allow_folder_removal(&mut self, id: &str) {
-        if let Some(g) = self.folders.get_mut(id) {
-            g.task.draining = false;
-        }
-    }
     pub fn remove_folder(&mut self, registry: &Registry, id: &str) -> Result<()> {
         let g = self.folders.get(id).ok_or("files.stale")?;
         if g.active() {

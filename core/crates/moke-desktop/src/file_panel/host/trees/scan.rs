@@ -93,10 +93,19 @@ impl Worker {
                 }
             }
         }
+        if root.upload
+            && root.merge
+            && !root.resume
+            && inspect(remote, &root.remote)
+                .await?
+                .is_some_and(|a| entry_kind(a.mode) != EntryKind::Directory)
+        {
+            return Err("files.exists");
+        }
         let real = directory(remote, &root.remote, &expected, false).await?;
         let restored = root.resume;
         if !root.upload && !restored {
-            local = local.create(&root.name, false).await.map_err(disk_error)?;
+            local = local.create(&root.name, None).await.map_err(disk_error)?;
             root.local = local.encode().map_err(disk_error)?;
         }
         root.leads = Some(real.clone());
@@ -210,7 +219,7 @@ impl Worker {
                                 Err(e) => self.issue(relative, e, false),
                             }
                         }
-                        Ok(Entry::File { grant, size }) => {
+                        Ok(Entry::File { grant, size, .. }) => {
                             if self.run.completed.contains(&relative) {
                                 self.progress.finished += 1;
                                 continue;
@@ -229,13 +238,14 @@ impl Worker {
                                     name: name.to_string(),
                                     local: grant,
                                     directory: Some(folder.clone()),
-                                    attrs: occupied.filter(|_| overwrite && !restored),
+                                    attrs: occupied.filter(|_| overwrite),
                                 },
                             });
                         }
                     }
                 }
             } else {
+                let claims = restored.then(disk::folders::Claims::default);
                 let mut names = names.into_iter().collect::<Vec<_>>();
                 names.sort_unstable_by(|a, b| a.0.cmp(&b.0));
                 for (name, attrs) in names {
@@ -252,36 +262,38 @@ impl Worker {
                                 self.issue(relative, "files.tooDeep", false);
                                 continue;
                             }
-                            match local_dir.create(&safe, restored).await {
+                            match local_dir.create(&safe, claims.clone()).await {
                                 Ok(dir) => stack.push(Branch {
                                     relative,
                                     remote: path,
                                     local: dir,
                                     depth: branch.depth + 1,
                                 }),
+                                Err(disk::Error::Full) => return Err("files.full"),
                                 Err(e) => self.issue(relative, disk_error(e), false),
                             }
                         }
                         EntryKind::Regular => {
-                            if self.run.completed.contains(&relative) {
-                                continue;
-                            }
                             let length = if restored && !partial.contains(&path) {
                                 attrs.size
                             } else {
                                 None
                             };
-                            let destination = match local_dir.destination(&safe, length).await {
-                                Ok(Some(grant)) => grant,
-                                Ok(None) => {
-                                    self.progress.finished += 1;
-                                    continue;
-                                }
-                                Err(e) => {
-                                    self.issue(relative, disk_error(e), false);
-                                    continue;
-                                }
-                            };
+                            let destination =
+                                match local_dir.destination(&safe, length, claims.clone()).await {
+                                    Ok(Some(grant)) => grant,
+                                    Ok(None) => {
+                                        self.progress.finished += 1;
+                                        continue;
+                                    }
+                                    Err(e) => {
+                                        self.issue(relative, disk_error(e), false);
+                                        continue;
+                                    }
+                                };
+                            if self.run.completed.contains(&relative) {
+                                continue;
+                            }
                             self.size = self.size.saturating_add(
                                 attrs.size.unwrap_or(0).try_into().unwrap_or(i64::MAX),
                             );

@@ -110,7 +110,22 @@ pub(crate) fn download_handle(file: File) -> moke_kernel::files::local::HostFd {
     fd
 }
 
+fn free_bytes(dir: &Path) -> Result<u64> {
+    let path = names::path(dir)?;
+    let mut free = 0;
+    // SAFETY: the absolute path is terminated and free is writable.
+    if unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, null_mut(), null_mut()) } == 0 {
+        return Err(last());
+    }
+    Ok(free)
+}
+
 impl Grant {
+    pub(in crate::disk) fn free_bytes(&self) -> Result<u64> {
+        let _dir = self.directory()?;
+        free_bytes(&self.parent())
+    }
+
     pub(crate) fn capture(path: &Path, save: bool) -> Result<Self> {
         let parent = path.parent().ok_or(Error::Invalid)?;
         let name = path.file_name().ok_or(Error::Invalid)?;
@@ -312,18 +327,10 @@ impl Grant {
             if metadata::remote(&local) || metadata::wsl(&local, &dir) {
                 return Err(Error::Unsupported);
             }
-            if let Some(size) = size {
-                let mut free = 0;
-                let path = names::path(&dir)?;
-                // SAFETY: the absolute path is terminated and free is writable.
-                if unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, null_mut(), null_mut()) }
-                    == 0
-                {
-                    return Err(last());
-                }
-                if size > free {
-                    return Err(Error::Full);
-                }
+            if let Some(size) = size
+                && size > free_bytes(&dir)?
+            {
+                return Err(Error::Full);
             }
             grant.local = Some((
                 dir.as_os_str().encode_wide().collect(),
@@ -699,12 +706,16 @@ impl Folder {
                     local: None,
                 };
                 Ok(Entry::File {
+                    number: id.file,
                     grant: source.encode()?,
                     size: stamp.version.size,
                 })
             }
             _ => Err(Error::Unsupported),
         }
+    }
+    pub(in crate::disk) fn number(&self) -> u128 {
+        self.id.file
     }
     pub(in crate::disk) fn check_root(&self) -> Result<()> {
         self.checked().map(|_| ())

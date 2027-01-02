@@ -532,7 +532,9 @@ impl Provider {
                         .and_then(|n| u64::try_from(n).ok());
                     Grant::download_with_size(&self.downloads, &name, tree.as_deref(), size)
                         .inspect_err(|error| {
-                            if *error == disk::Error::Full {
+                            if *error == disk::Error::Full
+                                && files::folders::parent(&a.task).is_none()
+                            {
                                 let reason = panel::events::message("files.full", self.zh);
                                 if let Some(app) = self.app.get() {
                                     app.downloads

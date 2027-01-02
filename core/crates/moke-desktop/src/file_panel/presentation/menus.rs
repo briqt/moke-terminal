@@ -217,7 +217,9 @@ pub(crate) fn transfer_buttons(
                     actions.push(button("reveal", reveal(zh), true));
                 }
             } else {
-                let key = if task.done > 0 && task.restart.is_none() {
+                let key = if (task.done > 0 || task.folder.is_some() && task.state == State::Failed)
+                    && task.restart.is_none()
+                {
                     "resume"
                 } else {
                     "retry"
