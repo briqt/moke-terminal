@@ -97,6 +97,17 @@ fn compatible_source(a: &SftpAttrs, b: &SftpAttrs, resume: bool) -> bool {
         && agree(a.uid.zip(a.gid), b.uid.zip(b.gid))
 }
 
+impl SftpAttrs {
+    /// Before the first byte there is no tail to sample. Compare one
+    /// observation of the path and one of the open handle with each other
+    /// and with the source selected earlier.
+    pub fn matches_download(&self, entry: &Self, handle: &Self) -> bool {
+        compatible_source(self, entry, false)
+            && compatible_source(self, handle, false)
+            && compatible_source(entry, handle, false)
+    }
+}
+
 impl SftpClient {
     /// A missing expectation authorizes only exclusive creation. Existing files
     /// must match both the path and the handle before a write or a tail repair.

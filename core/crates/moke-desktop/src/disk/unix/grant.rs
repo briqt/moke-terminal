@@ -462,6 +462,10 @@ pub(crate) struct Folder {
     #[serde(skip)]
     volume: Option<u64>,
 }
+/// Keep the selection evidence without copying the parent path per file.
+#[derive(Clone, Copy)]
+pub(crate) struct Source((Persistent, Version));
+
 impl Folder {
     pub(crate) fn path(&self) -> PathBuf {
         OsString::from_vec(self.path.clone()).into()
@@ -495,6 +499,17 @@ impl Folder {
         }
         Ok((dir, info.id.volume))
     }
+    pub(crate) fn upload(&self, name: &OsStr, source: Source) -> Result<String> {
+        Grant {
+            usage: Use::Upload,
+            parent: self.path.clone(),
+            folder: self.id,
+            name: name.as_bytes().to_vec(),
+            selected: Some(source.0),
+            replace: None,
+        }
+        .encode()
+    }
     fn inspect(&self, dir: &File, volume: u64, name: &OsStr) -> Result<Entry> {
         let info = stat(dir, Some(&leaf(name)?))?;
         if info.id.volume != volume {
@@ -509,21 +524,11 @@ impl Folder {
                 id: info.id.into(),
                 volume: Some(volume),
             })),
-            EntryKind::Regular => {
-                let grant = Grant {
-                    usage: Use::Upload,
-                    parent: self.path.clone(),
-                    folder: self.id,
-                    name: name.as_bytes().to_vec(),
-                    selected: Some((info.id.into(), info.version())),
-                    replace: None,
-                };
-                Ok(Entry::File {
-                    number: info.id.file,
-                    grant: grant.encode()?,
-                    size: info.size,
-                })
-            }
+            EntryKind::Regular => Ok(Entry::File {
+                number: info.id.file,
+                source: Source((info.id.into(), info.version())),
+                size: info.size,
+            }),
             _ => Err(Error::Unsupported),
         }
     }

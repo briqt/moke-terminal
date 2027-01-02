@@ -4,6 +4,7 @@
 //! Transfer decisions. Only the current attempt may publish a result.
 use super::{
     registry::Stamp,
+    remote::Channel,
     targets::{Key, Targets},
 };
 use crate::control::OperationId;
@@ -290,6 +291,7 @@ impl Sent {
 
 #[derive(Clone)]
 pub struct Job {
+    pub(super) channel: Option<Channel>,
     pub ticket: Ticket,
     pub stamp: Option<Stamp>,
     pub row: Row,
@@ -300,6 +302,7 @@ pub struct Job {
 }
 
 pub struct Entry {
+    pub(super) channel: Option<Channel>,
     pub row: Row,
     pub stamp: Option<Stamp>,
     pub ticket: Option<Ticket>,
@@ -320,6 +323,7 @@ impl Entry {
     fn new(row: Row, stamp: Option<Stamp>, approval: Option<SftpAttrs>) -> Self {
         Self {
             confirmed: row.done,
+            channel: None,
             row,
             stamp,
             approval,
@@ -345,6 +349,7 @@ impl Entry {
         self.row.restart = None;
         self.approval = None;
         self.restart = false;
+        self.channel = None;
         self.ticket = None;
         self.root = None;
         self.stamp = None;
@@ -422,7 +427,7 @@ pub struct Queue {
     pub completed: u64,
     pub(super) serial: u64,
     /// A row can be retried or removed while its old owner is still retiring.
-    /// At most ATTEMPTS admitted owners can be outstanding.
+    /// Admitted owners count against the limit until they exit.
     pub(super) admitted: Vec<Ticket>,
 }
 impl Queue {
@@ -479,6 +484,16 @@ impl Queue {
         stamp: Option<Stamp>,
         valid: bool,
     ) -> bool {
+        self.retry_on(id, restart, stamp, valid, None)
+    }
+    pub(super) fn retry_on(
+        &mut self,
+        id: &str,
+        restart: Option<u64>,
+        stamp: Option<Stamp>,
+        valid: bool,
+        channel: Option<&Channel>,
+    ) -> bool {
         let Some(e) = self.entries.iter_mut().find(|e| e.row.id == id) else {
             return false;
         };
@@ -500,19 +515,48 @@ impl Queue {
             e.row.state = State::Queued;
             e.row.error = None;
             e.row.restart = None;
+            e.channel = channel.cloned();
             e.stamp = stamp;
         }
         self.seq += 1;
         valid && restart.is_some()
     }
     pub fn claim(&mut self) -> Option<Job> {
-        if self.stopped || self.entries.iter().any(|e| e.ticket.is_some()) {
+        self.claim_with(self.admitted.len())
+    }
+
+    pub(super) fn claim_with(&mut self, draining_and_running: usize) -> Option<Job> {
+        if self.stopped {
             return None;
         }
-        let e = self
+        let index = self
             .entries
-            .iter_mut()
-            .find(|e| e.row.state == State::Queued)?;
+            .iter()
+            .position(|e| e.row.state == State::Queued && e.ticket.is_none())?;
+        // Only the scanner holding this exact channel can offer more work
+        // alongside a transfer. Ordinary tasks still take the queue alone.
+        let next = self.entries[index].channel.as_ref();
+        let limit = if next.is_some() {
+            super::registry::CHANNEL_ATTEMPTS
+        } else {
+            super::registry::ATTEMPTS
+        };
+        if draining_and_running >= limit
+            || self.entries.iter().filter(|e| e.ticket.is_some()).count() >= limit
+        {
+            return None;
+        }
+        if self.entries.iter().any(|e| {
+            e.ticket.is_some()
+                && !e
+                    .channel
+                    .as_ref()
+                    .zip(next)
+                    .is_some_and(|(a, b)| a.sftp.ptr_eq(&b.sftp))
+        }) {
+            return None;
+        }
+        let e = &mut self.entries[index];
         self.serial += 1;
         let ticket = Ticket {
             run: self.run,
@@ -521,6 +565,7 @@ impl Queue {
         };
         e.ticket = Some(ticket.clone());
         Some(Job {
+            channel: e.channel.clone(),
             ticket,
             row: e.row.clone(),
             stamp: e.stamp.clone(),
@@ -530,6 +575,19 @@ impl Queue {
             restart: e.restart,
         })
     }
+    /// Name allocation follows scan order, including on volumes where
+    /// different spellings resolve to one entry. Only the exclusive create
+    /// is ordered. Remote checks and reads may run ahead of one another.
+    pub(super) fn creating_before(&self, t: &Ticket) -> bool {
+        self.entries.iter().any(|e| {
+            !e.row.upload
+                && e.row.uri.is_empty()
+                && e.ticket
+                    .as_ref()
+                    .is_some_and(|other| other.run == t.run && other.attempt < t.attempt)
+        })
+    }
+
     pub fn current(&self, t: &Ticket) -> Option<&Entry> {
         self.entries.iter().find(|e| e.ticket.as_ref() == Some(t))
     }
@@ -1245,6 +1303,48 @@ mod tests {
         q.saved(2, next, Ok(()));
         q.saved(2, seq, Err(false));
         assert!(q.checkpoint().is_none());
+    }
+
+    #[test]
+    fn only_one_channel_can_fill_the_window_and_allocate_names_in_order() {
+        let files = Registry::default();
+        let run = files.start_queue("").unwrap();
+        let channel = Channel {
+            sftp: std::sync::Weak::new(),
+            trip: Duration::ZERO,
+        };
+        let rows = ["A", "a", "b"].map(|id| (row(id), None));
+        files
+            .enqueue_on(run, rows.into(), None, Some(&channel))
+            .unwrap();
+        files
+            .enqueue(run, vec![(row("alone"), None)], None)
+            .unwrap();
+        let [a, b, c] = std::array::from_fn(|_| files.claim_task(run).unwrap().ticket);
+        assert!(files.claim_task(run).is_none());
+        assert!(files.holds_attempt(op(2), run, &a.task, a.attempt));
+        assert!(!files.holds_attempt(op(2), run, &a.task, b.attempt));
+        for (n, ticket) in [&a, &b, &c].into_iter().enumerate() {
+            files
+                .accept_attempt(ticket, op(n as u64 + 2), None)
+                .unwrap();
+        }
+        {
+            let mut book = files.book.lock().unwrap();
+            let q = &mut book.queue;
+            assert!(!q.creating_before(&a));
+            assert!(q.creating_before(&b));
+            q.update(&a, |e| e.row.uri = "first".into());
+            assert!(!q.creating_before(&b));
+            assert!(q.creating_before(&c));
+            q.settle(&b, Err(Failure::Interrupted), None);
+            assert!(!q.creating_before(&c));
+            assert!(q.current(&a).is_some() && q.current(&c).is_some());
+            assert!(q.claim_with(0).is_none());
+            q.settle(&a, Ok(2), None);
+            q.settle(&c, Ok(3), None);
+            assert_eq!(q.claim_with(0).unwrap().ticket.task, "alone");
+        }
     }
 
     #[test]

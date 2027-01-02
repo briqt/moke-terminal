@@ -144,8 +144,11 @@ impl<'a, F: RemoteFile> Pace<'a, F> {
         remote: &impl Remote,
         file: &'a F,
         largest: usize,
+        channel: Option<&Channel>,
     ) -> Result<Self, SshError> {
-        let (size, trip) = if remote.shared() {
+        let (size, trip) = if let Some(channel) = channel {
+            (WRITE, Some(channel.trip))
+        } else if remote.shared() {
             let asked = Instant::now();
             let trip = match file.stat().await {
                 Ok(_) => asked.elapsed(),
@@ -187,6 +190,13 @@ pub trait RemoteFile: Send + Sync + 'static {
         offset: u64,
         len: u32,
     ) -> impl Future<Output = Result<Vec<u8>, SshError>> + Send;
+    fn read_last(
+        &self,
+        offset: u64,
+        len: u32,
+    ) -> impl Future<Output = Result<(Vec<u8>, bool), SshError>> + Send {
+        async move { Ok((self.read_at(offset, len).await?, false)) }
+    }
     fn write_at(
         &self,
         offset: u64,
@@ -559,7 +569,7 @@ impl Handshake for SshHandshake {
 
 /// What keeps the route of a session. Without sessions nothing is borrowed.
 #[cfg(feature = "vt")]
-type Kept = Option<Hold>;
+type Kept = (Option<Hold>, std::sync::Weak<crate::session::Outgoing>);
 #[cfg(not(feature = "vt"))]
 type Kept = std::convert::Infallible;
 
@@ -571,6 +581,43 @@ pub struct Sftp {
     /// channel ends here.
     borrowed: Option<Kept>,
 }
+/// An in-memory loan from the scanner. Only the connection owner can keep
+/// the channel open. A recovered task must obtain a new loan.
+#[derive(Clone)]
+pub struct Channel {
+    pub(super) sftp: std::sync::Weak<Sftp>,
+    pub(super) trip: Duration,
+}
+
+impl Connection<Sftp> {
+    pub fn channel(&self, trip: Duration) -> Channel {
+        self.client.multiplex();
+        Channel {
+            sftp: Arc::downgrade(&self.0),
+            trip,
+        }
+    }
+}
+
+#[cfg(feature = "vt")]
+impl Sftp {
+    pub(super) fn available(&self) -> bool {
+        self.alive() && !self.client.closed()
+    }
+
+    pub(super) fn belongs_to(&self, session: &Session) -> bool {
+        session.approved()
+            && self
+                .borrowed
+                .as_ref()
+                .is_some_and(|(_, lender)| lender.ptr_eq(&Arc::downgrade(&session.outgoing)))
+            && session
+                .server()
+                .is_some_and(|keys| keys.same_servers(&self.host_keys()))
+            && self.available()
+    }
+}
+
 impl Remote for Sftp {
     type File = SftpFile;
     async fn lstat(&self, path: &str) -> Result<SftpAttrs, SshError> {
@@ -716,7 +763,7 @@ impl Connector for Beside {
             Ok(Sftp {
                 client,
                 route,
-                borrowed: Some(hold),
+                borrowed: Some((hold, Arc::downgrade(&self.session.outgoing))),
             })
         };
         tokio::select! {
@@ -731,6 +778,9 @@ impl Connector for Beside {
 impl RemoteFile for SftpFile {
     async fn read_at(&self, offset: u64, len: u32) -> Result<Vec<u8>, SshError> {
         SftpFile::read_at(self, offset, len).await
+    }
+    async fn read_last(&self, offset: u64, len: u32) -> Result<(Vec<u8>, bool), SshError> {
+        SftpFile::read_last(self, offset, len).await
     }
     async fn write_at(&self, offset: u64, data: &[u8]) -> Result<(), SshError> {
         SftpFile::write_at(self, offset, data).await

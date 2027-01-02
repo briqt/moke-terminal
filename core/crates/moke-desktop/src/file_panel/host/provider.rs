@@ -39,6 +39,7 @@ struct Attempt {
     #[cfg(windows)]
     root: OperationId,
     task: String,
+    attempt: u64,
     upload: bool,
     uri: String,
     tree: String,
@@ -255,6 +256,7 @@ impl Provider {
         let TransferCall::Attempt {
             run,
             task,
+            attempt,
             upload,
             uri,
             tree,
@@ -307,15 +309,16 @@ impl Provider {
         // A mutation in progress keeps its own reference until it settles.
         self.release_page(Some(pane));
         let mut active = self.attempts.lock().unwrap();
-        // A rejected offer has no Drain. An accepted one is still registered
-        // when its successor is admitted, until it releases its descriptors.
-        active.retain(|&id, _| {
-            self.registry
-                .lookup(OperationId {
-                    instance: session.instance,
+        active.retain(|&id, entry| {
+            self.registry.holds_attempt(
+                OperationId {
+                    instance: entry.session.instance,
                     serial: id,
-                })
-                .is_some()
+                },
+                entry.run,
+                &entry.task,
+                entry.attempt,
+            )
         });
         active.insert(
             serial,
@@ -328,6 +331,7 @@ impl Provider {
                     serial,
                 },
                 task: task.clone(),
+                attempt: *attempt,
                 upload: *upload,
                 uri: uri.clone(),
                 tree: tree.clone(),

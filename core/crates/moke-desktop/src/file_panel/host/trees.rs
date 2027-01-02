@@ -1,9 +1,8 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! File-panel directory work borrows the selected terminal. A temporary
-//! channel scans the tree and resolves directories. File bytes and resume
-//! evidence always go through the ordinary single-file queue.
+//! One channel on the selected terminal scans the tree and serves its
+//! transfers. File bytes and resume evidence go through the ordinary queue.
 mod scan;
 use super::*;
 use files::folders::{self, Issue, Member, Progress, Run, Stop};
@@ -65,6 +64,7 @@ impl<S: Sink> Bridge<S> {
                 ..Default::default()
             },
             issues: vec![],
+            active: vec![],
             size: 0,
             written: 0,
             last: Clock::now(),
@@ -141,14 +141,72 @@ struct Worker {
     run: Run,
     progress: Progress,
     issues: Vec<Issue>,
+    active: Vec<Active>,
     size: i64,
     written: i64,
     last: Clock,
 }
 
+// Combined payload stays below the initial write window on a terminal.
+const SMALL: u64 = 8 * 1024;
+const PARALLEL: usize = moke_kernel::files::registry::CHANNEL_ATTEMPTS;
+
+struct Active {
+    id: String,
+    relative: String,
+    name: String,
+    small: bool,
+    suffix: u32,
+}
+
+struct Parent {
+    local: disk::grant::Folder,
+    remote: String,
+}
+
 struct Pending {
     relative: String,
-    file: Member,
+    parent: Arc<Parent>,
+    local: Leaf,
+    size: Option<u64>,
+    attrs: Option<moke_ssh::SftpAttrs>,
+}
+
+enum Leaf {
+    Upload(disk::grant::Source),
+    Download(String),
+}
+
+impl Pending {
+    fn member(&self) -> Result<Member> {
+        let name = self.relative.rsplit('/').next().ok_or(STALE)?;
+        let path = join(&self.parent.remote, name);
+        use std::ffi::OsStr;
+        let (name, local) = match &self.local {
+            Leaf::Upload(source) => (
+                name.to_owned(),
+                self.parent
+                    .local
+                    .upload(OsStr::new(name), *source)
+                    .map_err(disk_error)?,
+            ),
+            Leaf::Download(chosen) => {
+                let grant = self
+                    .parent
+                    .local
+                    .fresh(OsStr::new(chosen))
+                    .map_err(disk_error)?;
+                (chosen.clone(), grant)
+            }
+        };
+        Ok(Member {
+            path,
+            name,
+            local,
+            directory: Some(self.parent.remote.clone()),
+            attrs: self.attrs.clone(),
+        })
+    }
 }
 
 impl Worker {
@@ -300,10 +358,8 @@ impl Worker {
             biased;
             _=stop.wait_for(|s|*s!=Stop::Running)=>Err("files.stopping"),
             _=owner.cancelled()=>Err(OFFLINE),
-            result=self.scan(&*remote)=>result
+            result=self.scan(&remote)=>result
         };
-        remote.finish().await;
-        drop(lease);
         // Wait for this write even if a stop arrives, so removing the
         // record cannot race a late first publication.
         if !self.run.root.upload
@@ -320,32 +376,120 @@ impl Worker {
         {
             self.provider.folder_error(code);
         }
-        let files = plan?;
+        let result = tokio::select! {
+            biased;
+            _=stop.wait_for(|s|*s!=Stop::Running)=>Err("files.stopping"),
+            _=owner.cancelled()=>Err(OFFLINE),
+            result=self.deliver(plan)=>result,
+        };
+        if result.is_err() {
+            self.interrupt().await;
+            // Another member may have completed while one was waiting for
+            // a decision or the last write was draining. Never retry it.
+            if let Some(status) = self.app.registry.snapshot(self.queue.run) {
+                self.completed(&status.rows);
+            }
+        }
+        remote.finish().await;
+        drop(lease);
+        result
+    }
+
+    fn completed(&mut self, rows: &[Row]) {
+        for row in rows.iter().filter(|r| r.state == State::Done) {
+            let Some(index) = self.active.iter().position(|a| a.id == row.id) else {
+                continue;
+            };
+            if self
+                .app
+                .jobs
+                .lock()
+                .unwrap()
+                .remove(&self.app.registry, row.id.clone())
+                .is_err()
+            {
+                continue;
+            }
+            self.app.downloads.forget(&row.id);
+            let name = self.active.remove(index).relative;
+            self.written = self.written.saturating_add(row.done);
+            if let Some(actual) = &row.saved_as {
+                self.issue(format!("{name} → {actual}"), "files.savedSeparately", true);
+            }
+            self.run.completed.insert(name);
+            self.progress.finished += 1;
+        }
+    }
+
+    fn failed(&mut self, name: String, code: &'static str) -> Result<()> {
+        if lost(code) || code == "files.full" {
+            return Err(code);
+        }
+        self.issue(name, code, code == "files.skipped");
+        self.progress.finished += 1;
+        Ok(())
+    }
+
+    async fn deliver(&mut self, plan: Result<Vec<Pending>>) -> Result<()> {
+        let mut pending = plan?.into_iter().peekable();
         self.progress.scanning = false;
         self.update(0, true);
-        for file in files {
-            let name = file.relative;
-            let result = tokio::select! {
-                biased;
-                _=stop.wait_for(|s|*s!=Stop::Running)=>return Err("files.stopping"),
-                result=self.transfer(file.file)=>result
-            };
-            match result {
-                Ok((bytes, alternate)) => {
-                    self.written = self.written.saturating_add(bytes);
-                    self.run.completed.insert(name.clone());
-                    if let Some(actual) = alternate {
-                        self.issue(format!("{name} → {actual}"), "files.savedSeparately", true);
-                    }
-                }
-                Err("files.full") => return Err("files.full"),
-                Err(code) if lost(code) => return Err(code),
-                Err(code) => self.issue(name, code, code == "files.skipped"),
+        let registry = self.app.registry.clone();
+        let mut changes = registry.changes();
+        loop {
+            if *self.run.stop.borrow() != Stop::Running {
+                return Err("files.stopping");
             }
-            self.progress.finished += 1;
-            self.update(0, false);
+            changes.borrow_and_update();
+            let status = registry.transfer_status(self.queue.run).ok_or(OFFLINE)?;
+            let rows = &status.snapshot.rows;
+            self.completed(rows);
+            let mut extra = 0i64;
+            let mut ready = None;
+            for (i, active) in self.active.iter().enumerate() {
+                let row = rows.iter().find(|r| r.id == active.id).ok_or(OFFLINE)?;
+                if row.active() || status.draining.contains(&active.id) {
+                    extra = extra.saturating_add(row.done);
+                } else if row.state != State::Done {
+                    ready = Some((i, row));
+                    break;
+                }
+            }
+            if let Some((i, row)) = ready {
+                if let Err(code) = self.resolve(i, row).await {
+                    let file = self.active.remove(i);
+                    self.failed(file.relative, code)?;
+                }
+                continue;
+            }
+            self.update(extra, false);
+            while self.active.len() < PARALLEL
+                && let Some(file) = pending.peek()
+            {
+                if *self.run.stop.borrow() != Stop::Running {
+                    return Err("files.stopping");
+                }
+                let small = file.size.is_some_and(|n| n <= SMALL);
+                if !self.active.is_empty() && (!small || !self.active[0].small) {
+                    break;
+                }
+                let file = pending.next().unwrap();
+                match file.member().and_then(|member| self.start(member)) {
+                    Ok((id, name)) => self.active.push(Active {
+                        id,
+                        name,
+                        relative: file.relative,
+                        small,
+                        suffix: 0,
+                    }),
+                    Err(code) => self.failed(file.relative, code)?,
+                }
+            }
+            if self.active.is_empty() {
+                return Ok(());
+            }
+            changes.changed().await.map_err(|_| OFFLINE)?;
         }
-        Ok(())
     }
     async fn ask(&self, row: &Row) -> Result<files::Decision> {
         let question = if row.upload && row.done == 0 {
@@ -370,16 +514,15 @@ impl Worker {
             })?;
         rx.await.map_err(|_| "files.busy")
     }
-    async fn transfer(&mut self, file: Member) -> Result<(i64, Option<String>)> {
+    fn start(&self, file: Member) -> Result<(String, String)> {
         let reg = self.app.registry.clone();
-        let mut changes = reg.changes();
         let snapshot = reg.snapshot(self.queue.run).ok_or(OFFLINE)?;
         let prior = snapshot
             .rows
             .iter()
             .find(|r| folders::parent(&r.id) == Some(&self.run.root.id) && r.path == file.path);
         let file_name = file.name.clone();
-        let mut id = if let Some(row) = prior {
+        let id = if let Some(row) = prior {
             if row.folder != file.directory {
                 return Err(STALE);
             }
@@ -388,7 +531,13 @@ impl Worker {
                 if *self.run.stop.borrow() != Stop::Running {
                     return Err("files.stopping");
                 }
-                jobs.retry(&reg, &self.run.connection, &row.id, None)?;
+                jobs.retry_on(
+                    &reg,
+                    &self.run.connection,
+                    &row.id,
+                    None,
+                    self.run.channel.as_ref(),
+                )?;
             }
             row.id.clone()
         } else {
@@ -399,79 +548,66 @@ impl Worker {
                 panel::transfers::created(),
             )?
         };
-        let mut suffix = 0u32;
-        loop {
-            changes.borrow_and_update();
-            let status = reg.transfer_status(self.queue.run).ok_or(OFFLINE)?;
-            let row = status
-                .snapshot
-                .rows
-                .iter()
-                .find(|r| r.id == id)
-                .ok_or(OFFLINE)?;
-            self.update(row.done, false);
-            if !row.active() && !status.draining.contains(&id) {
-                if row.state == State::Done {
-                    reg.command(self.queue.run, QueueCommand::Remove { id: id.clone() });
-                    self.app.downloads.forget(&id);
-                    return Ok((row.done, row.saved_as.clone()));
-                }
-                if let Some(attempt) = row.restart {
-                    let decision = self.ask(row).await?;
-                    let mut jobs = self.app.jobs.lock().unwrap();
-                    if *self.run.stop.borrow() != Stop::Running {
-                        return Err("files.stopping");
-                    }
-                    match decision {
-                        files::Decision::Cancel => {
-                            jobs.stop_folder(&reg, &self.run.root.id)?;
-                            return Err("files.stopping");
-                        }
-                        files::Decision::Skip => {
-                            jobs.remove(&reg, id)?;
-                            return Err("files.skipped");
-                        }
-                        files::Decision::KeepBoth => {
-                            suffix = suffix.checked_add(1).ok_or("files.exists")?;
-                            let name = moke_domain::files::candidate(&file_name, suffix);
-                            let next = Member {
-                                path: join(&remote_parent(&row.path), &name),
-                                name,
-                                local: row.uri.clone(),
-                                directory: row.folder.clone(),
-                                attrs: None,
-                            };
-                            let fresh = jobs.enqueue_child(
-                                &reg,
-                                &self.run,
-                                next,
-                                panel::transfers::created(),
-                            )?;
-                            jobs.remove(&reg, id)?;
-                            id = fresh;
-                        }
-                        _ => {
-                            jobs.retry(&reg, &self.run.connection, &id, Some((attempt, decision)))?
-                        }
-                    }
-                    continue;
-                }
-                let code = member_error(row);
-                if !row.upload && !lost(code) {
-                    let left = row
-                        .total
-                        .or(row.size)
-                        .unwrap_or(0)
-                        .saturating_sub(row.done)
-                        .max(0) as u64;
-                    if disk::folders::full(&row.tree, left).await {
-                        return Err("files.full");
-                    }
-                }
-                return Err(code);
+        Ok((id, file_name))
+    }
+
+    async fn resolve(&mut self, index: usize, row: &Row) -> Result<()> {
+        let reg = self.app.registry.clone();
+        let id = row.id.clone();
+        if let Some(attempt) = row.restart {
+            let decision = self.ask(row).await?;
+            let mut jobs = self.app.jobs.lock().unwrap();
+            if *self.run.stop.borrow() != Stop::Running {
+                return Err("files.stopping");
             }
-            changes.changed().await.map_err(|_| OFFLINE)?;
+            match decision {
+                files::Decision::Cancel => {
+                    jobs.stop_folder(&reg, &self.run.root.id)?;
+                    return Err("files.stopping");
+                }
+                files::Decision::Skip => {
+                    jobs.remove(&reg, id)?;
+                    return Err("files.skipped");
+                }
+                files::Decision::KeepBoth => {
+                    let file = &mut self.active[index];
+                    file.suffix = file.suffix.checked_add(1).ok_or("files.exists")?;
+                    let name = moke_domain::files::candidate(&file.name, file.suffix);
+                    let next = Member {
+                        path: join(&remote_parent(&row.path), &name),
+                        name,
+                        local: row.uri.clone(),
+                        directory: row.folder.clone(),
+                        attrs: None,
+                    };
+                    let fresh =
+                        jobs.enqueue_child(&reg, &self.run, next, panel::transfers::created())?;
+                    jobs.remove(&reg, id)?;
+                    file.id = fresh;
+                }
+                _ => jobs.retry_on(
+                    &reg,
+                    &self.run.connection,
+                    &id,
+                    Some((attempt, decision)),
+                    self.run.channel.as_ref(),
+                )?,
+            }
+            return Ok(());
         }
+        let code = member_error(row);
+        if !row.upload && !lost(code) {
+            let left = row
+                .total
+                .or(row.size)
+                .unwrap_or(0)
+                .saturating_sub(row.done)
+                .max(0) as u64;
+            if disk::folders::full(&row.tree, left).await {
+                return Err("files.full");
+            }
+        }
+        Err(code)
     }
 }
 

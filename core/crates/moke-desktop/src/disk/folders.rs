@@ -28,7 +28,7 @@ pub(crate) struct Child {
 pub(crate) enum Entry {
     Folder(Folder),
     File {
-        grant: String,
+        source: grant::Source,
         size: u64,
         number: u128,
     },
@@ -92,7 +92,7 @@ impl Folder {
         claims: Option<Claims>,
     ) -> Result<Option<String>> {
         let Some(seen) = claims else {
-            return self.fresh(OsStr::new(name)).map(Some);
+            return Ok(Some(name.to_owned()));
         };
         let dir = self.clone();
         let name = name.to_owned();
@@ -106,10 +106,10 @@ impl Folder {
                         if completed_size == Some(size) {
                             return Ok(None);
                         }
-                        return dir.fresh(leaf).map(Some);
+                        return Ok(Some(item));
                     }
                     Ok(_) => continue,
-                    Err(Error::Missing) => return dir.fresh(leaf).map(Some),
+                    Err(Error::Missing) => return Ok(Some(item)),
                     Err(e) => return Err(e),
                 }
             }

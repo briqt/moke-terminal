@@ -48,13 +48,19 @@ async fn directory(
 }
 
 impl Worker {
-    pub(super) async fn scan(&mut self, remote: &impl Remote) -> Result<Vec<Pending>> {
+    pub(super) async fn scan(
+        &mut self,
+        connection: &remote::Connection<remote::Sftp>,
+    ) -> Result<Vec<Pending>> {
+        let remote = &**connection;
         let root = &mut self.run.root;
         if !remote.host_keys().same_servers(&root.server) {
             return Err("files.serverChanged");
         }
         let parent = remote_parent(&root.remote);
+        let began = Clock::now();
         let real_parent = remote.canonicalize(&parent).await.map_err(error)?;
+        self.run.channel = Some(connection.channel(began.elapsed()));
         let name = root.remote.rsplit('/').next().ok_or(STALE)?.to_owned();
         if !valid(&name) {
             return Err("files.invalidName");
@@ -136,8 +142,12 @@ impl Worker {
         let mut pending = vec![];
         while let Some(branch) = stack.pop() {
             let here = &branch.relative;
-            let local_dir = branch.local;
-            let folder = &branch.remote;
+            let parent = Arc::new(Parent {
+                local: branch.local,
+                remote: branch.remote,
+            });
+            let local_dir = &parent.local;
+            let folder = &parent.remote;
             if let Err(code) = directory(remote, folder, folder, false).await {
                 if lost(code) || here.is_empty() {
                     return Err(code);
@@ -219,7 +229,7 @@ impl Worker {
                                 Err(e) => self.issue(relative, e, false),
                             }
                         }
-                        Ok(Entry::File { grant, size, .. }) => {
+                        Ok(Entry::File { source, size, .. }) => {
                             if self.run.completed.contains(&relative) {
                                 self.progress.finished += 1;
                                 continue;
@@ -233,13 +243,10 @@ impl Worker {
                                 .saturating_add(size.try_into().unwrap_or(i64::MAX));
                             pending.push(Pending {
                                 relative,
-                                file: Member {
-                                    path,
-                                    name: name.to_string(),
-                                    local: grant,
-                                    directory: Some(folder.clone()),
-                                    attrs: occupied.filter(|_| overwrite),
-                                },
+                                parent: parent.clone(),
+                                local: Leaf::Upload(source),
+                                size: Some(size),
+                                attrs: occupied.filter(|_| overwrite),
                             });
                         }
                     }
@@ -281,7 +288,7 @@ impl Worker {
                             };
                             let destination =
                                 match local_dir.destination(&safe, length, claims.clone()).await {
-                                    Ok(Some(grant)) => grant,
+                                    Ok(Some(chosen)) => chosen,
                                     Ok(None) => {
                                         self.progress.finished += 1;
                                         continue;
@@ -299,13 +306,10 @@ impl Worker {
                             );
                             pending.push(Pending {
                                 relative,
-                                file: Member {
-                                    path,
-                                    name: safe,
-                                    local: destination,
-                                    directory: Some(folder.clone()),
-                                    attrs: Some(attrs),
-                                },
+                                parent: parent.clone(),
+                                local: Leaf::Download(destination),
+                                size: attrs.size,
+                                attrs: Some(attrs),
                             });
                         }
                         _ => self.issue(relative, "files.unsupportedItem", true),

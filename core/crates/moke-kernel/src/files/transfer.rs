@@ -1,7 +1,7 @@
 // Copyright (C) 2026 郑州墨客智能科技有限公司
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A queue run has one checkpoint writer and one current attempt. A cancelled
+//! A queue run has one checkpoint writer and one ticket per file. A cancelled
 //! attempt can drain in parallel, keeping its destination and quota until exit.
 use super::{
     Dialed, FileError, LocalRefusal, Registry,
@@ -14,7 +14,9 @@ use super::{
         Version,
     },
     registry::Stamp,
-    remote::{Connector, Dialer, Pace, Remote, RemoteFile, SshHandshake, Stop, connect_expecting},
+    remote::{
+        self, Connector, Dialer, Pace, Remote, RemoteFile, SshHandshake, Stop, connect_expecting,
+    },
     targets::{Evidence, Key, Operation, Outcome, Purpose, Refused},
 };
 use crate::{
@@ -446,7 +448,7 @@ impl Transfers {
             if !files.book.lock().unwrap().queue.live(self.run) {
                 break;
             }
-            if tasks.len() < super::registry::ATTEMPTS
+            while tasks.len() < super::registry::CHANNEL_ATTEMPTS
                 && let Some(job) = files.claim_task(self.run)
             {
                 tasks.spawn(acquire(self.clone(), job));
@@ -645,6 +647,8 @@ async fn acquire(queue: Arc<Transfers>, job: Job) {
     let mut notice = None;
     let (result, observed) = if let Some(session) = session {
         attempt.run_beside(session).await
+    } else if job.channel.is_some() {
+        (Err(unconnected()), None)
     } else {
         let target = Arc::new(target);
         let connector = Dialer {
@@ -1261,6 +1265,22 @@ impl Attempt<'_> {
         if !authorized(row, session.target()) {
             return (Err(Error::Reason(row.changed())), None);
         }
+        if let Some(channel) = &self.job.channel {
+            let Some(sftp) = channel.sftp.upgrade().filter(|s| s.belongs_to(&session)) else {
+                return (Err(interrupted()), None);
+            };
+            let result = self.execute(&*sftp).await;
+            if self.owner.phase() != Phase::Open || !sftp.available() {
+                // A cancelled writer may still have a request on the wire.
+                // Keep its target until the channel has settled.
+                sftp.abort();
+                sftp.ended().await;
+                if result.0.as_ref().is_err_and(cut_short) {
+                    return (Err(interrupted()), None);
+                }
+            }
+            return result;
+        }
         self.run(&super::remote::Beside { session }).await
     }
     #[cfg(not(feature = "vt"))]
@@ -1556,7 +1576,13 @@ impl Attempt<'_> {
                 Some(original) => file.adopt_owner(original).await?.permissions(original),
                 None => None,
             };
-            let pace = Pace::on(remote, &file, UPLOAD_BATCH_BYTES as usize).await?;
+            let pace = Pace::on(
+                remote,
+                &file,
+                UPLOAD_BATCH_BYTES as usize,
+                self.job.channel.as_ref(),
+            )
+            .await?;
             let pos = self
                 .send(pace, next, &plan, purpose, &batches, &mut sent)
                 .await?;
@@ -1648,7 +1674,13 @@ impl Attempt<'_> {
                 Err(e) => return Err(e.into()),
             }
         };
-        let pace = Pace::on(remote, &file, UPLOAD_BATCH_BYTES as usize).await?;
+        let pace = Pace::on(
+            remote,
+            &file,
+            UPLOAD_BATCH_BYTES as usize,
+            self.job.channel.as_ref(),
+        )
+        .await?;
         let pos = self
             .send(pace, next, &plan, purpose, &batches, &mut sent)
             .await?;
@@ -2013,12 +2045,27 @@ impl Attempt<'_> {
 }
 
 impl Attempt<'_> {
+    async fn fresh_source<R: Remote>(
+        &self,
+        remote: &R,
+        file: &R::File,
+        expected: &SftpAttrs,
+        mismatch: fn() -> Error,
+    ) -> ResultOf<SftpAttrs> {
+        let (handle, entry) = tokio::try_join!(file.stat(), remote.stat(&self.job.row.path))?;
+        if !expected.matches_download(&entry, &handle) {
+            return Err(mismatch());
+        }
+        Ok(handle)
+    }
+
     async fn download(&self, remote: &impl Remote) -> ResultOf<i64> {
         let row = &self.job.row;
         let path = &row.path;
         let initial = if row.folder.is_some() {
-            self.folder(remote).await?;
-            let attrs = first(remote.lstat(path).await.map_err(Error::from))?;
+            let (folder, attrs) = tokio::join!(self.folder(remote), remote.lstat(path));
+            folder?;
+            let attrs = first(attrs.map_err(Error::from))?;
             if !attrs.mode.is_some_and(|m| m & 0o170000 == 0o100000) {
                 return Err(changed());
             }
@@ -2030,13 +2077,19 @@ impl Attempt<'_> {
             return Err(unverified());
         }
         let file = remote.open(path, 1, None).await?;
-        let mut attrs = file.stat().await?;
-        if !remote
-            .verify_download(&file, path, &initial, 0, &[])
-            .await?
-        {
-            return Err(changed());
-        }
+        let fresh = self.job.channel.is_some() && row.uri.is_empty() && row.done == 0;
+        let mut attrs = if fresh {
+            self.fresh_source(remote, &file, &initial, changed).await?
+        } else {
+            let attrs = file.stat().await?;
+            if !remote
+                .verify_download(&file, path, &initial, 0, &[])
+                .await?
+            {
+                return Err(changed());
+            }
+            attrs
+        };
         attrs.size = attrs.size.or(initial.size);
         attrs.mtime = attrs.mtime.or(initial.mtime);
         attrs.mode = attrs.mode.or(initial.mode);
@@ -2111,6 +2164,23 @@ impl Attempt<'_> {
             })
             .await?
         } else {
+            if self.job.channel.is_some() {
+                let mut signal = self.files.changes();
+                loop {
+                    signal.borrow_and_update();
+                    if !self
+                        .files
+                        .book
+                        .lock()
+                        .unwrap()
+                        .queue
+                        .creating_before(self.ticket())
+                    {
+                        break;
+                    }
+                    signal.changed().await.map_err(|_| interrupted())?;
+                }
+            }
             self.destination().await?;
             let request = HostRequest::FileCreate {
                 kind: CreateKind::Download {
@@ -2165,7 +2235,10 @@ impl Attempt<'_> {
             })?;
         }
         self.destination().await?;
-        if !remote
+        if fresh {
+            // The local picker or creation may have taken a long time.
+            self.fresh_source(remote, &file, &attrs, confirm).await?;
+        } else if !remote
             .verify_download(&file, path, &attrs, plan.offset as u64, &sample)
             .await?
         {
@@ -2178,13 +2251,20 @@ impl Attempt<'_> {
         }
         let mut pos = plan.offset;
         self.progress(pos);
-        let mut pace = Pace::on(remote, &file, 128 * 1024).await?;
+        let mut pace = Pace::on(remote, &file, 128 * 1024, self.job.channel.as_ref()).await?;
         loop {
             let began = Instant::now();
-            let data = file
-                .read_at(pos as u64, pace.size() as u32)
-                .await
-                .map_err(|_| failed(TransferStage::Read, pos, TransferEffect::PossiblyPartial))?;
+            let remaining = plan.total.and_then(|n| u32::try_from(n - pos).ok());
+            let (data, eof) = if fresh
+                && let Some(len) = remaining.filter(|n| *n > 0 && *n <= remote::WRITE as u32)
+            {
+                file.read_last(pos as u64, len).await
+            } else {
+                file.read_at(pos as u64, pace.size() as u32)
+                    .await
+                    .map(|data| (data, false))
+            }
+            .map_err(|_| failed(TransferStage::Read, pos, TransferEffect::PossiblyPartial))?;
             pace.took(data.len(), began.elapsed());
             if data.is_empty() {
                 break;
@@ -2229,6 +2309,9 @@ impl Attempt<'_> {
                 .await?;
             pos = next;
             self.progress(pos);
+            if eof {
+                break;
+            }
         }
         self.close(output, !verify, pos).await?;
         let end = file.stat().await?;

@@ -118,6 +118,45 @@ fn out_of_order_acks_cannot_hide_a_failed_middle_write() {
 }
 
 #[test]
+fn an_early_end_reply_only_finishes_a_complete_last_block() {
+    block_on(async {
+        let (_client, file, mut peer) = fixture().await;
+        for (bytes, extra, expected, eof) in [
+            (&b"ab"[..], &b""[..], &b"ab"[..], false),
+            (b"abcd", b"", b"abcd", true),
+            (b"abcd", b"e", b"abcde", false),
+        ] {
+            let (result, ()) = timeout(Duration::from_secs(3), async {
+                tokio::join!(file.read_last(16, 4), async {
+                    let Packet::Read(first) = request(&mut peer).await else {
+                        panic!()
+                    };
+                    let Packet::Read(last) = request(&mut peer).await else {
+                        panic!()
+                    };
+                    let (first, last) = if first.offset < last.offset {
+                        (first, last)
+                    } else {
+                        (last, first)
+                    };
+                    assert_eq!((first.offset, first.len), (16, 4));
+                    assert_eq!((last.offset, last.len), (20, 1));
+                    if extra.is_empty() {
+                        status(&mut peer, last.id, 1).await;
+                    } else {
+                        reply_data(&mut peer, last.id, extra).await;
+                    }
+                    reply_data(&mut peer, first.id, bytes).await;
+                })
+            })
+            .await
+            .unwrap();
+            assert_eq!(result.unwrap(), (expected.to_vec(), eof));
+        }
+    });
+}
+
+#[test]
 fn short_read_never_joins_noncontiguous_blocks() {
     block_on(async {
         let (_client, file, mut peer) = fixture().await;
@@ -328,6 +367,43 @@ fn slow_out_of_order_replies_refresh_the_idle_timeout() {
         timeout(Duration::from_secs(5), async { tokio::join!(read, write) })
             .await
             .unwrap();
+    });
+}
+
+#[test]
+fn a_refused_write_drains_its_window_and_a_missing_reply_retires_the_channel() {
+    block_on(async {
+        let (client, file, mut peer) = fixture().await;
+        client.multiplex();
+        for missing in [false, true] {
+            let (result, ()) = timeout(Duration::from_secs(3), async {
+                tokio::join!(file.write_at(0, b"aaaabbbb"), async {
+                    let Packet::Write(first) = request(&mut peer).await else {
+                        panic!()
+                    };
+                    let Packet::Write(last) = request(&mut peer).await else {
+                        panic!()
+                    };
+                    status(&mut peer, first.id, 3).await;
+                    if !missing {
+                        status(&mut peer, last.id, 0).await;
+                    }
+                })
+            })
+            .await
+            .unwrap();
+            if missing {
+                assert_eq!(
+                    result,
+                    Err(SshError::Io {
+                        kind: crate::IoKind::Timeout
+                    })
+                );
+            } else {
+                assert_eq!(result, Err(SshError::Sftp { status: 3 }));
+            }
+            assert_eq!(client.closed(), missing);
+        }
     });
 }
 

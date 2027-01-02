@@ -13,7 +13,10 @@ use protocol::{SftpTransport, TransportStatus};
 use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::task::Poll;
 use std::time::Duration;
 
@@ -103,6 +106,7 @@ fn single_name(name: Name) -> Result<String, SshError> {
 struct State {
     executor: SshExecutor,
     transport: TransportStatus,
+    multiplexed: AtomicBool,
     raw: RawSftpSession,
     connection: Stop,
     jump: Stop,
@@ -128,6 +132,7 @@ impl State {
             executor,
             raw,
             transport,
+            multiplexed: AtomicBool::new(false),
             connection: route.0,
             jump: route.1,
             limits,
@@ -159,7 +164,17 @@ impl State {
             biased;
             _ = self.connection.cancelled() => Err(SshError::Cancelled),
             _ = self.transport.closed.cancelled() => Err(SshError::Cancelled),
-            result = operation => result.map_err(|error| self.transport.classify(error, &self.connection)),
+            result = operation => result.map_err(|error| {
+                let error = self.transport.classify(error, &self.connection);
+                // A missing reply may still change the target. No new work
+                // on this channel until the server has given it back.
+                if self.multiplexed.load(Ordering::Relaxed)
+                    && matches!(error, SshError::Io { .. } | SshError::Protocol { .. })
+                {
+                    self.transport.closed.cancel();
+                }
+                error
+            }),
         }
     }
 }
@@ -385,6 +400,16 @@ impl SftpClient {
             .await
     }
 
+    /// More than one transfer can use this channel. A lost reply must
+    /// retire it even if the underlying terminal is still connected.
+    pub fn multiplex(&self) {
+        self.0.multiplexed.store(true, Ordering::Relaxed);
+    }
+
+    pub fn closed(&self) -> bool {
+        self.0.transport.closed.stopped() || self.0.transport.ended.stopped()
+    }
+
     /// Wake waiters first and close the route without performing blocking I/O.
     pub fn abort(&self) {
         self.0.connection.cancel();
@@ -590,6 +615,37 @@ impl SftpFile {
             .await
     }
 
+    /// Read the expected last block and probe its end together under the
+    /// same handle lock. A short packet is not evidence of EOF at its end.
+    pub async fn read_last(&self, offset: u64, len: u32) -> Result<(Vec<u8>, bool), SshError> {
+        let len = len as usize;
+        check_range(offset, len + 1)?;
+        let limits = self.state.limits;
+        let block = block_size(limits.read_len, limits.packet_len, 9)?;
+        if len == 0 || len > block {
+            return Ok((
+                self.read_at(offset, block.min(len.max(1)) as u32).await?,
+                false,
+            ));
+        }
+        self.state
+            .run(async {
+                let file = self.handle.lock().await;
+                let file = file.as_ref().ok_or(SshError::Cancelled)?;
+                let raw = &self.state.raw;
+                let (mut data, extra) = tokio::try_join!(
+                    read_block(raw, file, offset, len),
+                    read_block(raw, file, offset + len as u64, 1),
+                )?;
+                if data.len() != len {
+                    return Ok((data, false));
+                }
+                data.extend_from_slice(&extra);
+                Ok((data, extra.is_empty()))
+            })
+            .await
+    }
+
     /// Requests are issued in file order. A missing or negative acknowledgement
     /// fails the entire batch, even if later offsets have already been written.
     pub async fn write_at(&self, offset: u64, data: &[u8]) -> Result<(), SshError> {
@@ -612,7 +668,24 @@ impl SftpFile {
                         acks.push(self.state.raw.write_nowait(file, next, chunk)?);
                         next += chunk.len() as u64;
                     }
-                    while acks.next().await?.is_some() {}
+                    let mut refused = None;
+                    while !acks.slots.is_empty() {
+                        match acks.next().await {
+                            Ok(_) => (),
+                            // Drain every write already sent on this handle.
+                            // A denied file need not retire its siblings.
+                            Err(e @ SshError::Sftp { .. })
+                                if self.state.multiplexed.load(Ordering::Relaxed) =>
+                            {
+                                refused.get_or_insert(e);
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    if let Some(error) = refused {
+                        self.state.transport.answered();
+                        return Err(error);
+                    }
                 }
                 self.state.transport.answered();
                 Ok(())

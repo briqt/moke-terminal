@@ -536,6 +536,35 @@ async fn unknown_final_length_cannot_hide_a_refused_download_copy() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_shared_download_rechecks_the_source_after_local_creation() {
+    bounded(async {
+        let f = Fixture::new();
+        f.fs.file("/item", b"abcd");
+        let (mut job, owner) = f.start(f.task(false));
+        job.channel = Some(remote::Channel {
+            sftp: std::sync::Weak::new(),
+            trip: Duration::ZERO,
+        });
+        let conn = connect_owned(&owner, &f.fs.connector(), &Stop::default())
+            .await
+            .unwrap();
+        f.meanwhile.set(Some(|fs| fs.file("/item", b"new")));
+        let result = f
+            .drive(Change::None, f.attempt(&job, &owner).download(&*conn))
+            .await;
+        assert!(matches!(
+            result,
+            Err(Error::Reason(Failure::Result(
+                ResultKind::NeedsConfirmation
+            )))
+        ));
+        assert!(fs::read(&f.path).unwrap().is_empty());
+        assert_eq!(f.fs.calls("read"), 0);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn seekable_downloads_still_require_the_provider_receipt() {
     bounded(async {
         for resume in [false, true] {

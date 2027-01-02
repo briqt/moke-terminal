@@ -15,6 +15,7 @@ use moke_kernel::{
         Registry, page,
         queue::{Command, Failure, Hold, Leftover, Row, Storage, TransferStatus},
         registry::Refusal,
+        remote::Channel,
         transfer::{TransferCall, stamp},
     },
     platform::HostAnswer,
@@ -407,6 +408,7 @@ impl Jobs {
         registry: &Registry,
         connection: &Connection,
         rows: Vec<(Row, Option<SftpAttrs>)>,
+        channel: Option<&Channel>,
     ) -> Result<(), &'static str> {
         let owner = self.owner(connection)?;
         let ids: Vec<_> = rows.iter().map(|(r, _)| r.id.clone()).collect();
@@ -418,7 +420,7 @@ impl Jobs {
         }
         let network = stamp(connection.binding, &connection.target, connection.epoch);
         registry
-            .enqueue(self.run, rows, network)
+            .enqueue_on(self.run, rows, network, channel)
             .map_err(|e| match e {
                 Refusal::Busy => "files.busy",
                 Refusal::Duplicate | Refusal::Revoked => "files.stale",
@@ -495,7 +497,7 @@ impl Jobs {
             row.upload = true;
             rows.push((row, approval));
         }
-        self.enqueue(registry, connection, rows)?;
+        self.enqueue(registry, connection, rows, None)?;
         self.begin_folders(registry, connection, roots)
     }
 
@@ -547,7 +549,7 @@ impl Jobs {
             row.tree = file.tree;
             rows.push((row, None));
         }
-        self.enqueue(registry, connection, rows)
+        self.enqueue(registry, connection, rows, None)
     }
     pub fn attempt(
         &self,
@@ -592,6 +594,16 @@ impl Jobs {
         connection: &Connection,
         id: &str,
         answer: Option<(u64, Decision)>,
+    ) -> Result<(), &'static str> {
+        self.retry_on(registry, connection, id, answer, None)
+    }
+    pub fn retry_on(
+        &mut self,
+        registry: &Registry,
+        connection: &Connection,
+        id: &str,
+        answer: Option<(u64, Decision)>,
+        channel: Option<&Channel>,
     ) -> Result<(), &'static str> {
         let owner = self.owner(connection)?;
         let s = registry.transfer_status(self.run).ok_or("files.stale")?;
@@ -645,7 +657,7 @@ impl Jobs {
                     copy.upload = true;
                     copy.uri = row.uri.clone();
                     copy.folder = row.folder.clone();
-                    self.enqueue(registry, connection, vec![(copy, None)])?;
+                    self.enqueue(registry, connection, vec![(copy, None)], channel)?;
                     return self.remove(registry, id.into());
                 }
                 Restart::Approved => (),
@@ -653,11 +665,12 @@ impl Jobs {
         }
         self.owners.insert(id.to_owned(), owner);
         self.shown.remove(id);
-        registry.retry(
+        registry.retry_on(
             self.run,
             id,
             restart,
             stamp(connection.binding, &connection.target, connection.epoch),
+            channel,
         );
         Ok(())
     }

@@ -642,6 +642,10 @@ pub(crate) struct Folder {
     #[serde(skip)]
     volume: Option<u64>,
 }
+/// Keep the selection evidence without copying the parent path per file.
+#[derive(Clone, Copy)]
+pub(crate) struct Source(Stamp);
+
 impl Folder {
     pub(crate) fn path(&self) -> PathBuf {
         OsString::from_wide(&self.path).into()
@@ -680,6 +684,18 @@ impl Folder {
         }
         Ok((dir, id.volume))
     }
+    pub(crate) fn upload(&self, name: &OsStr, source: Source) -> Result<String> {
+        Grant {
+            purpose: Purpose::Upload,
+            parent: self.path.clone(),
+            folder: self.id,
+            name: leaf(name)?,
+            selected: Some(source.0),
+            replace: None,
+            local: None,
+        }
+        .encode()
+    }
     fn inspect(&self, root: &File, volume: u64, name: &OsStr) -> Result<Entry> {
         let file = child(root, name, FILE_READ_ATTRIBUTES, SHARE & !FILE_SHARE_DELETE)?;
         let info = basic(&file)?;
@@ -696,18 +712,9 @@ impl Folder {
             }
             EntryKind::Regular => {
                 let stamp = regular(&file)?;
-                let source = Grant {
-                    purpose: Purpose::Upload,
-                    parent: self.path.clone(),
-                    folder: self.id,
-                    name: leaf(name)?,
-                    selected: Some(stamp),
-                    replace: None,
-                    local: None,
-                };
                 Ok(Entry::File {
                     number: id.file,
-                    grant: source.encode()?,
+                    source: Source(stamp),
                     size: stamp.version.size,
                 })
             }

@@ -53,6 +53,7 @@ pub struct Run {
     pub connection: Connection,
     pub stop: watch::Receiver<Stop>,
     pub completed: HashSet<String>,
+    pub channel: Option<Channel>,
 }
 
 pub struct Member {
@@ -257,6 +258,7 @@ impl Jobs {
             connection: connection.clone(),
             stop,
             completed: std::mem::take(&mut group.completed),
+            channel: None,
         })
     }
     pub fn folder_progress(&mut self, id: &str, progress: Progress, done: i64, total: Option<i64>) {
@@ -365,7 +367,12 @@ impl Jobs {
                 row.modified = a.mtime.map(i64::from);
             }
         }
-        self.enqueue(registry, &run.connection, vec![(row, approval)])?;
+        self.enqueue(
+            registry,
+            &run.connection,
+            vec![(row, approval)],
+            run.channel.as_ref(),
+        )?;
         if !self.owners.contains_key(&id) {
             return Err("files.busy");
         }

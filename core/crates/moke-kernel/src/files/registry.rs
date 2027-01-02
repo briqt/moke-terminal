@@ -4,6 +4,7 @@
 //! The roots of file owners. The host allocates each root outside the ledger
 //! and admits it here before any work starts, so a lost admission receipt can
 //! still be found, revoked and drained by its root.
+use super::remote::Channel;
 use crate::{
     control::OperationId,
     executor::{Owner, Phase},
@@ -36,6 +37,8 @@ pub enum Refusal {
 pub const PAGES: usize = 4;
 /// Running and draining transfer attempts together.
 pub const ATTEMPTS: usize = 2;
+/// Only members of one borrowed channel may fill this window.
+pub const CHANNEL_ATTEMPTS: usize = 3;
 pub const ATTACHMENTS: usize = 4;
 
 struct Root {
@@ -107,6 +110,7 @@ impl Book {
         root: OperationId,
         kind: Kind,
         stamp: Option<Stamp>,
+        attempts: usize,
     ) -> Result<Owner, Refusal> {
         if !self.allowed(stamp.as_ref()) {
             return Err(Refusal::Revoked);
@@ -118,7 +122,7 @@ impl Book {
         let count = |f: &dyn Fn(Kind) -> bool| roots.values().filter(|r| f(r.kind)).count();
         let full = match kind {
             Kind::Page => count(&|k| k == Kind::Page) >= PAGES,
-            Kind::Attempt => count(&|k| k == Kind::Attempt) >= ATTEMPTS,
+            Kind::Attempt => count(&|k| k == Kind::Attempt) >= attempts,
             Kind::Attachment { session } => {
                 count(&|k| matches!(k, Kind::Attachment { .. })) >= ATTACHMENTS
                     || session.is_some() && count(&|k| k == Kind::Attachment { session }) >= 1
@@ -236,7 +240,7 @@ impl Registry {
         stamp: Option<Stamp>,
     ) -> Result<Owner, Refusal> {
         let mut b = self.book.lock().unwrap();
-        let owner = b.admit(root, kind, stamp)?;
+        let owner = b.admit(root, kind, stamp, ATTEMPTS)?;
         // The queue's observers also see which networks have file work.
         self.notify();
         Ok(owner)
@@ -293,6 +297,15 @@ impl Registry {
         rows: Vec<(Row, Option<moke_ssh::SftpAttrs>)>,
         stamp: Option<Stamp>,
     ) -> Result<(), Refusal> {
+        self.enqueue_on(run, rows, stamp, None)
+    }
+    pub fn enqueue_on(
+        &self,
+        run: u64,
+        rows: Vec<(Row, Option<moke_ssh::SftpAttrs>)>,
+        stamp: Option<Stamp>,
+        channel: Option<&Channel>,
+    ) -> Result<(), Refusal> {
         let mut b = self.book.lock().unwrap();
         if !b.queue.live(run) {
             return Err(Refusal::Revoked);
@@ -304,16 +317,30 @@ impl Registry {
         }
         let valid = b.allowed(stamp.as_ref());
         for (row, approval) in rows {
-            b.queue.add(row, stamp.clone(), approval, valid)
+            let next = b.queue.entries.len();
+            b.queue.add(row, stamp.clone(), approval, valid);
+            if valid && let Some(new) = b.queue.entries.get_mut(next) {
+                new.channel = channel.cloned();
+            }
         }
         self.notify();
         Ok(())
     }
     pub fn retry(&self, run: u64, task: &str, restart: Option<u64>, stamp: Option<Stamp>) {
+        self.retry_on(run, task, restart, stamp, None);
+    }
+    pub fn retry_on(
+        &self,
+        run: u64,
+        task: &str,
+        restart: Option<u64>,
+        stamp: Option<Stamp>,
+        channel: Option<&Channel>,
+    ) {
         let mut b = self.book.lock().unwrap();
         if b.queue.live(run) {
             let valid = b.allowed(stamp.as_ref());
-            if b.queue.retry(task, restart, stamp, valid) {
+            if b.queue.retry_on(task, restart, stamp, valid, channel) {
                 b.targets.forget(run, task);
             }
             self.notify();
@@ -321,13 +348,25 @@ impl Registry {
     }
     pub fn claim_task(&self, run: u64) -> Option<Job> {
         let mut b = self.book.lock().unwrap();
-        if !b.queue.live(run)
-            || b.roots.values().filter(|r| r.kind == Kind::Attempt).count() >= ATTEMPTS
-        {
+        if !b.queue.live(run) {
             return None;
         }
-        b.queue.claim()
+        let attempts = b.roots.values().filter(|r| r.kind == Kind::Attempt).count();
+        b.queue.claim_with(attempts)
     }
+    /// An offer has no root until it is accepted. A rejected offer has no
+    /// drain. Check both under one lock when pruning host resources.
+    pub fn holds_attempt(&self, root: OperationId, run: u64, task: &str, attempt: u64) -> bool {
+        let b = self.book.lock().unwrap();
+        b.roots.contains_key(&root)
+            || b.queue.entries.iter().any(|entry| {
+                entry
+                    .ticket
+                    .as_ref()
+                    .is_some_and(|t| t.run == run && t.task == task && t.attempt == attempt)
+            })
+    }
+
     pub fn accept_attempt(
         &self,
         t: &Ticket,
@@ -347,7 +386,12 @@ impl Registry {
             self.notify();
             return Err(Refusal::Revoked);
         }
-        let owner = b.admit(root, Kind::Attempt, stamp)?;
+        let limit = if e.channel.is_some() {
+            CHANNEL_ATTEMPTS
+        } else {
+            ATTEMPTS
+        };
+        let owner = b.admit(root, Kind::Attempt, stamp, limit)?;
         b.queue.admitted.push(t.clone());
         b.queue.update(t, |e| {
             e.row.state = CheckpointState::Running;
